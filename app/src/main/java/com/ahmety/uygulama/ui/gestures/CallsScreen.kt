@@ -43,6 +43,14 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     var afterSeconds by remember { mutableIntStateOf(AfterCall.seconds(context)) }
     var hasPerms by remember { mutableStateOf(AfterCall.hasPermissions(context)) }
     var callButtons by remember { mutableStateOf(CallButtons.isEnabled(context)) }
+    fun ringPermsOk() = context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED && CallButtons.canControlCalls(context)
+    var ringPerms by remember { mutableStateOf(ringPermsOk()) }
+    val askRingPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        ringPerms = ringPermsOk()
+        hasPerms = AfterCall.hasPermissions(context)
+    }
+    var lastSeen by remember { mutableStateOf(CallButtons.lastSeen(context)) }
     val store = remember { ShortcutStore(context) }
     var numbersAdded by remember {
         mutableStateOf(store.items.any { it.kind == ShortcutKind.SYSTEM && it.value == "numbers" })
@@ -98,6 +106,28 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
         ) {
             callButtons = it
             CallButtons.setEnabled(context, it)
+            if (it && !ringPerms) {
+                askRingPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS))
+            }
+        }
+        if (callButtons && !ringPerms) {
+            Text(
+                "Telefonun kendi aramalarında da çıkması için telefon durumu ve aramaları yanıtlama izni gerekiyor.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(onClick = {
+                askRingPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS))
+            }) { Text("İzinleri ver") }
+        }
+        if (callButtons && lastSeen.isNotBlank()) {
+            Text("Son arama bildirimi (tanı için)", style = MaterialTheme.typography.labelLarge)
+            Text(lastSeen, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = {
+                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                cm?.setPrimaryClip(android.content.ClipData.newPlainText("Arama bildirimi", lastSeen))
+                lastSeen = CallButtons.lastSeen(context)
+            }) { Text("Kopyala") }
         }
 
         Text("Numaralar kısayolu", style = MaterialTheme.typography.labelLarge)

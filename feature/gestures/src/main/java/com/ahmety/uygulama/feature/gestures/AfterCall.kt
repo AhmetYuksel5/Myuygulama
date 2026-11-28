@@ -226,6 +226,7 @@ object AfterCall {
 class AfterCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
+        CallButtons.onPhoneState(context, state)
         AfterCall.onState(context, state)
     }
 }

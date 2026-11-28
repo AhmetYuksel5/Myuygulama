@@ -12,6 +12,8 @@
     <!-- Görüşme bitince kart: telefon durumu ve son aramanın numarası. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <!-- Gelen aramada alttaki düğmeler: arama penceresine basılamazsa cevapla / bitir komutu. -->
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <!-- Kapanan erişilebilirlik servisini geri açmak. Uygulama kendine
          veremiyor; bilgisayardan bir kez verilirse kullanılıyor. -->
     <uses-permission
