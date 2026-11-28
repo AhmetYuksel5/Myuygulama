@@ -134,10 +134,18 @@
         <receiver
             android:name=".ui.update.InstallResultReceiver"
             android:exported="false" />
-        <!-- Merkez kullanılırken güncelleme denetimi (UpdatePing). -->
+        <!-- Güncelleme denetimi: günde bir kez ve uygulama kullanılırken (UpdatePing). -->
         <receiver
             android:name=".ui.update.UpdateAlarmReceiver"
             android:exported="false" />
+        <!-- Arka planda sessizce kurulan güncellemeden sonra "güncellendi" bildirimi. -->
+        <receiver
+            android:name=".ui.update.UpdatedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

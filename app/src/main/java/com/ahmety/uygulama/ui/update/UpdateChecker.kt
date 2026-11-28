@@ -221,7 +221,7 @@ class UpdateChecker @Inject constructor(
     }
 
     /**
-     * Uygulamadan çıkılınca ve bir özelliği kullanılınca: yeni sürüm varsa indir ve kur.
+     * Uygulamadan çıkılınca, bir özelliği kullanılınca ve günde bir kez: yeni sürüm varsa indir ve kur.
      *
      * Sormadan kurulabiliyorsa kuruluyor. Kurulamıyorsa (ilk güncelleme ya da
      * telefon onay istiyorsa) "güncelleme hazır" bildirimi düşüyor. Önceden
@@ -242,6 +242,11 @@ class UpdateChecker @Inject constructor(
                     return@launch
                 }
                 val file = download(info) {} ?: return@launch
+                // Sessiz kurulumda kullanıcı fark etmiyor: kurulunca "güncellendi" bildirimi için.
+                if (silent) {
+                    context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
+                        .putLong("silent_code", info.versionCode).apply()
+                }
                 val opened = install(file, background = true)
                 if (!opened) InstallResultReceiver.notifyAvailable(context, info.versionName)
                 if (!silent) markNotified(info.versionCode)
@@ -292,7 +297,7 @@ class UpdateChecker @Inject constructor(
         body
     }.getOrNull()
 
-    private companion object {
+    internal companion object {
         const val CACHE_PREFS = "guncelleme_onbellek"
         const val NOTIFY_EVERY_MS = 6 * 3_600_000L
         const val RELEASES_URL =

@@ -8,7 +8,7 @@ import dagger.hilt.android.HiltAndroidApp
 class MerkezApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        // Güncelleme artık zamanla değil, uygulama kullanılırken denetleniyor.
-        UpdateAlarmReceiver.cancelOldAlarm(this)
+        // Uygulama açılmasa da günde bir kez güncelleme denetimi (öğlen civarı).
+        UpdateAlarmReceiver.scheduleDaily(this)
     }
 }

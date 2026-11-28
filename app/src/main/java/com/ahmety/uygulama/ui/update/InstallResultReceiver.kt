@@ -89,6 +89,26 @@ class InstallResultReceiver : BroadcastReceiver() {
             runCatching { manager.notify(NOTIFICATION_ID, notification) }
         }
 
+        /** Arka planda sessizce kurulan güncellemeden sonra. */
+        fun notifyUpdated(context: Context, versionName: String) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Güncelleme", NotificationManager.IMPORTANCE_DEFAULT),
+            )
+            val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+            val open = launch?.let {
+                PendingIntent.getActivity(context, 2, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            }
+            val notification = Notification.Builder(context, CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("My Uygulama güncellendi: $versionName")
+                .setContentText("Yeni sürüm kuruldu.")
+                .setAutoCancel(true)
+                .apply { open?.let { setContentIntent(it) } }
+                .build()
+            runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        }
+
         const val EXTRA_BACKGROUND = "arkaplan"
         private const val CHANNEL = "guncelleme"
         private const val NOTIFICATION_ID = 8
