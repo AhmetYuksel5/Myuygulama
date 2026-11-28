@@ -90,7 +90,7 @@ internal object ScreenAsk {
             return true
         }
         if (apiKey(service).isBlank()) {
-            toast(service, "OpenAI anahtarı girilmemiş: Merkez → Yapay zekâ.")
+            toast(service, "OpenAI anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
             return false
         }
         val pkg = foregroundPackage(service)

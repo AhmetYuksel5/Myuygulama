@@ -91,6 +91,48 @@ fun QuickCursorScreen(onBack: (() -> Unit)? = null, modifier: Modifier = Modifie
 
         GuardSection()
 
+        var afterCall by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AfterCall.isEnabled(context)) }
+        var afterSeconds by remember { mutableIntStateOf(com.ahmety.uygulama.feature.gestures.AfterCall.seconds(context)) }
+        val callPerms = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions(),
+        ) { }
+        Toggle("Görüşme bitince WhatsApp / SMS kartı", afterCall) {
+            afterCall = it
+            com.ahmety.uygulama.feature.gestures.AfterCall.setEnabled(context, it)
+            if (it && !com.ahmety.uygulama.feature.gestures.AfterCall.hasPermissions(context)) {
+                callPerms.launch(
+                    arrayOf(
+                        android.Manifest.permission.READ_PHONE_STATE,
+                        android.Manifest.permission.READ_CALL_LOG,
+                    ),
+                )
+            }
+        }
+        if (afterCall) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                com.ahmety.uygulama.feature.gestures.AfterCall.DURATIONS.forEach { sec ->
+                    androidx.compose.material3.FilterChip(
+                        selected = afterSeconds == sec,
+                        onClick = {
+                            afterSeconds = sec
+                            com.ahmety.uygulama.feature.gestures.AfterCall.setSeconds(context, sec)
+                        },
+                        label = { Text(if (sec == 0) "Kapanmasın" else "$sec sn") },
+                    )
+                }
+            }
+            if (!com.ahmety.uygulama.feature.gestures.AfterCall.hasPermissions(context)) {
+                androidx.compose.material3.TextButton(onClick = {
+                    callPerms.launch(
+                        arrayOf(
+                            android.Manifest.permission.READ_PHONE_STATE,
+                            android.Manifest.permission.READ_CALL_LOG,
+                        ),
+                    )
+                }) { Text("Telefon ve arama kaydı iznini ver") }
+            }
+        }
+
         var callButtons by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.CallButtons.isEnabled(context)) }
         Toggle("Gelen aramada Cevapla / Reddet aşağıda", callButtons) {
             callButtons = it

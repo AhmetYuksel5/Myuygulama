@@ -174,7 +174,7 @@ object AccessibilityGuard {
             if (crash != null) "\nSon çökme: $crash" else ""
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("Merkez erişilebilirlik kapandı")
+            .setContentTitle("My Uygulama erişilebilirlik kapandı")
             .setContentText("Açmak için dokun.")
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)

@@ -292,11 +292,11 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         if (ContextCompat.checkSelfPermission(service, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            toast("Mikrofon izni yok: Merkez → İzinler → Mikrofon.")
+            toast("Mikrofon izni yok: My Uygulama → İzinler → Mikrofon.")
             return
         }
         if (apiKey().isBlank()) {
-            toast("OpenAI anahtarı girilmemiş: Merkez → Yapay zekâ.")
+            toast("OpenAI anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
             return
         }
         // Arka plandaki bir uygulamanın mikrofonu açık tutabilmesi için

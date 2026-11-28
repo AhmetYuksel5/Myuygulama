@@ -74,6 +74,21 @@ fun permissionSpecs(): List<PermissionSpec> = buildList {
 
     add(
         PermissionSpec(
+            id = "calls",
+            title = "Telefon ve arama kaydı",
+            rationale = "Görüşme bitince üstte çıkan WhatsApp / SMS kartı için: görüşmenin " +
+                "bittiğini ve son aramanın numarasını öğrenmek. Numara telefondan çıkmaz.",
+            kind = PermissionKind.RUNTIME,
+            manifestPermissions = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG),
+            isGranted = {
+                it.hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+                    it.hasPermission(Manifest.permission.READ_CALL_LOG)
+            },
+        ),
+    )
+
+    add(
+        PermissionSpec(
             id = "calendar",
             title = "Takvim",
             rationale = "Google takvimin cihazdaki takvim sağlayıcısı üzerinden okunup " +

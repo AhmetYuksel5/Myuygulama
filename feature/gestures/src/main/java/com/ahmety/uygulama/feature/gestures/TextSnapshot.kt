@@ -57,7 +57,7 @@ internal object TextSnapshot {
                     toast(service, "Yazı görüntüsü kaydedilemedi.")
                     return@post
                 }
-                toast(service, "Galeriye kaydedildi: Pictures/Merkez")
+                toast(service, "Galeriye kaydedildi: Pictures/My Uygulama")
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("image/jpeg")
                     .putExtra(Intent.EXTRA_STREAM, uri)
@@ -157,7 +157,7 @@ internal object TextSnapshot {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, name)
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Merkez")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/My Uygulama")
         }
         val resolver = service.contentResolver
         val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return null

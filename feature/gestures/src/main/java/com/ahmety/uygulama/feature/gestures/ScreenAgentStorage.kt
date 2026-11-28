@@ -566,20 +566,20 @@ object ScreenAgentStorage {
             val (u, t) = personalGmailCreds(context)
             list += ResolvedBridge(u, t, "Kişisel (ahmetyuksel5)")
         }
-        require(list.isNotEmpty()) { "Hiçbir Google Apps Script köprüsü kayıtlı değil: Merkez → Yapay zekâ." }
+        require(list.isNotEmpty()) { "Hiçbir Google Apps Script köprüsü kayıtlı değil: My Uygulama → Yapay zekâ." }
         return list
     }
 
     private fun resolveBridge(context: Context, account: String): ResolvedBridge {
         return if (isPersonalAccount(account)) {
             val (url, token) = personalGmailCreds(context)
-            require(url.isNotBlank()) { "Kişisel köprü kayıtlı değil: Merkez → Yapay zekâ." }
+            require(url.isNotBlank()) { "Kişisel köprü kayıtlı değil: My Uygulama → Yapay zekâ." }
             require(token.isNotBlank()) { "Kişisel köprü için jeton kayıtlı değil." }
             ResolvedBridge(url, token, "Kişisel (ahmetyuksel5)")
         } else {
             val (url, token) = bridgeCreds(context)
             require(url.isNotBlank() && token.isNotBlank()) {
-                "İş köprüsü (yesiltemizlik) kayıtlı değil: Merkez → Yapay zekâ."
+                "İş köprüsü (yesiltemizlik) kayıtlı değil: My Uygulama → Yapay zekâ."
             }
             ResolvedBridge(url, token, "İş (yesiltemizlik)")
         }

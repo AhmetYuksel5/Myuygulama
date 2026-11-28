@@ -119,7 +119,7 @@ object AgentScheduler {
             .putExtra(EXTRA_TASK, job.task)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         runCatching { context.startActivity(wake) }.onFailure {
-            notify(context, "Zamanlanmış görev başlatılamadı", "${job.task.take(80)} · Merkez'i açıp tekrar dene.")
+            notify(context, "Zamanlanmış görev başlatılamadı", "${job.task.take(80)} · My Uygulama'yı açıp tekrar dene.")
         }
     }
 

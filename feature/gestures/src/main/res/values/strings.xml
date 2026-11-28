@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="quick_cursor_label">Myuygulama</string>
+    <string name="quick_cursor_label">My Uygulama</string>
     <string name="quick_cursor_description">Kenar hareketleri ve tek elle imleç: kenardaki şeritten kaydırarak sistem komutları, dipteki çubuktan imleç ve kısayollar. Ekran içeriğini okumaz.</string>
 </resources>

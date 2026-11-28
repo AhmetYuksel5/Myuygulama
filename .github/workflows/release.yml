@@ -116,7 +116,7 @@ jobs:
         if: steps.keystore.outputs.ready == 'true'
         run: |
           mkdir -p yayin
-          cp app/build/outputs/apk/release/app-release.apk "yayin/merkez-0.${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "yayin/my-uygulama-0.${{ github.run_number }}.apk"
           cp okuyucu/build/outputs/apk/release/okuyucu-release.apk "yayin/arapca-kitap-okuyucu-0.${{ github.run_number }}.apk"
           cp ofis/build/outputs/apk/release/ofis-release.apk "yayin/my-asistan-${{ env.OFIS_SURUM }}.apk"
           cp panel/build/outputs/apk/release/panel-release.apk "yayin/yesil-temizlik-panel-1.${{ github.run_number }}.apk"
@@ -201,10 +201,10 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.${{ github.run_number }}
-          name: Merkez 0.${{ github.run_number }}
+          name: My Uygulama 0.${{ github.run_number }}
           body: |
             ${{ github.event.head_commit.message }}
-          files: yayin/merkez-0.${{ github.run_number }}.apk
+          files: yayin/my-uygulama-0.${{ github.run_number }}.apk
           fail_on_unmatched_files: true
           make_latest: true
 

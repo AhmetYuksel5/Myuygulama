@@ -121,11 +121,11 @@ internal object ScreenAgent {
         }
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            toast(service, "Gemini veya Claude anahtarı girilmemiş: Merkez → Yapay zekâ.")
+            toast(service, "Gemini veya Claude anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
             return false
         }
         findSensitivePackage(service)?.let { pkg ->
-            toast(service, "${appLabel(service, pkg)} ajana kapalı: Merkez → Yapay zekâ → Ajanın çalışabileceği bankalar.")
+            toast(service, "${appLabel(service, pkg)} ajana kapalı: My Uygulama → Yapay zekâ → Ajanın çalışabileceği bankalar.")
             return false
         }
         val recent = freshSession()
@@ -762,7 +762,7 @@ internal object ScreenAgent {
     ) {
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            toast(service, "Gemini veya Claude anahtarı girilmemiş: Merkez → Yapay zekâ.")
+            toast(service, "Gemini veya Claude anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
             return
         }
         val blockedNow = findSensitivePackage(service)
@@ -2088,7 +2088,7 @@ internal object ScreenAgent {
             if (!written) {
                 val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("Merkez", text))
+                    cm.setPrimaryClip(ClipData.newPlainText("My Uygulama", text))
                     written = runCatching {
                         target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
                     }.getOrDefault(false)

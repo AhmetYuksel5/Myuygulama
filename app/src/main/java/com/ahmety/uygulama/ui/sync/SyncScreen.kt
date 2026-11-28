@@ -273,5 +273,5 @@ fun SyncScreen(
 
 private fun Context.copyToClipboard(value: String) {
     val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    manager.setPrimaryClip(ClipData.newPlainText("Merkez kurtarma anahtarı", value))
+    manager.setPrimaryClip(ClipData.newPlainText("My Uygulama kurtarma anahtarı", value))
 }

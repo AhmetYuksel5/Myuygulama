@@ -3,10 +3,17 @@
 Tek kişilik bir Android uygulaması: kitap ve film altyazısı okurken
 bilinmeyen kelimeleri işaretleyip tekrar programıyla çalışmak.
 
+**Görünen ad "My Uygulama"** (kullanıcı 2026-11-28: "Merkez değil My
+Uygulama"). Kullanıcıya görünen her yazıda (uygulama adı, bildirimler,
+ekran yazıları, erişilebilirlik servisi, sürüm başlığı, APK adı
+`my-uygulama-<sürüm>.apk`) bu ad kullanılır. Kodda, sınıf adlarında ve bu
+belgede "Merkez" adı sürüyor; gerçek dosya/klasör adları (`Merkez/`,
+`Merkez_Ajan_Hafiza.md`) eşitleme kopmasın diye değişmedi.
+
 - Paket: `com.ahmety.uygulama`
 - Geliştirme dalı: `claude/android-personal-management-app-1icryt`
 - Dağıtım: dala her gönderim GitHub Actions'ı çalıştırır; imzalı APK
-  GitHub Releases'e düşer (`merkez-<sürüm>.apk`). Sürüm numarası çalıştırma
+  GitHub Releases'e düşer (`my-uygulama-<sürüm>.apk`; 296'ya kadar `merkez-`). Sürüm numarası çalıştırma
   numarasından gelir.
 - Yerel derleme: 2026-11-24'te `dl.google.com` açıktı. SDK komut satırı
   araçları geçici klasöre kurulup `ANDROID_HOME` ile `./gradlew

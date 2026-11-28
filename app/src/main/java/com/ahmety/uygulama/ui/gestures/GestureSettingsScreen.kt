@@ -219,9 +219,9 @@ fun GestureSettingsScreen(onBack: (() -> Unit)? = null, modifier: Modifier = Mod
 
         var ownRecents by remember { mutableStateOf(settings.ownRecents) }
         Toggle(
-            label = "Son uygulamalar için Merkez'in panelini kullan",
+            label = "Son uygulamalar için My Uygulama'nın panelini kullan",
             checked = ownRecents,
-            hint = "Açıkken son kullandığın 10 uygulamayı Merkez'in panelinde gösterir; uzun basınca listeden çıkarır.",
+            hint = "Açıkken son kullandığın 10 uygulamayı My Uygulama'nın panelinde gösterir; uzun basınca listeden çıkarır.",
         ) {
             ownRecents = it
             settings.ownRecents = it
