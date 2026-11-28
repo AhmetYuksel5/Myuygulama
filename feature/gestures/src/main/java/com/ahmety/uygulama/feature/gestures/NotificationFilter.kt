@@ -108,7 +108,13 @@ class NotificationFilterService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        // Gelen arama: başparmak hizasında Cevapla / Reddet (süzgeçten bağımsız).
+        sbn?.let { runCatching { CallButtons.onPosted(this, it) } }
         handle(sbn ?: return)
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        sbn?.let { runCatching { CallButtons.onRemoved(it) } }
     }
 
     /** Perdede hâlihazırda duranlar: yeni kural eklenince ve servis bağlanınca. */

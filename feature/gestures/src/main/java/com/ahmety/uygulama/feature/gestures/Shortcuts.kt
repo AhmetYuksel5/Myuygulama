@@ -91,6 +91,7 @@ class ShortcutStore(context: Context) {
             "ask_screen" to "Ekrana sor",
             "screen_agent" to "Ekran ajanı",
             "text_shot" to "Yazı görüntüsü",
+            "numbers" to "Numaralar",
             "notifications" to "Bildirimler",
             "quick_settings" to "Hızlı ayarlar",
             "recents" to "Son uygulamalar",
@@ -155,6 +156,11 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
         // Panel kapanmadan okunursa panelin yazıları da resme giriyordu.
         android.os.Handler(android.os.Looper.getMainLooper())
             .postDelayed({ TextSnapshot.take(service) }, 250L)
+        true
+    } else if (item.value == "numbers") {
+        // Panel kapandıktan sonra okunuyor; panelin kendi yazıları karışmasın.
+        android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed({ ScreenNumbers.open(service) }, 250L)
         true
     } else if (item.value == "ask_screen") {
         // Panel az önce kapandı; hemen okunursa ekranda hâlâ panelin

@@ -91,6 +91,18 @@ fun QuickCursorScreen(onBack: (() -> Unit)? = null, modifier: Modifier = Modifie
 
         GuardSection()
 
+        var callButtons by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.CallButtons.isEnabled(context)) }
+        Toggle("Gelen aramada Cevapla / Reddet aşağıda", callButtons) {
+            callButtons = it
+            com.ahmety.uygulama.feature.gestures.CallButtons.setEnabled(context, it)
+        }
+        Text(
+            "Bir uygulama açıkken arama gelince düğmeler başparmak hizasında da çıkar. " +
+                "Bildirim süzgecinin izni açık olmalı (aramanın bildirimini o görüyor).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
         Toggle(
             label = "Tek elle imleci göster",
             checked = enabled,
