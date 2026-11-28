@@ -241,6 +241,7 @@ fun MerkezApp() {
                     onOpenGestures = { navController.navigate(GESTURES_ROUTE) },
                     onOpenCursor = { navController.navigate(CURSOR_ROUTE) },
                     onOpenNotificationFilter = { navController.navigate(NOTIFICATION_FILTER_ROUTE) },
+                    onOpenCalls = { navController.navigate(CALLS_ROUTE) },
                     onOpenSubtitles = { navController.navigate(SUBTITLE_ROUTE) },
                 )
             }
@@ -296,6 +297,9 @@ fun MerkezApp() {
             composable(CURSOR_ROUTE) {
                 QuickCursorScreen(onBack = { navController.popBackStack() })
             }
+            composable(CALLS_ROUTE) {
+                com.ahmety.uygulama.ui.gestures.CallsScreen(onBack = { navController.popBackStack() })
+            }
             composable(NOTIFICATION_FILTER_ROUTE) {
                 NotificationFilterScreen(onBack = { navController.popBackStack() })
             }
@@ -317,6 +321,7 @@ private const val SYNC_ROUTE = "sync"
 private const val GESTURES_ROUTE = "gestures"
 private const val CURSOR_ROUTE = "cursor"
 private const val NOTIFICATION_FILTER_ROUTE = "bildirim_suzgeci"
+private const val CALLS_ROUTE = "aramalar"
 
 /**
  * Liste satırının simgesi: tonlu bir dairenin içinde.
@@ -364,6 +369,7 @@ private fun MoreScreen(
     onOpenGestures: () -> Unit,
     onOpenCursor: () -> Unit,
     onOpenNotificationFilter: () -> Unit,
+    onOpenCalls: () -> Unit,
     onOpenSubtitles: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -441,6 +447,15 @@ private fun MoreScreen(
                 title = "Tek elle imleç",
                 hint = "Ulaşılamayan köşelere basmak için sanal trackpad imleci.",
                 onClick = onOpenCursor,
+            ),
+        )
+        ListItem(
+            leadingContent = { MoreIcon(MerkezIcons.Calendar) },
+            headlineContent = { Text("Aramalar") },
+            modifier = Modifier.longPressHint(
+                title = "Aramalar",
+                hint = "Görüşme sonu WhatsApp / SMS kartı, gelen aramada alttaki düğmeler, Numaralar kısayolu.",
+                onClick = onOpenCalls,
             ),
         )
         ListItem(
