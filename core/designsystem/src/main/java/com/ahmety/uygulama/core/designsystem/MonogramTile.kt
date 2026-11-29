@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,7 +16,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 
@@ -38,7 +39,7 @@ fun MonogramTile(
     label: String,
     image: ImageBitmap?,
     modifier: Modifier = Modifier,
-    shape: RoundedCornerShape = RoundedCornerShape(16.dp),
+    shape: Shape = MaterialTheme.shapes.small,
 ) {
     Box(modifier = modifier.clip(shape)) {
         if (image != null) {
@@ -65,10 +66,17 @@ fun MonogramTile(
                 .background(brush),
             contentAlignment = Alignment.BottomStart,
         ) {
+            // Hardal gibi açık tohumlarda beyaz harf 2:1'e düşüyordu
+            // (okunmuyor); açık zeminde koyu mürekkep kullanılıyor.
+            val ink = if (base.luminance() > 0.5f) {
+                Color(MerkezTokens.Light.onSurface).copy(alpha = 0.80f)
+            } else {
+                Color.White.copy(alpha = 0.85f)
+            }
             Text(
-                text = label.trim().take(1).uppercase(),
+                text = label.trim().take(1).uppercase(MerkezFormat.TR),
                 style = MaterialTheme.typography.headlineMedium,
-                color = Color.White.copy(alpha = 0.85f),
+                color = ink,
                 modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
             )
         }

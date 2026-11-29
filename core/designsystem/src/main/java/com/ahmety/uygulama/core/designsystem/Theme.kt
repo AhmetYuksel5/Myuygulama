@@ -3,6 +3,7 @@ package com.ahmety.uygulama.core.designsystem
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
@@ -11,14 +12,21 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.model.HighlightColor
 
 /**
  * Uygulamanın görsel kimliği: "mürekkep ve kâğıt".
@@ -35,82 +43,83 @@ import androidx.compose.ui.unit.sp
  * kendi paletimiz; "köhne" görünümün bir sebebi de her cihazda farklı,
  * çoğunda soluk çıkan dinamik renklerdi.
  */
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF4B3FD6),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFE4E0FF),
-    onPrimaryContainer = Color(0xFF171067),
-    secondary = Color(0xFF96590F),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFFFE1BE),
-    onSecondaryContainer = Color(0xFF3A1F00),
-    tertiary = Color(0xFF106B62),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFB6F0E5),
-    onTertiaryContainer = Color(0xFF00201C),
-    background = Color(0xFFFBF9F5),
-    onBackground = Color(0xFF1C1B1A),
-    surface = Color(0xFFFBF9F5),
-    onSurface = Color(0xFF1C1B1A),
-    surfaceVariant = Color(0xFFE8E3DA),
-    onSurfaceVariant = Color(0xFF55524D),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF6F3ED),
-    surfaceContainer = Color(0xFFF1EDE6),
-    surfaceContainerHigh = Color(0xFFEBE7DF),
-    surfaceContainerHighest = Color(0xFFE5E0D7),
-    surfaceDim = Color(0xFFDED9D0),
-    surfaceBright = Color(0xFFFFFFFF),
-    outline = Color(0xFF86827B),
-    outlineVariant = Color(0xFFE9E4DA),
-    error = Color(0xFFB3261E),
-    onError = Color.White,
-    errorContainer = Color(0xFFFFDAD5),
-    onErrorContainer = Color(0xFF410E0B),
-    inversePrimary = Color(0xFFB9B2FF),
-    inverseSurface = Color(0xFF31302E),
-    inverseOnSurface = Color(0xFFF4F0EA),
+public val MerkezLightColors: ColorScheme = lightColorScheme(
+    primary = Color(MerkezTokens.Light.primary),
+    onPrimary = Color(MerkezTokens.Light.onPrimary),
+    primaryContainer = Color(MerkezTokens.Light.primaryContainer),
+    onPrimaryContainer = Color(MerkezTokens.Light.onPrimaryContainer),
+    secondary = Color(MerkezTokens.Light.secondary),
+    onSecondary = Color(MerkezTokens.Light.onSecondary),
+    secondaryContainer = Color(MerkezTokens.Light.secondaryContainer),
+    onSecondaryContainer = Color(MerkezTokens.Light.onSecondaryContainer),
+    tertiary = Color(MerkezTokens.Light.tertiary),
+    onTertiary = Color(MerkezTokens.Light.onTertiary),
+    tertiaryContainer = Color(MerkezTokens.Light.tertiaryContainer),
+    onTertiaryContainer = Color(MerkezTokens.Light.onTertiaryContainer),
+    background = Color(MerkezTokens.Light.background),
+    onBackground = Color(MerkezTokens.Light.onBackground),
+    surface = Color(MerkezTokens.Light.surface),
+    onSurface = Color(MerkezTokens.Light.onSurface),
+    surfaceVariant = Color(MerkezTokens.Light.surfaceVariant),
+    onSurfaceVariant = Color(MerkezTokens.Light.onSurfaceVariant),
+    surfaceContainerLowest = Color(MerkezTokens.Light.surfaceContainerLowest),
+    surfaceContainerLow = Color(MerkezTokens.Light.surfaceContainerLow),
+    surfaceContainer = Color(MerkezTokens.Light.surfaceContainer),
+    surfaceContainerHigh = Color(MerkezTokens.Light.surfaceContainerHigh),
+    surfaceContainerHighest = Color(MerkezTokens.Light.surfaceContainerHighest),
+    surfaceDim = Color(MerkezTokens.Light.surfaceDim),
+    surfaceBright = Color(MerkezTokens.Light.surfaceBright),
+    outline = Color(MerkezTokens.Light.outline),
+    outlineVariant = Color(MerkezTokens.Light.outlineVariant),
+    error = Color(MerkezTokens.Light.error),
+    onError = Color(MerkezTokens.Light.onError),
+    errorContainer = Color(MerkezTokens.Light.errorContainer),
+    onErrorContainer = Color(MerkezTokens.Light.onErrorContainer),
+    inversePrimary = Color(MerkezTokens.Light.inversePrimary),
+    inverseSurface = Color(MerkezTokens.Light.inverseSurface),
+    inverseOnSurface = Color(MerkezTokens.Light.inverseOnSurface),
     // Material'ın yükseklikle birlikte yüzeye kattığı mor tonu kapatıyoruz:
     // her yükselen yüzeyi sessizce moraltıyor ve "şablon Material" görüntüsünün
     // ana sebebi bu. Derinlik surfaceContainer katmanlarından geliyor.
     surfaceTint = Color.Transparent,
 )
 
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFFB9B2FF),
-    onPrimary = Color(0xFF251C86),
-    primaryContainer = Color(0xFF3A2FB0),
-    onPrimaryContainer = Color(0xFFE4E0FF),
-    secondary = Color(0xFFF2B65C),
-    onSecondary = Color(0xFF452A00),
-    secondaryContainer = Color(0xFF6A3E00),
-    onSecondaryContainer = Color(0xFFFFE1BE),
-    tertiary = Color(0xFF6FD8C8),
-    onTertiary = Color(0xFF00382F),
-    tertiaryContainer = Color(0xFF005046),
-    onTertiaryContainer = Color(0xFFB6F0E5),
-    background = Color(0xFF101216),
-    onBackground = Color(0xFFE6E3DE),
-    surface = Color(0xFF101216),
-    onSurface = Color(0xFFE6E3DE),
-    surfaceVariant = Color(0xFF3A3D45),
-    onSurfaceVariant = Color(0xFFB7B3AC),
-    surfaceContainerLowest = Color(0xFF0A0C0F),
-    surfaceContainerLow = Color(0xFF16181D),
-    surfaceContainer = Color(0xFF1A1D23),
-    surfaceContainerHigh = Color(0xFF232630),
-    surfaceContainerHighest = Color(0xFF2C3038),
-    surfaceDim = Color(0xFF0C0E11),
-    surfaceBright = Color(0xFF363A43),
-    outline = Color(0xFF7C7972),
-    outlineVariant = Color(0xFF2A2D35),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    inversePrimary = Color(0xFF4B3FD6),
-    inverseSurface = Color(0xFFE6E3DE),
-    inverseOnSurface = Color(0xFF2A2D31),
+/** Koyu şema; Glance widget'ı da bunu okuduğu için public. */
+public val MerkezDarkColors: ColorScheme = darkColorScheme(
+    primary = Color(MerkezTokens.Dark.primary),
+    onPrimary = Color(MerkezTokens.Dark.onPrimary),
+    primaryContainer = Color(MerkezTokens.Dark.primaryContainer),
+    onPrimaryContainer = Color(MerkezTokens.Dark.onPrimaryContainer),
+    secondary = Color(MerkezTokens.Dark.secondary),
+    onSecondary = Color(MerkezTokens.Dark.onSecondary),
+    secondaryContainer = Color(MerkezTokens.Dark.secondaryContainer),
+    onSecondaryContainer = Color(MerkezTokens.Dark.onSecondaryContainer),
+    tertiary = Color(MerkezTokens.Dark.tertiary),
+    onTertiary = Color(MerkezTokens.Dark.onTertiary),
+    tertiaryContainer = Color(MerkezTokens.Dark.tertiaryContainer),
+    onTertiaryContainer = Color(MerkezTokens.Dark.onTertiaryContainer),
+    background = Color(MerkezTokens.Dark.background),
+    onBackground = Color(MerkezTokens.Dark.onBackground),
+    surface = Color(MerkezTokens.Dark.surface),
+    onSurface = Color(MerkezTokens.Dark.onSurface),
+    surfaceVariant = Color(MerkezTokens.Dark.surfaceVariant),
+    onSurfaceVariant = Color(MerkezTokens.Dark.onSurfaceVariant),
+    surfaceContainerLowest = Color(MerkezTokens.Dark.surfaceContainerLowest),
+    surfaceContainerLow = Color(MerkezTokens.Dark.surfaceContainerLow),
+    surfaceContainer = Color(MerkezTokens.Dark.surfaceContainer),
+    surfaceContainerHigh = Color(MerkezTokens.Dark.surfaceContainerHigh),
+    surfaceContainerHighest = Color(MerkezTokens.Dark.surfaceContainerHighest),
+    surfaceDim = Color(MerkezTokens.Dark.surfaceDim),
+    surfaceBright = Color(MerkezTokens.Dark.surfaceBright),
+    outline = Color(MerkezTokens.Dark.outline),
+    outlineVariant = Color(MerkezTokens.Dark.outlineVariant),
+    error = Color(MerkezTokens.Dark.error),
+    onError = Color(MerkezTokens.Dark.onError),
+    errorContainer = Color(MerkezTokens.Dark.errorContainer),
+    onErrorContainer = Color(MerkezTokens.Dark.onErrorContainer),
+    inversePrimary = Color(MerkezTokens.Dark.inversePrimary),
+    inverseSurface = Color(MerkezTokens.Dark.inverseSurface),
+    inverseOnSurface = Color(MerkezTokens.Dark.inverseOnSurface),
     surfaceTint = Color.Transparent,
 )
 
@@ -140,123 +149,127 @@ private val Literata = FontFamily(
     Font(R.font.literata_600, FontWeight.SemiBold),
 )
 
-/** Dışarıdan da kullanılabilsin: okuyucu kendi gövdesini serifle diziyor. */
+/** Ham yazı ailesi; yeni kodda stil için [MerkezReadingType] kullanılır. */
 val MerkezSerif: FontFamily = Literata
 
 /**
- * Ölçek.
+ * Okunan metnin yazı stilleri; tamamı Literata.
  *
- * Üç kural: yirmi punto üstündeki her şeyde negatif harf aralığı (Google
- * Fonts groteskleri web için gevşek gelir, büyük boyda dizilmiş görünmesi
- * için sıkılması gerekiyor), başlıklarda kalınlık 700-800, ve gövde metni
- * 17/27 serif — 1,59 satır oranı. Bir web sayfasıyla bir kitap arasındaki
- * fark büyük ölçüde bu oran.
+ * Neden ayrı bir nesne: eskiden `bodyLarge` Literata'ydı ve Material onu
+ * varsayılan metin, liste başlığı ve giriş alanı olarak da kullandığı için
+ * ayar satırları serif, bölüm başlıkları sans çıkıyordu. Artık arayüz
+ * baştan sona Manrope; serif yalnız okuma yüzeylerinin burayı adıyla
+ * çağırdığı yerde görünüyor. Başka bir yerde Literata kullanılmaz.
+ *
+ * İtalik dosyası yok; sahte italik çirkin durduğu için alıntılar renk ve
+ * sol çizgiyle ayrılıyor.
+ */
+object MerkezReadingType {
+
+    /**
+     * Kitap, film ve makale paragrafı. Satır yüksekliği punto ile birlikte
+     * büyüsün diye çarpanla: 1,6 oranı ekranda kitap sayfasına en yakın
+     * duran aralık.
+     */
+    fun body(fontSize: TextUnit = 17.sp): TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.Normal,
+        fontSize = fontSize,
+        lineHeight = fontSize * 1.6f,
+    )
+
+    /** Paragraf içinde vurgulanan satır; 600, çünkü Bold dosyası yok. */
+    fun bodyStrong(fontSize: TextUnit = 17.sp): TextStyle =
+        body(fontSize).copy(fontWeight = FontWeight.SemiBold)
+
+    /** Makale başlığı. */
+    val title: TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 26.sp,
+        lineHeight = 34.sp,
+        letterSpacing = (-0.3).sp,
+    )
+
+    /** Seçim kutusunda ve TextAction'da seçilen sözcük. */
+    val headword: TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+    )
+
+    /**
+     * Kelime kartının yüzü. Satır yüksekliği `em`: kart uzun kelimede
+     * puntoyu küçültüyor ve sabit sp satır aralığı o zaman açılıp kalıyordu.
+     * Otomatik boyutta `TextAutoSize.StepBased(18.sp, 40.sp)` ile kullanılır.
+     */
+    val cardWord: TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 40.sp,
+        lineHeight = 1.2.em,
+    )
+
+    /** Kart tanımı, örnekleri ve kendi cevapların. */
+    val cardBody: TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.Normal,
+        fontSize = 17.sp,
+        lineHeight = 26.sp,
+    )
+
+    /** Kitaptan alınan cümle. Rengi çağıran verir (onSurfaceVariant). */
+    val quote: TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 25.sp,
+    )
+
+    /** İçindekiler satırı: bölüm adları kitabın kendi sesi, serif kalıyor. */
+    val chapter: TextStyle = TextStyle(
+        fontFamily = Literata,
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+    )
+}
+
+/**
+ * Arayüz ölçeği; bütün roller Manrope.
+ *
+ * Kurallar: kesirli sp yok (14,5 gibi değerler cihazda yuvarlanıp satırdan
+ * satıra farklı çıkıyordu); 20 sp üstünde negatif harf aralığı (grotesk
+ * büyük boyda gevşek görünüyor); `FontWeight.Bold` yok, çünkü 700 dosyası
+ * yok ve sistem onu 800'e yuvarlıyordu — başlıklar 800, etiketler 600.
+ * `bodyLarge` Manrope: Material bunu satır başlığı ve giriş alanı için
+ * kullanıyor, okuma metni ise [MerkezReadingType]'tan geliyor.
  */
 private val MerkezTypography = Typography(
-    displayLarge = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 44.sp,
-        lineHeight = 48.sp,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-1.2).sp,
-    ),
-    displayMedium = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 36.sp,
-        lineHeight = 40.sp,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-1.0).sp,
-    ),
-    displaySmall = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 30.sp,
-        lineHeight = 36.sp,
-        fontWeight = FontWeight.ExtraBold,
-        letterSpacing = (-0.8).sp,
-    ),
-    headlineLarge = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 28.sp,
-        lineHeight = 34.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.6).sp,
-    ),
-    headlineMedium = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 24.sp,
-        lineHeight = 30.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.4).sp,
-    ),
-    headlineSmall = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 20.sp,
-        lineHeight = 26.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.3).sp,
-    ),
-    titleLarge = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 18.sp,
-        lineHeight = 24.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = (-0.2).sp,
-    ),
-    titleMedium = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 15.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.SemiBold,
-    ),
-    titleSmall = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 13.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-        letterSpacing = 0.1.sp,
-    ),
-    // Gövde metni serif: kitap, makale, kart yüzü.
-    bodyLarge = TextStyle(
-        fontFamily = Literata,
-        fontSize = 17.sp,
-        lineHeight = 27.sp,
-        fontWeight = FontWeight.Normal,
-    ),
-    bodyMedium = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 14.5.sp,
-        lineHeight = 21.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = 0.05.sp,
-    ),
-    bodySmall = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 12.5.sp,
-        lineHeight = 17.sp,
-        fontWeight = FontWeight.Normal,
-        letterSpacing = 0.1.sp,
-    ),
-    labelLarge = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 14.sp,
-        lineHeight = 18.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.2.sp,
-    ),
-    labelMedium = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 12.sp,
-        lineHeight = 16.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.4.sp,
-    ),
-    labelSmall = TextStyle(
-        fontFamily = Manrope,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        fontWeight = FontWeight.Bold,
-        letterSpacing = 0.6.sp,
-    ),
+    displayLarge = ui(44, 48, FontWeight.ExtraBold, -1.2f),
+    displayMedium = ui(36, 40, FontWeight.ExtraBold, -1.0f),
+    displaySmall = ui(30, 36, FontWeight.ExtraBold, -0.8f),
+    headlineLarge = ui(28, 34, FontWeight.ExtraBold, -0.6f),
+    headlineMedium = ui(24, 30, FontWeight.ExtraBold, -0.4f),
+    headlineSmall = ui(20, 26, FontWeight.ExtraBold, -0.3f),
+    titleLarge = ui(18, 24, FontWeight.SemiBold, -0.1f),
+    titleMedium = ui(16, 22, FontWeight.SemiBold, 0f),
+    titleSmall = ui(14, 20, FontWeight.SemiBold, 0.1f),
+    bodyLarge = ui(16, 24, FontWeight.Normal, 0f),
+    bodyMedium = ui(14, 20, FontWeight.Normal, 0.1f),
+    bodySmall = ui(12, 16, FontWeight.Normal, 0.2f),
+    labelLarge = ui(14, 20, FontWeight.SemiBold, 0.1f),
+    labelMedium = ui(12, 16, FontWeight.SemiBold, 0.3f),
+    labelSmall = ui(11, 16, FontWeight.SemiBold, 0.4f),
+)
+
+private fun ui(size: Int, line: Int, weight: FontWeight, tracking: Float): TextStyle = TextStyle(
+    fontFamily = Manrope,
+    fontSize = size.sp,
+    lineHeight = line.sp,
+    fontWeight = weight,
+    letterSpacing = tracking.sp,
 )
 
 private val MerkezShapes = Shapes(
@@ -268,11 +281,13 @@ private val MerkezShapes = Shapes(
 )
 
 /**
- * Boşluk ölçüsü. Dörder punto artıyor.
+ * Boşluk ölçüsü: 4, 8, 12, 16, 20, 28, 40, 64.
  *
- * Ekran kenarı 20 — Android'in 16'sı "varsayılan" diye okunuyor. Kart içi
- * dolgu da 20 olunca metinle ekran kenarı arasında 40 kalıyor; iyi
- * tasarlanmış uygulamaların kullandığı oran bu.
+ * Küçük adımlar dörder artıyor, büyükler açılıyor; göz küçük farkları
+ * ölçüyle, büyükleri oranla algılıyor. Sayfa kenarı [gutter] = 20 —
+ * Android'in 16'sı "varsayılan" diye okunuyor ve sayfadan sayfaya
+ * 12/16/20/24 arasında gezinmesi menülerin dağınık görünmesinin
+ * sebeplerinden biriydi. Kart içi dolgu 16 yatay / 12 dikey.
  *
  * İç içe yuvarlak köşelerde kural: içteki yarıçap = dıştaki − dolgu.
  * Yanlış olduğunda kimse sebebini söyleyemiyor ama göze batıyor.
@@ -286,6 +301,141 @@ object MerkezSpacing {
     val xl = 28.dp
     val xxl = 40.dp
     val huge = 64.dp
+
+    /** Sayfa kenarı. Her ekran aynı değeri kullansın diye adı var. */
+    val gutter = lg
+}
+
+/**
+ * Sabit ölçüler. Boşluk olmayan her boyut buradan gelir; ekran kodunda
+ * `48.dp` gibi çıplak değer, aynı şeyin bir yerde 44 bir yerde 48 olmasına
+ * yol açıyordu.
+ */
+object MerkezSizes {
+    /** En küçük dokunma hedefi; görünen şekil daha küçük olabilir. */
+    val touch = 48.dp
+    val rowOneLine = 56.dp
+    val rowTwoLine = 72.dp
+    val icon = 24.dp
+    val iconSmall = 20.dp
+    val iconCircle = 40.dp
+    val swatch = 36.dp
+    val thumb = 48.dp
+    val progressInline = 16.dp
+    val progressScreen = 32.dp
+    val topBar = 64.dp
+    val readerBar = 64.dp
+}
+
+/**
+ * Material şemasında karşılığı olmayan anlamlar.
+ *
+ * Değerler [MerkezTokens]'tan geliyor; burası yalnız Compose rengine
+ * çeviriyor ki ekranlar `MaterialTheme.merkezColors.success` diye okusun.
+ * `streak` ayrı bir ad taşıyor (değeri `warning`): ileride seri rengi
+ * değişirse ekranlara dokunmak gerekmesin.
+ */
+@Immutable
+data class MerkezColors(
+    val success: Color,
+    val onSuccess: Color,
+    val successContainer: Color,
+    val onSuccessContainer: Color,
+    val warning: Color,
+    val onWarning: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val penWord: Color,
+    val penPhrase: Color,
+    val decisionLearned: Color,
+    val decisionStudied: Color,
+    val decisionLater: Color,
+    val decisionIgnored: Color,
+    val streak: Color,
+    val call: Color,
+    val whatsapp: Color,
+    val onFill: Color,
+)
+
+val MerkezLightExtendedColors: MerkezColors = with(MerkezTokens.ExtendedLight) {
+    MerkezColors(
+        success = Color(success),
+        onSuccess = Color(onSuccess),
+        successContainer = Color(successContainer),
+        onSuccessContainer = Color(onSuccessContainer),
+        warning = Color(warning),
+        onWarning = Color(onWarning),
+        warningContainer = Color(warningContainer),
+        onWarningContainer = Color(onWarningContainer),
+        penWord = Color(penWord),
+        penPhrase = Color(penPhrase),
+        decisionLearned = Color(decisionLearned),
+        decisionStudied = Color(decisionStudied),
+        decisionLater = Color(decisionLater),
+        decisionIgnored = Color(decisionIgnored),
+        streak = Color(streak),
+        call = Color(call),
+        whatsapp = Color(whatsapp),
+        onFill = Color(onFill),
+    )
+}
+
+val MerkezDarkExtendedColors: MerkezColors = with(MerkezTokens.ExtendedDark) {
+    MerkezColors(
+        success = Color(success),
+        onSuccess = Color(onSuccess),
+        successContainer = Color(successContainer),
+        onSuccessContainer = Color(onSuccessContainer),
+        warning = Color(warning),
+        onWarning = Color(onWarning),
+        warningContainer = Color(warningContainer),
+        onWarningContainer = Color(onWarningContainer),
+        penWord = Color(penWord),
+        penPhrase = Color(penPhrase),
+        decisionLearned = Color(decisionLearned),
+        decisionStudied = Color(decisionStudied),
+        decisionLater = Color(decisionLater),
+        decisionIgnored = Color(decisionIgnored),
+        streak = Color(streak),
+        call = Color(call),
+        whatsapp = Color(whatsapp),
+        onFill = Color(onFill),
+    )
+}
+
+/**
+ * Tema dışında (önizleme, test) okunursa açık değerler döner; çökme yerine
+ * makul bir görünüm daha iyi.
+ */
+val LocalMerkezColors = staticCompositionLocalOf { MerkezLightExtendedColors }
+
+/** `MaterialTheme.colorScheme` ile aynı okunuş: `MaterialTheme.merkezColors`. */
+val MaterialTheme.merkezColors: MerkezColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalMerkezColors.current
+
+/**
+ * İşaretleme renklerinin Compose yüzü. Seçicideki nokta ile sayfadaki iz
+ * aynı yerden gelsin diye okuyucu, PDF ve TextAction hep bunu kullanır.
+ */
+object MerkezHighlight {
+    fun dot(c: HighlightColor): Color = Color(MerkezTokens.Highlight.dot(c))
+
+    fun mark(c: HighlightColor, darkPage: Boolean): Color =
+        Color(MerkezTokens.Highlight.mark(c, darkPage))
+
+    /**
+     * Seçicideki kısa ad. Renk tek başına anlam taşımasın diye her noktanın
+     * yanında yazıyor; mavinin adı rengi değil işlevi, çünkü kullanıcı onu
+     * "bilmediğim kelime" diye kullanıyor.
+     */
+    fun shortLabel(c: HighlightColor): String = when (c) {
+        HighlightColor.YELLOW -> "Sarı"
+        HighlightColor.BLUE -> "Bilmediğim"
+        HighlightColor.GREEN -> "Yeşil"
+        HighlightColor.RED -> "Kırmızı"
+    }
 }
 
 /** Alışkanlık/etiket gibi öğelere atanabilen hazır renk paleti. */
@@ -321,14 +471,19 @@ fun MerkezTheme(
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
 
-        darkTheme -> DarkColors
-        else -> LightColors
+        darkTheme -> MerkezDarkColors
+        else -> MerkezLightColors
     }
+    // Başarı/uyarı renkleri dinamik şemada da bizim: duvar kâğıdından
+    // türeyen bir "yeşil" garanti değil.
+    val extended = if (darkTheme) MerkezDarkExtendedColors else MerkezLightExtendedColors
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = MerkezTypography,
-        shapes = MerkezShapes,
-        content = content,
-    )
+    CompositionLocalProvider(LocalMerkezColors provides extended) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = MerkezTypography,
+            shapes = MerkezShapes,
+            content = content,
+        )
+    }
 }

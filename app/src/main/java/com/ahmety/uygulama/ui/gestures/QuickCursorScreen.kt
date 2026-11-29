@@ -43,7 +43,13 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 @Composable
-fun QuickCursorScreen(onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+fun QuickCursorScreen(
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    onOpenShortcuts: () -> Unit = {},
+    onOpenVoice: () -> Unit = {},
+    onOpenAppSwitch: () -> Unit = {},
+) {
     val context = LocalContext.current
     val settings = remember { QuickCursorSettings(context) }
 

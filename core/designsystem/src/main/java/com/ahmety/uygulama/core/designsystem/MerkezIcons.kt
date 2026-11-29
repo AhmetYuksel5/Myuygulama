@@ -6,20 +6,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * Uygulamanın kendi çizdiği simgeler.
+ * Uygulamanın kendi çizdiği simgeler: 24 kutu, 1,8 çizgi, yuvarlak uç.
  *
- * `material-icons-extended` iki binden fazla simge taşıyor; biz yedisini
- * kullanıyorduk ve küçültme kapalı olduğu için tamamı APK'ya giriyordu —
- * paketin en büyük parçası oydu.
+ * `material-icons-extended` iki binden fazla simge taşıyor ve küçültme
+ * kapalı olduğu için tamamı APK'ya giriyordu — paketin en büyük parçası
+ * oydu. Gereken simgeleri burada çizmek hem bağımlılığı kaldırıyor hem de
+ * hepsini aynı çizgi kalınlığında tutuyor; karışık kalınlık "derme çatma"
+ * görünümün sebeplerindendi.
  *
- * Küçük kardeşi `material-icons-core`'a düşmek de bir seçenekti ama
- * Material3 1.4 onu artık kendiliğinden getirmiyor; ayrıca eklemek yerine
- * yedi simgeyi burada çizmek hem bağımlılığı tamamen kaldırıyor hem de
- * hepsini aynı çizgi kalınlığında tutuyor.
+ * Bir anlam, bir simge: Calendar yalnız Takvim, Shield yalnız İzinler,
+ * Bookmark yalnız Okuma listesi.
  */
 object MerkezIcons {
 
@@ -85,7 +86,7 @@ object MerkezIcons {
         }
     }
 
-    /** Pocket sekmesi: yer imi. */
+    /** Okuma listesi sekmesi: yer imi. */
     val Bookmark: ImageVector by lazy {
         outlined("MerkezBookmark") {
             moveTo(6.5f, 3.8f)
@@ -394,6 +395,157 @@ object MerkezIcons {
         }
     }
 
+    // Aşağıdakiler yol dizesiyle yazıldı: aynı dize res/drawable/mz_ic_*
+    // ikizlerine de kopyalanıyor (overlay ve bildirim Compose çizemiyor),
+    // böylece iki dünyada simge birebir aynı kalıyor.
+
+    /** Sağa küçük ok: satırın devamı var. */
+    val ChevronRight: ImageVector by lazy { outlinedPath("MerkezChevronRight", "M9.5 5.5L16 12L9.5 18.5") }
+
+    /** Sola küçük ok. */
+    val ChevronLeft: ImageVector by lazy { outlinedPath("MerkezChevronLeft", "M14.5 5.5L8 12L14.5 18.5") }
+
+    /** Yukarı ok. */
+    val ArrowUp: ImageVector by lazy { outlinedPath("MerkezArrowUp", "M12 19V5M5.5 11.5L12 5L18.5 11.5") }
+
+    /** Aşağı ok. */
+    val ArrowDown: ImageVector by lazy { outlinedPath("MerkezArrowDown", "M12 5V19M5.5 12.5L12 19L18.5 12.5") }
+
+    /** Sola ok; geri değil yön anlamında. */
+    val ArrowLeft: ImageVector by lazy { outlinedPath("MerkezArrowLeft", "M19 12H5M11.5 5.5L5 12L11.5 18.5") }
+
+    /** Sağa ok. */
+    val ArrowRight: ImageVector by lazy { outlinedPath("MerkezArrowRight", "M5 12H19M12.5 5.5L19 12L12.5 18.5") }
+
+    /** Uygulama dışında açılır: kutudan çıkan ok. */
+    val OpenExternal: ImageVector by lazy { outlinedPath("MerkezOpenExternal", "M13.5 4.5H19.5V10.5M19.5 4.5L11 13M17.5 14V19.5H4.5V6.5H10") }
+
+    /** Eksi: sayaç ve ince adım. */
+    val Minus: ImageVector by lazy { outlinedPath("MerkezMinus", "M5 12H19") }
+
+    /** Bilgi: daire içinde i. */
+    val Info: ImageVector by lazy { outlinedPath("MerkezInfo", "M3 12a9 9 0 1 1 18 0a9 9 0 1 1 -18 0ZM12 11V16.5M12 7.75V7.85") }
+
+    /** Ayarlar: dişli. */
+    val Settings: ImageVector by lazy { outlinedPath("MerkezSettings", "M9 12a3 3 0 1 1 6 0a3 3 0 1 1 -6 0ZM5.5 12a6.5 6.5 0 1 1 13 0a6.5 6.5 0 1 1 -13 0ZM18.01 14.49L20.31 15.44M14.49 18.01L15.44 20.31M9.51 18.01L8.56 20.31M5.99 14.49L3.69 15.44M5.99 9.51L3.69 8.56M9.51 5.99L8.56 3.69M14.49 5.99L15.44 3.69M18.01 9.51L20.31 8.56") }
+
+    /** Ara: büyüteç. */
+    val Search: ImageVector by lazy { outlinedPath("MerkezSearch", "M4 10.5a6.5 6.5 0 1 1 13 0a6.5 6.5 0 1 1 -13 0ZM15.3 15.3L20 20") }
+
+    /** Yenile: kendine dönen ok. */
+    val Refresh: ImageVector by lazy { outlinedPath("MerkezRefresh", "M19.5 12a7.5 7.5 0 1 1 -2.2 -5.3M17.8 3.5V7H14.3") }
+
+    /** Geri al: geri kıvrılan ok. */
+    val Undo: ImageVector by lazy { outlinedPath("MerkezUndo", "M9 14L4.5 9.5L9 5M4.5 9.5H14a5.5 5.5 0 0 1 0 11H10") }
+
+    /** Süzgeç: huni. */
+    val Filter: ImageVector by lazy { outlinedPath("MerkezFilter", "M4 5H20L14 12.5V19L10 17V12.5Z") }
+
+    /** Sürükleme tutamağı: altı nokta. */
+    val DragHandle: ImageVector by lazy { outlinedPath("MerkezDragHandle", "M9 6H9.01M15 6H15.01M9 12H9.01M15 12H15.01M9 18H9.01M15 18H15.01") }
+
+    /** Sil: çöp kutusu. */
+    val Trash: ImageVector by lazy { outlinedPath("MerkezTrash", "M4.5 7H19.5M10 7V4.5H14V7M6.5 7L7.5 20H16.5L17.5 7M10 11V16M14 11V16") }
+
+    /** Düzenle: kalem. */
+    val Edit: ImageVector by lazy { outlinedPath("MerkezEdit", "M15.5 4.5L19.5 8.5L8.5 19.5H4.5V15.5ZM13 7L17 11") }
+
+    /** Kopyala: üst üste iki sayfa. */
+    val Copy: ImageVector by lazy { outlinedPath("MerkezCopy", "M9 9H19.5V19.5H9ZM15 9V4.5H4.5V15H9") }
+
+    /** Yapıştır: pano. */
+    val Paste: ImageVector by lazy { outlinedPath("MerkezPaste", "M8.5 5.5H6V20.5H18V5.5H15.5M9 3.5H15V7H9Z") }
+
+    /** Paylaş: üç düğüm. */
+    val Share: ImageVector by lazy { outlinedPath("MerkezShare", "M15.7 5.5a2.3 2.3 0 1 1 4.6 0a2.3 2.3 0 1 1 -4.6 0ZM3.7 12a2.3 2.3 0 1 1 4.6 0a2.3 2.3 0 1 1 -4.6 0ZM15.7 18.5a2.3 2.3 0 1 1 4.6 0a2.3 2.3 0 1 1 -4.6 0ZM8 10.9L16 6.6M8 13.1L16 17.4") }
+
+    /** Sabitle: raptiye. */
+    val Pin: ImageVector by lazy { outlinedPath("MerkezPin", "M9 4H15L14 10L17.5 13.5H6.5L10 10ZM12 13.5V20") }
+
+    /** Arşiv: kutu. */
+    val Archive: ImageVector by lazy { outlinedPath("MerkezArchive", "M3.5 4.5H20.5V8.5H3.5ZM5 8.5V19.5H19V8.5M10 12.5H14") }
+
+    /** Görsel: dağ ve güneş. */
+    val Image: ImageVector by lazy { outlinedPath("MerkezImage", "M3.5 5H20.5V19H3.5ZM3.5 16L9 11L14 15.5L16.5 13.5L20.5 17M15.5 9H15.51") }
+
+    /** Alıntı: iki tırnak. */
+    val Quote: ImageVector by lazy { outlinedPath("MerkezQuote", "M5 17.5C7.5 16.5 9 14.5 9 11.5V7H4.5V11.5H9M15 17.5C17.5 16.5 19 14.5 19 11.5V7H14.5V11.5H19") }
+
+    /** Telefon ahizesi. */
+    val Phone: ImageVector by lazy { outlinedPath("MerkezPhone", "M5 4.5H8.5L10 8.5L8 10C9 12.2 11.8 15 14 16L15.5 14L19.5 15.5V19C19.5 19.6 19 20 18.5 20C10.5 19.5 4.5 13.5 4 5.5C4 5 4.4 4.5 5 4.5Z") }
+
+    /** Aramayı bitir: yatık ahize. */
+    val CallEnd: ImageVector by lazy { outlinedPath("MerkezCallEnd", "M3 14.5C3 12 7 9.5 12 9.5C17 9.5 21 12 21 14.5V16.5L17 15.5V13.2C15.8 12.7 14 12.4 12 12.4C10 12.4 8.2 12.7 7 13.2V15.5L3 16.5Z") }
+
+    /** Bildirim: zil. */
+    val Bell: ImageVector by lazy { outlinedPath("MerkezBell", "M6 16.5V11a6 6 0 0 1 12 0V16.5L19.5 18H4.5L6 16.5ZM10 20.5H14") }
+
+    /** Mikrofon. */
+    val Mic: ImageVector by lazy { outlinedPath("MerkezMic", "M9 6.5a3 3 0 0 1 6 0V11.5a3 3 0 0 1 -6 0ZM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V20.5") }
+
+    /** Ses: hoparlör ve dalgalar. */
+    val Volume: ImageVector by lazy { outlinedPath("MerkezVolume", "M4 9.5H7.5L12 5.5V18.5L7.5 14.5H4ZM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11") }
+
+    /** Titreşim: telefon ve iki yanında çizgiler. */
+    val Vibrate: ImageVector by lazy { outlinedPath("MerkezVibrate", "M8 4.5H16V19.5H8ZM4.5 8.5V15.5M19.5 8.5V15.5M2 10.5V13.5M22 10.5V13.5") }
+
+    /** Görünür: göz. */
+    val Eye: ImageVector by lazy { outlinedPath("MerkezEye", "M2.5 12C4.8 7.8 8.2 5.5 12 5.5C15.8 5.5 19.2 7.8 21.5 12C19.2 16.2 15.8 18.5 12 18.5C8.2 18.5 4.8 16.2 2.5 12ZM9 12a3 3 0 1 1 6 0a3 3 0 1 1 -6 0Z") }
+
+    /** Gizli: üstü çizili göz. */
+    val EyeOff: ImageVector by lazy { outlinedPath("MerkezEyeOff", "M2.5 12C4.8 7.8 8.2 5.5 12 5.5C15.8 5.5 19.2 7.8 21.5 12C19.2 16.2 15.8 18.5 12 18.5C8.2 18.5 4.8 16.2 2.5 12ZM9 12a3 3 0 1 1 6 0a3 3 0 1 1 -6 0ZM4 4L20 20") }
+
+    /** Anahtar. */
+    val Key: ImageVector by lazy { outlinedPath("MerkezKey", "M4.5 15a3.5 3.5 0 1 1 7 0a3.5 3.5 0 1 1 -7 0ZM10.5 12.5L19.5 3.5M15.5 7.5L18 10M18 5L20.5 7.5") }
+
+    /** Uyarı: üçgen içinde ünlem. */
+    val Warning: ImageVector by lazy { outlinedPath("MerkezWarning", "M12 4L21 19.5H3ZM12 10V14M12 16.8V16.9") }
+
+    /** Ekran ajanı: imleç ve kıvılcım. */
+    val Agent: ImageVector by lazy { outlinedPath("MerkezAgent", "M5 4V15L8 12.5L10 17.5L12.2 16.5L10.2 11.6L14 11.2ZM18 3.5C18.3 5.5 19 6.2 21 6.5C19 6.8 18.3 7.5 18 9.5C17.7 7.5 17 6.8 15 6.5C17 6.2 17.7 5.5 18 3.5Z") }
+
+    /** Sorun giderme: İngiliz anahtarı. */
+    val Wrench: ImageVector by lazy { outlinedPath("MerkezWrench", "M15 4a5 5 0 0 0 -4.7 6.7L4 17V20H7L13.3 13.7A5 5 0 0 0 20 9L17 12L13.5 10.5L12 7L15 4Z") }
+
+    /** Uygulamalar: 2×2 kare. */
+    val Apps: ImageVector by lazy { outlinedPath("MerkezApps", "M4.5 4.5H10.5V10.5H4.5ZM13.5 4.5H19.5V10.5H13.5ZM4.5 13.5H10.5V19.5H4.5ZM13.5 13.5H19.5V19.5H13.5Z") }
+
+    /** Geçiş: karşılıklı iki ok. */
+    val Swap: ImageVector by lazy { outlinedPath("MerkezSwap", "M4 8.5H19M15.5 5L19 8.5L15.5 12M20 15.5H5M8.5 12L5 15.5L8.5 19") }
+
+    /** Kelime destesi: arkadan görünen ikinci kart. */
+    val Cards: ImageVector by lazy { outlinedPath("MerkezCards", "M7 6.5H19.5V19.5H7ZM4.5 16.5V4H16") }
+
+    /** Gönder: kâğıt uçak. */
+    val Send: ImageVector by lazy { outlinedPath("MerkezSend", "M4 4.5L20.5 12L4 19.5L6.5 12ZM6.5 12H12") }
+
+    /** Durdur: kare. */
+    val Stop: ImageVector by lazy { outlinedPath("MerkezStop", "M7 7H17V17H7Z") }
+
+    /** Sohbet: konuşma balonu. */
+    val Chat: ImageVector by lazy { outlinedPath("MerkezChat", "M4 5.5H20V16H10L5.5 19.5V16H4Z") }
+
+    /** Kısa mesaj: satırlı balon. */
+    val Sms: ImageVector by lazy { outlinedPath("MerkezSms", "M4 5.5H20V16H10L5.5 19.5V16H4ZM8 9.5H16M8 12.5H13") }
+
+    /** Ana ekran: ev. */
+    val Home: ImageVector by lazy { outlinedPath("MerkezHome", "M4 11L12 4.5L20 11M6 9.5V19.5H18V9.5M10 19.5V14H14V19.5") }
+
+    /** Son uygulamalar: kare. */
+    val Recents: ImageVector by lazy { outlinedPath("MerkezRecents", "M5 5H19V19H5Z") }
+
+    /** Klasör. */
+    val Folder: ImageVector by lazy { outlinedPath("MerkezFolder", "M3.5 5.5H9.5L11.5 8H20.5V18.5H3.5Z") }
+
+    /** İnternet: dalgalar. */
+    val Wifi: ImageVector by lazy { outlinedPath("MerkezWifi", "M3 9.5a13 13 0 0 1 18 0M6 12.8a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0M12 19H12.01") }
+
+    /** Banka: sütunlu bina. */
+    val Bank: ImageVector by lazy { outlinedPath("MerkezBank", "M3.5 9L12 4L20.5 9ZM5.5 9V17M9.8 9V17M14.2 9V17M18.5 9V17M3.5 20H20.5") }
+
+    /** Saat. */
+    val Clock: ImageVector by lazy { outlinedPath("MerkezClock", "M3 12a9 9 0 1 1 18 0a9 9 0 1 1 -18 0ZM12 7.5V12L15 14") }
+
     /** Dolu bir daire. Yay komutlarıyla; `addOval` vektör yolunda yok. */
     private fun PathBuilder.dot(centerX: Float, centerY: Float, radius: Float = 1.9f) {
         moveTo(centerX - radius, centerY)
@@ -422,6 +574,25 @@ object MerkezIcons {
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
                 pathBuilder = { pathData() },
+            )
+        }.build()
+
+    /** Yol dizesinden çizgi simgesi; [outlined] ile aynı kalem. */
+    private fun outlinedPath(name: String, pathData: String): ImageVector =
+        ImageVector.Builder(
+            name = name,
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes(pathData),
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.8f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
             )
         }.build()
 

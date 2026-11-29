@@ -289,6 +289,7 @@ class ArticleViewModel @Inject constructor(
 @Composable
 fun ArticleRoute(
     entryId: Long,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: ArticleViewModel = hiltViewModel(),
 ) {

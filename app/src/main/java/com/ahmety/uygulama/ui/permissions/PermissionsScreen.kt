@@ -42,6 +42,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  */
 @Composable
 fun PermissionsScreen(
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
     onContinue: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current

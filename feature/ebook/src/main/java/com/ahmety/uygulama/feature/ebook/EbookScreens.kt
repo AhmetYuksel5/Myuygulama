@@ -101,6 +101,7 @@ import kotlinx.coroutines.flow.collectLatest
 fun BookShelfRoute(
     onOpenBook: (id: Long, pdf: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenSubtitles: () -> Unit = {},
     viewModel: BookShelfViewModel = hiltViewModel(),
 ) {
     val books by viewModel.books.collectAsStateWithLifecycle()
@@ -693,6 +694,7 @@ private fun DeleteChoice(
 @Composable
 fun BookReaderRoute(
     bookId: Long,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: BookReaderViewModel = hiltViewModel(),
 ) {

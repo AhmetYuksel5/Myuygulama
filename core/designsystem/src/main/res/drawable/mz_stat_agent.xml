@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Durum çubuğu simgesi: sistem yalnız alfa kanalını kullanır, beyaz çizgi yeter. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M5 4V15L8 12.5L10 17.5L12.2 16.5L10.2 11.6L14 11.2ZM18 3.5C18.3 5.5 19 6.2 21 6.5C19 6.8 18.3 7.5 18 9.5C17.7 7.5 17 6.8 15 6.5C17 6.2 17.7 5.5 18 3.5Z"
+        android:strokeWidth="2"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

@@ -82,6 +82,11 @@ fun WordCard(
     onToggleReveal: () -> Unit = {},
     onLongPress: () -> Unit = {},
     scrollState: ScrollState? = null,
+    /**
+     * Anahtar eksikken "Ayarları aç" düğmesinin gideceği yer. Kelimeler
+     * paketi bağlayana kadar null; imza şimdiden sabit dursun diye burada.
+     */
+    onOpenAiSettings: (() -> Unit)? = null,
 ) {
 
     // Cümle işaretlerinde bağlam çoğu zaman cümlenin kendisi oluyor;
@@ -236,7 +241,7 @@ fun WordCard(
                         Spacer(Modifier.height(14.dp))
                         Text(
                             text = word.definition,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MerkezReadingType.cardBody,
                             textAlign = TextAlign.Center,
                         )
                     }
@@ -295,7 +300,7 @@ fun WordCard(
                         Spacer(Modifier.height(8.dp))
                         Text(
                             text = word.definition,
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MerkezReadingType.cardBody,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -465,7 +470,7 @@ private fun SavedAnswers(answers: List<String>) {
     answers.forEach { note ->
         Text(
             text = note,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MerkezReadingType.cardBody,
             textAlign = TextAlign.Start,
             modifier = Modifier
                 .fillMaxWidth()
@@ -488,8 +493,9 @@ private fun CardTitle(text: String, startSize: Int, passage: Boolean) {
 
     Text(
         text = text,
-        style = MaterialTheme.typography.headlineLarge.copy(fontSize = size.sp),
-        fontWeight = FontWeight.Bold,
+        // Kartın yüzü okunan metin: serif, okuma tipinden. Kalınlık da
+        // oradan (600); Bold dosyası olmadığı için 800'e düşüyordu.
+        style = MerkezReadingType.cardWord.copy(fontSize = size.sp),
         textAlign = TextAlign.Center,
         softWrap = passage,
         maxLines = if (passage) 4 else 1,
@@ -505,13 +511,16 @@ private fun CardTitle(text: String, startSize: Int, passage: Boolean) {
 /** Başlık bundan küçülmüyor; okunaklılığın sınırı. */
 private const val MIN_TITLE_SIZE = 16
 
-/** Kitaptan alınan cümle: alıntı olduğu belli olsun diye tırnak içinde ve italik. */
+/**
+ * Kitaptan alınan cümle: alıntı olduğu tırnaktan ve renginden belli.
+ * İtalik yok — Literata'nın italik dosyası yok, sahte eğik yazı bozuk
+ * görünüyordu.
+ */
 @Composable
 private fun BookQuote(text: String, color: Color) {
     Text(
         text = "\u201C${text.trim().trim('\u201C', '\u201D', '"')}\u201D",
-        style = MaterialTheme.typography.bodyLarge,
-        fontStyle = FontStyle.Italic,
+        style = MerkezReadingType.quote,
         textAlign = TextAlign.Center,
         color = color,
     )
@@ -531,14 +540,14 @@ private fun NumberedLine(number: Int, text: String) {
         ) {
             Text(
                 text = "$number.",
-                style = MaterialTheme.typography.bodyLarge,
+                style = MerkezReadingType.cardBody,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.width(24.dp),
             )
             Text(
                 text = text,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MerkezReadingType.cardBody,
                 textAlign = TextAlign.Start,
             )
         }

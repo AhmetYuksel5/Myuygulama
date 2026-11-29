@@ -199,10 +199,9 @@ fun HighlightableParagraph(
         Text(
             text = painted,
             color = textColor,
-            style = MaterialTheme.typography.bodyLarge.copy(
-                fontSize = fontSizeSp.sp,
-                lineHeight = (fontSizeSp * 1.65f).sp,
-            ),
+            // Okuma metni temadan değil okuma tipinden: bodyLarge artık
+            // arayüzün Manrope'u ve kitabın serif kalması gerekiyor.
+            style = MerkezReadingType.body(fontSizeSp.sp),
             onTextLayout = { layout = it },
             modifier = Modifier
                 .fillMaxWidth()

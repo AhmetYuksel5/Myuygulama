@@ -119,6 +119,7 @@ import kotlin.math.abs
 @Composable
 fun VocabRoute(
     modifier: Modifier = Modifier,
+    onOpenAiKeys: () -> Unit = {},
     viewModel: VocabViewModel = hiltViewModel(),
     wordListViewModel: WordListImportViewModel = hiltViewModel(),
 ) {

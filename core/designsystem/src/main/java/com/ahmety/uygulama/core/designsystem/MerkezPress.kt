@@ -20,6 +20,11 @@ import androidx.compose.ui.graphics.graphicsLayer
  * kart bir kâğıt gibi değil, üstünde su birikmiş bir dikdörtgen gibi
  * davranıyordu. Küçültme çizim aşamasında ([graphicsLayer]) yapılıyor —
  * yerleşim yeniden hesaplanmıyor, uzun listelerde de bedava.
+ *
+ * Yeni kodda kullanma; dokunulan kart için `MerkezCard` kullan. Bu
+ * değiştirici dalgayı kapatıyor (indication = null) ve rol/erişilebilirlik
+ * bilgisi taşımıyor: TalkBack kartı düğme olarak duyurmuyordu. Eski
+ * çağıranlar geçince dosya silinecek.
  */
 fun Modifier.pressable(
     enabled: Boolean = true,

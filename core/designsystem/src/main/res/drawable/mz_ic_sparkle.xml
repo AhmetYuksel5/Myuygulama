@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MerkezIcons ile aynı yol: overlay ve RemoteViews Compose çizemiyor. Renk koddan tint ile verilir. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12 3.5C12.7 8.4 15.6 11.3 20.5 12C15.6 12.7 12.7 15.6 12 20.5C11.3 15.6 8.4 12.7 3.5 12C8.4 11.3 11.3 8.4 12 3.5Z"
+        android:strokeWidth="1.8"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

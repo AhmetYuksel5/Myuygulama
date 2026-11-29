@@ -22,6 +22,9 @@ android {
 }
 
 dependencies {
+    // Overlay'ler uygulamayla aynı aileden görünsün diye renk tokenları,
+    // Manrope ve mz_ic_* simgeleri tek kaynaktan, tasarım modülünden geliyor.
+    implementation(project(":core:designsystem"))
     implementation(libs.androidx.core.ktx)
     // Sesli yazma: kaydı OpenAI'ye göndermek için.
     implementation(libs.okhttp)

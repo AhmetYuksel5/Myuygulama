@@ -282,6 +282,7 @@ class PdfReaderViewModel @Inject constructor(
 @Composable
 fun PdfReaderRoute(
     bookId: Long,
+    onBack: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: PdfReaderViewModel = hiltViewModel(),
 ) {

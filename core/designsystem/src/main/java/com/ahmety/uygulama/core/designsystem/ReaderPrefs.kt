@@ -1,24 +1,21 @@
 package com.ahmety.uygulama.core.designsystem
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 
 /**
  * Okuma zemini.
@@ -104,13 +101,18 @@ class ReaderPrefs(context: Context) {
 }
 
 /**
- * Görünüm kutusu: zemin, yazı boyutu, kenar boşluğu.
+ * Görünüm penceresi: zemin, yazı boyutu, kenar boşluğu.
  *
- * Kaydırıcı yok, kademeli artırma var. Her kademe tasarlanmış bir değer
- * olduğu için ayarı bozmak mümkün değil; artı ve eksi de tek elle
- * ulaşılabiliyor.
+ * Alt pencere ve açık perde: değişiklik arkadaki sayfada canlı görünsün,
+ * "uygula"ya basıp sonucu görmek için pencereyi kapatmak gerekmesin.
+ * Pencere okuma temasının renklerini giyiyor; Gece temasında beyaz bir
+ * pencere gözü alıyordu.
+ *
+ * Boyut ve kenar her tam adımda bildiriliyor ([onFontSize], [onMargin]);
+ * değerler eskisi gibi 1 ve 4'lük adımlarda kalıyor.
+ *
+ * @param themeOnly yalnız tema seçimi (PDF'te yazı boyutu ve kenar yok).
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReaderDisplayDialog(
     theme: ReaderTheme,
@@ -120,71 +122,81 @@ fun ReaderDisplayDialog(
     onFontSize: (Int) -> Unit,
     onMargin: (Int) -> Unit,
     onDismiss: () -> Unit,
+    themeOnly: Boolean = false,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Görünüm") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    ReaderTheme.entries.forEach { option ->
-                        FilterChip(
-                            selected = option == theme,
-                            onClick = { onTheme(option) },
-                            label = { Text(option.label) },
-                        )
+    MaterialTheme(colorScheme = readerColorScheme(theme, MaterialTheme.colorScheme)) {
+        MerkezSheet(onDismiss = onDismiss, title = "Görünüm", lightScrim = true, edgeToEdge = true) {
+            SectionHeader("Tema", Modifier.padding(start = MerkezSpacing.xxs))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = MerkezSpacing.gutter),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                ReaderTheme.entries.forEach { option ->
+                    ChoiceTile(
+                        label = option.label,
+                        selected = option == theme,
+                        onClick = { onTheme(option) },
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(option.background),
+                        ) {
+                            Text("Aa", style = MerkezReadingType.body(20.sp), color = option.text)
+                        }
                     }
                 }
-                Stepper(
-                    label = "Yazı boyutu",
-                    value = "$fontSizeSp",
-                    canDecrease = fontSizeSp > ReaderPrefs.MIN_FONT,
-                    canIncrease = fontSizeSp < ReaderPrefs.MAX_FONT,
-                    onDecrease = { onFontSize(fontSizeSp - 1) },
-                    onIncrease = { onFontSize(fontSizeSp + 1) },
-                )
-                Stepper(
-                    label = "Kenar boşluğu",
-                    value = "$marginDp",
-                    canDecrease = marginDp > ReaderPrefs.MIN_MARGIN,
-                    canIncrease = marginDp < ReaderPrefs.MAX_MARGIN,
-                    onDecrease = { onMargin(marginDp - 4) },
-                    onIncrease = { onMargin(marginDp + 4) },
-                )
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
-    )
+            if (!themeOnly) {
+                Box(Modifier.padding(horizontal = MerkezSpacing.xxs)) {
+                    SettingsSliderRow(
+                        title = "Yazı boyutu",
+                        value = fontSizeSp.toFloat(),
+                        onValueChange = { v ->
+                            val n = v.roundToInt().coerceIn(ReaderPrefs.MIN_FONT, ReaderPrefs.MAX_FONT)
+                            if (n != fontSizeSp) onFontSize(n)
+                        },
+                        valueRange = ReaderPrefs.MIN_FONT.toFloat()..ReaderPrefs.MAX_FONT.toFloat(),
+                        valueLabel = { fontSizeWord(it.roundToInt()) },
+                        startLabel = "Küçük",
+                        endLabel = "Büyük",
+                        step = 1f,
+                        preview = { Text("Örnek metin", style = MerkezReadingType.body(fontSizeSp.sp)) },
+                    )
+                }
+                Box(Modifier.padding(horizontal = MerkezSpacing.xxs)) {
+                    SettingsSliderRow(
+                        title = "Kenar boşluğu",
+                        value = marginDp.toFloat(),
+                        onValueChange = { v ->
+                            val n = v.roundToInt().coerceIn(ReaderPrefs.MIN_MARGIN, ReaderPrefs.MAX_MARGIN)
+                            if (n != marginDp) onMargin(n)
+                        },
+                        valueRange = ReaderPrefs.MIN_MARGIN.toFloat()..ReaderPrefs.MAX_MARGIN.toFloat(),
+                        valueLabel = {
+                            MerkezFormat.word(
+                                it.roundToInt(),
+                                ReaderPrefs.MIN_MARGIN..ReaderPrefs.MAX_MARGIN,
+                                listOf("Dar", "Orta", "Geniş", "Çok geniş"),
+                            )
+                        },
+                        startLabel = "Dar",
+                        endLabel = "Geniş",
+                        step = 4f,
+                    )
+                }
+            }
+        }
+    }
 }
 
-@Composable
-private fun Stepper(
-    label: String,
-    value: String,
-    canDecrease: Boolean,
-    canIncrease: Boolean,
-    onDecrease: () -> Unit,
-    onIncrease: () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.weight(1f))
-        FilledTonalIconButton(
-            enabled = canDecrease,
-            onClick = onDecrease,
-            modifier = Modifier.size(36.dp),
-        ) { Text("−", style = MaterialTheme.typography.titleMedium) }
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        FilledTonalIconButton(
-            enabled = canIncrease,
-            onClick = onIncrease,
-            modifier = Modifier.size(36.dp),
-        ) { Text("+", style = MaterialTheme.typography.titleMedium) }
-    }
+/** Yazı boyutu sayı yerine kelimeyle: '18 sp' kullanıcıya bir şey söylemiyor. */
+private fun fontSizeWord(size: Int): String = when {
+    size <= 15 -> "Küçük"
+    size <= 19 -> "Orta"
+    size <= 23 -> "Büyük"
+    else -> "Çok büyük"
 }

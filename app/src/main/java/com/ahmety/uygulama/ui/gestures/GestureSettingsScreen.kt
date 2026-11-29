@@ -62,7 +62,11 @@ import com.ahmety.uygulama.feature.gestures.GestureFeedback
 import com.ahmety.uygulama.feature.gestures.GestureSettings
 
 @Composable
-fun GestureSettingsScreen(onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
+fun GestureSettingsScreen(
+    onBack: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    onOpenAppSwitch: () -> Unit = {},
+) {
     val context = LocalContext.current
     val settings = remember { GestureSettings(context) }
 
@@ -342,35 +346,6 @@ private fun AnglePicker(
     }
 }
 
-@Composable
-internal fun ServiceCard(
-    enabled: Boolean,
-    explanation: String,
-    onOpen: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .longPressHint(title = "Servis", hint = explanation),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = if (enabled) "Servis açık" else "Servis kapalı",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Button(onClick = onOpen) {
-                Text(if (enabled) "Ayarlar" else "Aç")
-            }
-        }
-    }
-}
-
 /**
  * Bir jestin eylemi. "Uygulama aç" seçilirse hemen altında hangi uygulamanın
  * açılacağı da seçiliyor; her jest kendi uygulamasını taşıyor.
@@ -465,112 +440,3 @@ private fun ActionPicker(
         )
     }
 }
-
-@Composable
-internal fun Toggle(
-    label: String,
-    checked: Boolean,
-    hint: String? = null,
-    onChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .longPressHint(title = label, hint = hint),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
-}
-
-@Composable
-internal fun Stepper(
-    label: String,
-    value: Int,
-    range: IntRange,
-    step: Int = 1,
-    suffix: String,
-    hint: String? = null,
-    onChange: (Int) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .longPressHint(title = label, hint = hint),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        StepButton("−", enabled = value > range.first) {
-            onChange((value - step).coerceIn(range))
-        }
-        Text("$value $suffix", style = MaterialTheme.typography.bodyLarge)
-        StepButton("+", enabled = value < range.last) {
-            onChange((value + step).coerceIn(range))
-        }
-    }
-}
-
-/**
- * Artırma/azaltma düğmesi: dokunuşta bir adım, basılı tutunca hızlanarak
- * devam.
- *
- * Saydamlık birer birer gidiyor; uçtan uca yüz dokunuş demek olurdu.
- * Basılı tutmak o yüzden var, adım aralığını büyütmek yerine.
- *
- * Dokunuşu kendi jest tanıyıcısı karşılıyor: hazır düğmenin tıklaması
- * dokunuşu yutuyor ve basılı tutma hiç görünmüyordu.
- */
-@Composable
-private fun StepButton(sign: String, enabled: Boolean, onStep: () -> Unit) {
-    val step by rememberUpdatedState(onStep)
-    val color = if (enabled) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-    }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures(
-                    onPress = {
-                        step()
-                        // Basılı tutuldu mu: bırakılmasını bekliyoruz, süre
-                        // dolarsa tutuluyor demektir.
-                        val released = withTimeoutOrNull(HOLD_START_MS) { tryAwaitRelease() }
-                        if (released == null) {
-                            coroutineScope {
-                                val repeat = launch {
-                                    var period = HOLD_PERIOD_MS
-                                    while (isActive) {
-                                        delay(period)
-                                        step()
-                                        // Tuttukça hızlanıyor: uzak bir
-                                        // değere gitmek dakika sürmesin.
-                                        period = (period - 6).coerceAtLeast(HOLD_FASTEST_MS)
-                                    }
-                                }
-                                tryAwaitRelease()
-                                repeat.cancel()
-                            }
-                        }
-                    },
-                )
-            },
-    ) {
-        Text(text = sign, style = MaterialTheme.typography.titleMedium, color = color)
-    }
-}
-
-/** Basılı tutmanın tekrara dönmesi için geçmesi gereken süre. */
-private const val HOLD_START_MS = 380L
-
-/** Tekrarın başlangıç ve en hızlı aralığı. */
-private const val HOLD_PERIOD_MS = 110L
-private const val HOLD_FASTEST_MS = 30L
