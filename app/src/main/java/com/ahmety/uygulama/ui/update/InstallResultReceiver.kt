@@ -47,6 +47,9 @@ class InstallResultReceiver : BroadcastReceiver() {
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
+            // Kullanıcı onay ekranında "İptal"e bastı: bilerek vazgeçti,
+            // "kurulamadı" bildirimi yanlış olur.
+            PackageInstaller.STATUS_FAILURE_ABORTED -> Unit
             // Eskiden Toast'tı: ekrana bakmayan kullanıcı hiç görmüyordu ve
             // yeniden denemenin yolu yoktu. Bildirim pencereyi geri açıyor.
             // Arka plan kurulumunda bildirim yok: bir sonraki denemede

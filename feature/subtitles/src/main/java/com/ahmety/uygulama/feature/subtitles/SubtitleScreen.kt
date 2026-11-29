@@ -19,6 +19,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -225,13 +226,21 @@ fun SubtitleRoute(
                 if (state.busy) {
                     InlineProgress(state.step, modifier = Modifier.padding(vertical = MerkezSpacing.sm))
                 } else {
-                    Button(
-                        onClick = search,
-                        enabled = state.configured && state.query.isNotBlank(),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = MerkezSizes.touch),
-                    ) { Text("Altyazıları getir") }
+                    val searchEnabled = state.configured && state.query.isNotBlank()
+                    val searchModifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MerkezSizes.touch)
+                    // Sonuç gelince birincil eylem alttaki "Seçilenleri ekle";
+                    // ekranda iki dolu düğme olmasın diye arama ikincile iniyor.
+                    if (state.pair == null) {
+                        Button(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
+                            Text("Altyazıları getir")
+                        }
+                    } else {
+                        OutlinedButton(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
+                            Text("Altyazıları getir")
+                        }
+                    }
                 }
             }
         }

@@ -235,7 +235,7 @@ fun AgentSettingsScreen(
                 StatusLine(
                     text = "${providerName(state.provider)} anahtarı yok",
                     tone = StatusTone.Warning,
-                    actionLabel = "Ekle",
+                    actionLabel = "Anahtar ekle",
                     onAction = onOpenKeys,
                 )
             }

@@ -8,6 +8,8 @@ import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.feature.reader.ReaderRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class NotesUiState(
@@ -131,11 +134,16 @@ class NotesViewModel @Inject constructor(
     }
 
     fun delete(entry: Entry) {
-        viewModelScope.launch {
-            repository.deleteEntry(entry.id)
-            // Önizleme resmi kaydın dışında, dosyada duruyor; kayıt gidince
-            // onu da almazsak dosyalar birikip kalıyor.
-            if (entry.type == EntryType.ARTICLE) reader.deletePreview(entry.id)
+        // Silme 'Geri al' süresi bitince çağrılıyor; o an ekran çoktan
+        // kapanmış, görünüm modeli temizlenmiş olabilir. ATOMIC iptal edilmiş
+        // kapsamda da başlatıyor, NonCancellable silmeyi yarıda bırakmıyor.
+        viewModelScope.launch(start = CoroutineStart.ATOMIC) {
+            withContext(NonCancellable) {
+                repository.deleteEntry(entry.id)
+                // Önizleme resmi kaydın dışında, dosyada duruyor; kayıt gidince
+                // onu da almazsak dosyalar birikip kalıyor.
+                if (entry.type == EntryType.ARTICLE) reader.deletePreview(entry.id)
+            }
         }
     }
 }

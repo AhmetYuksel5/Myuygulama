@@ -277,7 +277,7 @@ internal object ScreenAsk {
         )
         val actions = OverlayStyle.wrapRow(service)
         actions.addView(
-            OverlayStyle.button(service, p, "Ayarları aç", OverlayStyle.Tone.TEXT) {
+            OverlayStyle.button(service, p, "Anahtar ekle", OverlayStyle.Tone.TEXT) {
                 close(service)
                 OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
             },

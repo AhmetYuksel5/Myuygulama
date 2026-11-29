@@ -111,7 +111,7 @@ internal object ScreenAgent {
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
             // Yol tarifi yerine kart: ne eksik, ve doğrudan Anahtarlar sayfasını açan düğme.
-            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS)
+            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS, "Anahtar ekle")
             return false
         }
         findSensitivePackage(service)?.let { pkg ->
@@ -411,7 +411,14 @@ internal object ScreenAgent {
      * Ajan açılamadığında (anahtar yok, banka kapalı) yol tarifli Toast
      * yerine kısa kart: ne olduğu ve doğrudan ilgili sayfayı açan düğme.
      */
-    private fun showNotice(service: AccessibilityService, message: String, route: String) {
+    private fun showNotice(
+        service: AccessibilityService,
+        message: String,
+        route: String,
+        // Anahtar eksikliğinde uygulamanın her yerindeki düğme adı
+        // 'Anahtar ekle'; banka gibi diğer ayarlar için genel ad kalıyor.
+        actionLabel: String = "Ayarları aç",
+    ) {
         closePrompt(service)
         closeResult(service)
         val p = OverlayStyle.palette(service)
@@ -425,7 +432,7 @@ internal object ScreenAgent {
         )
         val actions = OverlayStyle.wrapRow(service)
         actions.addView(
-            OverlayStyle.button(service, p, "Ayarları aç", OverlayStyle.Tone.TEXT) {
+            OverlayStyle.button(service, p, actionLabel, OverlayStyle.Tone.TEXT) {
                 closePrompt(service)
                 OverlayStyle.openApp(service, route)
             },
@@ -593,7 +600,7 @@ internal object ScreenAgent {
         }
         if (outcome.learned.isNotBlank()) {
             lateinit var saveRow: TextView
-            saveRow = choiceRow(service, p, "Hafızaya kaydet", selected = false) {
+            saveRow = choiceRow(service, p, "Ajan notlarına kaydet", selected = false) {
                 ScreenAgentStorage.appendMemory(service, outcome.learned)
                 saveRow.text = "Ajan notlarına eklendi"
                 saveRow.isEnabled = false
@@ -683,7 +690,7 @@ internal object ScreenAgent {
     ) {
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS)
+            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS, "Anahtar ekle")
             return
         }
         val blockedNow = findSensitivePackage(service)

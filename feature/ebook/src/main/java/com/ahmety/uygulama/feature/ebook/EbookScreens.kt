@@ -424,7 +424,9 @@ private fun ResumeCard(
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(onClick = onOpen, modifier = Modifier.padding(top = MerkezSpacing.xxs)) {
+                // Rafın birincil eylemi 'Ekle' düğmesi; kartın tamamı zaten
+                // tıklanıyor, bu düğme dolu olursa ekranda iki birincil olurdu.
+                FilledTonalButton(onClick = onOpen, modifier = Modifier.padding(top = MerkezSpacing.xxs)) {
                     Text("Devam et")
                 }
             }

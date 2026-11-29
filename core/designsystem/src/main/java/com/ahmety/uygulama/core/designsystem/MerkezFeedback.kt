@@ -136,12 +136,19 @@ fun rememberHostSnackbar(host: SnackbarHostState): MerkezSnackbar {
                 scope.launch {
                     // Long ≈ 10 sn: silinen şeyi fark edip geri almaya yetecek
                     // kadar uzun, ekranı kapatacak kadar değil.
-                    val result = host.showSnackbar(
-                        message = message,
-                        actionLabel = "Geri al",
-                        duration = SnackbarDuration.Long,
-                    )
-                    if (result == SnackbarResult.ActionPerformed) onUndo() else onExpire?.invoke()
+                    var undone = false
+                    try {
+                        undone = host.showSnackbar(
+                            message = message,
+                            actionLabel = "Geri al",
+                            duration = SnackbarDuration.Long,
+                        ) == SnackbarResult.ActionPerformed
+                    } finally {
+                        // Bekleme iptal edilse de (ekran döndü, uygulamadan
+                        // çıkıldı) silme kesinleşmeli: yoksa silinen görev ya da
+                        // yazı sessizce geri geliyordu. Geri alma yalnız düğmeyle.
+                        if (undone) onUndo() else onExpire?.invoke()
+                    }
                 }
             }
         }

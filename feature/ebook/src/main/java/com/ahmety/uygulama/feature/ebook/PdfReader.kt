@@ -873,7 +873,7 @@ private fun OcrFailedDialog(detail: String, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Bu sayfadaki yazı okunamadı.") },
+        title = { Text("Bu sayfadaki yazı okunamadı") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm)) {
                 Text(

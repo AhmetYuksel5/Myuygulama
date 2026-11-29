@@ -179,7 +179,7 @@ private fun WordRow(
 /** Durum hapı: renk tek başına yetmez, simge ve kelime de var. */
 private fun statusPill(status: VocabStatus?): Pair<String, StatusTone>? = when (status) {
     VocabStatus.KNOWN -> "Öğrendim" to StatusTone.Ok
-    VocabStatus.LEARNING -> "Çalışıyorum" to StatusTone.Neutral
+    VocabStatus.LEARNING -> "Çalıştım" to StatusTone.Neutral
     VocabStatus.IGNORED -> "Önemsiz" to StatusTone.Neutral
     else -> null
 }

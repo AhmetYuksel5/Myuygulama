@@ -12,9 +12,6 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Cihazdaki bir uygulama: paket adı ve kullanıcıya görünen adı. */
-data class AppInfo(val packageName: String, val label: String)
-
 /**
  * Türkçe sıralama: `lowercase()` ile sıralayınca "Çevir", "Şikayet" ve
  * "İş" gibi adlar Z'den sonraya düşüyordu; Collator harfleri alfabedeki
@@ -22,31 +19,6 @@ data class AppInfo(val packageName: String, val label: String)
  */
 private fun turkishCollator(): Collator =
     Collator.getInstance(Locale("tr")).apply { strength = Collator.SECONDARY }
-
-/**
- * Cihazdaki başlatılabilir uygulamaları alfabetik döndürür.
- *
- * Kenar hareketine "şu uygulamayı aç" atarken seçim listesi buradan
- * geliyor. Eskiden kendi ana ekranımızın parçasıydı; ana ekran kalkınca
- * hareketler ekranıyla birlikte kaldı — tek kullanıcısı o.
- *
- * Sorgu birkaç yüz uygulamada yavaş; çağıran taraf listeyi kutu açılınca
- * bir kez hazırlıyor.
- */
-fun loadLaunchableApps(context: Context): List<AppInfo> {
-    val packages = context.packageManager
-    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    val collator = turkishCollator()
-    return runCatching {
-        packages.queryIntentActivities(intent, 0)
-            .mapNotNull { resolved ->
-                val name = resolved.activityInfo?.packageName ?: return@mapNotNull null
-                AppInfo(name, resolved.loadLabel(packages).toString())
-            }
-            .distinctBy { it.packageName }
-            .sortedWith { a, b -> collator.compare(a.label, b.label) }
-    }.getOrDefault(emptyList())
-}
 
 /** Seçicideki ikon boyu; satırdaki 40'lık kutuyla aynı. */
 private const val PICKER_ICON_DP = 40

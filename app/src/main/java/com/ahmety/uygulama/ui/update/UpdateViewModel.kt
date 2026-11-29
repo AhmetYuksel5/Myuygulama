@@ -65,7 +65,10 @@ class UpdateViewModel @Inject constructor(
             InstallResultReceiver.results.collect { status ->
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) return@collect
                 installTimeout?.cancel()
-                val failed = status != PackageInstaller.STATUS_SUCCESS
+                // Onay ekranında "İptal" bilinçli bir vazgeçiş: hata gösterilmez,
+                // pencere yeniden "Güncelle"ye döner.
+                val failed = status != PackageInstaller.STATUS_SUCCESS &&
+                    status != PackageInstaller.STATUS_FAILURE_ABORTED
                 _uiState.value = _uiState.value.copy(
                     installing = false,
                     installFailed = failed,

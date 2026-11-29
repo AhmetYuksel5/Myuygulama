@@ -167,7 +167,7 @@ fun MerkezListRow(
  * İçerik kartı.
  *
  * Önce kırpılıyor, sonra tıklanıyor: dalga köşelerden taşmasın. Basınca
- * küçülme (eski `pressable`) yok; uygulamada tek basış dili dalga.
+ * küçülme yok; uygulamada tek basış dili dalga.
  *
  * @param contentPadding kartın iç boşluğu; kenara dayalı içerik (kapak
  *  resmi, satır listesi) için PaddingValues(0) verilir.

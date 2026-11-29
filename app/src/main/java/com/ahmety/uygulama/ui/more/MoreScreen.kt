@@ -142,10 +142,13 @@ fun MoreScreen(
                 if (available != null) {
                     add(StatusLineSpec("Yeni sürüm var: ${available.versionName}", StatusTone.Neutral, "Güncelle", onOpenUpdate))
                 }
-                if (attention.missingPermissions > 0) {
+                // Hizmet de izin listesinde sayılıyor; kapalıysa aşağıda kendi
+                // satırı var, burada ikinci kez sayılırsa tek sorun iki konu görünür.
+                val otherMissing = attention.missingPermissions - (if (attention.serviceOff) 1 else 0)
+                if (otherMissing > 0) {
                     add(
                         StatusLineSpec(
-                            "${attention.missingPermissions} izin eksik",
+                            "$otherMissing izin eksik",
                             StatusTone.Warning,
                             "Gör",
                         ) { onNavigate(Route.PERMISSIONS) },

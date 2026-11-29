@@ -88,10 +88,19 @@ fun VocabRoute(
     // sayfadaydı. Snackbar doğrudan oraya götürüyor.
     LaunchedEffect(aiMessage) {
         val message = aiMessage ?: return@LaunchedEffect
+        // Düğme yalnız anahtar sorununda: bağlantı ya da sunucu hatasını
+        // Anahtarlar sayfası çözmüyor, oraya götürmek yanıltıcıydı.
+        val keyProblem = message == AI_KEY_MISSING ||
+            message.startsWith("OpenAI anahtarı") ||
+            message.startsWith("Anahtar reddedildi")
         snackbar.show(
             message = message,
-            actionLabel = if (message == AI_KEY_MISSING) "Anahtar ekle" else "Ayarlar",
-            onAction = { openKeys() },
+            actionLabel = when {
+                message == AI_KEY_MISSING -> "Anahtar ekle"
+                keyProblem -> "Ayarlar"
+                else -> null
+            },
+            onAction = if (keyProblem) ({ openKeys() }) else null,
         )
         viewModel.clearAiMessage()
     }
