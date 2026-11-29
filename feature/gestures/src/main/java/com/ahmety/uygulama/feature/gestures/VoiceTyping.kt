@@ -143,16 +143,41 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
      */
     private fun speakable(): Boolean {
         val node = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-            ?: return true
-        if (node.isPassword) return false
-        val type = node.inputType
-        return when (type and InputType.TYPE_MASK_CLASS) {
-            InputType.TYPE_CLASS_NUMBER,
-            InputType.TYPE_CLASS_PHONE,
-            InputType.TYPE_CLASS_DATETIME,
-            -> false
-            else -> true
+        if (node != null) {
+            if (node.isPassword) return false
+            when (node.inputType and InputType.TYPE_MASK_CLASS) {
+                InputType.TYPE_CLASS_NUMBER,
+                InputType.TYPE_CLASS_PHONE,
+                InputType.TYPE_CLASS_DATETIME,
+                -> return false
+            }
         }
+        // Web sayfaları, banka ve doğrulama kodu kutuları türünü çoğu zaman
+        // söylemiyor; klavye yine de yalnız rakam açıyor. O zaman klavyenin
+        // kendisine bakılıyor: rakam tuşu var ama harf tuşu yoksa sayı klavyesi.
+        return !numericKeyboard()
+    }
+
+    private fun numericKeyboard(): Boolean {
+        val ime = runCatching { service.windows }.getOrNull()
+            ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ?: return false
+        val root = runCatching { ime.root }.getOrNull() ?: return false
+        var digits = 0
+        var letters = 0
+        var visited = 0
+        fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+            if (n == null || depth > 25 || visited > 600 || letters > 0) return
+            visited++
+            val label = (n.text ?: n.contentDescription)?.toString()?.trim().orEmpty()
+            if (label.length == 1) {
+                val c = label[0]
+                if (c.isDigit()) digits++ else if (c.isLetter()) letters++
+            }
+            for (i in 0 until n.childCount) walk(runCatching { n.getChild(i) }.getOrNull(), depth + 1)
+        }
+        walk(root, 0)
+        return letters == 0 && digits >= 9
     }
 
     private fun findKeyboard(): Boolean {
