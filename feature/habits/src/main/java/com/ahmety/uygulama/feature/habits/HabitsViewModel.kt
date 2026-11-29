@@ -29,6 +29,8 @@ data class DayCell(
     val isDue: Boolean,
     val isComplete: Boolean,
     val isToday: Boolean,
+    /** O günün sayacı; geri alınca eski değere dönebilmek için tutuluyor. */
+    val count: Int = 0,
 )
 
 data class HabitUiItem(
@@ -80,6 +82,18 @@ class HabitsViewModel @Inject constructor(
         initialValue = HabitsUiState(today = currentEpochDay()),
     )
 
+    /**
+     * Arşive kaldırılan alışkanlıklar. Depo bu akışı hep sunuyordu ama
+     * ekranda hiçbir yerde gösterilmiyordu; arşive kaldırılan bir şey geri
+     * getirilemiyordu. Artık listenin ⋮ › Arşiv görünümü bunu okuyor.
+     */
+    val archivedHabits: StateFlow<List<Habit>> = repository.observeArchivedHabits()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList(),
+        )
+
     /** Uygulama gece yarısını geçerek ön plana döndüğünde çağrılır. */
     fun refreshToday() {
         todayFlow.value = currentEpochDay()
@@ -107,6 +121,15 @@ class HabitsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Bir günün sayacını olduğu gibi geri yazar. Şeritteki dokunuşun
+     * 'Geri al'ı bunu kullanıyor: günde üç kez yapılan bir alışkanlıkta
+     * 2/3'lük gün tamamlanıp geri alınınca 0'a değil 2'ye dönmeli.
+     */
+    fun restoreDayCount(uuid: String, date: Int, count: Int) {
+        viewModelScope.launch { repository.setCheckCount(uuid, date, count) }
+    }
+
     /** Tek bir alışkanlığın bütün geçmişi; detaydaki yıllık ızgara için. */
     fun historyOf(uuid: String): Flow<List<HabitCheck>> =
         repository.observeChecksForHabit(uuid)
@@ -128,6 +151,7 @@ class HabitsViewModel @Inject constructor(
         name: String,
         schedule: HabitSchedule,
         targetPerDay: Int,
+        colorArgb: Int? = null,
     ) {
         if (name.isBlank()) return
         viewModelScope.launch {
@@ -135,6 +159,33 @@ class HabitsViewModel @Inject constructor(
                 name = name,
                 schedule = schedule,
                 targetPerDay = targetPerDay,
+                colorArgb = colorArgb,
+            )
+        }
+    }
+
+    /**
+     * Düzenleme penceresinden gelen değişiklikleri yazar. Depodaki
+     * updateHabit bütün alanı birden aldığı için mevcut kaydı kopyalayıp
+     * yalnız penceredeki alanları değiştiriyoruz; açıklama, hatırlatıcı ve
+     * arşiv durumu olduğu gibi kalır.
+     */
+    fun updateHabit(
+        habit: Habit,
+        name: String,
+        schedule: HabitSchedule,
+        targetPerDay: Int,
+        colorArgb: Int?,
+    ) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.updateHabit(
+                habit.copy(
+                    name = name,
+                    schedule = schedule,
+                    targetPerDay = targetPerDay,
+                    colorArgb = colorArgb,
+                ),
             )
         }
     }
@@ -172,6 +223,7 @@ private fun buildState(
                     isDue = HabitStreaks.isDue(habit.schedule, date),
                     isComplete = date in completed,
                     isToday = date == today,
+                    count = habitChecks.firstOrNull { it.date == date }?.count ?: 0,
                 )
             },
         )

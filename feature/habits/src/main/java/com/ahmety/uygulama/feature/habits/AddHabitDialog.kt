@@ -1,162 +1,317 @@
 package com.ahmety.uygulama.feature.habits
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
+import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
+import com.ahmety.uygulama.core.designsystem.MerkezPalette
+import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import com.ahmety.uygulama.core.designsystem.SettingsGroup
+import com.ahmety.uygulama.core.designsystem.SettingsStepperRow
+import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
+import com.ahmety.uygulama.core.designsystem.Swatch
+import com.ahmety.uygulama.core.model.Habit
 import com.ahmety.uygulama.core.model.HabitSchedule
 
 private enum class ScheduleKind(val label: String) {
     DAILY("Her gün"),
     SPECIFIC_DAYS("Belirli günler"),
-    TIMES_PER_WEEK("Haftada N kez"),
+
+    // Eski adı 'Haftada N kez'. Kayıtta hâlâ TimesPerWeek; yalnız ad değişti.
+    TIMES_PER_WEEK("Haftada birkaç gün"),
 }
 
+/** Pazartesi–Cuma: yeni bir 'Belirli günler' seçiminin başlangıcı. */
+private const val WEEKDAYS_MASK = 0b0011111
+
+/** Haftada kaç gün: depodaki aralık 1..7, aynen korunuyor. */
+private val TimesPerWeekRange = 1..7
+
+/** Günde kaç kez: depodaki aralık 1..20, aynen korunuyor. */
+private val TargetPerDayRange = 1..20
+
+/** Gün düğmesinin görünen çapı; dokunma alanı 48. */
+private val DayButtonSize = 40.dp
+
+/** [MerkezPalette.accentColors] sırasıyla; renk TalkBack'te adıyla okunsun. */
+private val accentNames = listOf(
+    "Çivit", "Çam yeşili", "Turuncu", "Fuşya", "Yeşil",
+    "Okyanus mavisi", "Mor", "Hardal", "Kahve", "Arduvaz",
+)
+
+/**
+ * Alışkanlık ekleme ve düzenleme alt penceresi.
+ *
+ * Eskiden yalnız ekleyen bir AlertDialog'du: üç sıklık çipi ve yedi gün
+ * çipi dar ekranda taşıyordu, alışkanlık bir kez eklenince adı ya da
+ * sıklığı değiştirilemiyordu. Şimdi [editing] verilirse aynı pencere
+ * 'Alışkanlığı düzenle' olarak açılır ve alanları o kayıttan doldurur.
+ *
+ * @param onConfirm ad, sıklık, günde kaç kez ve renk (null = kimliğe göre
+ *  kendiliğinden atanan renk).
+ */
 @Composable
 fun AddHabitDialog(
     onDismiss: () -> Unit,
-    onConfirm: (name: String, schedule: HabitSchedule, targetPerDay: Int) -> Unit,
+    onConfirm: (name: String, schedule: HabitSchedule, targetPerDay: Int, colorArgb: Int?) -> Unit,
+    editing: Habit? = null,
 ) {
-    var name by remember { mutableStateOf("") }
-    var kind by remember { mutableStateOf(ScheduleKind.DAILY) }
-    var daysMask by remember { mutableIntStateOf(0b0011111) } // hafta içi
-    var timesPerWeek by remember { mutableIntStateOf(3) }
-    var targetPerDay by remember { mutableIntStateOf(1) }
+    val initial = editing?.schedule
+    var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
+    var kind by rememberSaveable {
+        mutableStateOf(
+            when (initial) {
+                is HabitSchedule.SpecificDays -> ScheduleKind.SPECIFIC_DAYS
+                is HabitSchedule.TimesPerWeek -> ScheduleKind.TIMES_PER_WEEK
+                else -> ScheduleKind.DAILY
+            },
+        )
+    }
+    var daysMask by rememberSaveable {
+        mutableIntStateOf((initial as? HabitSchedule.SpecificDays)?.daysMask ?: WEEKDAYS_MASK)
+    }
+    var timesPerWeek by rememberSaveable {
+        mutableIntStateOf(((initial as? HabitSchedule.TimesPerWeek)?.times ?: 3).coerceIn(TimesPerWeekRange))
+    }
+    var targetPerDay by rememberSaveable {
+        mutableIntStateOf((editing?.targetPerDay ?: 1).coerceIn(TargetPerDayRange))
+    }
+    // null: kullanıcı renk seçmedi, alışkanlık kimliğinden kalıcı bir renk alır
+    // (eski davranış). Düzenlemede kayıttaki değer olduğu gibi başlar.
+    var colorArgb by rememberSaveable { mutableStateOf(editing?.colorArgb) }
 
     val schedule = when (kind) {
         ScheduleKind.DAILY -> HabitSchedule.Daily
         ScheduleKind.SPECIFIC_DAYS -> HabitSchedule.SpecificDays(daysMask)
         ScheduleKind.TIMES_PER_WEEK -> HabitSchedule.TimesPerWeek(timesPerWeek)
     }
-    val valid = name.isNotBlank() &&
-        (kind != ScheduleKind.SPECIFIC_DAYS || daysMask != 0)
+    val noDays = kind == ScheduleKind.SPECIFIC_DAYS && daysMask == 0
+    val valid = name.isNotBlank() && !noDays
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Yeni alışkanlık") },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Ad") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+    val focus = remember { FocusRequester() }
+    // Yeni alışkanlıkta ilk iş ad yazmak; klavye kendiliğinden açılsın.
+    // Düzenlemede açılmıyor: çoğu zaman yalnız sıklık ya da renk değişiyor.
+    LaunchedEffect(Unit) { if (editing == null) runCatching { focus.requestFocus() } }
 
-                Text("Sıklık", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ScheduleKind.entries.forEach { option ->
-                        FilterChip(
-                            selected = kind == option,
-                            onClick = { kind = option },
-                            label = { Text(option.label) },
+    MerkezSheet(
+        onDismiss = onDismiss,
+        title = if (editing == null) "Yeni alışkanlık" else "Alışkanlığı düzenle",
+        // Düğmeler altta yapışık kalsın diye kaydırmayı kendimiz yapıyoruz.
+        scrollable = false,
+    ) {
+        // Pencere önce aşağı kayıp kapansın, sonra sonuç işlensin; doğrudan
+        // onDismiss çağrılınca alt pencere animasyonsuz kayboluyordu.
+        val close = rememberCloseSheet()
+        val submit = {
+            if (valid) {
+                val result = name.trim()
+                val chosen = schedule
+                close { onConfirm(result, chosen, targetPerDay, colorArgb) }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm),
+        ) {
+            MerkezTextField(
+                value = name,
+                onValueChange = { name = it },
+                label = "Ad",
+                modifier = Modifier.focusRequester(focus),
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.Sentences,
+                    imeAction = ImeAction.Done,
+                ),
+                // Klavyedeki 'Bitti' ad yazılınca doğrudan kaydetsin.
+                onImeAction = { submit() },
+            )
+
+            FieldLabel("Sıklık")
+            Column(Modifier.selectableGroup()) {
+                ScheduleKind.entries.forEach { option ->
+                    RadioRow(
+                        label = option.label,
+                        selected = kind == option,
+                        onSelect = { kind = option },
+                    )
+                    if (option == ScheduleKind.SPECIFIC_DAYS && kind == option) {
+                        DayPicker(
+                            mask = daysMask,
+                            onToggle = { index -> daysMask = daysMask xor (1 shl index) },
                         )
-                    }
-                }
-
-                when (kind) {
-                    ScheduleKind.SPECIFIC_DAYS -> Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        dayShortNames.forEachIndexed { index, label ->
-                            val selected = (daysMask shr index) and 1 == 1
-                            FilterChip(
-                                selected = selected,
-                                onClick = { daysMask = daysMask xor (1 shl index) },
-                                label = { Text(label) },
+                        if (noDays) {
+                            Text(
+                                text = "En az bir gün seç",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(top = MerkezSpacing.xxs),
                             )
                         }
                     }
-
-                    ScheduleKind.TIMES_PER_WEEK -> Stepper(
-                        label = "Haftada",
-                        value = timesPerWeek,
-                        range = 1..7,
-                        onChange = { timesPerWeek = it },
-                        suffix = "kez",
-                    )
-
-                    ScheduleKind.DAILY -> Unit
                 }
+            }
 
-                Stepper(
-                    label = "Günde",
+            SettingsGroup {
+                if (kind == ScheduleKind.TIMES_PER_WEEK) {
+                    SettingsStepperRow(
+                        title = "Haftada kaç gün",
+                        value = timesPerWeek,
+                        onValueChange = { timesPerWeek = it.coerceIn(TimesPerWeekRange) },
+                        range = TimesPerWeekRange,
+                        valueLabel = { "$it gün" },
+                    )
+                }
+                SettingsStepperRow(
+                    title = "Günde kaç kez",
                     value = targetPerDay,
-                    range = 1..20,
-                    onChange = { targetPerDay = it },
-                    suffix = "kez",
+                    onValueChange = { targetPerDay = it.coerceIn(TargetPerDayRange) },
+                    range = TargetPerDayRange,
+                    valueLabel = { "$it kez" },
                 )
             }
-        },
-        confirmButton = {
-            TextButton(
+
+            FieldLabel("Renk")
+            val palette = MerkezPalette.accentColors
+            ColorSwatchRow(
+                swatches = palette.mapIndexed { index, color ->
+                    Swatch(color = color, name = accentNames.getOrElse(index) { "Renk ${index + 1}" })
+                },
+                selectedIndex = colorArgb?.let { argb -> palette.indexOfFirst { it.toArgb() == argb } }
+                    ?: editing?.let { habit -> palette.indexOf(MerkezPalette.colorFor(habit.uuid)) }
+                    ?: -1,
+                onSelect = { colorArgb = palette[it].toArgb() },
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = MerkezSpacing.xs),
+            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { close {} }) { Text("Vazgeç") }
+            Button(
+                onClick = submit,
                 enabled = valid,
-                onClick = { onConfirm(name.trim(), schedule, targetPerDay) },
+                modifier = Modifier.heightIn(min = MerkezSizes.touch),
             ) {
-                Text("Ekle")
+                Text(if (editing == null) "Ekle" else "Kaydet")
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Vazgeç") }
-        },
-    )
+        }
+    }
 }
 
 @Composable
-private fun Stepper(
-    label: String,
-    value: Int,
-    range: IntRange,
-    onChange: (Int) -> Unit,
-    suffix: String,
-) {
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(top = MerkezSpacing.xs),
+    )
+}
+
+/** Bütün satır seçilir; küçük radyo düğmesine nişan almak gerekmesin. */
+@Composable
+private fun RadioRow(label: String, selected: Boolean, onSelect: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = MerkezSizes.rowOneLine)
+            .clip(MaterialTheme.shapes.small)
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        RadioButton(selected = selected, onClick = null)
+        // Varsayılan metin stili zaten satır başlığı stili (Manrope 16).
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 12.dp),
+            modifier = Modifier.padding(start = MerkezSpacing.md),
         )
-        TextButton(
-            enabled = value > range.first,
-            onClick = { onChange((value - 1).coerceIn(range)) },
-        ) {
-            Text("−")
-        }
-        Text(
-            text = "$value $suffix",
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.padding(top = 12.dp),
-        )
-        TextButton(
-            enabled = value < range.last,
-            onClick = { onChange((value + 1).coerceIn(range)) },
-        ) {
-            Text("+")
+    }
+}
+
+/**
+ * Yedi yuvarlak gün düğmesi. Çip sırası dar ekranda taşıyordu; yuvarlaklar
+ * 40'lık görünür, 48'lik dokunma alanıyla aralarına eşit dağılıyor.
+ */
+@Composable
+private fun DayPicker(mask: Int, onToggle: (Int) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        dayNarrowNames.forEachIndexed { index, label ->
+            val selected = (mask shr index) and 1 == 1
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(MerkezSizes.touch)
+                    .clip(CircleShape)
+                    .toggleable(value = selected, role = Role.Checkbox, onValueChange = { onToggle(index) })
+                    .semantics { contentDescription = dayFullNames[index] },
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(DayButtonSize)
+                        .clip(CircleShape)
+                        .background(if (selected) colors.primary else colors.surfaceContainerHigh)
+                        .border(1.dp, if (selected) colors.primary else colors.outlineVariant, CircleShape),
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (selected) colors.onPrimary else colors.onSurface,
+                    )
+                }
+            }
         }
     }
 }

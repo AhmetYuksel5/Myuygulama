@@ -1,21 +1,389 @@
 package com.ahmety.uygulama.ui.gestures
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.ContactsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.ahmety.uygulama.core.designsystem.InlineEmpty
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.graphics.drawable.toBitmap
+import com.ahmety.uygulama.core.designsystem.AppPickerSheet
+import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.designsystem.IconCircle
+import com.ahmety.uygulama.core.designsystem.IconTone
+import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
+import com.ahmety.uygulama.core.designsystem.MerkezChoiceSheet
+import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezListRow
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.PickerApp
+import com.ahmety.uygulama.core.designsystem.SheetAction
+import com.ahmety.uygulama.core.designsystem.SheetSection
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.core.designsystem.settingsRow
+import com.ahmety.uygulama.feature.gestures.Shortcut
+import com.ahmety.uygulama.feature.gestures.ShortcutKind
+import com.ahmety.uygulama.feature.gestures.ShortcutStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Yer tutucu: rota sözleşmesi paralel çalışan paketler için önden kuruldu,
- * böylece gezinti ve sayfa paketleri birbirini beklemeden derlenebiliyor.
- * Sayfanın asıl içeriğini sahibi olan paket yazacak.
+ * Kısayol çubuğunun içeriği.
+ *
+ * Eskiden Tek elle imleç sayfasının ortasında bir bölümdü; uzun sayfada
+ * kayboluyordu ve çubuğun nasıl açıldığı yalnız uzun basınca okunuyordu.
+ * Artık kendi sayfası var, açılış hareketi en üstte görünür yazıyor.
+ * Sıra ve içerik eskisi gibi [ShortcutStore]'da; panel aynı listeyi okur.
  */
 @Composable
 fun ShortcutsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    MerkezScreen(title = "Kısayol çubuğu", onBack = onBack, modifier = modifier) {
-        item { InlineEmpty("Bu sayfa hazırlanıyor.") }
+    val context = LocalContext.current
+    val snackbar = rememberMerkezSnackbar()
+    val store = remember { ShortcutStore(context) }
+    var list by remember { mutableStateOf(store.items) }
+    var adding by remember { mutableStateOf(false) }
+    var pickingApp by remember { mutableStateOf(false) }
+    var pickingSystem by remember { mutableStateOf(false) }
+    // Rehberden gelen kişi; aramak mı WhatsApp mı diye sorulacak.
+    var contact by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val contactPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uri = result.data?.data
+        if (uri != null) contact = readContact(context, uri)
+    }
+
+    fun add(item: Shortcut) {
+        store.add(item)
+        list = store.items
+    }
+
+    fun move(from: Int, to: Int) {
+        store.move(from, to)
+        list = store.items
+    }
+
+    // Kaldırma hemen uygulanır, yanlışlıkla olduysa snackbar'dan aynı yere
+    // geri konur: onay penceresi her seferinde sormaktan daha az yorucu.
+    fun remove(index: Int) {
+        val removed = list.getOrNull(index) ?: return
+        store.removeAt(index)
+        list = store.items
+        snackbar.showUndo(
+            message = "Kısayol kaldırıldı",
+            onUndo = {
+                val now = store.items.toMutableList()
+                now.add(index.coerceAtMost(now.size), removed)
+                store.items = now
+                list = store.items
+            },
+        )
+    }
+
+    MerkezScreen(
+        title = "Kısayol çubuğu",
+        onBack = onBack,
+        modifier = modifier,
+        floatingActionButton = {
+            // Boşken ana eylem boş durumun düğmesi; ikinci bir 'Ekle' gereksiz.
+            if (list.isNotEmpty()) {
+                ExtendedFloatingActionButton(
+                    onClick = { adding = true },
+                    icon = { Icon(MerkezIcons.Add, contentDescription = null) },
+                    text = { Text("Kısayol ekle") },
+                )
+            }
+        },
+    ) {
+        item(key = "intro") {
+            Text(
+                "Tutamağa hızlıca iki kez dokununca açılır.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
+            )
+        }
+        if (list.isEmpty()) {
+            item(key = "empty") {
+                MerkezEmptyState(
+                    title = "Kısayol yok",
+                    description = "Sık açtığın uygulamaları ve kişileri ekle.",
+                    actionLabel = "Kısayol ekle",
+                    onAction = { adding = true },
+                )
+            }
+        } else {
+            settingsGroup(key = "list") {
+                list.forEachIndexed { index, item ->
+                    ShortcutRow(
+                        item = item,
+                        canMoveUp = index > 0,
+                        canMoveDown = index < list.lastIndex,
+                        onMoveUp = { move(index, index - 1) },
+                        onMoveDown = { move(index, index + 1) },
+                        onRemove = { remove(index) },
+                    )
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        MerkezActionSheet(
+            onDismiss = { adding = false },
+            title = "Ne eklensin?",
+            sections = listOf(
+                SheetSection(
+                    actions = listOf(
+                        SheetAction("Uygulama", MerkezIcons.Apps, onClick = { pickingApp = true }),
+                        SheetAction(
+                            "Kişi",
+                            MerkezIcons.Phone,
+                            supporting = "Ara ya da WhatsApp'tan yaz",
+                            onClick = {
+                                // Sistemin kendi seçicisi: rehber izni istemeden yalnız
+                                // seçilen kişinin numarası okunabiliyor.
+                                contactPicker.launch(
+                                    Intent(Intent.ACTION_PICK, ContactsContract.CommonDataKinds.Phone.CONTENT_URI),
+                                )
+                            },
+                        ),
+                        SheetAction(
+                            "Telefon işlevi",
+                            MerkezIcons.Settings,
+                            supporting = "Ana ekran, kilitle, ekran görüntüsü…",
+                            onClick = { pickingSystem = true },
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
+
+    if (pickingApp) {
+        val apps by produceState<List<PickerApp>?>(null) { value = loadPickerApps(context) }
+        AppPickerSheet(
+            title = "Uygulama seç",
+            apps = apps,
+            onDismiss = { pickingApp = false },
+            onPick = { app -> add(Shortcut(ShortcutKind.APP, app.id, app.label)) },
+        )
+    }
+
+    if (pickingSystem) {
+        MerkezChoiceSheet(
+            title = "Telefon işlevi",
+            choices = ShortcutStore.SYSTEM.map { (key, label) ->
+                Choice(value = key, label = label, icon = systemIcon(key))
+            },
+            selected = null,
+            onSelect = { key ->
+                add(Shortcut(ShortcutKind.SYSTEM, key, ShortcutStore.SYSTEM[key] ?: key))
+            },
+            onDismiss = { pickingSystem = false },
+        )
+    }
+
+    contact?.let { (name, number) ->
+        MerkezActionSheet(
+            onDismiss = { contact = null },
+            title = name,
+            subtitle = number,
+            sections = listOf(
+                SheetSection(
+                    actions = listOf(
+                        SheetAction("Ara", MerkezIcons.Phone, onClick = {
+                            add(Shortcut(ShortcutKind.CALL, number, name))
+                        }),
+                        SheetAction("WhatsApp'tan yaz", MerkezIcons.Chat, onClick = {
+                            add(Shortcut(ShortcutKind.WHATSAPP, number, name))
+                        }),
+                    ),
+                ),
+            ),
+        )
     }
 }
+
+/**
+ * Tek kısayol satırı. Sıra ve kaldırma ⋮ menüsünde: üç eylem satıra
+ * düğme olarak dizilince başlık sıkışıyordu. Uçta 'Yukarı/Aşağı taşı'
+ * gizlenmiyor, soluk duruyor; menü her satırda aynı yerde aynı sırada.
+ */
+@Composable
+private fun ShortcutRow(
+    item: Shortcut,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    var menu by remember { mutableStateOf(false) }
+    MerkezListRow(
+        headline = item.label,
+        supporting = kindLabel(item),
+        modifier = Modifier.settingsRow(hasIcon = true),
+        contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
+        leading = { ShortcutIcon(item) },
+        trailing = {
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(MerkezIcons.MoreVert, contentDescription = "${item.label} için seçenekler")
+                }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Yukarı taşı") },
+                        leadingIcon = { Icon(MerkezIcons.ArrowUp, contentDescription = null) },
+                        enabled = canMoveUp,
+                        onClick = {
+                            menu = false
+                            onMoveUp()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Aşağı taşı") },
+                        leadingIcon = { Icon(MerkezIcons.ArrowDown, contentDescription = null) },
+                        enabled = canMoveDown,
+                        onClick = {
+                            menu = false
+                            onMoveDown()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Kaldır", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = {
+                            Icon(MerkezIcons.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                        },
+                        onClick = {
+                            menu = false
+                            onRemove()
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
+/** Uygulamada kendi ikonu; kişi ve telefon işlevinde anlamını taşıyan simge. */
+@Composable
+private fun ShortcutIcon(item: Shortcut) {
+    when (item.kind) {
+        ShortcutKind.APP -> {
+            val icon = rememberPackageIcon(item.value)
+            if (icon != null) {
+                Image(
+                    bitmap = icon,
+                    contentDescription = null,
+                    modifier = Modifier
+                        .size(MerkezSizes.iconCircle)
+                        .clip(MaterialTheme.shapes.small),
+                )
+            } else {
+                IconCircle(MerkezIcons.Apps)
+            }
+        }
+        ShortcutKind.CALL -> IconCircle(MerkezIcons.Phone, tone = IconTone.Phone)
+        ShortcutKind.WHATSAPP -> IconCircle(MerkezIcons.Chat, tone = IconTone.Success)
+        ShortcutKind.SYSTEM -> IconCircle(systemIcon(item.value))
+    }
+}
+
+/**
+ * Uygulama ikonu; paket kaldırıldıysa null. Çözme IO'da: listede birkaç
+ * ikon ana iş parçacığında çözülünce sayfa açılırken takılıyordu.
+ */
+@Composable
+private fun rememberPackageIcon(pkg: String): ImageBitmap? {
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { MerkezSizes.iconCircle.roundToPx() }.coerceAtLeast(1)
+    val icon by produceState<ImageBitmap?>(null, pkg) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.packageManager.getApplicationIcon(pkg).toBitmap(sizePx, sizePx).asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    return icon
+}
+
+private fun systemIcon(key: String): ImageVector = when (key) {
+    "last_app" -> MerkezIcons.Swap
+    "ask_screen" -> MerkezIcons.Sparkle
+    "screen_agent" -> MerkezIcons.Agent
+    "text_shot" -> MerkezIcons.TextSize
+    "numbers" -> MerkezIcons.Phone
+    "notifications" -> MerkezIcons.Bell
+    "quick_settings" -> MerkezIcons.Settings
+    "recents" -> MerkezIcons.Recents
+    "home" -> MerkezIcons.Home
+    "back" -> MerkezIcons.Back
+    "screenshot" -> MerkezIcons.Image
+    "lock" -> MerkezIcons.Lock
+    else -> MerkezIcons.Apps
+}
+
+private fun kindLabel(item: Shortcut): String = when (item.kind) {
+    ShortcutKind.APP -> "Uygulama"
+    ShortcutKind.CALL -> "Ara · ${item.value}"
+    ShortcutKind.WHATSAPP -> "WhatsApp · ${item.value}"
+    ShortcutKind.SYSTEM -> "Telefon işlevi"
+}
+
+/**
+ * Seçilen kişinin adı ve numarası.
+ *
+ * Okuma izni yok; seçici yalnız seçilen satırı okumaya geçici izin
+ * veriyor, o yüzden sorgu tam o adrese yapılıyor.
+ */
+private fun readContact(context: Context, uri: Uri): Pair<String, String>? = runCatching {
+    context.contentResolver.query(
+        uri,
+        arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER,
+        ),
+        null,
+        null,
+        null,
+    )?.use { cursor ->
+        if (!cursor.moveToFirst()) return@use null
+        val name = cursor.getString(0).orEmpty()
+        val number = cursor.getString(1).orEmpty()
+        if (number.isBlank()) null else name.ifBlank { number } to number
+    }
+}.getOrNull()

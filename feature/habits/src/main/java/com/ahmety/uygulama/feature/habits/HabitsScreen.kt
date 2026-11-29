@@ -4,27 +4,29 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,117 +36,98 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmety.uygulama.core.designsystem.MerkezCard
 import com.ahmety.uygulama.core.designsystem.MerkezCelebration
-import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
-import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezPalette
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTokens
+import com.ahmety.uygulama.core.designsystem.merkezColors
+import com.ahmety.uygulama.core.model.Habit
+import com.ahmety.uygulama.core.model.HabitStreaks
+
+/** Rozetin görünen çapı; 48'lik dokunma alanının içinde durur. */
+private val BadgeSize = 44.dp
+
+/** Hafta şeridinde bir sütunun en dar hâli: gün harfi ve nokta sığsın. */
+private val DayColumnMin = 40.dp
+
+/** Şeritteki gün noktası. Eskiden 14'tü; parmakla seçilemiyordu. */
+private val DayDot = 20.dp
+
+/** Alışkanlığın kendi rengi; seçilmemişse kimliğinden kalıcı bir renk. */
+internal fun Habit.accentColor(): Color =
+    colorArgb?.let { Color(it) } ?: MerkezPalette.colorFor(uuid)
 
 /**
- * "Bugün" ekranındaki alışkanlık bölümü.
+ * Vurgu renginin üstüne yazılacak işaret rengi.
  *
- * Satır düzeni popüler alışkanlık uygulamalarının ortak kalıbını izliyor:
- * ilerleme rozeti + ad + 🔥 seri + son 7 günün nokta şeridi. Şeritteki
- * geçmiş günlere dokunarak unutulan işaretleme geriye dönük yapılabiliyor —
- * bu, kategorinin en sevilen özelliği (seri kaybı en büyük kullanıcı acısı).
+ * Eskiden hep beyazdı; hardal (#F9A825) üstünde beyaz onay 2:1 kontrastla
+ * neredeyse görünmüyordu. Beyazla koyu mürekkep arasından kontrastı yüksek
+ * olanı seçiyoruz (WCAG göreli parlaklık formülü).
  */
-@Composable
-fun HabitsSection(
-    state: HabitsUiState,
-    onOpen: (HabitUiItem) -> Unit,
-    onAdvance: (HabitUiItem) -> Unit,
-    onToggleDay: (HabitUiItem, Int) -> Unit,
-    onArchive: (HabitUiItem) -> Unit,
-    onDelete: (HabitUiItem) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        val due = state.dueToday
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "Alışkanlıklar",
-                style = MaterialTheme.typography.titleLarge,
-            )
-            if (due.isNotEmpty()) {
-                Text(
-                    text = "${state.doneCount}/${due.size}",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-
-        if (state.loaded && state.items.isEmpty()) {
-            MerkezEmptyState(
-                title = "Henüz alışkanlık yok",
-                description = "Sağ alttaki düğmeyle ilk alışkanlığını ekle. " +
-                    "Her gün, haftanın belirli günleri ya da haftada N kez olabilir.",
-                glyph = { MerkezGlyphs.CardStack() },
-            )
-        }
-
-        // Bugün yapılması gerekenler üstte, diğerleri altta.
-        val ordered = due + state.items.filterNot { it.isDueToday }
-        ordered.forEach { item ->
-            HabitRow(
-                item = item,
-                onOpen = { onOpen(item) },
-                onAdvance = { onAdvance(item) },
-                onToggleDay = { date -> onToggleDay(item, date) },
-                onArchive = { onArchive(item) },
-                onDelete = { onDelete(item) },
-            )
-        }
-    }
+internal fun inkOn(accent: Color): Color {
+    val l = accent.luminance()
+    val ink = Color(MerkezTokens.Light.onSurface)
+    val white = Color(MerkezTokens.Fixed.ON_FILL)
+    val withWhite = (white.luminance() + 0.05f) / (l + 0.05f)
+    val withInk = (l + 0.05f) / (ink.luminance() + 0.05f)
+    return if (withInk > withWhite) ink else white
 }
 
+/**
+ * Listedeki bir alışkanlık.
+ *
+ * Kalıp popüler alışkanlık uygulamalarından: ilerleme rozeti + ad + seri
+ * + son yedi günün şeridi. Şeritteki geçmiş günlere dokunarak unutulan
+ * işaretleme geriye dönük yapılabiliyor; seri kaybı bu kategorideki en
+ * büyük kullanıcı acısı.
+ *
+ * Kartın gövdesi detayı açar, tamamlama rozetin kendisindedir: bütün kart
+ * 'tamamla' olunca geçmişe bakmanın yolu kalmıyordu.
+ */
 @Composable
-private fun HabitRow(
+internal fun HabitRow(
     item: HabitUiItem,
     onOpen: () -> Unit,
     onAdvance: () -> Unit,
-    onToggleDay: (Int) -> Unit,
-    onArchive: () -> Unit,
-    onDelete: () -> Unit,
+    onToggleDay: (DayCell) -> Unit,
+    onMore: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
-    val accent = item.habit.colorArgb?.let { Color(it) }
-        ?: MerkezPalette.colorFor(item.habit.uuid)
+    val accent = item.habit.accentColor()
 
-    Card(
-        // Gövdeye dokunmak detayı açıyor, tamamlama rozetin kendisinde.
-        // Bütün kart "tamamla" iken geçmişe bakmanın hiçbir yolu yoktu.
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen),
-        colors = CardDefaults.cardColors(
-            containerColor = if (item.isDoneToday) {
-                accent.copy(alpha = 0.10f)
-            } else {
-                MaterialTheme.colorScheme.surfaceContainerLow
-            },
+    MerkezCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onOpen,
+        color = if (item.isDoneToday) {
+            // Bugün biten kart hafifçe kendi renginde: listeye bakınca neyin
+            // kaldığı tek tek okumadan görülsün.
+            accent.copy(alpha = 0.10f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        contentPadding = PaddingValues(
+            start = MerkezSpacing.sm,
+            end = MerkezSpacing.xxs,
+            top = MerkezSpacing.xs,
+            bottom = MerkezSpacing.sm,
         ),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            // Seri bir kilometre taşına ulaştığı anda bir kez patlıyor.
-            // Her işaretlemede olsa birkaç günde bıkkınlık verirdi.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            // Seri bir kilometre taşına ulaştığı anda bir kez patlıyor;
+            // her işaretlemede olsa birkaç günde bıkkınlık verirdi.
             var celebrate by remember(item.habit.uuid) { mutableStateOf(false) }
             var lastStreak by remember(item.habit.uuid) { mutableIntStateOf(item.currentStreak) }
             LaunchedEffect(item.currentStreak) {
@@ -161,11 +144,16 @@ private fun HabitRow(
                     done = item.isDoneToday,
                     enabled = item.canCheckToday,
                     accent = accent,
+                    name = item.habit.name,
                     onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        // Uzun basış titreşimi bir onay için fazla ağırdı.
+                        haptics.performHapticFeedback(
+                            if (item.isDoneToday) HapticFeedbackType.ContextClick else HapticFeedbackType.Confirm,
+                        )
                         onAdvance()
                     },
                 )
+                // Kit kutlamayı kendi katmanında çiziyor; satır büyümüyor.
                 MerkezCelebration(
                     play = celebrate,
                     accent = accent,
@@ -177,107 +165,174 @@ private fun HabitRow(
             Column(
                 modifier = Modifier
                     .weight(1f)
-                    .padding(start = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(start = MerkezSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = item.habit.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                    if (item.currentStreak > 0) {
-                        // Emoji yerine kendi çizdiğimiz alev: emoji her
-                        // markanın yazı tipinde başka türlü çiziliyor ve
-                        // uygulamanın öbür simgeleriyle uyuşmuyordu.
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = MerkezIcons.Flame,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier
-                                    .padding(start = 8.dp)
-                                    .size(15.dp),
-                            )
-                            Text(
-                                text = "${item.currentStreak}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accent,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 2.dp),
-                            )
-                        }
-                    }
-                }
-                WeekStrip(
-                    week = item.week,
-                    accent = accent,
-                    onToggleDay = { date ->
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onToggleDay(date)
-                    },
+                Text(
+                    text = item.habit.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                HabitSummaryLine(item)
             }
 
-            Box {
-                IconButton(onClick = { menuOpen = true }) {
-                    Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
-                }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(scheduleLabel(item.habit.schedule)) },
-                        onClick = { menuOpen = false },
-                        enabled = false,
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (item.habit.archived) "Arşivden çıkar" else "Arşivle") },
-                        onClick = {
-                            menuOpen = false
-                            onArchive()
-                        },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Sil") },
-                        onClick = {
-                            menuOpen = false
-                            onDelete()
-                        },
-                    )
-                }
+            IconButton(onClick = onMore) {
+                Icon(
+                    MerkezIcons.MoreVert,
+                    contentDescription = "${item.habit.name} için seçenekler",
+                )
+            }
+        }
+
+        Spacer(Modifier.height(MerkezSpacing.xs))
+        WeekStrip(
+            week = item.week,
+            accent = accent,
+            onToggleDay = { cell ->
+                haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
+                onToggleDay(cell)
+            },
+            modifier = Modifier.padding(end = MerkezSpacing.xs),
+        )
+    }
+}
+
+/**
+ * Özet satırı: sıklık ve seri. Sıklık eskiden menünün devre dışı ilk
+ * öğesiydi; ancak menü açılınca görülüyordu.
+ */
+@Composable
+private fun HabitSummaryLine(item: HabitUiItem) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = scheduleLabel(item.habit.schedule),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (item.currentStreak > 0) {
+            val streak = MaterialTheme.merkezColors.streak
+            val label = streakLabel(item.habit.schedule, item.currentStreak)
+            Text(
+                text = "  ·  ",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            // Emoji yerine kendi çizdiğimiz alev: emoji her markanın yazı
+            // tipinde başka çiziliyor. Renk 'seri' anlamındaki amber; artık
+            // alışkanlığın rengi değil, çünkü hardal ya da arduvaz üstünde
+            // seri sayısı okunmuyordu.
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = "Seri: $label"
+                },
+            ) {
+                Icon(
+                    imageVector = MerkezIcons.Flame,
+                    contentDescription = null,
+                    tint = streak,
+                    modifier = Modifier.size(MerkezSizes.progressInline),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = streak,
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = MerkezSpacing.xxs),
+                )
             }
         }
     }
 }
 
-/** Son 7 gün: dolu nokta = yapıldı, soluk = yapılmadı, halka = bugün. */
+/**
+ * Son yedi gün: her sütunda gün harfi ve bir nokta. Dolu nokta = yapıldı,
+ * soluk = yapılmadı, halka = bugün.
+ *
+ * Gün harfi yokken yedi noktanın hangisinin dün olduğunu saymak
+ * gerekiyordu. Sütunlar eşit genişlikte; nokta 20, dokunma alanı 48.
+ */
 @Composable
 private fun WeekStrip(
     week: List<DayCell>,
     accent: Color,
-    onToggleDay: (Int) -> Unit,
+    onToggleDay: (DayCell) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier = modifier.fillMaxWidth()) {
         week.forEach { cell ->
-            val color = when {
-                cell.isComplete -> accent
-                cell.isDue -> MaterialTheme.colorScheme.outlineVariant
-                else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            val stateText = when {
+                cell.isComplete -> "yapıldı"
+                cell.isDue -> "yapılmadı"
+                else -> "planda yok"
             }
-            Box(
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .size(14.dp)
-                    .background(color, CircleShape)
-                    // Bugüne dokunmak kartın kendisiyle aynı işi yapar; şerit
-                    // geçmiş günleri düzeltmek için.
-                    .clickable(enabled = !cell.isToday) { onToggleDay(cell.date) },
-                contentAlignment = Alignment.Center,
+                    .weight(1f)
+                    .widthIn(min = DayColumnMin)
+                    .clip(MaterialTheme.shapes.small)
+                    .let {
+                        // Bugünü rozet işaretliyor; şerit geçmiş günleri
+                        // düzeltmek için. Bugüne dokunmak iki ayrı yol olurdu.
+                        if (cell.isToday) {
+                            it.semantics(mergeDescendants = true) {
+                                contentDescription = "Bugün, $stateText"
+                            }
+                        } else {
+                            it
+                                .toggleable(
+                                    value = cell.isComplete,
+                                    role = Role.Checkbox,
+                                    onValueChange = { onToggleDay(cell) },
+                                )
+                                .semantics {
+                                    contentDescription = dayFullName(cell.date)
+                                    stateDescription = stateText
+                                }
+                        }
+                    }
+                    .padding(vertical = MerkezSpacing.xxs),
             ) {
-                if (cell.isToday && !cell.isComplete) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .background(MaterialTheme.colorScheme.surface, CircleShape),
-                    )
+                Text(
+                    text = dayNarrowNames[HabitStreaks.dayOfWeekIndex(cell.date)],
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (cell.isToday) colors.onSurface else colors.onSurfaceVariant,
+                )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .padding(top = MerkezSpacing.xxs)
+                        .size(DayDot)
+                        .clip(CircleShape)
+                        .background(
+                            when {
+                                cell.isComplete -> accent
+                                cell.isDue -> colors.outlineVariant
+                                else -> colors.outlineVariant.copy(alpha = 0.35f)
+                            },
+                        )
+                        .let {
+                            if (cell.isToday && !cell.isComplete) {
+                                it.border(2.dp, colors.onSurfaceVariant, CircleShape)
+                            } else {
+                                it
+                            }
+                        },
+                ) {
+                    if (cell.isComplete) {
+                        Icon(
+                            MerkezIcons.Check,
+                            contentDescription = null,
+                            tint = inkOn(accent),
+                            modifier = Modifier.size(MerkezSizes.progressInline),
+                        )
+                    }
                 }
             }
         }
@@ -291,9 +346,10 @@ private fun ProgressBadge(
     done: Boolean,
     enabled: Boolean,
     accent: Color,
-    onClick: () -> Unit = {},
+    name: String,
+    onClick: () -> Unit,
 ) {
-    // Tamamlanınca küçük bir "pop": Streaks'in en övülen hissi.
+    // Tamamlanınca küçük bir "pop": bu kategorinin en sevilen hissi.
     val scale by animateFloatAsState(
         targetValue = if (done) 1f else 0.92f,
         animationSpec = spring(
@@ -306,43 +362,122 @@ private fun ProgressBadge(
         targetValue = if (target <= 0) 0f else (count.toFloat() / target).coerceIn(0f, 1f),
         label = "habitProgress",
     )
+    val state = when {
+        done -> "tamamlandı"
+        target > 1 -> "$count/$target"
+        else -> "yapılmadı"
+    }
 
+    // Dokunma alanı 48; görünen rozet 44 ve içinde ölçekleniyor.
     Box(
         modifier = Modifier
-            .size(44.dp)
-            .scale(scale)
+            .size(MerkezSizes.touch)
             .clip(CircleShape)
-            .clickable(enabled = enabled, onClick = onClick),
+            .toggleable(
+                value = done,
+                enabled = enabled,
+                role = Role.Checkbox,
+                onValueChange = { onClick() },
+            )
+            .semantics {
+                contentDescription = name
+                stateDescription = if (enabled) state else "bugün planda yok"
+            },
         contentAlignment = Alignment.Center,
     ) {
-        when {
-            done -> Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .background(accent, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = MerkezIcons.Check,
-                    contentDescription = "Tamamlandı",
-                    tint = Color.White,
-                )
-            }
-
-            else -> {
+        Box(
+            modifier = Modifier
+                .size(BadgeSize)
+                .scale(scale),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (done) {
+                Box(
+                    modifier = Modifier
+                        .size(BadgeSize)
+                        .background(accent, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = MerkezIcons.Check,
+                        contentDescription = null,
+                        tint = inkOn(accent),
+                    )
+                }
+            } else {
                 CircularProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(BadgeSize),
                     color = if (enabled) accent else MaterialTheme.colorScheme.outlineVariant,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
                 if (target > 1) {
                     Text(
                         text = "$count/$target",
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * Arşivdeki bir alışkanlık. İşaretleme ve seri yok, çünkü arşiv 'şimdilik
+ * takip etmiyorum' demek; yalnız geri getirme ve silme var.
+ */
+@Composable
+internal fun ArchivedHabitRow(
+    habit: Habit,
+    onUnarchive: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MerkezCard(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(
+            start = MerkezSpacing.md,
+            end = MerkezSpacing.xxs,
+            top = MerkezSpacing.sm,
+            bottom = MerkezSpacing.xs,
+        ),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(MerkezSizes.progressInline)
+                    .background(habit.accentColor(), CircleShape),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = MerkezSpacing.sm),
+            ) {
+                Text(
+                    text = habit.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = scheduleLabel(habit.schedule),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    MerkezIcons.Trash,
+                    contentDescription = "${habit.name} sil",
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        TextButton(
+            onClick = onUnarchive,
+            modifier = Modifier.padding(start = MerkezSpacing.md),
+        ) {
+            Text("Arşivden çıkar")
         }
     }
 }

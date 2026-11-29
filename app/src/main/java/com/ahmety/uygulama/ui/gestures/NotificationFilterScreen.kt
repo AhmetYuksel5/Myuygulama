@@ -1,19 +1,18 @@
 package com.ahmety.uygulama.ui.gestures
 
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,38 +20,65 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.ahmety.uygulama.core.designsystem.MerkezTopBar
+import com.ahmety.uygulama.core.designsystem.ActionEmphasis
+import com.ahmety.uygulama.core.designsystem.AppPickerSheet
+import com.ahmety.uygulama.core.designsystem.IconCircle
+import com.ahmety.uygulama.core.designsystem.InlineEmpty
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezListRow
+import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import com.ahmety.uygulama.core.designsystem.PickerApp
+import com.ahmety.uygulama.core.designsystem.RowAction
+import com.ahmety.uygulama.core.designsystem.SectionHeader
+import com.ahmety.uygulama.core.designsystem.SettingsButtonRow
+import com.ahmety.uygulama.core.designsystem.SettingsGroup
+import com.ahmety.uygulama.core.designsystem.SettingsNavRow
+import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.NotificationFilterService
 import com.ahmety.uygulama.feature.gestures.NotificationFilterStore
 import com.ahmety.uygulama.feature.gestures.NotificationRule
 import com.ahmety.uygulama.feature.gestures.SeenNotification
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Bildirim süzgecinin ayarları.
  *
  * Kural yazmanın kolay yolu son gelen bildirimlerden seçmek: hangi
  * uygulamadan geldiğini ve tam metnini kullanıcının bilmesi gerekmiyor.
+ * Elle eklerken de uygulama paket adıyla değil seçiciden seçiliyor.
  */
 @Composable
 fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
     val context = LocalContext.current
+    val snackbar = rememberMerkezSnackbar()
     val store = remember { NotificationFilterStore(context) }
     var enabled by remember { mutableStateOf(NotificationFilterStore.isEnabled(context)) }
     var rules by remember { mutableStateOf(store.rules()) }
     var recent by remember { mutableStateOf(NotificationFilterService.recent()) }
     var hidden by remember { mutableIntStateOf(store.hiddenCount) }
-    // Düzenlenen kural taslağı; null ise pencere kapalı.
+    // Düzenlenen kural taslağı; null ise alt pencere kapalı.
     var draft by remember { mutableStateOf<NotificationRule?>(null) }
 
     fun refresh() {
@@ -75,133 +101,230 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
         store.save(next)
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        MerkezTopBar(title = "Bildirim süzgeci", onBack = onBack)
-
-        ServiceCard(
-            enabled = enabled,
-            explanation = "Bildirimleri görebilmek için bildirim erişimi ister. İzin soluk görünüyorsa: Uygulama bilgisi → ⋮ → Kısıtlı ayarlara izin ver.",
-            onOpen = {
-                context.startActivity(
-                    Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
+    // Silme hemen uygulanır; yanlışlıkla olduysa snackbar'dan aynı sıraya
+    // geri konur. Onay penceresi tek kural için fazla soru.
+    fun remove(index: Int) {
+        val removed = rules.getOrNull(index) ?: return
+        save(rules.toMutableList().apply { removeAt(index) })
+        snackbar.showUndo(
+            message = "Kural silindi",
+            onUndo = {
+                val now = store.rules().toMutableList()
+                now.add(index.coerceAtMost(now.size), removed)
+                save(now)
             },
         )
+    }
 
-        Text("Gizlenenler", style = MaterialTheme.typography.labelLarge)
-        if (rules.isEmpty()) {
-            Text(
-                "Kural yok.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                "$hidden gizlendi",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val openAccess = {
+        context.startActivity(
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+
+    MerkezScreen(title = "Bildirim süzgeci", onBack = onBack) {
+        item(key = "service") {
+            ToolServiceStatus(
+                name = "Bildirim erişimi",
+                enabled = enabled,
+                onOpen = openAccess,
+                restrictedHint = true,
             )
         }
-        rules.forEachIndexed { index, rule ->
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (rule.text.isBlank()) "Bütün bildirimleri" else "\"${rule.text}\" geçenler",
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        if (rule.pkg.isBlank()) "Her uygulamadan" else appName(context, rule.pkg),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                TextButton(onClick = { save(rules.toMutableList().apply { removeAt(index) }) }) {
-                    Text("Sil")
+
+        settingsGroup(
+            key = "rules",
+            title = "Kurallar",
+            footer = if (hidden > 0) "Şimdiye kadar ${MerkezFormat.count(hidden, "bildirim")} gizlendi" else null,
+        ) {
+            if (rules.isEmpty()) {
+                InlineEmpty("Henüz kural yok")
+            }
+            rules.forEachIndexed { index, rule ->
+                RuleRow(rule = rule, onDelete = { remove(index) })
+            }
+            FilledTonalButton(
+                onClick = { draft = NotificationRule("", "") },
+                modifier = Modifier
+                    .settingsRow()
+                    .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+            ) {
+                Icon(MerkezIcons.Add, contentDescription = null, modifier = Modifier.size(MerkezSizes.iconSmall))
+                Text("Kural ekle", modifier = Modifier.padding(start = MerkezSpacing.xs))
+            }
+        }
+
+        item(key = "recent") {
+            // Grup başlığında eylem var; kitin tembel grup yardımcısı eylem
+            // almadığı için başlık ve kart elle alt alta konuyor. Column açık
+            // yazıldı: tek öğede iki kök bırakmak dizilişi listeye bırakırdı.
+            Column {
+                SectionHeader(
+                    text = "Son bildirimler",
+                    action = {
+                        IconButton(onClick = { refresh() }) {
+                            Icon(MerkezIcons.Refresh, contentDescription = "Yenile")
+                        }
+                    },
+                )
+                SettingsGroup {
+                    if (recent.isEmpty()) {
+                        InlineEmpty("Henüz bildirim yok")
+                    }
+                    recent.forEach { seen ->
+                        SeenRow(seen) { draft = NotificationRule(seen.pkg, seen.title) }
+                    }
                 }
             }
         }
-        OutlinedButton(onClick = { draft = NotificationRule("", "") }) { Text("Elle kural ekle") }
-
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text("Son bildirimler", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            TextButton(onClick = { refresh() }) { Text("Yenile") }
-        }
-        if (recent.isEmpty()) {
-            Text(
-                "Bildirim yok.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        recent.forEach { seen -> SeenRow(seen) { draft = NotificationRule(seen.pkg, seen.title) } }
     }
 
     draft?.let { current ->
-        var text by remember(current) { mutableStateOf(current.text) }
-        AlertDialog(
-            onDismissRequest = { draft = null },
-            title = { Text("Bildirimi gizle") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        if (current.pkg.isBlank()) "Her uygulamadan" else appName(context, current.pkg),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    OutlinedTextField(
-                        value = text,
-                        onValueChange = { text = it },
-                        label = { Text("İçinde geçen yazı") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+        RuleSheet(
+            initial = current,
+            onSave = { rule ->
+                save(rules + rule)
+                refresh()
             },
-            confirmButton = {
-                TextButton(
-                    enabled = text.isNotBlank() || current.pkg.isNotBlank(),
-                    onClick = {
-                        save(rules + NotificationRule(current.pkg, text.trim()))
-                        draft = null
-                        refresh()
-                    },
-                ) { Text("Gizle") }
-            },
-            dismissButton = { TextButton(onClick = { draft = null }) { Text("Vazgeç") } },
+            onDismiss = { draft = null },
         )
     }
 }
 
+/** Kural satırı: kimden ve hangi yazı gizleniyor; sağda çöp kutusu. */
+@Composable
+private fun RuleRow(rule: NotificationRule, onDelete: () -> Unit) {
+    val context = LocalContext.current
+    val app = if (rule.pkg.isBlank()) null else remember(rule.pkg) { appName(context, rule.pkg) }
+    MerkezListRow(
+        headline = if (rule.text.isBlank()) "Bütün bildirimleri" else "“${rule.text}”",
+        supporting = when {
+            rule.pkg.isBlank() -> "Her uygulama"
+            app != null -> app
+            else -> "Bilinmeyen uygulama · ${rule.pkg}"
+        },
+        modifier = Modifier.settingsRow(hasIcon = true),
+        contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
+        leading = { AppIcon(rule.pkg) },
+        trailing = {
+            IconButton(onClick = onDelete) {
+                Icon(MerkezIcons.Trash, contentDescription = "Kuralı sil")
+            }
+        },
+    )
+}
+
+/** Son gelen bildirim: hangi uygulama, başlık, metin; 'Gizle' kural penceresini açar. */
 @Composable
 private fun SeenRow(seen: SeenNotification, onHide: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                seen.app,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    val title = seen.title.ifBlank { seen.text }
+    MerkezListRow(
+        overline = seen.app.ifBlank { "Bilinmeyen uygulama" },
+        headline = title.ifBlank { "Başlıksız" },
+        headlineStyle = MaterialTheme.typography.titleSmall,
+        headlineMaxLines = 1,
+        supporting = seen.text.takeIf { it.isNotBlank() && seen.title.isNotBlank() },
+        modifier = Modifier.settingsRow(),
+        contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
+        trailing = { TextButton(onClick = onHide) { Text("Gizle") } },
+    )
+}
+
+/**
+ * Kural alt penceresi. Uygulama artık seçiciden seçiliyor: eskiden yalnız
+ * son bildirimlerden gelen kuralda uygulama vardı, elle eklenen kural hep
+ * "her uygulama" için oluyordu.
+ */
+@Composable
+private fun RuleSheet(
+    initial: NotificationRule,
+    onSave: (NotificationRule) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var pkg by remember(initial) { mutableStateOf(initial.pkg) }
+    var text by remember(initial) { mutableStateOf(initial.text) }
+    var picking by remember { mutableStateOf(false) }
+    val canSave = text.isNotBlank() || pkg.isNotBlank()
+
+    MerkezSheet(onDismiss = onDismiss, title = "Bildirimi gizle") {
+        val close = rememberCloseSheet()
+        SettingsGroup {
+            SettingsNavRow(
+                title = "Uygulama",
+                onClick = { picking = true },
+                value = when {
+                    pkg.isBlank() -> "Her uygulama"
+                    else -> appName(context, pkg) ?: "Bilinmeyen uygulama"
+                },
             )
-            if (seen.title.isNotBlank()) {
-                Text(seen.title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (seen.text.isNotBlank()) {
-                Text(
-                    seen.text,
-                    style = MaterialTheme.typography.bodySmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
-        TextButton(onClick = onHide) { Text("Gizle") }
+        MerkezTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = "İçinde geçen yazı",
+            supporting = "Boş bırakırsan uygulamanın bütün bildirimleri gizlenir",
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SettingsButtonRow(
+            alignEnd = true,
+            actions = listOf(
+                RowAction("Vazgeç", onClick = { close {} }, emphasis = ActionEmphasis.Text),
+                RowAction(
+                    "Gizle",
+                    onClick = {
+                        val rule = NotificationRule(pkg, text.trim())
+                        close { onSave(rule) }
+                    },
+                    emphasis = ActionEmphasis.Primary,
+                    enabled = canSave,
+                ),
+            ),
+        )
+    }
+
+    if (picking) {
+        val apps by produceState<List<PickerApp>?>(null) { value = loadPickerApps(context) }
+        AppPickerSheet(
+            title = "Uygulama",
+            apps = apps,
+            onDismiss = { picking = false },
+            onPick = { pkg = it.id },
+            allAppsLabel = "Her uygulama",
+        )
     }
 }
 
-private fun appName(context: android.content.Context, pkg: String): String = runCatching {
+/** Uygulamanın kendi ikonu; kural her uygulama içinse ya da paket yoksa zil. */
+@Composable
+private fun AppIcon(pkg: String) {
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { MerkezSizes.iconCircle.roundToPx() }.coerceAtLeast(1)
+    // İkon çözme IO'da: birkaç kural ana iş parçacığında çözülünce sayfa takılıyordu.
+    val icon by produceState<ImageBitmap?>(null, pkg) {
+        if (pkg.isBlank()) return@produceState
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.packageManager.getApplicationIcon(pkg).toBitmap(sizePx, sizePx).asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val bitmap = icon
+    if (bitmap != null) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = null,
+            modifier = Modifier
+                .size(MerkezSizes.iconCircle)
+                .clip(MaterialTheme.shapes.small),
+        )
+    } else {
+        IconCircle(MerkezIcons.Bell)
+    }
+}
+
+/** Uygulamanın görünen adı; kaldırılmışsa null (çağıran 'Bilinmeyen uygulama' der). */
+private fun appName(context: Context, pkg: String): String? = runCatching {
     context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
-}.getOrDefault(pkg)
+}.getOrNull()

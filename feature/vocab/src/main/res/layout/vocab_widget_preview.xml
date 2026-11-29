@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Widget seçicideki statik önizleme (Android 12+). Gerçek kart Glance ile
+    çiziliyor ve veri istiyor; seçici onu çalıştıramadığı için burada açık
+    temadaki görünümün sabit bir örneği var. Renkler uygulamanın açık tema
+    renkleri (MerkezTokens.Light): zemin surfaceContainerLow, yazı onSurface,
+    anlam primary. RemoteViews kısıtı yüzünden yalnız düz görünümler.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#FFF6F3ED"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:maxLines="1"
+        android:text="Bugün 12 kelime"
+        android:textColor="#FF55524D"
+        android:textSize="12sp"
+        android:fontFamily="sans-serif-medium" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingTop="8dp"
+        android:paddingBottom="8dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:maxLines="2"
+            android:text="serendipity"
+            android:textColor="#FF1C1B1A"
+            android:textSize="24sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:maxLines="3"
+            android:text="mutlu tesadüf"
+            android:textColor="#FF4B3FD6"
+            android:textSize="15sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_weight="1"
+            android:background="#FFE6E3F5"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="Bilemedim"
+            android:textColor="#FF1D1A33"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium" />
+
+        <!-- Ara boşluk düz View ile değil kenar payıyla: RemoteViews
+             yalnız izinli sınıfları şişiriyor, düz View seçicide
+             "yüklenemedi" kutusuna dönüyordu. -->
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="48dp"
+            android:layout_marginStart="8dp"
+            android:layout_weight="1"
+            android:background="#FF4B3FD6"
+            android:gravity="center"
+            android:maxLines="1"
+            android:text="Bildim"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif-medium" />
+    </LinearLayout>
+</LinearLayout>

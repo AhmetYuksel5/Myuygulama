@@ -8,6 +8,7 @@ import com.ahmety.uygulama.core.ai.AiSettings
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
 import com.ahmety.uygulama.feature.ebook.BookRepository
+import com.ahmety.uygulama.core.database.entity.VocabProgressEntity
 import com.ahmety.uygulama.core.model.Collocation
 import com.ahmety.uygulama.core.model.VocabDecision
 import com.ahmety.uygulama.core.model.HighlightColor
@@ -17,7 +18,9 @@ import com.ahmety.uygulama.core.model.VocabWord
 import com.ahmety.uygulama.core.model.startOfDay
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -60,9 +63,11 @@ enum class VocabMode(val label: String) {
  * çözümlemesi araya girmesin diye ayrı ayrı çalışılabiliyor.
  */
 enum class VocabPen(val label: String) {
-    BOTH("Kırmızı + mavi"),
-    RED("Kırmızı (cümleler)"),
-    BLUE("Mavi (kelimeler)"),
+    // Sözlükte mavi kalem "Kelime", kırmızı kalem "İfade"; renk adı tek
+    // başına anlam taşımasın diye etiket türü söylüyor.
+    BOTH("Hepsi"),
+    RED("İfade"),
+    BLUE("Kelime"),
     ;
 
     /** Düğmeye her basışta sıradaki: her ikisi → kırmızı → mavi → her ikisi. */
@@ -96,6 +101,16 @@ data class QuestionUiState(
     val busy: Boolean = false,
     val error: String? = null,
 )
+
+/**
+ * Destede verilen kararın kısa bildirimi. Ekran bunu 'Geri al' düğmeli
+ * snackbar olarak gösteriyor: yanlış yöne kaydırılan kart tek dokunuşla
+ * geri gelsin.
+ */
+data class DecisionNotice(val message: String)
+
+/** Yapay zekâ anahtarı yokken verilen ileti; ekran buna 'Anahtar ekle' düğmesi koyuyor. */
+const val AI_KEY_MISSING = "OpenAI anahtarı eklenmemiş."
 
 /** Tam listedeki bir satır: kelime, kaynağı ve nerede olduğu. */
 data class VocabListItem(
@@ -132,6 +147,14 @@ data class VocabUiState(
     val nextDueInDays: Int? = null,
     /** Süzgeç listesi için: elindeki kitap ve film adları. */
     val sources: List<Pair<VocabSource, String>> = emptyList(),
+    /** Süzgeçte her eserin yanında yazan kelime sayısı (kalem süzgecine uyar). */
+    val sourceCounts: Map<String, Int> = emptyMap(),
+    /**
+     * Bu kapsamda (kip + süzgeç) şimdiye dek karar verilen kelime sayısı ve
+     * oturumun toplamı. Destenin altındaki '3/20' bundan geliyor.
+     */
+    val progressDone: Int = 0,
+    val progressTotal: Int = 0,
     val filter: VocabFilter = VocabFilter(),
     val loaded: Boolean = false,
     /**
@@ -183,7 +206,7 @@ class VocabViewModel @Inject constructor(
     fun generateImage(word: VocabWord) {
         if (_imaging.value != null) return
         if (!aiSettings.configured) {
-            _aiMessage.value = "Önce Daha → Yapay zekâ'dan anahtarı gir."
+            _aiMessage.value = AI_KEY_MISSING
             return
         }
         _imaging.value = word.word
@@ -374,6 +397,11 @@ class VocabViewModel @Inject constructor(
         val filter: VocabFilter = VocabFilter(),
         /** Günlük yeni kelime hedefi; değişince deste yeniden kurulsun diye burada. */
         val dailyNew: Int = 10,
+        /**
+         * Bu kapsamda karar verilen kelimeler. Kip ya da süzgeç değişince
+         * sıfırlanıyor: '3/20' sayacı başka bir destenin kararlarını saymasın.
+         */
+        val scopeDone: Set<String> = emptySet(),
     )
 
     private val prefs = VocabPrefs(appContext)
@@ -560,6 +588,13 @@ class VocabViewModel @Inject constructor(
                 .map { it.source to it.sourceName }
                 .distinct()
                 .sortedBy { it.second.lowercase() },
+            sourceCounts = penWords
+                .filter { it.sourceName.isNotBlank() }
+                .groupingBy { it.sourceName }
+                .eachCount(),
+            progressDone = sessionState.scopeDone.size,
+            progressTotal = sessionState.scopeDone.size +
+                ordered.count { it.word !in sessionState.scopeDone },
             filter = sessionState.filter,
             dueToday = due.size + newToday.size,
             nextDueInDays = nextDue,
@@ -662,11 +697,6 @@ class VocabViewModel @Inject constructor(
     }
 
     /**
-     * Var olan bilgiye dokunmadan yapay zekâdan yeni örnek ve öbek ister.
-     * "Tam anlayamadım" dediğin kelimede aynı anlamı başka cümlelerde
-     * görmek işe yarıyor.
-     */
-    /**
      * Kelime bilgisini sıfırdan yeniden getirir.
      *
      * Eski kayıtlarda kelime ailesi, eş/zıt anlamlılar ve karıştırma
@@ -699,6 +729,11 @@ class VocabViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Var olan bilgiye dokunmadan yapay zekâdan yeni örnek ve öbek ister.
+     * "Tam anlayamadım" dediğin kelimede aynı anlamı başka cümlelerde
+     * görmek işe yarıyor.
+     */
     fun addMoreExamples(word: VocabWord) {
         if (_enriching.value != null) return
         _enriching.value = word.word
@@ -741,7 +776,33 @@ class VocabViewModel @Inject constructor(
         // Kaynak değişse de kalem seçimi korunuyor: iki süzgeç birbirinden
         // bağımsız, kitap değiştirince "yalnız kırmızılar" bozulmamalı.
         val kept = filter.copy(pen = session.value.filter.pen)
-        session.value = session.value.copy(filter = kept, turn = session.value.turn + 1)
+        session.value = session.value.copy(
+            filter = kept,
+            turn = session.value.turn + 1,
+            scopeDone = emptySet(),
+        )
+    }
+
+    /** Süzgeçteki 'Tür' seçimi. Kalıcı: sekme değişince bozulmasın. */
+    fun setPen(pen: VocabPen) {
+        val current = session.value.filter
+        if (current.pen == pen) return
+        prefs.pen = pen
+        session.value = session.value.copy(
+            filter = current.copy(pen = pen),
+            turn = session.value.turn + 1,
+            scopeDone = emptySet(),
+        )
+    }
+
+    /** Süzgecin 'Sıfırla'sı: bütün kaynaklar, iki tür birden. */
+    fun resetFilter() {
+        prefs.pen = VocabPen.BOTH
+        session.value = session.value.copy(
+            filter = VocabFilter(),
+            turn = session.value.turn + 1,
+            scopeDone = emptySet(),
+        )
     }
 
     /** Kalem düğmesi: her ikisi → kırmızı → mavi → her ikisi. */
@@ -752,6 +813,7 @@ class VocabViewModel @Inject constructor(
         session.value = session.value.copy(
             filter = current.copy(pen = next),
             turn = session.value.turn + 1,
+            scopeDone = emptySet(),
         )
     }
 
@@ -770,34 +832,75 @@ class VocabViewModel @Inject constructor(
         )
     }
 
+    /**
+     * Son kararın geri alınabilmesi için gereken her şey: kelime, karardan
+     * önceki tekrar satırı ve kelimenin oturumda zaten atlanmış olup olmadığı.
+     */
+    private data class LastDecision(
+        val word: VocabWord,
+        val previous: VocabProgressEntity?,
+        val wasSkipped: Boolean,
+    )
+
+    private var lastDecision: LastDecision? = null
+
+    private val _notices = MutableSharedFlow<DecisionNotice>(extraBufferCapacity = 1)
+
+    /** Karar bildirimleri; ekran 'Geri al' düğmeli snackbar gösteriyor. */
+    val notices: SharedFlow<DecisionNotice> = _notices
+
     private fun decide(word: VocabWord, decision: VocabDecision, revealed: Boolean) {
+        val wasSkipped = word.word in session.value.skipped
         advance(word)
+        session.value = session.value.copy(scopeDone = session.value.scopeDone + word.word)
         viewModelScope.launch {
+            // Önceki satır karardan önce okunuyor: geri alınca kelime tam
+            // olarak eski kademesine dönsün, bir basamak kaybetmesin.
+            val previous = repository.progressOf(word.word)
             val next = repository.applyDecision(word.word, decision, revealed)
+            lastDecision = LastDecision(word, previous, wasSkipped)
             // Kelimenin ne zaman döneceği görünsün; merdivenin sonundaysa
             // öğrenildiği.
             val due = next.dueAt
-            if (decision == VocabDecision.STUDIED && next.status == VocabStatus.KNOWN) {
-                android.widget.Toast.makeText(
-                    appContext,
-                    "${word.word} · 120 gün tamam, öğrenildi",
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            } else if (decision == VocabDecision.STUDIED && due != null) {
-                val now = repository.nowMillis()
-                val today = startOfDay(now, repository.zoneOffsetMillis(now))
-                val days = ((due - today) / 86_400_000L).coerceAtLeast(1L)
-                android.widget.Toast.makeText(
-                    appContext,
-                    "${word.word} · $days gün sonra tekrar",
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
+            val now = repository.nowMillis()
+            val today = startOfDay(now, repository.zoneOffsetMillis(now))
+            val days = due?.let { ((it - today) / DAY_MILLIS).coerceAtLeast(1L) }
+            val tail = when {
+                decision == VocabDecision.STUDIED && next.status == VocabStatus.KNOWN ->
+                    "120 gün tamam, öğrenildi"
+                decision == VocabDecision.LEARNED -> "öğrenildi"
+                decision == VocabDecision.IGNORE -> "önemsiz sayıldı"
+                days == 1L -> "yarın"
+                days != null -> "$days gün sonra"
+                else -> "sonraya kaldı"
             }
+            _notices.tryEmit(DecisionNotice("${word.word} · $tail"))
         }
     }
 
+    /**
+     * Son kararı geri alır: tekrar satırı eski hâline döner, kart destenin
+     * başına gelir. Yanlış yöne kaydırmak sık oluyor ve kelime bir anda
+     * 'öğrendiklerim'e kaçınca geri bulmak zordu.
+     */
+    fun undoLastDecision() {
+        val last = lastDecision ?: return
+        lastDecision = null
+        val word = last.word.word
+        session.value = session.value.copy(
+            turn = session.value.turn + 1,
+            refresh = session.value.refresh + 1,
+            skipped = if (last.wasSkipped) session.value.skipped else session.value.skipped - word,
+            scopeDone = session.value.scopeDone - word,
+            pinned = word,
+        )
+        viewModelScope.launch { repository.restoreProgress(word, last.previous) }
+    }
+
     fun setMode(newMode: VocabMode) {
+        if (mode.value == newMode) return
         mode.value = newMode
+        session.value = session.value.copy(scopeDone = emptySet())
     }
 
     fun setDailyNew(value: Int) {

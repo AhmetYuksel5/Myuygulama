@@ -1,14 +1,59 @@
 package com.ahmety.uygulama.ui.gestures
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import com.ahmety.uygulama.core.designsystem.InlineEmpty
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ahmety.uygulama.core.ai.AiSettings
+import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
+import com.ahmety.uygulama.core.designsystem.InfoFooter
+import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
+import com.ahmety.uygulama.core.designsystem.StatusLine
+import com.ahmety.uygulama.core.designsystem.StatusTone
+import com.ahmety.uygulama.core.designsystem.Swatch
+import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.core.designsystem.settingsRow
+import com.ahmety.uygulama.feature.gestures.VoiceTyping
 
 /**
- * Yer tutucu: rota sözleşmesi paralel çalışan paketler için önden kuruldu,
- * böylece gezinti ve sayfa paketleri birbirini beklemeden derlenebiliyor.
- * Sayfanın asıl içeriğini sahibi olan paket yazacak.
+ * Düğme renklerinin adları; [VoiceTyping.COLORS] ile aynı sırada. Eskiden
+ * etiketsiz bir renk sırasıydı, neyi boyadığı anlaşılmıyordu.
+ */
+private val MIKROFON_RENK_ADLARI = listOf("Koyu gri", "Turuncu", "Mavi", "Yeşil", "Mor", "Siyah")
+
+/**
+ * Sesli yazma ayarları.
+ *
+ * Eskiden Tek elle imleç sayfasının içinde, başlığı yalnız uzun basınca
+ * açıklanan bir bloktu. Eksik izin ya da anahtar yüzünden çalışmıyorsa
+ * bunu ancak mikrofona dokununca öğreniyordun; artık sayfanın başında
+ * yazıyor ve düzeltmenin yolu yanında.
  */
 @Composable
 fun VoiceTypingScreen(
@@ -16,7 +61,128 @@ fun VoiceTypingScreen(
     onOpenAiKeys: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    // Ayar hizmetin okuduğu dosyada; hizmet her klavye açılışında bakıyor.
+    val voicePrefs = remember {
+        context.getSharedPreferences(VoiceTyping.PREFS, Context.MODE_PRIVATE)
+    }
+    val aiSettings = remember { AiSettings(context.applicationContext) }
+
+    var voiceOn by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_ENABLED, true)) }
+    var voicePreview by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_PREVIEW, true)) }
+    var voiceColor by remember { mutableIntStateOf(VoiceTyping.buttonColor(voicePrefs)) }
+
+    fun micGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    var hasMic by remember { mutableStateOf(micGranted()) }
+    var hasKey by remember { mutableStateOf(aiSettings.configured) }
+
+    // Bir kez reddedildikten sonra sistem izin penceresini artık göstermeyebiliyor
+    // (kalıcı ret); o zaman düğme ölü kalmasın diye uygulama bilgisi sayfası açılır.
+    var micDenied by remember { mutableStateOf(false) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        hasMic = micGranted()
+        if (!ok) micDenied = true
+    }
+
+    // Anahtar başka sayfada eklenip geri dönülünce ya da izin sistem
+    // ayarlarından verilince uyarı kendiliğinden kalksın.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMic = micGranted()
+                hasKey = aiSettings.configured
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     MerkezScreen(title = "Sesli yazma", onBack = onBack, modifier = modifier) {
-        item { InlineEmpty("Bu sayfa hazırlanıyor.") }
+        if (!hasMic || !hasKey) {
+            settingsGroup(key = "missing") {
+                if (!hasMic) {
+                    StatusLine(
+                        text = "Mikrofon izni yok",
+                        tone = StatusTone.Warning,
+                        actionLabel = if (micDenied) "Ayarları aç" else "İzin ver",
+                        onAction = {
+                            if (micDenied) {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(
+                                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                            Uri.fromParts("package", context.packageName, null),
+                                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                }
+                            } else {
+                                askMic.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                    )
+                }
+                if (!hasKey) {
+                    StatusLine(
+                        text = "OpenAI anahtarı yok",
+                        tone = StatusTone.Warning,
+                        actionLabel = "Anahtar ekle",
+                        onAction = onOpenAiKeys,
+                    )
+                }
+            }
+        }
+
+        settingsGroup(key = "button", title = "Mikrofon düğmesi") {
+            SettingsSwitchRow(
+                title = "Klavyenin üstünde mikrofon",
+                checked = voiceOn,
+                onCheckedChange = {
+                    voiceOn = it
+                    voicePrefs.edit().putBoolean(VoiceTyping.KEY_ENABLED, it).apply()
+                },
+                summary = "Klavye açılınca köşede çıkar",
+                info = InfoSpec(
+                    title = "Sesli yazma",
+                    text = "Klavye açılınca köşede bir mikrofon çıkar. Dokun, konuş, yeniden dokun: " +
+                        "söylediğin OpenAI ile yazıya çevrilip kutuya yazılır. Düğmeyi sürükleyerek " +
+                        "taşıyabilir, kayıt sırasında uzun basarak iptal edebilirsin.",
+                ),
+            )
+            SettingsSwitchRow(
+                title = "Konuşurken yazıyı göster",
+                checked = voicePreview,
+                onCheckedChange = {
+                    voicePreview = it
+                    voicePrefs.edit().putBoolean(VoiceTyping.KEY_PREVIEW, it).apply()
+                },
+                summary = "Duyulan yazı düğmenin yanında balonda",
+            )
+            Column(
+                modifier = Modifier
+                    .settingsRow()
+                    .fillMaxWidth()
+                    .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+            ) {
+                Text("Mikrofon rengi") // Varsayılan stil satır başlığıyla aynı
+                val colors = VoiceTyping.COLORS
+                ColorSwatchRow(
+                    swatches = colors.mapIndexed { i, c ->
+                        Swatch(Color(c), MIKROFON_RENK_ADLARI.getOrElse(i) { "Renk ${i + 1}" })
+                    },
+                    selectedIndex = colors.indexOf(voiceColor),
+                    onSelect = { i ->
+                        voiceColor = colors[i]
+                        voicePrefs.edit().putInt(VoiceTyping.KEY_COLOR, colors[i]).apply()
+                    },
+                )
+            }
+        }
+
+        item(key = "footer") {
+            InfoFooter("Dokun: başlat ya da bitir · Uzun bas: iptal")
+        }
     }
 }

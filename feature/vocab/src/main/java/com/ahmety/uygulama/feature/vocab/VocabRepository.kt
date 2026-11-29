@@ -269,7 +269,6 @@ class VocabRepository @Inject constructor(
         )
     }
 
-    /** Yapay zekâyla üretilen bilgiyi saklar. */
     /**
      * Yapay zekâdan gelen bilgiyi yazar.
      *
@@ -355,6 +354,37 @@ class VocabRepository @Inject constructor(
             payload = json.encodeToString(VocabProgressEntity.serializer(), entity),
         )
         return next
+    }
+
+    /**
+     * Kelimenin şu anki tekrar satırı; karar geri alınabilsin diye önceden
+     * okunuyor. Silinmiş (damgalı) satır "satır yok" sayılıyor: yoksa geri
+     * almak, kelimenin çoktan silinmiş eski kademesini diriltiyordu.
+     */
+    suspend fun progressOf(word: String): VocabProgressEntity? =
+        vocabDao.get(word)?.takeIf { it.deletedAt == null }
+
+    /**
+     * Bir kararı geri alır: tekrar satırını karardan önceki hâline döndürür.
+     *
+     * Önceden satır yoksa (kelimeye ilk kez karar verilmişti) satır siliniyor;
+     * kelime yeniden "Yeni" sayılıyor. Yazma değişiklik günlüğünden geçiyor,
+     * yoksa ikinci telefon geri alınmış kararı görmeye devam ederdi. Zaman
+     * damgası yenileniyor ki eşitlemede eski karar bu satırı ezmesin.
+     */
+    suspend fun restoreProgress(word: String, previous: VocabProgressEntity?) {
+        if (previous == null) {
+            forgetProgress(word)
+            return
+        }
+        val restored = previous.copy(updatedAt = now.millis(), deletedAt = null)
+        vocabDao.upsert(restored)
+        changeRecorder.record(
+            entityType = ChangeEntityType.VOCAB,
+            entityUuid = word,
+            operation = ChangeOperation.UPSERT,
+            payload = json.encodeToString(VocabProgressEntity.serializer(), restored),
+        )
     }
 
     /** Cihazın UTC farkı; gün sınırı yerel saatle hesaplansın diye. */

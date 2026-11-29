@@ -1,64 +1,79 @@
 package com.ahmety.uygulama.core.designsystem
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmety.uygulama.core.model.Collocation
 import com.ahmety.uygulama.core.model.VocabWord
+import java.util.Locale
 
 /**
- * Kartın yüzünde yalnızca kelime durur; dokununca anlam, tanım, örnekler ve
- * ilgili kelimeler açılır. Başlık/etiket koymuyoruz — kullanıcı sade bir yüz
- * istedi; bloklar biçimleriyle ayrışıyor.
+ * Kelime kartı: kapalı yüzde kelime (ve kitaptaki cümlesi), dokununca
+ * anlam, tanım, örnekler ve ilgili kelimeler açılır.
+ *
+ * Açık yüzde bloklar küçük etiketler taşıyor ('Kök', 'Eş anlamlı'…):
+ * etiketsizken zıt anlamlı ile eş anlamlı yalnız renkle ayrılıyordu,
+ * renk tek işaret olunca ikisi birbirine karışıyordu.
  */
 @Composable
 fun WordCard(
@@ -83,8 +98,8 @@ fun WordCard(
     onLongPress: () -> Unit = {},
     scrollState: ScrollState? = null,
     /**
-     * Anahtar eksikken "Ayarları aç" düğmesinin gideceği yer. Kelimeler
-     * paketi bağlayana kadar null; imza şimdiden sabit dursun diye burada.
+     * Anahtar eksikken 'Anahtar ekle' düğmesinin gideceği yer. Verilmezse
+     * durum satırı yine görünür, yalnız düğmesiz kalır.
      */
     onOpenAiSettings: (() -> Unit)? = null,
 ) {
@@ -94,7 +109,7 @@ fun WordCard(
     // göstermiyoruz: kart aynı satırı iki kez yazmasın.
     val context = remember(word.word, word.context) {
         fun sade(value: String) = value.trim()
-            .trim('"', '\u201C', '\u201D', '\u00AB', '\u00BB')
+            .trim('"', '“', '”', '«', '»')
             .trim()
             .lowercase()
         if (sade(word.context) == sade(word.word)) "" else word.context
@@ -108,447 +123,688 @@ fun WordCard(
         Density(density.density, density.fontScale * fontScale / 100f)
     }
 
+    // Koyu temada en alt yüzey zeminle neredeyse aynı tonda; kart
+    // kalkmış görünsün diye orada bir üst basamağı alıyoruz. Koyuluğu
+    // parlaklıktan okuyoruz ki okuyucu teması gibi sistemden bağımsız
+    // temalarda da doğru seçilsin.
+    val scheme = MaterialTheme.colorScheme
+    val cardColor = if (scheme.surface.luminance() < 0.5f) {
+        scheme.surfaceContainerHigh
+    } else {
+        scheme.surfaceContainerLowest
+    }
+
+    // Anahtar yokken çağıran bütün yapay zekâ eylemlerini null veriyor;
+    // anlam da boşsa kart boş kalıyor ve nedeni söylenmiyordu.
+    val keyMissing = onEnrich == null && onAsk == null && onGenerateImage == null &&
+        onMoreExamples == null && !enriching &&
+        word.meaning.isBlank() && word.definition.isBlank()
+
     CompositionLocalProvider(LocalDensity provides scaled) {
-    Card(
-        modifier = Modifier.fillMaxSize(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        ),
-        // Gölgesiz kart, zeminden bir ton koyu bir dikdörtgen olarak
-        // duruyordu. Kaldırılabilir bir şey gibi görünmesi gerekiyor.
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    // Kart artık örnekler, aile, ilgili kelimeler, karıştırma
-                    // ve eşdizim taşıyor; sığmayan kısım sessizce kırpılıyordu.
-                    .then(
-                        if (scrollState != null) {
-                            Modifier.verticalScroll(scrollState)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .then(
-                        if (interactive) {
-                            // Uzun basış da burada: dış katmandaki bir
-                            // algılayıcı dokunuşu göremiyor, çünkü bu
-                            // clickable onu önce tüketiyor.
-                            Modifier.combinedClickable(
-                                onClick = onToggleReveal,
-                                onLongClick = onLongPress,
-                            )
-                        } else {
-                            Modifier
-                        },
-                    )
-                    // Dipteki düğme metnin üstünde duruyor; son satırlar
-                    // altında kalmasın diye ona yer ayrılıyor.
-                    .padding(
-                        start = 20.dp,
-                        end = 20.dp,
-                        top = 18.dp,
-                        bottom = if (revealed) 64.dp else 18.dp,
-                    ),
-                verticalArrangement = Arrangement.Top,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // Kapalıyken kelime kartın tam ortasında dursun.
-                if (!revealed) Spacer(Modifier.weight(1f))
-
-                // Kitaptan seçilen öbekler uzun olabiliyor; tek kelimelik
-                // kartın puntosuyla ekrana sığmıyorlar. Tek kelime hiçbir
-                // zaman ortadan bölünmüyor: sığana kadar küçülüyor.
-                CardTitle(
-                    text = word.word,
-                    startSize = when {
-                        word.word.length > 44 -> if (revealed) 18 else 22
-                        word.word.length > 22 -> if (revealed) 24 else 30
-                        else -> if (revealed) 32 else 44
-                    },
-                    passage = word.isPassage,
-                )
-
-                if (!revealed) {
-                    // Kitaptan gelen kelimede bağlam cümlesi kapalıyken de
-                    // görünsün: kelimeyi zaten o cümlede görmüştün.
-                    if (context.isNotBlank()) {
-                        Spacer(Modifier.height(18.dp))
-                        BookQuote(
-                            text = context,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-
-                // Arapçada harekesiz yazım okunuşu vermiyor; okunuş künyesi
-                // kelimenin hemen altında, kapalıyken de görünüyor.
-                if (word.reading.isNotBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = word.reading,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-
-                // Hatırlatıcı görsel. Görsel bellek sözlük tanımından daha
-                // iyi tutuyor; kelimeyi bir sahneye bağlıyor.
-                if (revealed && onGenerateImage != null) {
-                    Spacer(Modifier.height(12.dp))
-                    image?.let { bitmap ->
-                        Image(
-                            bitmap = bitmap,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .fillMaxWidth(0.72f)
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(16.dp)),
-                        )
-                    }
-                    if (imaging) {
-                        Spacer(Modifier.height(8.dp))
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                    } else {
-                        TextButton(onClick = onGenerateImage) {
-                            Text(if (image == null) "Görsel üret" else "Görseli yenile")
-                        }
-                    }
-                }
-
-                if (revealed && word.isPassage) {
-                    // Kırmızı işaret bir cümle: sıralama kelimeninkinden
-                    // başka. Önce cümlenin geçtiği yer, sonra aynı şeyin
-                    // kolay İngilizcesi, çizginin altında Türkçesi, en sonda
-                    // neyin zorlaştırdığı ve içindeki kalıplar.
-                    if (context.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = context,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontStyle = FontStyle.Italic,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                        )
-                    }
-
-                    if (word.definition.isNotBlank()) {
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = word.definition,
-                            style = MerkezReadingType.cardBody,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-
-                    if (word.meaning.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = word.meaning,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-
-                    if (word.examples.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        word.examples.forEachIndexed { index, note ->
-                            NumberedLine(number = index + 1, text = note)
-                        }
-                    }
-
-                    // Deyim ve öbek fiiller: cümleyi anlamanı asıl bunlar
-                    // engelliyor, o yüzden küçük gri yazı değil.
-                    if (word.related.isNotEmpty()) {
-                        Spacer(Modifier.height(16.dp))
-                        word.related.forEach { line ->
-                            RightToLeftIfArabic(line) {
-                                Text(
-                                    text = line,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 8.dp),
-                                )
-                            }
-                        }
-                    }
-
-                    SavedAnswers(word.answers)
-                } else if (revealed) {
-                    Spacer(Modifier.height(10.dp))
-
-                    if (word.meaning.isNotBlank()) {
-                        Text(
-                            text = word.meaning,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.Center,
-                        )
-                    }
-
-                    if (word.definition.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = word.definition,
-                            style = MerkezReadingType.cardBody,
-                            textAlign = TextAlign.Center,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-
-                    if (context.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        BookQuote(
-                            text = context,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-
-                    if (word.examples.isNotEmpty()) {
-                        Spacer(Modifier.height(12.dp))
-                        word.examples.forEachIndexed { index, example ->
-                            NumberedLine(
-                                number = index + 1,
-                                text = example,
-                            )
-                        }
-                        // Örnekler listenin dibinde çoğaltılıyor: üç örnek
-                        // bir kelimeyi anlamaya çoğu zaman yetiyor ama
-                        // yetmediğinde menüyü açmak gerekiyordu.
-                        if (onMoreExamples != null) {
-                            TextButton(
-                                enabled = !enriching,
-                                onClick = onMoreExamples,
-                            ) {
-                                Text(
-                                    text = if (enriching) "Getiriliyor…" else "+ örnek",
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                            }
-                        }
-                    }
-
-                    if (word.root.isNotBlank()) {
-                        Spacer(Modifier.height(10.dp))
-                        LabeledBlock("Kök", word.root)
-                    }
-
-                    if (word.family.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
-                        // Kökendaşlar arasında yön oku yanlış olurdu: biri
-                        // ötekinden türemiyor, hepsi aynı kökten geliyor.
-                        LabeledBlock("Aile", word.family.joinToString(" · "))
-                    }
-
-                    if (word.synonyms.isNotEmpty() ||
-                        word.antonyms.isNotEmpty() ||
-                        word.related.isNotEmpty()
+        Card(
+            modifier = Modifier.fillMaxSize(),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = cardColor),
+            // Gölgesiz kart zeminden bir ton koyu bir dikdörtgen gibi
+            // duruyordu; hafif bir gölge kaldırılabilir olduğunu söylüyor.
+            // Daha derini destenin arkasındaki kartla üst üste kirleniyordu.
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                     ) {
-                        Spacer(Modifier.height(8.dp))
-                        WordChips(
-                            synonyms = word.synonyms,
-                            antonyms = word.antonyms,
-                            related = word.related,
-                        )
-                    }
-
-                    if (word.collocations.isNotEmpty()) {
-                        Spacer(Modifier.height(10.dp))
-                        word.collocations.forEach { group ->
-                            CollocationRow(group)
-                        }
-                    }
-
-                    SavedAnswers(word.answers)
-
-                    // Karıştırma en altta ve çizginin altında: kelimenin
-                    // kendisiyle ilgili değil, ona benzeyen başka
-                    // kelimelerle ilgili. Karışmasın diye ayırıyoruz.
-                    if (word.confusions.isNotEmpty()) {
-                        Spacer(Modifier.height(14.dp))
-                        HorizontalDivider(
-                            color = MaterialTheme.colorScheme.outlineVariant,
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "Karıştırma",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        word.confusions.forEach { line ->
-                            RightToLeftIfArabic(line) {
-                                Text(
-                                    text = line,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    textAlign = TextAlign.Start,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 6.dp),
+                        // Kaydırılan sütun sınırsız yükseklik görüyor; en az
+                        // kart boyu kadar olsun ki kapalı yüzde kelime
+                        // ortalanabilsin ve boş yere dokunmak da kartı
+                        // çevirsin.
+                        val viewport = maxHeight
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                // Kart artık örnekler, aile, ilgili kelimeler ve
+                                // eşdizim taşıyor; sığmayan kısım kırpılıyordu.
+                                .then(
+                                    if (scrollState != null) {
+                                        Modifier.verticalScroll(scrollState)
+                                    } else {
+                                        Modifier
+                                    },
                                 )
+                                .then(
+                                    if (constraints.hasBoundedHeight) {
+                                        Modifier.heightIn(min = viewport)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .then(
+                                    if (interactive) {
+                                        // Uzun basış da burada: dış katmandaki
+                                        // bir algılayıcı dokunuşu göremiyor,
+                                        // çünkü bu clickable onu önce tüketiyor.
+                                        Modifier.combinedClickable(
+                                            onClickLabel = if (revealed) "kelimeye dön" else "anlamı göster",
+                                            onClick = onToggleReveal,
+                                            onLongClick = onLongPress,
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .padding(
+                                    horizontal = MerkezSpacing.gutter,
+                                    vertical = MerkezSpacing.md,
+                                ),
+                        ) {
+                            if (revealed) {
+                                OpenFace(word = word, context = context, image = image)
+                            } else {
+                                ClosedFace(word = word, context = context, interactive = interactive)
                             }
                         }
                     }
-                }
-            }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(tint, RoundedCornerShape(24.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                // Parmak kalkmadan ne olacağını söylüyor. Eşiğe yaklaştıkça
-                // koyulaşıyor; yarıdan sonra tam görünür oluyor.
-                decision?.let { (label, color) ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = color.copy(
-                            alpha = (decisionStrength * 1.8f).coerceIn(0f, 1f),
-                        ),
-                        letterSpacing = 2.sp,
-                    )
+                    if (revealed) {
+                        CardActions(
+                            word = word,
+                            enriching = enriching,
+                            imaging = imaging,
+                            hasImage = image != null,
+                            keyMissing = keyMissing,
+                            onEnrich = onEnrich,
+                            onAsk = onAsk,
+                            onMoreExamples = onMoreExamples,
+                            onGenerateImage = onGenerateImage,
+                            onOpenAiSettings = onOpenAiSettings,
+                        )
+                    }
                 }
-            }
 
-            // Kartın dibindeki düğme: bilgi yoksa getiriyor, varsa soru
-            // sormaya açıyor. Metnin arasında değil dipte, çünkü kartın
-            // içeriği her kelimede farklı uzunlukta bitiyor.
-            val empty = word.meaning.isBlank() && word.definition.isBlank()
-            val bottomAction: (() -> Unit)? = when {
-                empty -> onEnrich
-                else -> onAsk
-            }
-            if (bottomAction != null && revealed) {
-                // Dolu düğme: kartın en çok basılan yeri renkli bir yazı
-                // olarak duruyordu, basılabilir olduğu belli değildi.
-                FilledTonalButton(
-                    enabled = !enriching,
-                    onClick = bottomAction,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 12.dp),
-                ) {
-                    Text(
-                        when {
-                            enriching -> "Getiriliyor…"
-                            empty -> "Anlamını getir"
-                            else -> "Soru sor"
-                        },
-                    )
-                }
+                DecisionOverlay(
+                    tint = tint,
+                    decision = decision,
+                    strength = decisionStrength,
+                )
             }
         }
-    }
     }
 }
 
 /**
- * Sorup kaydettiğin yanıtlar.
+ * Kapalı yüz: yalnız hatırlamaya çalışacağın şey.
  *
- * Senin notların; modelin ürettiği bilgiden ayrı dursun diye çizginin
- * altında. Hem kelime hem cümle kartında aynı yerde.
+ * Üstteki kalem noktası ve kaynak, kelimeyi nerede gördüğünü hatırlatıyor;
+ * kelimenin kendisi kartın ortasında. Alttaki ipucu ilk kez kullanana
+ * kartın çevrilebildiğini söylüyor.
  */
 @Composable
-private fun SavedAnswers(answers: List<String>) {
-    if (answers.isEmpty()) return
-    Spacer(Modifier.height(14.dp))
-    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-    Spacer(Modifier.height(8.dp))
-    answers.forEach { note ->
+private fun ColumnScope.ClosedFace(
+    word: VocabWord,
+    context: String,
+    interactive: Boolean,
+) {
+    SourceLine(word)
+
+    Spacer(Modifier.weight(1f))
+
+    // Kitaptan seçilen öbekler uzun olabiliyor; tek kelimelik kartın
+    // puntosuyla ekrana sığmıyorlar.
+    CardTitle(text = word.word, passage = word.isPassage, revealed = false)
+
+    // Arapçada harekesiz yazım okunuşu vermiyor; okunuş kelimenin hemen
+    // altında, kapalıyken de görünüyor.
+    if (word.reading.isNotBlank()) {
+        Spacer(Modifier.height(MerkezSpacing.xs))
+        Reading(word.reading)
+    }
+
+    // Kitaptan gelen kelimede bağlam cümlesi kapalıyken de görünsün:
+    // kelimeyi zaten o cümlede görmüştün.
+    if (context.isNotBlank()) {
+        Spacer(Modifier.height(MerkezSpacing.lg))
+        BookQuote(context)
+    }
+
+    Spacer(Modifier.weight(1f))
+
+    if (interactive) {
         Text(
-            text = note,
-            style = MerkezReadingType.cardBody,
-            textAlign = TextAlign.Start,
+            text = "Anlamı için dokun",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** Kalem rengi nokta + 'Kelime'/'İfade' + kaynak (kitap ya da film adı). */
+@Composable
+private fun SourceLine(word: VocabWord) {
+    val pen = if (word.isPassage) {
+        MaterialTheme.merkezColors.penPhrase
+    } else {
+        MaterialTheme.merkezColors.penWord
+    }
+    val kind = if (word.isPassage) "İfade" else "Kelime"
+    val source = word.sourceName.ifBlank { word.source.label }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
+                .size(PEN_DOT)
+                .background(pen, CircleShape),
+        )
+        Spacer(Modifier.width(MerkezSpacing.xs))
+        Text(
+            text = if (source.isBlank()) kind else "$kind · $source",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
 /**
- * Kartın başlığındaki kelime ya da cümle.
+ * Açık yüz. Sıra hep aynı: önce anlam (asıl aranan şey), sonra tanım,
+ * alıntı, örnekler, etiketli bloklar; görsel en sonda, çünkü metni
+ * aşağı itip anlamı ilk ekrandan çıkarıyordu.
+ */
+@Composable
+private fun OpenFace(word: VocabWord, context: String, image: ImageBitmap?) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        CardTitle(text = word.word, passage = word.isPassage, revealed = true)
+        if (word.reading.isNotBlank()) {
+            Spacer(Modifier.height(MerkezSpacing.xxs))
+            Reading(word.reading)
+        }
+    }
+
+    Spacer(Modifier.height(MerkezSpacing.lg))
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+    ) {
+        if (word.meaning.isNotBlank()) {
+            RightToLeftIfArabic(word.meaning) {
+                Text(
+                    text = word.meaning,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (word.definition.isNotBlank()) {
+            RightToLeftIfArabic(word.definition) {
+                Text(
+                    text = word.definition,
+                    style = MerkezReadingType.cardBody,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (context.isNotBlank()) {
+            BookQuote(context)
+        }
+
+        if (word.examples.isNotEmpty()) {
+            Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs)) {
+                word.examples.forEachIndexed { index, example ->
+                    NumberedLine(number = index + 1, text = example)
+                }
+            }
+        }
+
+        if (word.root.isNotBlank()) {
+            LabeledBlock("Kök") { BodyLine(word.root) }
+        }
+
+        // Kökendaşlar arasında yön oku yanlış olurdu: biri ötekinden
+        // türemiyor, hepsi aynı kökten geliyor.
+        if (word.family.isNotEmpty()) {
+            LabeledBlock("Aynı kökten") { BodyLine(word.family.joinToString(" · ")) }
+        }
+
+        if (word.collocations.isNotEmpty()) {
+            LabeledBlock("Birlikte kullanılanlar") {
+                word.collocations.forEach { CollocationLine(it) }
+            }
+        }
+
+        WordChipGroup("Eş anlamlı", word.synonyms, WordChipKind.Synonym)
+        WordChipGroup("Zıt anlamlı", word.antonyms.map(::cleanOpposite), WordChipKind.Antonym)
+
+        // İfade kartında "ilgili" satırlar deyim ve öbek fiiller: cümleyi
+        // anlamayı asıl bunlar engelliyor, çip içinde ezilmesinler diye
+        // tam satır. Kelime kartında aynı anlam alanından tek kelimeler.
+        if (word.isPassage) {
+            if (word.related.isNotEmpty()) {
+                LabeledBlock("Deyim ve kalıplar") {
+                    word.related.forEach { BodyLine(it) }
+                }
+            }
+        } else {
+            WordChipGroup("İlgili", word.related, WordChipKind.Related)
+        }
+
+        // Kelimenin kendisiyle değil ona benzeyen başka kelimelerle ilgili;
+        // bu yüzden kelimeye ait blokların ardından geliyor.
+        if (word.confusions.isNotEmpty()) {
+            LabeledBlock("Sık karıştırılan") {
+                word.confusions.forEach { BodyLine(it) }
+            }
+        }
+
+        // Senin notların; modelin ürettiği bilgiden ayrı dursun diye en
+        // sonda ve kendi etiketiyle.
+        if (word.answers.isNotEmpty()) {
+            LabeledBlock("Sorular ve cevaplar") {
+                word.answers.forEach { BodyLine(it) }
+            }
+        }
+
+        // Hatırlatıcı görsel. Görsel bellek sözlük tanımından daha iyi
+        // tutuyor; ama metni itmesin diye en sonda.
+        image?.let { bitmap ->
+            Image(
+                bitmap = bitmap,
+                contentDescription = "Kelimenin görseli",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxWidth(IMAGE_WIDTH)
+                    .aspectRatio(1f)
+                    .clip(MaterialTheme.shapes.small),
+            )
+        }
+    }
+}
+
+/**
+ * Kartın dibindeki yapay zekâ eylemleri, tek sırada.
+ *
+ * Kaydırılan metnin dışında: içerik her kelimede farklı uzunlukta bittiği
+ * için metnin arasına konan düğme bazen ekranın dışında kalıyordu.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CardActions(
+    word: VocabWord,
+    enriching: Boolean,
+    imaging: Boolean,
+    hasImage: Boolean,
+    keyMissing: Boolean,
+    onEnrich: (() -> Unit)?,
+    onAsk: (() -> Unit)?,
+    onMoreExamples: (() -> Unit)?,
+    onGenerateImage: (() -> Unit)?,
+    onOpenAiSettings: (() -> Unit)?,
+) {
+    if (keyMissing) {
+        StatusLine(
+            text = "Anlam için yapay zekâ anahtarı gerekli",
+            tone = StatusTone.Warning,
+            actionLabel = onOpenAiSettings?.let { "Anahtar ekle" },
+            onAction = onOpenAiSettings,
+            modifier = Modifier.padding(bottom = MerkezSpacing.xs),
+        )
+        return
+    }
+
+    val empty = word.meaning.isBlank() && word.definition.isBlank()
+    val main: (() -> Unit)? = if (empty) onEnrich else onAsk
+    val moreExamples = onMoreExamples.takeIf { !empty }
+    if (main == null && moreExamples == null && onGenerateImage == null) return
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = MerkezSpacing.md,
+                end = MerkezSpacing.md,
+                bottom = MerkezSpacing.sm,
+            ),
+        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (main != null) {
+            // Kartın en çok basılan yeri; renkli bir yazı olarak durunca
+            // basılabilir olduğu belli değildi, o yüzden tonlu düğme.
+            FilledTonalButton(enabled = !enriching, onClick = main) {
+                Text(
+                    when {
+                        enriching -> "Getiriliyor…"
+                        empty -> "Anlamını getir"
+                        else -> "Soru sor"
+                    },
+                )
+            }
+        }
+        if (moreExamples != null) {
+            // Üç örnek çoğu zaman yetiyor ama yetmediğinde menüyü açmak
+            // gerekiyordu; şimdi kartın kendisinde.
+            ActionTextButton(
+                label = if (enriching) "Getiriliyor…" else "Örnek ekle",
+                icon = MerkezIcons.Add,
+                enabled = !enriching,
+                onClick = moreExamples,
+            )
+        }
+        if (onGenerateImage != null) {
+            if (imaging) {
+                Row(
+                    modifier = Modifier.heightIn(min = MerkezSizes.touch),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(MerkezSizes.progressInline),
+                        strokeWidth = PROGRESS_STROKE,
+                    )
+                    Spacer(Modifier.width(MerkezSpacing.xs))
+                    Text(
+                        text = "Görsel üretiliyor…",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                ActionTextButton(
+                    label = if (hasImage) "Görseli yenile" else "Görsel üret",
+                    icon = MerkezIcons.Image,
+                    enabled = true,
+                    onClick = onGenerateImage,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionTextButton(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    TextButton(
+        enabled = enabled,
+        onClick = onClick,
+        contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(ButtonDefaults.IconSize),
+        )
+        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
+        Text(label)
+    }
+}
+
+/**
+ * Kaydırırken kartın üstüne düşen karar: zemin rengi ve ortada simgeli
+ * ad. Eşiğe yaklaştıkça koyulaşıyor; yarıdan sonra tam görünür.
+ *
+ * Rengi çağıran verir ama eski sabitlerden biriyse temanın karar rengine
+ * çeviriyoruz: koyu temada açık mavi/yeşil okunuyor, sabit koyu tonlar
+ * okunmuyordu.
+ */
+@Composable
+private fun DecisionOverlay(tint: Color, decision: Pair<String, Color>?, strength: Float) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(tint),
+        contentAlignment = Alignment.Center,
+    ) {
+        decision?.let { (label, color) ->
+            val kind = decisionKindOf(label, color)
+            val shown = kind?.color() ?: color
+            val alpha = (strength * 1.8f).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier
+                    .background(
+                        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f * alpha),
+                        MaterialTheme.shapes.small,
+                    )
+                    .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                kind?.icon?.let { icon ->
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = shown.copy(alpha = alpha),
+                        modifier = Modifier.size(MerkezSizes.icon),
+                    )
+                    Spacer(Modifier.width(MerkezSpacing.xs))
+                }
+                Text(
+                    text = kind?.label ?: sentenceCase(label),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = shown.copy(alpha = alpha),
+                )
+            }
+        }
+    }
+}
+
+/** Dört kaydırma kararı; ad, simge ve tema rengi tek yerde. */
+private enum class DecisionKind(val label: String, val icon: ImageVector) {
+    Learned("Öğrendim", MerkezIcons.Check),
+    Studied("Çalıştım", MerkezIcons.Refresh),
+    Later("Sonra", MerkezIcons.Clock),
+    Ignored("Önemsiz", MerkezIcons.Close),
+}
+
+@Composable
+private fun DecisionKind.color(): Color = when (this) {
+    DecisionKind.Learned -> MaterialTheme.merkezColors.decisionLearned
+    DecisionKind.Studied -> MaterialTheme.merkezColors.decisionStudied
+    DecisionKind.Later -> MaterialTheme.merkezColors.decisionLater
+    DecisionKind.Ignored -> MaterialTheme.merkezColors.decisionIgnored
+}
+
+/**
+ * Çağıranın verdiği addan ya da renkten kararı bulur. Ad eski büyük harfli
+ * biçimde ('ÖĞRENDİM', 'GEÇ') ya da yeni biçimde gelebilir; renk eski
+ * sabitlerden ya da temanın karar renklerinden biri olabilir.
+ */
+@Composable
+private fun decisionKindOf(label: String, color: Color): DecisionKind? {
+    val key = label.trim().lowercase(CARD_LOCALE)
+    val byLabel = when (key) {
+        "öğrendim" -> DecisionKind.Learned
+        "çalıştım" -> DecisionKind.Studied
+        "sonra", "geç" -> DecisionKind.Later
+        "önemsiz" -> DecisionKind.Ignored
+        else -> null
+    }
+    if (byLabel != null) return byLabel
+    val m = MaterialTheme.merkezColors
+    return when (color) {
+        DECISION_LEARNED, m.decisionLearned -> DecisionKind.Learned
+        DECISION_STUDIED, m.decisionStudied -> DecisionKind.Studied
+        DECISION_LATER, m.decisionLater -> DecisionKind.Later
+        DECISION_SKIP, m.decisionIgnored -> DecisionKind.Ignored
+        else -> null
+    }
+}
+
+private val CARD_LOCALE: Locale = Locale("tr", "TR")
+
+/** 'ÖĞRENDİM' → 'Öğrendim'; büyük harf bağırıyor gibi okunuyordu. */
+private fun sentenceCase(text: String): String =
+    text.lowercase(CARD_LOCALE).replaceFirstChar { it.titlecase(CARD_LOCALE) }
+
+/**
+ * Kartın başlığındaki kelime ya da ifade.
  *
  * Tek kelime asla ortadan bölünmemeli: Arapça "الإناث" gibi bir kelime
  * satır sonuna denk gelince ikiye ayrılıyor ve okunmaz hâle geliyordu.
- * Sığmadığı sürece punto küçülüyor; alt sınıra kadar. Cümlelerde bölme
- * doğal, orada satırlara izin veriliyor.
+ * Sığmadığı sürece punto adım adım küçülüyor. Eskiden bunu her çizimde
+ * 2 sp küçülterek yapıyorduk; kart ilk açılışta titriyordu. Otomatik boy
+ * ölçümü tek seferde doğru boyu buluyor.
  */
 @Composable
-private fun CardTitle(text: String, startSize: Int, passage: Boolean) {
-    var size by remember(text, startSize) { mutableStateOf(startSize) }
+private fun CardTitle(text: String, passage: Boolean, revealed: Boolean) {
+    val style = MerkezReadingType.cardWord.merge(
+        TextStyle(
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        ),
+    )
+    val modifier = Modifier
+        .fillMaxWidth()
+        .semantics { heading() }
+    val top = if (revealed) TITLE_MAX_OPEN else TITLE_MAX
+    when {
+        !passage -> BasicText(
+            text = text,
+            style = style,
+            softWrap = false,
+            maxLines = 1,
+            autoSize = TextAutoSize.StepBased(TITLE_MIN, top),
+            modifier = modifier,
+        )
 
+        // Uzun ifade beş satıra sığmıyorsa kesmek anlamını götürür; en
+        // küçük boyda tamamı yazılıyor, kart zaten kayıyor.
+        text.length > LONG_PASSAGE -> BasicText(
+            text = text,
+            style = style.copy(fontSize = TITLE_MIN),
+            modifier = modifier,
+        )
+
+        else -> BasicText(
+            text = text,
+            style = style,
+            maxLines = PASSAGE_LINES,
+            overflow = TextOverflow.Ellipsis,
+            autoSize = TextAutoSize.StepBased(TITLE_MIN, if (text.length > 44) TITLE_MAX_OPEN else top),
+            modifier = modifier,
+        )
+    }
+}
+
+/** Okunuş künyesi: harekeli yazım, Latin okunuşu, ezberlenecek biçimler. */
+@Composable
+private fun Reading(text: String) {
     Text(
         text = text,
-        // Kartın yüzü okunan metin: serif, okuma tipinden. Kalınlık da
-        // oradan (600); Bold dosyası olmadığı için 800'e düşüyordu.
-        style = MerkezReadingType.cardWord.copy(fontSize = size.sp),
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
         textAlign = TextAlign.Center,
-        softWrap = passage,
-        maxLines = if (passage) 4 else 1,
-        overflow = TextOverflow.Visible,
-        onTextLayout = { layout ->
-            val tooWide = layout.didOverflowWidth || layout.lineCount > (if (passage) 4 else 1)
-            if (tooWide && size > MIN_TITLE_SIZE) size -= 2
-        },
         modifier = Modifier.fillMaxWidth(),
     )
 }
 
-/** Başlık bundan küçülmüyor; okunaklılığın sınırı. */
-private const val MIN_TITLE_SIZE = 16
-
 /**
- * Kitaptan alınan cümle: alıntı olduğu tırnaktan ve renginden belli.
- * İtalik yok — Literata'nın italik dosyası yok, sahte eğik yazı bozuk
- * görünüyordu.
+ * Kitaptan alınan cümle: alıntı olduğu soldaki çizgiden ve renginden
+ * belli. İtalik yok — Literata'nın italik dosyası yok, sahte eğik yazı
+ * bozuk görünüyordu.
  */
 @Composable
-private fun BookQuote(text: String, color: Color) {
+private fun BookQuote(text: String) {
+    val line = MaterialTheme.colorScheme.outlineVariant
+    RightToLeftIfArabic(text) {
+        Text(
+            text = "“${text.trim().trim('“', '”', '"')}”",
+            style = MerkezReadingType.quote,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    // Çizgi satırın başında: Arapça alıntıda sağda.
+                    val w = QUOTE_RULE.toPx()
+                    val x = if (layoutDirection == LayoutDirection.Rtl) size.width - w else 0f
+                    drawRect(line, topLeft = Offset(x, 0f), size = Size(w, size.height))
+                }
+                .padding(start = MerkezSpacing.sm),
+        )
+    }
+}
+
+/** Etiket üstte, içerik altında: yan sütun farklı genişlikte hizasız duruyordu. */
+@Composable
+private fun LabeledBlock(label: String, content: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        content()
+    }
+}
+
+@Composable
+private fun BodyLine(text: String) {
+    RightToLeftIfArabic(text) {
+        Text(
+            text = text,
+            style = MerkezReadingType.cardBody,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * Bir kullanım kalıbı: önce kalıbın adı, ardından o kalıptaki kelimeler.
+ * Oxford eşdizim sözlüğündeki gibi — "make · take · reach a decision".
+ */
+@Composable
+private fun CollocationLine(group: Collocation) {
+    val accent = MaterialTheme.colorScheme.primary
     Text(
-        text = "\u201C${text.trim().trim('\u201C', '\u201D', '"')}\u201D",
-        style = MerkezReadingType.quote,
-        textAlign = TextAlign.Center,
-        color = color,
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) {
+                append(group.pattern)
+            }
+            append("  ")
+            append(group.words.joinToString(" · "))
+        },
+        style = MerkezReadingType.cardBody,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.fillMaxWidth(),
     )
 }
 
-/** Sola yaslı, "1. 2. 3." diye numaralanmış örnek cümle. */
+/** Başa yaslı, "1. 2. 3." diye numaralanmış örnek cümle. */
 @Composable
 private fun NumberedLine(number: Int, text: String) {
     // Arapça örnekte numara da sağda olmalı: satırın başı sağ taraf.
     // Yazının yönünü Compose kendi çözüyor ama satırın düzenini biz
     // veriyoruz, o yüzden yönü burada çeviriyoruz.
     RightToLeftIfArabic(text) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 8.dp),
-        ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "$number.",
                 style = MerkezReadingType.cardBody,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(24.dp),
             )
+            Spacer(Modifier.width(MerkezSpacing.xs))
             Text(
                 text = text,
                 style = MerkezReadingType.cardBody,
-                textAlign = TextAlign.Start,
+                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
@@ -557,7 +813,7 @@ private fun NumberedLine(number: Int, text: String) {
 /** Metin Arapçaysa içeriği sağdan sola diziyor. */
 @Composable
 private fun RightToLeftIfArabic(text: String, content: @Composable () -> Unit) {
-    if (text.any { it in '\u0600'..'\u06FF' }) {
+    if (text.any { it in '؀'..'ۿ' }) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             content()
         }
@@ -566,90 +822,70 @@ private fun RightToLeftIfArabic(text: String, content: @Composable () -> Unit) {
     }
 }
 
-/** Eş/yakın anlamlı kelimeler mavi rozet içinde. */
-/**
- * Eş anlamlılar mavi, zıt anlamlılar kırmızı, aynı anlam alanından
- * kelimeler nötr rozette. Renk ayrımı şart: aynı kutuda aynı renkte
- * durunca zıt anlamlı, eş anlamlı gibi ezberleniyor.
- */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun WordChips(
-    synonyms: List<String>,
-    antonyms: List<String>,
-    related: List<String>,
-) {
-    val neutral = MaterialTheme.colorScheme.surfaceVariant
-    val onNeutral = MaterialTheme.colorScheme.onSurfaceVariant
-    FlowRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        synonyms.forEach { Chip(it, CHIP_BLUE, Color.White) }
-        antonyms.forEach { Chip(cleanOpposite(it), CHIP_RED, Color.White) }
-        related.forEach { Chip(it, neutral, onNeutral) }
-    }
-}
-
-@Composable
-private fun Chip(text: String, background: Color, content: Color) {
-    Box(
-        modifier = Modifier
-            .background(background, RoundedCornerShape(50))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = content,
-        )
-    }
-}
-
-/** Eski kayıtlarda zıt anlamlılar "scarce (zıt)" diye işaretliydi; renk artık söylüyor. */
+/** Eski kayıtlarda zıt anlamlılar "scarce (zıt)" diye işaretliydi; artık etiket söylüyor. */
 private fun cleanOpposite(word: String): String =
     word.replace("(zıt)", "", ignoreCase = true).trim()
 
-/** Açık ve koyu temada da beyaz yazıyı taşıyan bir mavi. */
-/**
- * Dört kaydırma kararının rengi. Kartın üstündeki yazının ve zeminin
- * rengi aynı yerden geliyor ki ikisi birbiriyle çelişmesin.
- */
-val DECISION_LEARNED = Color(0xFF1565C0)
-val DECISION_STUDIED = Color(0xFF2E7D32)
-val DECISION_LATER = Color(0xFFE65100)
-val DECISION_SKIP = Color(0xFF616161)
+/** Başlık bundan küçülmüyor; okunaklılığın sınırı. */
+private val TITLE_MIN = 18.sp
 
-val CHIP_BLUE = Color(0xFF1565C0)
+/** Kapalı yüzde kelimenin en büyük boyu; okuma tipindeki kart boyu. */
+private val TITLE_MAX = 40.sp
 
-/** Zıt anlamlılar için; beyaz yazıyı her iki temada da taşıyor. */
-val CHIP_RED = Color(0xFFB3261E)
+/** Açık yüzde kelime anlamın önüne geçmesin diye biraz daha küçük. */
+private val TITLE_MAX_OPEN = 32.sp
 
 /**
- * Bir kullanım kalıbı: solda kalıbın adı, sağında o kalıptaki kelimeler.
- * Oxford eşdizim sözlüğündeki gibi — "make · take · reach a decision".
+ * Bundan uzun ifade otomatik boya bırakılmıyor. Dar kartta en küçük boyda
+ * satıra ~18 harf sığıyor; 120'de beşinci satır üç noktayla kesilip
+ * ifadenin sonu kayboluyordu, 80 beş satıra güvenle sığıyor.
  */
-@Composable
-private fun CollocationRow(group: Collocation) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp),
-    ) {
-        Text(
-            text = group.pattern,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.width(58.dp),
-        )
-        Text(
-            text = group.words.joinToString(" · "),
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = TextAlign.Start,
-        )
-    }
-}
+private const val LONG_PASSAGE = 80
+private const val PASSAGE_LINES = 5
+
+/** Alıntının solundaki çizgi; tasarım dilindeki alıntı kalıbı. */
+private val QUOTE_RULE = 3.dp
+
+/** Kalem rengini gösteren nokta. */
+private val PEN_DOT = 8.dp
+
+/** Satır içi yükleme halkasının çizgisi; 16'lık halkada varsayılan çok kalın. */
+private val PROGRESS_STROKE = 2.dp
+
+/** Görsel kartın tamamını kaplayınca metin ekrandan çıkıyordu. */
+private const val IMAGE_WIDTH = 0.72f
+
+/**
+ * Eski karar renkleri. Herkese açık oldukları için kaldırılmadı: tema
+ * okunamayan çizim bloklarında hâlâ işe yarıyorlar ve kart, eski adla
+ * gelen kararı bu renklerden tanıyor. Değerler artık tasarım dilinin açık tema
+ * karar renklerinden geliyor; Compose içinde
+ * `MaterialTheme.merkezColors.decision*` kullan, o koyu temaya da uyuyor.
+ */
+val DECISION_LEARNED = Color(MerkezTokens.ExtendedLight.decisionLearned)
+
+/** Bkz. [DECISION_LEARNED]; yerine `MaterialTheme.merkezColors.decisionStudied`. */
+val DECISION_STUDIED = Color(MerkezTokens.ExtendedLight.decisionStudied)
+
+/** Bkz. [DECISION_LEARNED]; yerine `MaterialTheme.merkezColors.decisionLater`. */
+val DECISION_LATER = Color(MerkezTokens.ExtendedLight.decisionLater)
+
+/** Bkz. [DECISION_LEARNED]; yerine `MaterialTheme.merkezColors.decisionIgnored`. */
+val DECISION_SKIP = Color(MerkezTokens.ExtendedLight.decisionIgnored)
+
+/**
+ * Eski mavi kalem rengi (kelime). Liste satırındaki işaret çizimi hâlâ
+ * kullanıyor; yeni kodda `MaterialTheme.merkezColors.penWord` ya da
+ * [WordChip] kullan.
+ */
+val CHIP_BLUE = Color(MerkezTokens.ExtendedLight.penWord)
+
+/**
+ * Eski kırmızı kalem rengi (ifade). Yeni kodda
+ * `MaterialTheme.merkezColors.penPhrase` ya da [WordChip] kullan; hata
+ * renginden bilerek ayrı.
+ */
+val CHIP_RED = Color(MerkezTokens.ExtendedLight.penPhrase)
 
 /** "kalıp: kelime, kelime" satırlarını çözer; bozuk satırları atlar. */
 fun parseCollocations(text: String): List<Collocation> = text.lines()
@@ -661,31 +897,3 @@ fun parseCollocations(text: String): List<Collocation> = text.lines()
             .filter { it.isNotBlank() }
         if (pattern.isBlank() || words.isEmpty()) null else Collocation(pattern, words)
     }
-
-/**
- * Etiketli tek satır: solda ne olduğu, sağında içeriği. Eşdizim satırlarıyla
- * aynı hizada duruyor ki kart tek bir düzen gibi okunsun.
- */
-@Composable
-private fun LabeledBlock(label: String, text: String) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 4.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.width(74.dp),
-        )
-        if (text.isNotBlank()) {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Start,
-            )
-        }
-    }
-}
-
