@@ -1,113 +1,119 @@
 package com.ahmety.uygulama.feature.subtitles
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ahmety.uygulama.core.designsystem.CredentialCard
+import com.ahmety.uygulama.core.designsystem.CredentialField
+import com.ahmety.uygulama.core.designsystem.InfoSpec
+import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.feature.subtitles.SubtitleSettingsViewModel.Companion.FIELD_API
+import com.ahmety.uygulama.feature.subtitles.SubtitleSettingsViewModel.Companion.FIELD_PASS
+import com.ahmety.uygulama.feature.subtitles.SubtitleSettingsViewModel.Companion.FIELD_USER
 
 /**
- * OpenSubtitles erişim bilgileri.
+ * 'Altyazı ayarları' alt penceresi.
  *
- * Anahtar opensubtitles.com'da ücretsiz hesap açıp "Consumers" sayfasından
- * alınıyor. Kullanıcı adı/parola isteğe bağlı ama girilmesi iyi: girilmezse
- * günlük indirme hakkı çok düşük kalıyor.
+ * Eskiden bir AlertDialog'un içinde ikinci bir pencere gibi açılıyordu;
+ * klavye açılınca alanlar sıkışıyor, dışarı dokunup kapatınca arama ekranı
+ * anahtarın girildiğini öğrenmiyordu. Alt pencere klavyeyle birlikte
+ * yükseliyor, [onDismiss] her kapanış yolunda çağrılıyor.
+ *
+ * @param onChanged kayıt eklenince ya da kaldırılınca; arama ekranı uyarı
+ *  kartını pencere kapanmadan güncelleyebilsin diye.
+ */
+@Composable
+fun SubtitleSettingsSheet(
+    onDismiss: () -> Unit,
+    onChanged: () -> Unit = {},
+    viewModel: SubtitleSettingsViewModel = hiltViewModel(),
+) {
+    MerkezSheet(onDismiss = onDismiss, title = "Altyazı ayarları") {
+        SubtitleSettingsScreen(viewModel = viewModel, onChanged = onChanged)
+    }
+}
+
+/**
+ * OpenSubtitles erişim bilgileri: tek anahtar kartı.
+ *
+ * Anahtar opensubtitles.com'da ücretsiz hesap açıp API consumers
+ * bölümünden alınıyor. Kullanıcı adı ve parola isteğe bağlı ama girilmesi
+ * iyi: girilmezse günlük indirme hakkı çok düşük kalıyor.
  */
 @Composable
 fun SubtitleSettingsScreen(
     modifier: Modifier = Modifier,
     viewModel: SubtitleSettingsViewModel = hiltViewModel(),
+    onChanged: () -> Unit = {},
 ) {
-    val context = LocalContext.current
-    val settings = remember { SubtitleSettings(context) }
-    val test by viewModel.message.collectAsStateWithLifecycle()
+    val account by viewModel.account.collectAsStateWithLifecycle()
+    val check by viewModel.check.collectAsStateWithLifecycle()
+    val changed by rememberUpdatedState(onChanged)
 
-    var apiKey by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf(settings.username) }
-    var password by remember { mutableStateOf("") }
-    var saved by remember { mutableStateOf(settings.maskedKey()) }
+    // Aynı görünüm modeli pencere kapanıp açıldıkça yaşıyor: kayıt dışarıda
+    // (ör. başka ekrandan) değişmişse eski hâli göstermesin, eski deneme
+    // sonucu da bir sonraki açılışta görünmesin.
+    LaunchedEffect(Unit) { viewModel.refresh() }
+    DisposableEffect(Unit) { onDispose { viewModel.resetCheck() } }
 
-    Column(
-        // Yüksekliği çağıran belirliyor: bu ekran hem kendi başına hem de
-        // film hazırlığındaki ayar kutusunun içinde açılıyor.
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (saved.isNotBlank()) {
-            Text(
-                text = "Kayıtlı anahtar: $saved",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-
-        OutlinedTextField(
-            value = apiKey,
-            onValueChange = { apiKey = it },
-            label = { Text("API anahtarı") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
+    // Alanlar kayıtlı değerlerle dolu açılıyor (gizli olanlar gizli). Boş
+    // açılsaydı yalnız kullanıcı adını değiştirmek için anahtarı yeniden
+    // yazmak gerekirdi.
+    val fields = remember(account) {
+        listOf(
+            CredentialField(
+                key = FIELD_API,
+                label = "API anahtarı",
+                secret = true,
+                initial = account.apiKey,
+            ),
+            CredentialField(
+                key = FIELD_USER,
+                label = "Kullanıcı adı",
+                secret = false,
+                optional = true,
+                keyboardType = KeyboardType.Text,
+                initial = account.username,
+            ),
+            CredentialField(
+                key = FIELD_PASS,
+                label = "Parola",
+                secret = true,
+                optional = true,
+                initial = account.password,
+            ),
         )
-        OutlinedTextField(
-            value = username,
-            onValueChange = { username = it },
-            label = { Text("Kullanıcı adı (isteğe bağlı)") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = password,
-            onValueChange = { password = it },
-            label = { Text("Parola (isteğe bağlı)") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = {
-                    if (apiKey.isNotBlank()) settings.apiKey = apiKey
-                    settings.username = username
-                    if (password.isNotBlank()) settings.password = password
-                    apiKey = ""
-                    password = ""
-                    saved = settings.maskedKey()
-                },
-            ) { Text("Kaydet") }
-            TextButton(onClick = viewModel::test) { Text("Bağlantıyı sına") }
-            TextButton(
-                onClick = {
-                    settings.clear()
-                    username = ""
-                    saved = ""
-                },
-            ) { Text("Sil") }
-        }
-
-        test?.let { message ->
-            Text(text = message, style = MaterialTheme.typography.bodyMedium)
-        }
     }
-}
 
+    CredentialCard(
+        title = "OpenSubtitles",
+        purpose = "Film altyazılarını indirmek için",
+        savedHint = account.savedHint,
+        fields = fields,
+        account = account.username.takeIf { it.isNotBlank() }?.let { "Hesap: $it" },
+        onSave = { values ->
+            viewModel.save(values)
+            changed()
+        },
+        onRemove = {
+            viewModel.remove()
+            changed()
+        },
+        onCheck = viewModel::test,
+        checkState = check,
+        help = InfoSpec(
+            title = "Anahtar nereden alınır?",
+            text = "opensubtitles.com'da hesabını aç, API consumers bölümünden ücretsiz anahtar al. " +
+                "Kullanıcı adı ve parola günlük indirme sınırını artırır.",
+        ),
+        removeConfirmText = "Anahtar, kullanıcı adı ve parola silinsin mi?",
+        modifier = modifier,
+    )
+}

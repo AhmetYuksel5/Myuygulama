@@ -1,24 +1,13 @@
 package com.ahmety.uygulama.feature.gestures
 
-import android.accessibilityservice.AccessibilityService
-import android.annotation.SuppressLint
-import android.view.MotionEvent
-import android.graphics.drawable.StateListDrawable
-import android.graphics.drawable.RippleDrawable
-import android.graphics.Canvas
-import android.content.res.ColorStateList
-import android.view.inputmethod.InputMethodManager
-import androidx.core.content.ContextCompat
-import android.content.pm.PackageManager
-import android.content.ContentValues
 import android.Manifest
+import android.accessibilityservice.AccessibilityService
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -26,20 +15,19 @@ import android.provider.CalendarContract
 import android.util.Base64
 import android.view.Display
 import android.view.Gravity
-import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.content.ContextCompat
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,6 +40,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import com.ahmety.uygulama.core.designsystem.R as DsR
 
 /**
  * "Bu ekrana sor": o an ekranda ne varsa yapay zekâya özetletmek,
@@ -90,12 +79,13 @@ internal object ScreenAsk {
             return true
         }
         if (apiKey(service).isBlank()) {
-            toast(service, "OpenAI anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
+            // Yol tarifi yerine kart: ne eksik, ve doğrudan oraya götüren düğme.
+            showMissingKey(service)
             return false
         }
         val pkg = foregroundPackage(service)
         if (pkg != null && isSensitive(pkg)) {
-            toast(service, "Banka ve ödeme uygulamalarında ekrana sor kapalı.")
+            OverlayStyle.toast(service, "Banka ve ödeme uygulamalarında ekrana sor kapalı.")
             return false
         }
         screen = mask(screenText(service))
@@ -117,22 +107,14 @@ internal object ScreenAsk {
     }
 
     private fun close(service: AccessibilityService) {
+        // Kök pencerenin dışarı dokunuşu ve ✕ aynı anda gelebiliyor; ikinci çağrı boşa düşsün.
         val view = root ?: return
-        root = null
-        answer = null
-        dots?.stop()
-        dots = null
+        val card = cardView
+        clearParts()
         handler.removeCallbacksAndMessages(null)
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        val remove = { runCatching { manager?.removeView(view) } }
-        val card = (view as? ViewGroup)?.getChildAt(0)
-        if (card != null && animate(service)) {
-            card.animate().alpha(0f).translationY(-16f * service.resources.displayMetrics.density)
-                .setDuration(150L).setInterpolator(android.view.animation.AccelerateInterpolator())
-                .withEndAction { remove() }.start()
-        } else {
-            remove()
-        }
+        val remove = { runCatching { manager?.removeView(view) }; Unit }
+        if (card != null) OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove) else remove()
     }
 
     // ---- Ekrandan okuma ----
@@ -234,149 +216,116 @@ internal object ScreenAsk {
     // ---- Kart ----
 
     // Kartın parçaları; cevap ve durum değiştikçe güncelleniyor.
+    private var palette: OverlayStyle.Palette? = null
+    private var cardView: View? = null
     private var answerText: TextView? = null
     private var answerPanel: View? = null
     private var loadingRow: View? = null
     private var loadingLabel: TextView? = null
-    private var dots: LoadingDots? = null
     private var errorRow: View? = null
-    private var errorText: TextView? = null
+    private var errorLine: LinearLayout? = null
+    private var errorSettings: View? = null
     private var copyRow: View? = null
-    private var copyIcon: CopyIcon? = null
-    private var copiedPill: View? = null
+    private var copyButton: ImageButton? = null
+    private var copiedLine: View? = null
     private val chipViews = mutableListOf<TextView>()
     private var retry: (() -> Unit)? = null
 
     /** Son isteğin numarası; geç gelen eski cevap yenisinin üstüne yazılmasın. */
     private var requestId = 0
 
+    /** Pencereyi kurar: kök, kart, alt konum, klavye kaldırma, sürükleme, giriş hareketi. */
+    private fun attach(
+        service: AccessibilityService,
+        p: OverlayStyle.Palette,
+        frame: FrameLayout,
+        card: LinearLayout,
+        header: View,
+    ): Boolean {
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
+        frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Yazı girilen kart altta, başparmağın yanında; klavye açılınca onun üstüne çıkıyor.
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = true)
+        val added = runCatching { manager.addView(frame, params) }.isSuccess
+        if (!added) return false
+        root = frame
+        cardView = card
+        palette = p
+        OverlayStyle.liftAboveKeyboard(frame)
+        // Başlık aynı zamanda tutamak: kart altındaki yazıyı (çeviride aslını)
+        // kapatabiliyor; başlıktan tutup her yöne, ekran dışına doğru da çekiliyor.
+        header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
+        // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
+        QuickCursorService.raise()
+        OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
+        return true
+    }
+
+    /**
+     * Anahtar yokken: yol tarifli Toast yerine kart içinde ne eksik olduğunu
+     * söyleyen satır ve doğrudan Anahtarlar sayfasını açan düğme.
+     */
+    private fun showMissingKey(service: AccessibilityService) {
+        val p = OverlayStyle.palette(service)
+        val frame = OverlayStyle.dismissibleWindow(service, { close(service) })
+        val card = OverlayStyle.card(service, p)
+        val header = OverlayStyle.header(service, p, "Ekrana sor", onClose = { close(service) }, dragHandle = true)
+        card.addView(header)
+        card.addView(
+            OverlayStyle.statusLine(service, p, OverlayStyle.Status.WARNING, "OpenAI anahtarı eklenmemiş."),
+            matchWidth(service, OverlayStyle.Space.XS),
+        )
+        val actions = OverlayStyle.wrapRow(service)
+        actions.addView(
+            OverlayStyle.button(service, p, "Ayarları aç", OverlayStyle.Tone.TEXT) {
+                close(service)
+                OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
+            },
+        )
+        card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
+        attach(service, p, frame, card, header)
+    }
+
     private fun show(service: AccessibilityService, source: String) {
         if (screen.isBlank() && image == null) {
-            toast(service, "Ekranda okunacak bir şey bulunamadı.")
+            OverlayStyle.toast(service, "Ekranda okunacak bir şey bulunamadı.")
             return
         }
-        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val metrics = service.resources.displayMetrics
-        val d = metrics.density
-        fun dp(v: Float) = (v * d).toInt()
+        val p = OverlayStyle.palette(service)
         chipViews.clear()
 
-        // Pencere yalnız kart kadar. Önceden ekranın tamamını kaplıyordu ve
-        // imlecin tutamacı dahil her dokunuşu yutuyordu: kart açıkken imleç
-        // çalışmıyordu. Dışarıya dokunuş artık altındakine geçiyor.
-        val frame = object : FrameLayout(service) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    close(service)
-                    return true
-                }
-                return super.dispatchKeyEvent(event)
-            }
-        }
-        frame.clipToPadding = false
-        frame.clipChildren = false
-        frame.setPadding(dp(8f), dp(4f), dp(8f), dp(16f))
-        frame.setOnTouchListener { _, event ->
-            // Pencere kartın gölgesi için biraz geniş; o saydam kenarlara
-            // dokunmak da "dışarısı" sayılıyor.
-            val shown = frame.getChildAt(0)
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && shown != null &&
-                (event.x < shown.left || event.x > shown.right || event.y < shown.top || event.y > shown.bottom)
-            ) {
-                close(service)
-                return@setOnTouchListener true
-            }
-            // Başka bir uygulamaya dokunuşun yeri Android'ce gizleniyor (0,0);
-            // kendi pencerelerimize (imleç tutamacı, kenar şeridi) dokununca
-            // yer geliyor. Yalnız başka uygulamaya dokunmak kartı kapatıyor,
-            // böylece kart açıkken imleç kullanılabiliyor.
-            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && event.rawX == 0f && event.rawY == 0f) {
-                close(service)
-            }
-            false
-        }
+        // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
+        // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
+        val frame = OverlayStyle.dismissibleWindow(service, { close(service) })
+        val card = OverlayStyle.card(service, p)
 
-        val card = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = 20f * d
-                setColor(CARD_BG)
-                setStroke(dp(1f), CARD_STROKE)
-            }
-            // Karartma kalkınca kartı altındaki uygulamadan gölge ve ince
-            // açık kenar ayırıyor: gölge açık ekranlarda, kenar koyularda.
-            elevation = 12f * d
-            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
-            isClickable = true
-            layoutTransition = android.animation.LayoutTransition().apply {
-                enableTransitionType(android.animation.LayoutTransition.CHANGING)
-                setDuration(180L)
-            }
-        }
-
-        // Başlık: aynı zamanda tutamak. Kart altındaki yazıyı kapatıyordu
-        // (çeviride aslı görünmüyordu); başlıktan tutup her yöne, ekranın
-        // dışına doğru da çekilebiliyor.
-        val header = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(
-                TextView(service).apply {
-                    text = "Ekrana sor"
-                    setTextColor(Color.WHITE)
-                    textSize = 17f
-                    typeface = Typeface.DEFAULT_BOLD
-                },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            addView(
-                TextView(service).apply {
-                    text = "⠿"
-                    setTextColor(MUTED)
-                    textSize = 20f
-                    contentDescription = "Kartı taşı"
-                },
-            )
-        }
+        val header = OverlayStyle.header(service, p, "Ekrana sor", onClose = { close(service) }, dragHandle = true)
         card.addView(header)
 
-        // Hazır eylemler
-        val chips = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
+        // Hazır eylemler; ajan bir eylem değil başka bir karta geçiş, bu yüzden
+        // metin düğmesi ve ok simgesiyle ayrı duruyor.
+        val actions = OverlayStyle.wrapRow(service)
         ACTIONS.forEachIndexed { index, (label, prompt) ->
-            val chip = chip(service, label, d) {
-                if (prompt == AGENT) {
-                    close(service)
-                    // Kartın kapanış animasyonundan sonra ajan penceresini açıyoruz.
-                    handler.postDelayed({ ScreenAgent.open(service) }, 180L)
-                    return@chip
-                }
+            val chip = OverlayStyle.chip(service, p, label) {
                 selectChip(index)
                 if (prompt == CALENDAR) addToCalendar(service) else ask(service, prompt)
             }
             chipViews += chip
-            chips.addView(chip)
+            actions.addView(chip)
         }
-        card.addView(
-            HorizontalScrollView(service).apply {
-                isHorizontalScrollBarEnabled = false
-                clipToPadding = false
-                addView(chips)
-                setPadding(0, dp(12f), 0, dp(12f))
+        actions.addView(
+            OverlayStyle.button(service, p, "Ekran ajanı", OverlayStyle.Tone.TEXT, DsR.drawable.mz_ic_chevron_right) {
+                close(service)
+                // Kartın kapanış hareketinden sonra ajan penceresini açıyoruz.
+                handler.postDelayed({ ScreenAgent.open(service) }, 180L)
             },
         )
+        card.addView(actions, matchWidth(service, OverlayStyle.Space.XS))
 
-        // Cevap alanı: kendi zemini olan bir iç panel.
-        // Bir şey sorulana kadar kapalı: boş bir kutu ve "dokun" yazısı yer kaplıyordu.
-        val panel = FrameLayout(service).apply {
-            background = GradientDrawable().apply {
-                cornerRadius = 20f * d
-                setColor(PANEL_BG)
-            }
-            setPadding(dp(12f), dp(12f), dp(12f), dp(12f))
-            visibility = View.GONE
-        }
-        answerPanel = panel
+        // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
+        // kapalı: boş bir kutu ve "dokun" yazısı yer kaplıyordu.
+        val panel = OverlayStyle.panel(service, p).apply { visibility = View.GONE }
         val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
 
         val loading = LinearLayout(service).apply {
@@ -384,25 +333,23 @@ internal object ScreenAsk {
             gravity = Gravity.CENTER_VERTICAL
             visibility = View.GONE
         }
-        val loadingDots = LoadingDots(service)
-        loading.addView(loadingDots, LinearLayout.LayoutParams(dp(30f), dp(12f)))
-        val loadingText = TextView(service).apply {
-            setTextColor(MUTED)
-            textSize = 13f
+        loading.addView(OverlayStyle.loadingDots(service, p))
+        val loadingText = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, color = p.muted).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            setPadding(dp(8f), 0, 0, 0)
         }
-        loading.addView(loadingText)
+        loading.addView(
+            loadingText,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = OverlayStyle.dp(service, OverlayStyle.Space.XS)
+            },
+        )
         content.addView(loading)
 
-        val answerView = TextView(service).apply {
-            text = ""
-            setTextColor(HINT)
-            textSize = 14f
-            setLineSpacing(0f, 1.25f)
+        // Cevap her durumda aynı boyda: önceden boşken 14, dolunca 15'e zıplıyordu.
+        val answerView = OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY_LARGE).apply {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            // Sağ üstteki kopyala simgesinin altına yazı girmesin.
-            setPadding(0, 0, dp(36f), 0)
+            visibility = View.GONE
+            // Bu pencerelerde uzun basıp seçmek çalışmıyor; kopyalamak için ayrı düğme var.
         }
         content.addView(answerView)
 
@@ -410,25 +357,19 @@ internal object ScreenAsk {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
-        val errorMessage = TextView(service).apply {
-            setTextColor(DANGER)
-            textSize = 14f
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        error.addView(errorMessage)
-        error.addView(
-            TextView(service).apply {
-                text = "Tekrar dene"
-                setTextColor(ACCENT)
-                textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
-                minHeight = dp(48f)
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                background = RippleDrawable(ColorStateList.valueOf(RIPPLE), null, null)
-                setOnClickListener { retry?.invoke() }
-            },
+        val errorStatus = OverlayStyle.statusLine(service, p, OverlayStyle.Status.ERROR, "Cevap alınamadı.")
+        error.addView(errorStatus)
+        val errorActions = OverlayStyle.wrapRow(service)
+        errorActions.addView(
+            OverlayStyle.button(service, p, "Yeniden dene", OverlayStyle.Tone.NEUTRAL) { retry?.invoke() },
         )
+        // Anahtar geçersizse sorunu çözecek sayfa bir dokunuş ötede olsun.
+        val openKeys = OverlayStyle.button(service, p, "Ayarları aç", OverlayStyle.Tone.TEXT) {
+            close(service)
+            OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
+        }.apply { visibility = View.GONE }
+        errorActions.addView(openKeys)
+        error.addView(errorActions, matchWidth(service, OverlayStyle.Space.XXS))
         content.addView(error)
 
         var maxAnswer = (metrics.heightPixels * 0.40f).toInt()
@@ -442,252 +383,73 @@ internal object ScreenAsk {
         }
         panel.addView(scroll)
 
-        // Kopyala: bu tür pencerelerde uzun basıp seçmek çalışmıyor; ayrı düğme.
+        // Kopyala satırı cevabın altında: önceden sağ üst köşede cevabın
+        // ilk satırının üstüne biniyordu.
         val copyArea = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
             visibility = View.GONE
         }
-        val pill = TextView(service).apply {
-            text = "Kopyalandı"
-            setTextColor(SUCCESS)
-            textSize = 12f
-            setPadding(dp(8f), dp(3f), dp(8f), dp(3f))
-            // Dolu zemin: cevabın ilk satırının üstüne biniyor, altı görünmesin.
-            background = android.graphics.drawable.LayerDrawable(
-                arrayOf(
-                    GradientDrawable().apply { cornerRadius = 12f * d; setColor(0xFF2E3138.toInt()) },
-                    GradientDrawable().apply { cornerRadius = 12f * d; setColor(SUCCESS_BG) },
-                ),
-            )
-            alpha = 0f
+        val copied = OverlayStyle.statusLine(service, p, OverlayStyle.Status.OK, "Kopyalandı").apply {
+            visibility = View.INVISIBLE
         }
-        val icon = CopyIcon(service).apply {
-            contentDescription = "Kopyala"
-            isClickable = true
-            background = RippleDrawable(ColorStateList.valueOf(RIPPLE), null, null)
-            setOnClickListener { copyAnswer(service) }
-        }
-        copyArea.addView(pill)
-        copyArea.addView(icon, LinearLayout.LayoutParams(dp(40f), dp(40f)))
-        panel.addView(
-            copyArea,
-            FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END,
-            ).apply { setMargins(0, -dp(10f), -dp(10f), 0) },
+        copyArea.addView(copied, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val copy = OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_copy, "Kopyala", { copyAnswer(service) })
+        copyArea.addView(
+            copy,
+            LinearLayout.LayoutParams(OverlayStyle.dp(service, OverlayStyle.Size.TOUCH), OverlayStyle.dp(service, OverlayStyle.Size.TOUCH)).apply {
+                // Dokunma alanı 48, simge 20: panel dolgusuna taşırıyoruz ki simge kenarla hizalı dursun.
+                marginEnd = -OverlayStyle.dp(service, OverlayStyle.Space.SM)
+                bottomMargin = -OverlayStyle.dp(service, OverlayStyle.Space.XS)
+            },
         )
-        card.addView(panel)
+        panel.addView(copyArea, matchWidth(service, 0))
+        card.addView(panel, matchWidth(service, OverlayStyle.Space.XS))
 
         // Soru kutusu ve gönder düğmesi
-        val input = EditText(service).apply {
-            hint = "Ekrana dair bir şey sor…"
-            setHintTextColor(HINT_INPUT)
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setSingleLine(true)
-            minHeight = dp(48f)
-            background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), field(d, ACCENT))
-                addState(intArrayOf(), field(d, CARD_STROKE))
-            }
-            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
-        }
-        val send = SendButton(service).apply {
-            contentDescription = "Sor"
-            foreground = RippleDrawable(
-                ColorStateList.valueOf(0x40000000),
-                null,
-                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.BLACK) },
-            )
-            isEnabled = false
-            alpha = 0.4f
-        }
-        fun sendInput() {
-            val question = input.text.toString().trim()
-            if (question.isEmpty()) return
+        lateinit var input: OverlayStyle.InputRow
+        input = OverlayStyle.inputRow(service, p, "Ekrana dair bir şey sor…", "Gönder") { question ->
             // Kendi sorun internette de aranabiliyor; hazır düğmeler yalnız ekrana bakıyor.
             selectChip(-1)
             ask(service, question, search = true)
-            input.setText("")
-            input.clearFocus()
-            (service.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-                ?.hideSoftInputFromWindow(input.windowToken, 0)
+            input.hideKeyboard()
         }
-        input.addTextChangedListener(
-            object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    val ready = !s.isNullOrBlank()
-                    send.isEnabled = ready
-                    send.alpha = if (ready) 1f else 0.4f
-                }
-            },
-        )
-        input.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                sendInput()
-                true
-            } else {
-                false
-            }
-        }
-        send.setOnClickListener { sendInput() }
         // Klavye açıkken cevap alanı kısalıyor: uzun bir cevap soru kutusunu
         // klavyenin altına itiyordu.
-        input.setOnFocusChangeListener { _, focused ->
+        input.field.setOnFocusChangeListener { _, focused ->
             maxAnswer = (metrics.heightPixels * if (focused) 0.18f else 0.40f).toInt()
             scroll.requestLayout()
         }
-        val inputRow = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12f), 0, 0)
-            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(
-                send,
-                LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { marginStart = dp(8f) },
-            )
-        }
-        card.addView(inputRow)
-
-        val width = minOf(metrics.widthPixels - dp(16f), dp(560f))
-        frame.addView(card, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        card.addView(input.root, matchWidth(service, OverlayStyle.Space.SM))
 
         answerText = answerView
+        answerPanel = panel
         loadingRow = loading
         loadingLabel = loadingText
-        dots = loadingDots
         errorRow = error
-        errorText = errorMessage
+        errorLine = errorStatus
+        errorSettings = openKeys
         copyRow = copyArea
-        copyIcon = icon
-        copiedPill = pill
+        copyButton = copy
+        copiedLine = copied
         answer = answerView
 
-        // Pencere kart kadar ve sol üstten konumlanıyor: sürüklenince yeri
-        // değişebilsin. Sınır dışına çıkabilmesi için ekran sınırı kapalı.
-        val windowWidth = width + frame.paddingLeft + frame.paddingRight
-        val params = WindowManager.LayoutParams(
-            windowWidth,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            // Odaklanabilir: soru kutusuna yazılabilsin, geri tuşu karta gelsin.
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (metrics.widthPixels - windowWidth) / 2
-            // Durum çubuğunun altından başlıyor: o şerit bildirim perdesine kalsın.
-            y = statusBar(service)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-        }
-        dragBy(header, frame, params, manager, metrics, dp(72f), statusBar(service))
-        runCatching {
-            manager.addView(frame, params)
-            root = frame
-        }
-        // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
-        QuickCursorService.raise()
-        if (animate(service)) {
-            card.alpha = 0f
-            card.translationY = -16f * d
-            card.animate().alpha(1f).translationY(0f).setDuration(200L)
-                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
-        }
+        if (!attach(service, p, frame, card, header)) clearParts()
     }
 
-    /**
-     * [handle]'dan tutulunca pencereyi parmakla birlikte taşır. Kart sağa,
-     * sola ve aşağı ekranın dışına itilebiliyor; yalnız başlığın [keep]
-     * kadarı ekranda kalıyor ki geri çekilebilsin. Yukarıda durum çubuğunda
-     * duruyor: o şerit bildirim perdesine ait.
-     */
-    @SuppressLint("ClickableViewAccessibility")
-    private fun dragBy(
-        handle: View,
-        window: View,
-        params: WindowManager.LayoutParams,
-        manager: WindowManager,
-        metrics: android.util.DisplayMetrics,
-        keep: Int,
-        top: Int,
-    ) {
-        var startX = 0f
-        var startY = 0f
-        var fromX = 0
-        var fromY = 0
-        handle.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = event.rawX
-                    startY = event.rawY
-                    fromX = params.x
-                    fromY = params.y
-                    true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = (fromX + (event.rawX - startX).toInt())
-                        .coerceIn(keep - params.width, metrics.widthPixels - keep)
-                    params.y = (fromY + (event.rawY - startY).toInt())
-                        .coerceIn(top, metrics.heightPixels - keep)
-                    runCatching { manager.updateViewLayout(window, params) }
-                    true
-                }
-
-                else -> true
-            }
+    /** Tam genişlikte, üstünde [topDp] boşluk bırakan yerleşim. */
+    private fun matchWidth(context: Context, topDp: Int) =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = OverlayStyle.dp(context, topDp)
         }
-    }
-
-    private fun field(d: Float, stroke: Int) = GradientDrawable().apply {
-        cornerRadius = 24f * d
-        setColor(FIELD_BG)
-        setStroke((1 * d).toInt(), stroke)
-    }
-
-    private fun chip(service: Context, label: String, d: Float, onClick: () -> Unit) =
-        TextView(service).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            gravity = Gravity.CENTER
-            // 48 dp'den %35 kısa; üç düğme dikeyde fazla yer kaplıyordu.
-            minHeight = (31 * d).toInt()
-            setPadding((16 * d).toInt(), (5 * d).toInt(), (16 * d).toInt(), (5 * d).toInt())
-            background = chipBackground(d, selected = false)
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = (8 * d).toInt() }
-            isClickable = true
-            setOnClickListener { onClick() }
-        }
-
-    private fun chipBackground(d: Float, selected: Boolean): RippleDrawable {
-        val shape = GradientDrawable().apply {
-            // Tam oval: yarıçap yüksekliğin yarısından büyük.
-            cornerRadius = 100f * d
-            setColor(if (selected) ACCENT_BG else CHIP_BG)
-            setStroke((1 * d).toInt(), if (selected) ACCENT else CHIP_STROKE)
-        }
-        return RippleDrawable(ColorStateList.valueOf(RIPPLE), shape, null)
-    }
 
     private var selected = -1
 
     /** Dokunulan eylem vurgulanıyor; -1 hiçbiri (kendi sorusu). */
     private fun selectChip(index: Int) {
         selected = index
-        val d = chipViews.firstOrNull()?.resources?.displayMetrics?.density ?: return
-        chipViews.forEachIndexed { i, chip -> chip.background = chipBackground(d, i == index) }
+        val p = palette ?: return
+        chipViews.forEachIndexed { i, chip -> OverlayStyle.selectChip(chip, p, i == index) }
     }
 
     // ---- Durumlar ----
@@ -704,13 +466,12 @@ internal object ScreenAsk {
         answerText?.visibility = View.GONE
         loadingLabel?.text = label
         answerPanel?.visibility = View.VISIBLE
+        // Noktalar görünür olunca kendiliğinden yanıp sönmeye başlıyor.
         loadingRow?.visibility = View.VISIBLE
-        dots?.start()
     }
 
     private fun endLoading() {
         chipViews.forEach { it.isEnabled = true; it.alpha = 1f }
-        dots?.stop()
         loadingRow?.visibility = View.GONE
     }
 
@@ -719,75 +480,95 @@ internal object ScreenAsk {
         lastAnswer = text.trim()
         answerText?.apply {
             this.text = lastAnswer
-            setTextColor(ANSWER)
-            textSize = 15f
             visibility = View.VISIBLE
         }
-        copyIcon?.done = false
-        copiedPill?.alpha = 0f
+        resetCopy()
         copyRow?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
-    private fun showError(message: String, again: () -> Unit) {
+    private fun showError(message: String, keyProblem: Boolean = false, again: () -> Unit) {
         endLoading()
         retry = again
         answerText?.visibility = View.GONE
-        errorText?.text = "⚠  $message"
+        val p = palette
+        val line = errorLine
+        if (p != null && line != null) OverlayStyle.updateStatusLine(line, p, OverlayStyle.Status.ERROR, message)
+        errorSettings?.visibility = if (keyProblem) View.VISIBLE else View.GONE
         errorRow?.visibility = View.VISIBLE
     }
 
-    /** Ham hata yerine ne olduğunu söyleyen Türkçe bir cümle. */
+    /** Ham hata yerine ne olduğunu ve ne yapılacağını söyleyen Türkçe cümle. */
     private fun friendly(error: Throwable): String {
         val text = error.message.orEmpty()
         return when {
-            error is java.net.SocketTimeoutException -> "Bağlantı yavaş, yanıt gelmedi."
-            error is java.net.UnknownHostException -> "İnternet bağlantısı yok."
-            "401" in text || "API key" in text -> "OpenAI anahtarı geçersiz."
+            error is java.net.SocketTimeoutException -> "Bağlantı yavaş, cevap gelmedi. Biraz sonra yeniden dene."
+            error is java.net.UnknownHostException -> "İnternet bağlantısı yok. Bağlanınca yeniden dene."
+            isKeyError(error) -> "OpenAI anahtarı geçersiz."
             "429" in text || "quota" in text -> "OpenAI kotası doldu."
             else -> "Cevap alınamadı."
         }
+    }
+
+    private fun isKeyError(error: Throwable): Boolean {
+        val text = error.message.orEmpty()
+        return "401" in text || "API key" in text
     }
 
     private fun copyAnswer(service: Context) {
         if (lastAnswer.isBlank()) return
         val clipboard = service.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
         clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Ekrana sor", lastAnswer))
-        copyIcon?.let { icon ->
-            icon.done = true
+        val p = palette
+        copyButton?.let { button ->
+            button.setImageResource(DsR.drawable.mz_ic_check)
+            if (p != null) button.imageTintList = ColorStateList.valueOf(p.success)
+            button.contentDescription = "Kopyalandı"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                icon.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                button.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
             }
         }
-        copiedPill?.animate()?.alpha(1f)?.setDuration(150L)?.start()
+        copiedLine?.visibility = View.VISIBLE
         handler.removeCallbacks(uncopy)
         handler.postDelayed(uncopy, 1_500L)
     }
 
-    private val uncopy = Runnable {
-        copyIcon?.done = false
-        copiedPill?.animate()?.alpha(0f)?.setDuration(150L)?.start()
+    private fun resetCopy() {
+        val p = palette
+        copyButton?.let { button ->
+            button.setImageResource(DsR.drawable.mz_ic_copy)
+            if (p != null) button.imageTintList = ColorStateList.valueOf(p.muted)
+            button.contentDescription = "Kopyala"
+        }
+        copiedLine?.visibility = View.INVISIBLE
     }
 
-    private fun statusBar(service: Context): Int {
-        val id = service.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) service.resources.getDimensionPixelSize(id) else (24 * service.resources.displayMetrics.density).toInt()
+    private val uncopy = Runnable { resetCopy() }
+
+    private fun clearParts() {
+        root = null
+        cardView = null
+        answer = null
+        answerText = null
+        answerPanel = null
+        loadingRow = null
+        loadingLabel = null
+        errorRow = null
+        errorLine = null
+        errorSettings = null
+        copyRow = null
+        copyButton = null
+        copiedLine = null
+        chipViews.clear()
+        retry = null
     }
 
-    /** Sistem animasyonları kapatıldıysa kart da kıpırdamasın. */
-    private fun animate(service: Context): Boolean = runCatching {
-        android.provider.Settings.Global.getFloat(
-            service.contentResolver,
-            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
-            1f,
-        ) > 0f
-    }.getOrDefault(true)
 
     // ---- Yapay zekâ ----
 
     private fun ask(service: AccessibilityService, prompt: String, search: Boolean = false) {
         if (answer == null) return
         val id = ++requestId
-        showLoading(if (search) "Bakıyorum, gerekirse internette arıyorum…" else "Bakıyorum…")
+        showLoading(if (search) "Ekrana bakıyorum, gerekirse internette arıyorum…" else "Ekrana bakıyorum…")
         val key = apiKey(service)
         Thread {
             val result = runCatching {
@@ -803,7 +584,7 @@ internal object ScreenAsk {
                     while (turns.size > MAX_TURNS) turns.removeAt(0)
                     showAnswer(it)
                 }
-                    .onFailure { showError(friendly(it)) { ask(service, prompt, search) } }
+                    .onFailure { showError(friendly(it), isKeyError(it)) { ask(service, prompt, search) } }
             }
         }.start()
     }
@@ -825,18 +606,18 @@ internal object ScreenAsk {
                 if (answer == null || id != requestId) return@post
                 val again = { addToCalendar(service) }
                 val event = result.getOrElse {
-                    showError(friendly(it), again)
+                    showError(friendly(it), isKeyError(it), again)
                     return@post
                 }
                 if (!event.optBoolean("found")) {
-                    showError("Ekranda bir iş, keşif ya da randevu bulunamadı.", again)
+                    showError("Ekranda bir iş, keşif ya da randevu bulunamadı.", again = again)
                     return@post
                 }
                 val kind = event.optString("kind", "is")
                 val allDay = kind == "is"
                 val date = runCatching { java.time.LocalDate.parse(event.optString("date").trim()) }.getOrNull()
                 if (date == null) {
-                    showError("Tarih anlaşılamadı.", again)
+                    showError("Tarih anlaşılamadı.", again = again)
                     return@post
                 }
                 val (start, end) = if (allDay) {
@@ -897,9 +678,9 @@ internal object ScreenAsk {
                     .putExtra(CalendarContract.Events.DESCRIPTION, record.description)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 close(service)
-                toast(service, "\"Yeşil temizlik\" takvimi bulunamadı; takvimi sen seç.")
+                OverlayStyle.toast(service, "\"Yeşil temizlik\" takvimi bulunamadı; takvimi sen seç.")
                 runCatching { service.startActivity(intent) }
-                    .onFailure { toast(service, "Takvim uygulaması açılamadı.") }
+                    .onFailure { OverlayStyle.toast(service, "Takvim uygulaması açılamadı.") }
             }
         }.start()
     }
@@ -1104,12 +885,8 @@ internal object ScreenAsk {
         context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
             .getString("openai_key", null).orEmpty().trim()
 
-    private fun toast(context: Context, text: String) {
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
-    }
 
     private const val CALENDAR = "takvim"
-    private const val AGENT = "ajan"
 
     /** Sonraki soruya eklenen en fazla soru-cevap sayısı. */
     private const val MAX_TURNS = 6
@@ -1117,26 +894,9 @@ internal object ScreenAsk {
         "Çevir" to "Ekrandaki yabancı dildeki yazıyı Türkçeye çevir. Yalnız çeviriyi yaz.",
         "Cevap yaz" to "Bu bir yazışmaysa son gelen mesaja kısa, kibar, doğal bir Türkçe cevap taslağı yaz. Yalnız cevabı yaz.",
         "Takvime ekle" to CALENDAR,
-        "Ekran ajanı" to AGENT,
     )
+    // "Ekran ajanı" burada değil: bir soru değil başka karta geçiş, kartta ayrı düğme.
 
-    // Kartın renkleri; diğer katmanlarla aynı koyu zemin.
-    private const val CARD_BG = 0xF724272E.toInt()
-    private const val CARD_STROKE = 0x33FFFFFF
-    private const val PANEL_BG = 0x0DFFFFFF
-    private const val FIELD_BG = 0x1AFFFFFF
-    private const val CHIP_BG = 0x1FFFFFFF
-    private const val CHIP_STROKE = 0x29FFFFFF
-    private const val RIPPLE = 0x40FFFFFF
-    private const val MUTED = 0xA6FFFFFF.toInt()
-    private const val HINT = 0x8CFFFFFF.toInt()
-    private const val HINT_INPUT = 0x99FFFFFF.toInt()
-    private const val ANSWER = 0xF2FFFFFF.toInt()
-    private const val ACCENT = 0xFF8AB4F8.toInt()
-    private const val ACCENT_BG = 0x338AB4F8
-    private const val DANGER = 0xFFF28B82.toInt()
-    private const val SUCCESS = 0xFF81C995.toInt()
-    private const val SUCCESS_BG = 0x3381C995
 
     private const val DAY_MILLIS = 86_400_000L
 
@@ -1190,113 +950,5 @@ Bilmediğini uydurma: mahalle, telefon, m², oda, tutar gibi eksik ya da emin ol
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
-    }
-}
-
-/** Yükleniyor: sırayla yanıp sönen üç nokta. */
-internal class LoadingDots(context: Context) : View(context) {
-    private val d = resources.displayMetrics.density
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-    private var phase = 0f
-    private var animator: android.animation.ValueAnimator? = null
-
-    fun start() {
-        if (animator != null) return
-        animator = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 900L
-            repeatCount = android.animation.ValueAnimator.INFINITE
-            interpolator = android.view.animation.LinearInterpolator()
-            addUpdateListener {
-                phase = it.animatedValue as Float
-                invalidate()
-            }
-            start()
-        }
-    }
-
-    fun stop() {
-        animator?.cancel()
-        animator = null
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val r = 3f * d
-        val gap = 10f * d
-        for (i in 0 until 3) {
-            // Her nokta 160 ms arayla tepe yapıyor.
-            val t = ((phase - i * 0.18f) % 1f + 1f) % 1f
-            val wave = if (t < 0.5f) t * 2f else (1f - t) * 2f
-            paint.alpha = ((0.3f + 0.7f * wave) * 0.7f * 255).toInt()
-            canvas.drawCircle(r + i * gap, height / 2f, r, paint)
-        }
-    }
-}
-
-/** Kopyala simgesi: iki kaydırılmış yuvarlak dikdörtgen; kopyalanınca onay işareti. */
-internal class CopyIcon(context: Context) : View(context) {
-    private val d = resources.displayMetrics.density
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeWidth = 1.75f * d
-        strokeCap = android.graphics.Paint.Cap.ROUND
-        strokeJoin = android.graphics.Paint.Join.ROUND
-    }
-    private val box = android.graphics.RectF()
-    private val path = android.graphics.Path()
-    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF2B2E35.toInt() }
-
-    var done = false
-        set(value) {
-            field = value
-            invalidate()
-        }
-
-    override fun onDraw(canvas: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        val s = 9f * d
-        if (done) {
-            paint.color = 0xFF81C995.toInt()
-            path.reset()
-            path.moveTo(cx - s * 0.7f, cy)
-            path.lineTo(cx - s * 0.15f, cy + s * 0.55f)
-            path.lineTo(cx + s * 0.75f, cy - s * 0.55f)
-            canvas.drawPath(path, paint)
-            return
-        }
-        paint.color = 0xB3FFFFFF.toInt()
-        val r = 2.5f * d
-        box.set(cx - s * 0.35f, cy - s * 0.75f, cx + s * 0.85f, cy + s * 0.45f)
-        canvas.drawRoundRect(box, r, r, paint)
-        // Öndeki dikdörtgen dolu: arkadakinin çizgileri içinden geçmesin.
-        box.set(cx - s * 0.85f, cy - s * 0.35f, cx + s * 0.35f, cy + s * 0.85f)
-        canvas.drawRoundRect(box, r, r, fill)
-        canvas.drawRoundRect(box, r, r, paint)
-    }
-}
-
-/** Gönder: mavi yuvarlak içinde ok. */
-internal class SendButton(context: Context) : View(context) {
-    private val d = resources.displayMetrics.density
-    private val disc = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8AB4F8.toInt() }
-    private val arrow = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF10131A.toInt() }
-    private val path = android.graphics.Path()
-
-    init {
-        isClickable = true
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        val cx = width / 2f
-        val cy = height / 2f
-        canvas.drawCircle(cx, cy, width / 2f, disc)
-        val s = 9f * d
-        path.reset()
-        path.moveTo(cx - s * 0.8f, cy - s)
-        path.lineTo(cx + s, cy)
-        path.lineTo(cx - s * 0.8f, cy + s)
-        path.lineTo(cx - s * 0.35f, cy)
-        path.close()
-        canvas.drawPath(path, arrow)
     }
 }

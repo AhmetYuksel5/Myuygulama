@@ -2,47 +2,36 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Path
-import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
-import android.graphics.drawable.StateListDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.text.TextUtils
 import android.util.Base64
 import android.view.Display
 import android.view.Gravity
-import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
-import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.view.ViewCompat
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -57,6 +46,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import com.ahmety.uygulama.core.designsystem.R as DsR
 
 /**
  * Bilgisayarsız ekran kontrol ajanı.
@@ -100,7 +90,6 @@ internal object ScreenAgent {
     private var pillRoot: View? = null
     private var pillParams: WindowManager.LayoutParams? = null
     private var pillStatus: TextView? = null
-    private var pillDots: LoadingDots? = null
 
     /** Ajan o an bir görevi yürütüyor mu. */
     val active: Boolean get() = running
@@ -121,11 +110,13 @@ internal object ScreenAgent {
         }
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            toast(service, "Gemini veya Claude anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
+            // Yol tarifi yerine kart: ne eksik, ve doğrudan Anahtarlar sayfasını açan düğme.
+            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS)
             return false
         }
         findSensitivePackage(service)?.let { pkg ->
-            toast(service, "${appLabel(service, pkg)} ajana kapalı: My Uygulama → Yapay zekâ → Ajanın çalışabileceği bankalar.")
+            // Bankalara izin Ekran ajanı sayfasındaki Bankalar bölümünde veriliyor.
+            showNotice(service, "${appLabel(service, pkg)} ajana kapalı.", MerkezDeepLink.Route.AGENT)
             return false
         }
         val recent = freshSession()
@@ -140,12 +131,12 @@ internal object ScreenAgent {
      */
     fun startScheduled(service: AccessibilityService, task: String) {
         if (running) {
-            AgentScheduler.notify(service, "Zamanlanmış görev atlandı", "Ajan o sırada başka bir görevdeydi: ${task.take(80)}")
+            AgentScheduler.notify(service, AgentScheduler.TITLE_NOT_STARTED, task, "ajan o sırada başka bir görevdeydi")
             return
         }
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            AgentScheduler.notify(service, "Zamanlanmış görev çalışamadı", "Gemini veya Claude anahtarı girilmemiş.")
+            AgentScheduler.notify(service, AgentScheduler.TITLE_NOT_STARTED, task, "Gemini ya da Claude anahtarı eklenmemiş")
             return
         }
         val provider = when {
@@ -203,7 +194,7 @@ internal object ScreenAgent {
                     val stepInfo = if (session.totalSteps > 0) " (${session.totalSteps}. adımda)" else ""
                     val outcome = AgentOutcome(
                         kind = OutcomeKind.STOPPED,
-                        message = "İşlem durduruldu$stepInfo. İstersen alttan düzeltme yazıp kaldığın yerden devam ettirebilirsin.",
+                        message = "İşlem durduruldu$stepInfo. İstersen alttan düzeltme yazıp kaldığı yerden devam ettirebilirsin.",
                     )
                     session.lastOutcome = outcome
                     session.updatedAtMs = System.currentTimeMillis()
@@ -226,17 +217,13 @@ internal object ScreenAgent {
 
     // ---- Görev giriş kartı ----
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun showPrompt(
         service: AccessibilityService,
         config: AgentConfig,
         recentSession: AgentSession?,
     ) {
         closeResult(service)
-        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val metrics = service.resources.displayMetrics
-        val d = metrics.density
-        fun dp(v: Float) = (v * d).toInt()
+        val p = OverlayStyle.palette(service)
 
         // Seçili sağlayıcının anahtarı boşsa ama öbürü kayıtlıysa onu seçiyoruz;
         // kullanıcı ayar ekranına dönmek zorunda kalmasın.
@@ -248,59 +235,30 @@ internal object ScreenAgent {
         }
         var alwaysScreenshot = recentSession?.alwaysScreenshot ?: false
 
-        val frame = dismissibleFrame(service) { closePrompt(service) }
-        val card = darkCard(service, d)
-
-        val header = cardHeader(service, "Ekran ajanı", d) { closePrompt(service) }
+        val frame = OverlayStyle.dismissibleWindow(service, { closePrompt(service) })
+        val card = OverlayStyle.card(service, p)
+        val header = OverlayStyle.header(service, p, "Ekran ajanı", onClose = { closePrompt(service) }, dragHandle = true)
         card.addView(header)
 
         // Yakın zamanda yarım kalmış veya bitmiş bir oturum varsa tek dokunuşla
-        // kaldığı yerden devam etme şeridi sunuyoruz.
+        // kaldığı yerden devam etme paneli sunuyoruz.
         if (recentSession != null) {
-            val resumeBox = LinearLayout(service).apply {
-                orientation = LinearLayout.VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = 14f * d
-                    setColor(PANEL_BG)
-                    setStroke(dp(1f), CARD_STROKE)
-                }
-                setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(10f) }
-            }
+            val resumeBox = OverlayStyle.panel(service, p)
             resumeBox.addView(
-                TextView(service).apply {
-                    text = "Önceki görev: ${recentSession.goal}"
-                    setTextColor(Color.WHITE)
-                    textSize = 13f
-                    typeface = Typeface.DEFAULT_BOLD
-                    maxLines = 2
-                    ellipsize = TextUtils.TruncateAt.END
-                },
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Önceki görev: ${recentSession.goal}", maxLines = 2),
             )
             val detail = recentSession.stateSummary.ifBlank {
                 recentSession.lastOutcome?.message.orEmpty()
             }
             if (detail.isNotBlank()) {
                 resumeBox.addView(
-                    TextView(service).apply {
-                        text = detail
-                        setTextColor(MUTED)
-                        textSize = 12f
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                        setPadding(0, dp(3f), 0, 0)
-                    },
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, detail, color = p.muted, maxLines = 2),
+                    matchWidth(service, OverlayStyle.Space.XXS),
                 )
             }
-            val resumeActions = LinearLayout(service).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(8f), 0, 0)
-            }
+            val resumeActions = OverlayStyle.wrapRow(service)
             resumeActions.addView(
-                optionChip(service, "Kaldığı yerden devam et", d, accent = true) {
+                OverlayStyle.chip(service, p, "Kaldığı yerden devam et", selected = true) {
                     closePrompt(service)
                     val lastOutcome = recentSession.lastOutcome
                     if (lastOutcome != null && lastOutcome.kind == OutcomeKind.ASK) {
@@ -325,69 +283,111 @@ internal object ScreenAgent {
                 },
             )
             resumeActions.addView(
-                optionChip(service, "Temizle", d, accent = false) {
+                OverlayStyle.chip(service, p, "Temizle") {
                     currentSession = null
                     resumeBox.visibility = View.GONE
                 },
             )
-            resumeBox.addView(resumeActions)
-            card.addView(resumeBox)
+            resumeBox.addView(resumeActions, matchWidth(service, OverlayStyle.Space.XS))
+            card.addView(resumeBox, matchWidth(service, OverlayStyle.Space.XS))
         }
 
-        // Sağlayıcı ve görüntü seçenekleri
-        val optionsRow = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10f), 0, dp(4f))
+        // Sağlayıcı ve ekran görüntüsü seçenekleri her görevde değişmiyor;
+        // tek çipin arkasında yerinde açılıyor ki kart kısa kalsın.
+        val options = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
         }
-
+        val providerRow = OverlayStyle.wrapRow(service)
         lateinit var geminiChip: TextView
         lateinit var claudeChip: TextView
-        lateinit var shotChip: TextView
+        lateinit var neededChip: TextView
+        lateinit var everyChip: TextView
+
+        // Anahtarı olmayan sağlayıcı seçilince yarı soluk çip yerine ne eksik
+        // olduğunu söyleyen satır ve anahtarı ekleme düğmesi çıkıyor.
+        val keyWarning = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+        }
+        val keyLine = OverlayStyle.statusLine(service, p, OverlayStyle.Status.WARNING, "")
+        keyWarning.addView(keyLine, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        keyWarning.addView(
+            OverlayStyle.button(service, p, "Ekle", OverlayStyle.Tone.TEXT) {
+                closePrompt(service)
+                OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
+            },
+        )
 
         fun refreshChips() {
-            geminiChip.background = chipBackground(d, selectedProvider == PROVIDER_GEMINI)
-            geminiChip.alpha = if (config.geminiKey.isNotBlank()) 1f else 0.4f
-            claudeChip.background = chipBackground(d, selectedProvider == PROVIDER_CLAUDE)
-            claudeChip.alpha = if (config.claudeKey.isNotBlank()) 1f else 0.4f
-            shotChip.background = chipBackground(d, alwaysScreenshot)
-            shotChip.text = if (alwaysScreenshot) "Görüntü: Her adım" else "Görüntü: Akıllı"
+            OverlayStyle.selectChip(geminiChip, p, selectedProvider == PROVIDER_GEMINI)
+            OverlayStyle.selectChip(claudeChip, p, selectedProvider == PROVIDER_CLAUDE)
+            OverlayStyle.selectChip(neededChip, p, !alwaysScreenshot)
+            OverlayStyle.selectChip(everyChip, p, alwaysScreenshot)
         }
 
-        geminiChip = optionChip(service, "Gemini", d, accent = false) {
-            if (config.geminiKey.isBlank()) {
-                toast(service, "Gemini anahtarı girilmemiş.")
-            } else {
-                selectedProvider = PROVIDER_GEMINI
-                saveSelectedProvider(service, PROVIDER_GEMINI)
-                refreshChips()
+        fun pickProvider(provider: String, key: String, name: String) {
+            if (key.isBlank()) {
+                OverlayStyle.updateStatusLine(keyLine, p, OverlayStyle.Status.WARNING, "$name anahtarı yok")
+                keyWarning.visibility = View.VISIBLE
+                return
             }
+            keyWarning.visibility = View.GONE
+            selectedProvider = provider
+            saveSelectedProvider(service, provider)
+            refreshChips()
         }
-        claudeChip = optionChip(service, "Claude", d, accent = false) {
-            if (config.claudeKey.isBlank()) {
-                toast(service, "Claude anahtarı girilmemiş.")
-            } else {
-                selectedProvider = PROVIDER_CLAUDE
-                saveSelectedProvider(service, PROVIDER_CLAUDE)
-                refreshChips()
-            }
+
+        geminiChip = OverlayStyle.chip(service, p, "Gemini") {
+            pickProvider(PROVIDER_GEMINI, config.geminiKey, "Gemini")
         }
-        shotChip = optionChip(service, "Görüntü: Akıllı", d, accent = false) {
-            alwaysScreenshot = !alwaysScreenshot
+        claudeChip = OverlayStyle.chip(service, p, "Claude") {
+            pickProvider(PROVIDER_CLAUDE, config.claudeKey, "Claude")
+        }
+        neededChip = OverlayStyle.chip(service, p, "Gerektiğinde") {
+            alwaysScreenshot = false
+            refreshChips()
+        }
+        everyChip = OverlayStyle.chip(service, p, "Her adımda") {
+            alwaysScreenshot = true
             refreshChips()
         }
         refreshChips()
-        optionsRow.addView(geminiChip)
-        optionsRow.addView(claudeChip)
-        optionsRow.addView(shotChip)
-        card.addView(optionsRow)
+        providerRow.addView(geminiChip)
+        providerRow.addView(claudeChip)
+        val shotRow = OverlayStyle.wrapRow(service)
+        shotRow.addView(neededChip)
+        shotRow.addView(everyChip)
 
-        val inputRow = buildInputRow(
-            service = service,
-            d = d,
-            hintText = "Ne yapayım? Örn. ayarlardan … yap",
-            sendDesc = "Başlat",
-        ) { goal ->
+        options.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Yapay zekâ", color = p.muted),
+            matchWidth(service, OverlayStyle.Space.XS),
+        )
+        options.addView(providerRow, matchWidth(service, OverlayStyle.Space.XXS))
+        options.addView(keyWarning, matchWidth(service, 0))
+        options.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Ekran görüntüsü", color = p.muted),
+            matchWidth(service, OverlayStyle.Space.XS),
+        )
+        options.addView(shotRow, matchWidth(service, OverlayStyle.Space.XXS))
+
+        lateinit var optionsChip: TextView
+        optionsChip = OverlayStyle.chip(service, p, "Seçenekler ▾") {
+            val open = options.visibility != View.VISIBLE
+            options.visibility = if (open) View.VISIBLE else View.GONE
+            optionsChip.text = if (open) "Seçenekler ▴" else "Seçenekler ▾"
+            ViewCompat.setStateDescription(optionsChip, if (open) "Açık" else "Kapalı")
+        }
+        ViewCompat.setStateDescription(optionsChip, "Kapalı")
+        val optionsToggle = OverlayStyle.wrapRow(service)
+        optionsToggle.addView(optionsChip)
+        card.addView(optionsToggle, matchWidth(service, OverlayStyle.Space.XS))
+        card.addView(options, matchWidth(service, 0))
+
+        lateinit var input: OverlayStyle.InputRow
+        input = OverlayStyle.inputRow(service, p, "Ne yapayım? Örn. Wi-Fi'ı kapat", "Başlat") { goal ->
+            input.hideKeyboard()
             closePrompt(service)
             val newSession = AgentSession(
                 goal = goal,
@@ -402,23 +402,46 @@ internal object ScreenAgent {
                 350L,
             )
         }
-        card.addView(inputRow)
+        card.addView(input.root, matchWidth(service, OverlayStyle.Space.SM))
 
-        attachCardWindow(service, manager, frame, card, header, d) {
-            promptRoot = frame
-        }
+        attachCard(service, frame, card, header)?.let { promptRoot = it }
+    }
+
+    /**
+     * Ajan açılamadığında (anahtar yok, banka kapalı) yol tarifli Toast
+     * yerine kısa kart: ne olduğu ve doğrudan ilgili sayfayı açan düğme.
+     */
+    private fun showNotice(service: AccessibilityService, message: String, route: String) {
+        closePrompt(service)
+        closeResult(service)
+        val p = OverlayStyle.palette(service)
+        val frame = OverlayStyle.dismissibleWindow(service, { closePrompt(service) })
+        val card = OverlayStyle.card(service, p)
+        val header = OverlayStyle.header(service, p, "Ekran ajanı", onClose = { closePrompt(service) }, dragHandle = true)
+        card.addView(header)
+        card.addView(
+            OverlayStyle.statusLine(service, p, OverlayStyle.Status.WARNING, message),
+            matchWidth(service, OverlayStyle.Space.XS),
+        )
+        val actions = OverlayStyle.wrapRow(service)
+        actions.addView(
+            OverlayStyle.button(service, p, "Ayarları aç", OverlayStyle.Tone.TEXT) {
+                closePrompt(service)
+                OverlayStyle.openApp(service, route)
+            },
+        )
+        card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
+        attachCard(service, frame, card, header)?.let { promptRoot = it }
     }
 
     private fun closePrompt(service: AccessibilityService) {
         val view = promptRoot ?: return
         promptRoot = null
-        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        runCatching { manager?.removeView(view) }
+        removeCard(service, view)
     }
 
-    // ---- Modern, kalıcı sonuç ve devam kartı ----
+    // ---- Kalıcı sonuç ve devam kartı ----
 
-    @SuppressLint("ClickableViewAccessibility")
     private fun showResultCard(
         service: AccessibilityService,
         session: AgentSession,
@@ -426,234 +449,115 @@ internal object ScreenAgent {
     ) {
         closePrompt(service)
         closeResult(service)
-        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         val metrics = service.resources.displayMetrics
-        val d = metrics.density
-        fun dp(v: Float) = (v * d).toInt()
+        val p = OverlayStyle.palette(service)
 
-        val frame = dismissibleFrame(service) { closeResult(service) }
-        val card = darkCard(service, d)
+        val frame = OverlayStyle.dismissibleWindow(service, { closeResult(service) })
+        val card = OverlayStyle.card(service, p)
 
-        val (badgeTitle, badgeColor) = when (outcome.kind) {
-            OutcomeKind.DONE -> "Tamamlandı" to SUCCESS
-            OutcomeKind.ASK -> "Seçim / bilgi gerekiyor" to WARNING
-            OutcomeKind.STOPPED -> "Durduruldu" to WARNING
-            OutcomeKind.ERROR -> "Hata oluştu" to DANGER
-            OutcomeKind.SENSITIVE -> "Güvenlik için durduruldu" to DANGER
+        // Durum yalnız renkle değil simge ve sözle de söyleniyor.
+        val (title, icon, tint) = when (outcome.kind) {
+            OutcomeKind.DONE -> Triple("Tamamlandı", DsR.drawable.mz_ic_check, p.success)
+            OutcomeKind.ASK -> Triple("Senden bilgi bekliyor", DsR.drawable.mz_ic_warning, p.warning)
+            OutcomeKind.STOPPED -> Triple("Durduruldu", DsR.drawable.mz_ic_warning, p.warning)
+            OutcomeKind.ERROR -> Triple("Yapılamadı", DsR.drawable.mz_ic_warning, p.danger)
+            OutcomeKind.SENSITIVE -> Triple("Güvenlik için durdu", DsR.drawable.mz_ic_warning, p.danger)
         }
-
-        // Başlık satırı: renkli durum noktası + başlık + adım bilgisi + sürükle + kapat
-        val header = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val leading = ImageView(service).apply {
+            setImageResource(icon)
+            imageTintList = ColorStateList.valueOf(tint)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            // Başlık durumu zaten söylüyor; simgeyi ayrıca okutmak tekrar olur.
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            val size = OverlayStyle.dp(service, OverlayStyle.Size.ICON_LARGE)
+            layoutParams = ViewGroup.MarginLayoutParams(size, size)
         }
-        val dot = View(service).apply {
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(badgeColor)
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(10f), dp(10f)).apply { marginEnd = dp(8f) }
-        }
-        header.addView(dot)
-        header.addView(
-            TextView(service).apply {
-                text = badgeTitle
-                setTextColor(badgeColor)
-                textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-            },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-        )
-        if (session.totalSteps > 0) {
-            header.addView(
-                TextView(service).apply {
-                    text = "${session.totalSteps} adım"
-                    setTextColor(MUTED)
-                    textSize = 12f
-                    setPadding(0, 0, dp(10f), 0)
-                },
-            )
-        }
-        header.addView(
-            TextView(service).apply {
-                text = "⠿"
-                setTextColor(MUTED)
-                textSize = 18f
-                contentDescription = "Kartı taşı"
-                setPadding(0, 0, dp(10f), 0)
-            },
-        )
-        header.addView(
-            TextView(service).apply {
-                text = "✕"
-                setTextColor(MUTED)
-                textSize = 16f
-                gravity = Gravity.CENTER
-                minWidth = dp(34f)
-                minHeight = dp(34f)
-                contentDescription = "Kapat"
-                background = RippleDrawable(ColorStateList.valueOf(RIPPLE), null, null)
-                isClickable = true
-                setOnClickListener { closeResult(service) }
-            },
+        val header = OverlayStyle.header(
+            service,
+            p,
+            title,
+            onClose = { closeResult(service) },
+            dragHandle = true,
+            leading = leading,
+            subtitle = if (session.totalSteps > 0) "${session.totalSteps} adım" else null,
         )
         card.addView(header)
 
-        // Görev başlığı (bağlamı unutturmayan ince üst satır)
+        // Görev başlığı: bağlamı unutturmayan ince üst satır.
         card.addView(
-            TextView(service).apply {
-                text = session.goal
-                setTextColor(MUTED)
-                textSize = 12f
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-                setPadding(0, dp(4f), 0, dp(8f))
-            },
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, session.goal, color = p.muted, maxLines = 1),
+            matchWidth(service, OverlayStyle.Space.XXS),
         )
 
-        // Kaydırılabilir tam metin gövdesi (2 satırda kesilmez, kaybolmaz)
-        val bodyContainer = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        bodyContainer.addView(
-            TextView(service).apply {
-                text = outcome.message
-                setTextColor(ANSWER)
-                textSize = 15f
-                setLineSpacing(0f, 1.28f)
-            },
-        )
+        // Kaydırılabilir tam metin: iki satırda kesilmez, kaybolmaz.
+        val bodyContainer = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        bodyContainer.addView(OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY_LARGE, outcome.message))
         if (session.stateSummary.isNotBlank() &&
             outcome.kind != OutcomeKind.DONE &&
             session.stateSummary != outcome.message
         ) {
             bodyContainer.addView(
-                TextView(service).apply {
-                    text = "Kaldığı yer: ${session.stateSummary}"
-                    setTextColor(MUTED)
-                    textSize = 12f
-                    setLineSpacing(0f, 1.2f)
-                    setPadding(0, dp(8f), 0, 0)
-                },
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Kaldığı yer: ${session.stateSummary}", color = p.muted),
+                matchWidth(service, OverlayStyle.Space.XS),
             )
         }
-
-        // Hangi model kaç adım çalıştı ve yaklaşık ne tuttu: kredinin nereye
-        // gittiği her görevde görünsün.
-        AgentUsage.summary(session).takeIf { it.isNotEmpty() }?.let { line ->
-            bodyContainer.addView(
-                TextView(service).apply {
-                    text = line
-                    setTextColor(MUTED)
-                    textSize = 12f
-                    setPadding(0, dp(8f), 0, 0)
-                },
-            )
-        }
+        // Model ve harcama satırı burada yok: Ekran ajanı › Harcama'da duruyor,
+        // sonuç kartında yalnız işin kendisi okunsun.
         if (outcome.learned.isNotBlank()) {
             bodyContainer.addView(
-                TextView(service).apply {
-                    text = "Önerilen metot: ${outcome.learned}"
-                    setTextColor(ACCENT)
-                    textSize = 12f
-                    setLineSpacing(0f, 1.2f)
-                    setPadding(0, dp(8f), 0, 0)
-                },
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Önerilen yol: ${outcome.learned}", color = p.accent),
+                matchWidth(service, OverlayStyle.Space.XS),
             )
         }
-
         val maxBodyHeight = (metrics.heightPixels * 0.30f).toInt()
         val scroll = object : ScrollView(service) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                super.onMeasure(
-                    widthMeasureSpec,
-                    MeasureSpec.makeMeasureSpec(maxBodyHeight, MeasureSpec.AT_MOST),
-                )
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxBodyHeight, MeasureSpec.AT_MOST))
             }
         }.apply {
             isVerticalScrollBarEnabled = true
-            background = GradientDrawable().apply {
-                cornerRadius = 14f * d
-                setColor(PANEL_BG)
-            }
-            setPadding(dp(12f), dp(10f), dp(12f), dp(10f))
             addView(bodyContainer)
         }
-        card.addView(scroll)
+        val bodyPanel = OverlayStyle.panel(service, p)
+        bodyPanel.addView(scroll)
+        card.addView(bodyPanel, matchWidth(service, OverlayStyle.Space.XS))
 
         // Modelin sunduğu somut seçenekler: tam metin görünsün diye alt alta tek dokunuşluk satırlar.
         if (outcome.options.isNotEmpty()) {
-            val optionsColumn = LinearLayout(service).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(0, dp(10f), 0, 0)
-            }
+            val optionsColumn = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
             outcome.options.take(MAX_OPTIONS).forEach { choice ->
-                val btn = TextView(service).apply {
-                    text = choice
-                    setTextColor(Color.WHITE)
-                    textSize = 14f
-                    gravity = Gravity.CENTER_VERTICAL
-                    minHeight = dp(40f)
-                    setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
-                    background = RippleDrawable(
-                        ColorStateList.valueOf(RIPPLE),
-                        GradientDrawable().apply {
-                            cornerRadius = 14f * d
-                            setColor(ACCENT_BG)
-                            setStroke(dp(1f), ACCENT)
-                        },
-                        null,
-                    )
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ).apply { bottomMargin = dp(6f) }
-                    isClickable = true
-                    setOnClickListener {
+                optionsColumn.addView(
+                    choiceRow(service, p, choice, selected = true) {
                         closeResult(service)
-                        handler.postDelayed(
-                            { resumeSession(service, session, userReply = choice) },
-                            250L,
-                        )
-                    }
-                }
-                optionsColumn.addView(btn)
+                        handler.postDelayed({ resumeSession(service, session, userReply = choice) }, 250L)
+                    },
+                    matchWidth(service, OverlayStyle.Space.XS),
+                )
             }
-            card.addView(optionsColumn)
+            card.addView(optionsColumn, matchWidth(service, OverlayStyle.Space.XXS))
         }
 
-        // Hızlı alt eylemler: Kaldığı yerden devam et (durdurma/hata/güvenlik sonrası) + Yeni görev
-        val actionRow = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10f), 0, 0)
+        // Kart içi geri bildirim (kopyalandı, notlara eklendi): kart açıkken Toast yok.
+        val feedback = OverlayStyle.statusLine(service, p, OverlayStyle.Status.OK, "").apply {
+            visibility = View.GONE
         }
-        if (outcome.kind == OutcomeKind.STOPPED ||
-            outcome.kind == OutcomeKind.ERROR ||
-            outcome.kind == OutcomeKind.SENSITIVE
-        ) {
-            actionRow.addView(
-                optionChip(service, "Devam et", d, accent = true) {
-                    closeResult(service)
-                    handler.postDelayed(
-                        {
-                            resumeSession(
-                                service,
-                                session,
-                                userReply = "Kaldığın yerden devam et.",
-                            )
-                        },
-                        280L,
-                    )
-                },
-            )
+        fun say(text: String) {
+            OverlayStyle.updateStatusLine(feedback, p, OverlayStyle.Status.OK, text)
+            feedback.visibility = View.VISIBLE
+        }
+
+        // Ara sıra gereken eylemler 'Diğer'in altında: kartta tek dolu düğme
+        // kalsın, sıra yana kaymasın.
+        val more = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
         }
         // Kapalı bankada durduysa: kullanıcı tek dokunuşla o bankayı ajana açabilsin.
         if (outcome.kind == OutcomeKind.SENSITIVE && outcome.blockedPackage.isNotBlank() &&
             BankAccess.isBankLike(outcome.blockedPackage)
         ) {
-            actionRow.addView(
-                optionChip(service, "${appLabel(service, outcome.blockedPackage)} ajana açılsın", d, accent = true) {
+            more.addView(
+                choiceRow(service, p, "${appLabel(service, outcome.blockedPackage)} için izin ver", selected = false) {
                     BankAccess.setAllowed(service, outcome.blockedPackage, true)
                     closeResult(service)
                     handler.postDelayed(
@@ -661,25 +565,16 @@ internal object ScreenAgent {
                         280L,
                     )
                 },
+                matchWidth(service, OverlayStyle.Space.XS),
             )
         }
-        // Günlük: ne olduğunu birlikte konuşabilmek için tek dokunuşla panoya.
-        if (session.log.isNotEmpty()) {
-            actionRow.addView(
-                optionChip(service, "Günlüğü kopyala", d, accent = false) {
-                    val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    cm?.setPrimaryClip(ClipData.newPlainText("Ajan günlüğü", AgentLog.text(session)))
-                    toast(service, "Günlük kopyalandı")
-                },
-            )
-        }
-        // Haiku takıldıysa ya da yanlış yoldaysa: sonraki tur Opus ile başlasın.
+        // Küçük model takıldıysa ya da yanlış yoldaysa: sonraki tur en güçlü modelle başlasın.
         val cfgNow = loadConfig(service)
         if (session.provider == PROVIDER_CLAUDE && cfgNow.escalate &&
             !cfgNow.claudeModel.contains("opus") && outcome.kind != OutcomeKind.SENSITIVE
         ) {
-            actionRow.addView(
-                optionChip(service, "Daha akıllı dene", d, accent = false) {
+            more.addView(
+                choiceRow(service, p, "Daha güçlü modelle dene", selected = false) {
                     session.forceSmart = true
                     closeResult(service)
                     handler.postDelayed(
@@ -693,21 +588,48 @@ internal object ScreenAgent {
                         280L,
                     )
                 },
+                matchWidth(service, OverlayStyle.Space.XS),
             )
         }
         if (outcome.learned.isNotBlank()) {
-            lateinit var saveMemChip: TextView
-            saveMemChip = optionChip(service, "Hafızaya kaydet", d, accent = true) {
+            lateinit var saveRow: TextView
+            saveRow = choiceRow(service, p, "Hafızaya kaydet", selected = false) {
                 ScreenAgentStorage.appendMemory(service, outcome.learned)
-                saveMemChip.text = "Hafızaya eklendi"
-                saveMemChip.isEnabled = false
-                saveMemChip.alpha = 0.6f
-                toast(service, "Merdiven metodu hafızaya kaydedildi.")
+                saveRow.text = "Ajan notlarına eklendi"
+                saveRow.isEnabled = false
+                say("Bu yol ajan notlarına eklendi.")
             }
-            actionRow.addView(saveMemChip)
+            more.addView(saveRow, matchWidth(service, OverlayStyle.Space.XS))
+        }
+        // Günlük: ne olduğunu birlikte konuşabilmek için tek dokunuşla panoya.
+        if (session.log.isNotEmpty()) {
+            more.addView(
+                choiceRow(service, p, "Günlüğü kopyala", selected = false) {
+                    val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("Ajan günlüğü", AgentLog.text(session)))
+                    say("Günlük kopyalandı")
+                },
+                matchWidth(service, OverlayStyle.Space.XS),
+            )
+        }
+
+        val actionRow = OverlayStyle.wrapRow(service)
+        if (outcome.kind == OutcomeKind.STOPPED ||
+            outcome.kind == OutcomeKind.ERROR ||
+            outcome.kind == OutcomeKind.SENSITIVE
+        ) {
+            actionRow.addView(
+                OverlayStyle.button(service, p, "Devam et", OverlayStyle.Tone.PRIMARY) {
+                    closeResult(service)
+                    handler.postDelayed(
+                        { resumeSession(service, session, userReply = "Kaldığın yerden devam et.") },
+                        280L,
+                    )
+                },
+            )
         }
         actionRow.addView(
-            optionChip(service, "Yeni görev", d, accent = false) {
+            OverlayStyle.button(service, p, "Yeni görev", OverlayStyle.Tone.NEUTRAL) {
                 currentSession = null
                 closeResult(service)
                 val cfg = loadConfig(service)
@@ -716,12 +638,20 @@ internal object ScreenAgent {
                 }
             },
         )
-        card.addView(
-            HorizontalScrollView(service).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(actionRow)
-            },
-        )
+        if (more.childCount > 0) {
+            lateinit var moreChip: TextView
+            moreChip = OverlayStyle.chip(service, p, "Diğer ▾") {
+                val open = more.visibility != View.VISIBLE
+                more.visibility = if (open) View.VISIBLE else View.GONE
+                moreChip.text = if (open) "Diğer ▴" else "Diğer ▾"
+                ViewCompat.setStateDescription(moreChip, if (open) "Açık" else "Kapalı")
+            }
+            ViewCompat.setStateDescription(moreChip, "Kapalı")
+            actionRow.addView(moreChip)
+        }
+        card.addView(actionRow, matchWidth(service, OverlayStyle.Space.SM))
+        card.addView(more, matchWidth(service, 0))
+        card.addView(feedback, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Doğrudan yanıt / devam talimatı kutusu
         val replyHint = when (outcome.kind) {
@@ -729,30 +659,21 @@ internal object ScreenAgent {
             OutcomeKind.DONE -> "Devamında başka bir şey yapayım mı?"
             else -> "Düzeltme veya devam talimatı yaz…"
         }
-        val replyRow = buildInputRow(
-            service = service,
-            d = d,
-            hintText = replyHint,
-            sendDesc = "Devam et",
-        ) { reply ->
+        lateinit var reply: OverlayStyle.InputRow
+        reply = OverlayStyle.inputRow(service, p, replyHint, "Devam et") { text ->
+            reply.hideKeyboard()
             closeResult(service)
-            handler.postDelayed(
-                { resumeSession(service, session, userReply = reply) },
-                300L,
-            )
+            handler.postDelayed({ resumeSession(service, session, userReply = text) }, 300L)
         }
-        card.addView(replyRow)
+        card.addView(reply.root, matchWidth(service, OverlayStyle.Space.SM))
 
-        attachCardWindow(service, manager, frame, card, header, d) {
-            resultRoot = frame
-        }
+        attachCard(service, frame, card, header)?.let { resultRoot = it }
     }
 
     private fun closeResult(service: AccessibilityService) {
         val view = resultRoot ?: return
         resultRoot = null
-        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-        runCatching { manager?.removeView(view) }
+        removeCard(service, view)
     }
 
     private fun resumeSession(
@@ -762,7 +683,7 @@ internal object ScreenAgent {
     ) {
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            toast(service, "Gemini veya Claude anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
+            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS)
             return
         }
         val blockedNow = findSensitivePackage(service)
@@ -797,76 +718,56 @@ internal object ScreenAgent {
     private fun showStopPill(service: AccessibilityService, label: String) {
         hideStopPill(service)
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val d = service.resources.displayMetrics.density
-        fun dp(v: Float) = (v * d).toInt()
+        // Hap her zaman koyu: herhangi bir uygulamanın üstünde kısa süre duruyor.
+        val p = OverlayStyle.palette(service, hud = true)
+        val height = OverlayStyle.dp(service, OverlayStyle.Size.BUTTON)
 
         val pill = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = 100f * d
-                setColor(CARD_BG)
-                setStroke(dp(1f), CARD_STROKE)
-            }
-            elevation = 10f * d
-            setPadding(dp(12f), dp(6f), dp(6f), dp(6f))
+            minimumHeight = height
+            background = OverlayStyle.rippleBackground(service, p, p.surface, height / 2f, p.stroke)
+            elevation = OverlayStyle.dp(service, OverlayStyle.Size.ELEVATION_HUD).toFloat()
+            setPadding(OverlayStyle.dp(service, OverlayStyle.Space.MD), 0, 0, 0)
         }
+        pill.addView(OverlayStyle.loadingDots(service, p))
 
-        val dots = LoadingDots(service)
-        pill.addView(dots, LinearLayout.LayoutParams(dp(26f), dp(12f)))
-
-        val status = TextView(service).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            maxWidth = dp(190f)
-            setPadding(dp(6f), 0, dp(10f), 0)
+        val status = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, label, maxLines = 1).apply {
+            maxWidth = OverlayStyle.dp(service, 200)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        pill.addView(status)
+        pill.addView(
+            status,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = OverlayStyle.dp(service, OverlayStyle.Space.XS)
+                marginEnd = OverlayStyle.dp(service, OverlayStyle.Space.SM)
+            },
+        )
+        pill.addView(
+            OverlayStyle.button(service, p, "Durdur", OverlayStyle.Tone.DANGER, DsR.drawable.mz_ic_stop) {
+                stop(service, showCard = true)
+            },
+        )
 
-        val stopButton = TextView(service).apply {
-            text = "Durdur"
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            minHeight = dp(30f)
-            setPadding(dp(12f), dp(4f), dp(12f), dp(4f))
-            background = RippleDrawable(
-                ColorStateList.valueOf(RIPPLE),
-                GradientDrawable().apply {
-                    cornerRadius = 100f * d
-                    setColor(STOP_BG)
-                },
-                null,
-            )
-            isClickable = true
-            setOnClickListener { stop(service, showCard = true) }
+        // Gölge pencerenin kenarında kesilmesin diye saydam dolgulu kök.
+        val frame = FrameLayout(service).apply {
+            clipToPadding = false
+            clipChildren = false
+            val pad = OverlayStyle.dp(service, OverlayStyle.Size.WINDOW_PAD)
+            setPadding(pad, pad, pad, pad)
+            addView(pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        pill.addView(stopButton)
-
-        val params = WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = statusBar(service) + dp(4f)
+        // Üstte: ajan çoğu zaman uygulamanın alt çubuğuna dokunuyor.
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.TOP, focusable = false).apply {
+            width = ViewGroup.LayoutParams.WRAP_CONTENT
         }
 
         runCatching {
-            manager.addView(pill, params)
-            pillRoot = pill
+            manager.addView(frame, params)
+            pillRoot = frame
             pillParams = params
             pillStatus = status
-            pillDots = dots
-            dots.start()
+            OverlayStyle.animateIn(pill, OverlayStyle.Position.TOP)
         }
     }
 
@@ -874,9 +775,10 @@ internal object ScreenAgent {
         handler.post { pillStatus?.text = label }
     }
 
+    /** Hapın yazısı: adım numarası ve o an yapılan iş; model adı yok. */
+    private fun stepText(step: Int, doing: String): String = "Adım $step · $doing"
+
     private fun hideStopPill(service: AccessibilityService) {
-        pillDots?.stop()
-        pillDots = null
         pillStatus = null
         pillParams = null
         val view = pillRoot ?: return
@@ -912,7 +814,7 @@ internal object ScreenAgent {
         val sessionId = sessionCounter.incrementAndGet()
         running = true
         val startStep = session.totalSteps + 1
-        showStopPill(service, "$startStep · Ekran okunuyor…")
+        showStopPill(service, stepText(startStep, "ekran okunuyor…"))
         val model = if (config.provider == PROVIDER_CLAUDE) config.claudeModel else config.geminiModel
         AgentLog.add(
             session,
@@ -982,7 +884,7 @@ internal object ScreenAgent {
                     return
                 }
 
-                updateStopPill("$displayStep · Ekran okunuyor…")
+                updateStopPill(stepText(displayStep, "ekran okunuyor…"))
                 val snapshot = onMainBlocking { readScreen(service) }
                 if (!isAlive(sessionId)) return
                 if (snapshot == null) {
@@ -1040,7 +942,7 @@ internal object ScreenAgent {
                     ladder.modelForStep()
                 }
                 val who = modelLabel(config.provider, stepModel)
-                updateStopPill("$displayStep · $who düşünüyor…")
+                updateStopPill(stepText(displayStep, "düşünüyor…"))
 
                 val userPrompt = AgentProtocol.buildStepPrompt(
                     goal = session.goal,
@@ -1140,7 +1042,7 @@ internal object ScreenAgent {
                     val note = if (AgentScheduler.exactAllowed(service)) {
                         ""
                     } else {
-                        "\n\nNot: tam saat izni kapalı, birkaç dakika sapabilir (Ayarlar → Alarmlar ve hatırlatıcılar)."
+                        "\n\nNot: tam saat izni kapalı, birkaç dakika sapabilir (Ayarlar › Alarmlar ve hatırlatıcılar)."
                     }
                     finish(
                         service,
@@ -1214,7 +1116,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.ifBlank { "work" }
-                    updateStopPill("$displayStep · Drive'da aranıyor…")
+                    updateStopPill(stepText(displayStep, "Drive'da arıyor…"))
                     val q = decision.query.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.driveSearch(service, q, account, decision.limit)
                     val out = res.getOrElse { "Hata: ${it.message}" }
@@ -1230,7 +1132,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.ifBlank { "work" }
-                    updateStopPill("$displayStep · Drive dosyası okunuyor…")
+                    updateStopPill(stepText(displayStep, "Drive dosyası okunuyor…"))
                     val fid = decision.fileId.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.driveRead(service, fid, account)
                     val out = res.getOrElse { "Hata: ${it.message}" }
@@ -1246,7 +1148,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.ifBlank { "work" }
-                    updateStopPill("$displayStep · Gmail'de aranıyor…")
+                    updateStopPill(stepText(displayStep, "Gmail'de arıyor…"))
                     val q = decision.query.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.gmailSearch(service, q, account, decision.limit)
                     val out = res.getOrElse { "Hata: ${it.message}" }
@@ -1262,7 +1164,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.ifBlank { "work" }
-                    updateStopPill("$displayStep · E-posta okunuyor…")
+                    updateStopPill(stepText(displayStep, "e-posta okunuyor…"))
                     val tid = decision.threadId.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.gmailRead(service, tid, account)
                     val out = res.getOrElse { "Hata: ${it.message}" }
@@ -1278,7 +1180,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.ifBlank { "work" }
-                    updateStopPill("$displayStep · E-posta taslağı hazırlanıyor…")
+                    updateStopPill(stepText(displayStep, "e-posta taslağı hazırlanıyor…"))
                     val bodyText = decision.body.ifBlank { decision.text }
                     val res = ScreenAgentStorage.gmailDraft(service, decision.to, decision.subject, bodyText, account)
                     val out = res.getOrElse { "Hata: ${it.message}" }
@@ -1294,7 +1196,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.trim()
-                    updateStopPill("$displayStep · Takvim okunuyor…")
+                    updateStopPill(stepText(displayStep, "takvim okunuyor…"))
                     val res = ScreenAgentStorage.calendarList(service, decision.start, decision.end, account, decision.limit)
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(4000)
@@ -1310,7 +1212,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.trim()
-                    updateStopPill("$displayStep · Takvimde aranıyor…")
+                    updateStopPill(stepText(displayStep, "takvimde arıyor…"))
                     val q = decision.query.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.calendarSearch(
                         service,
@@ -1334,7 +1236,7 @@ internal object ScreenAgent {
                     lastActed = false
                     session.totalSteps = displayStep
                     val account = decision.account.ifBlank { "work" }
-                    updateStopPill("$displayStep · Takvim etkinliği ekleniyor…")
+                    updateStopPill(stepText(displayStep, "takvime ekliyor…"))
                     val title = decision.title.ifBlank { decision.subject.ifBlank { decision.text } }.trim()
                     val res = ScreenAgentStorage.calendarCreate(
                         service,
@@ -1410,7 +1312,7 @@ internal object ScreenAgent {
 
                 session.totalSteps = displayStep
                 val stepLabel = decision.thought.ifBlank { actionLabel(decision) }
-                updateStopPill("$displayStep · $stepLabel")
+                updateStopPill(stepText(displayStep, stepLabel))
 
                 val outcomeText = executeAction(service, sessionId, action, snapshot)
                 AgentLog.add(
@@ -1446,6 +1348,8 @@ internal object ScreenAgent {
             // Error (ör. bellek yetmezliği) de yakalanıyor: bu iş parçacığında
             // yakalanmayan hata bütün Merkez'i, erişilebilirlikle birlikte düşürüyordu.
             if (!isAlive(sessionId)) return
+            // Ham hata kartta değil günlükte: ne olduğunu konuşurken yine elde olsun.
+            AgentLog.add(session, "Hata ayrıntısı: ${e.javaClass.simpleName} · ${e.message.orEmpty().take(300)}")
             finish(
                 service,
                 sessionId,
@@ -1468,10 +1372,10 @@ internal object ScreenAgent {
         return AgentOutcome(
             kind = OutcomeKind.SENSITIVE,
             message = if (pkg.isNotBlank() && BankAccess.isBankLike(pkg)) {
-                "$name ajana kapalı, güvenlik için durdum. Aşağıdaki düğmeyle açarsan kaldığım yerden " +
+                "$name ajana kapalı, güvenlik için durdum. Diğer › '$name için izin ver' ile açarsan kaldığım yerden " +
                     "devam ederim; para çıkaran düğmelere yine basmam."
             } else {
-                "Banka/ödeme ekranı algılandı, ajan güvenlik için durduruldu."
+                "Banka ya da ödeme ekranı algılandı, ajan güvenlik için durdu."
             },
             blockedPackage = pkg,
         )
@@ -1520,7 +1424,7 @@ internal object ScreenAgent {
         driveEnabled: Boolean,
         personalGmailEnabled: Boolean,
     ) {
-        updateStopPill("${session.totalSteps + 1} · Opus planlıyor…")
+        updateStopPill(stepText(session.totalSteps + 1, "plan yapıyor…"))
         val snapshot = onMainBlocking { readScreen(service) } ?: return
         if (snapshot.sensitive || !isAlive(sessionId)) return
         val prompt = AgentProtocol.buildStepPrompt(
@@ -1679,7 +1583,7 @@ internal object ScreenAgent {
         releaseWake()
         if (session.scheduledRun) {
             // Zamanlanmış görev çoğu zaman sen bakmıyorken bitiyor: sonucu bildirimde de gör.
-            AgentScheduler.notify(service, "Zamanlanmış görev: ${outcome.kind.name.lowercase()}", outcome.message.take(300))
+            AgentScheduler.notify(service, AgentScheduler.titleFor(outcome.kind), session.goal, outcome.message)
         }
         handler.post {
             hideStopPill(service)
@@ -1993,7 +1897,7 @@ internal object ScreenAgent {
         return dispatchStroke(
             service,
             stroke,
-            nearTop = y < statusBar(service) + 120 * service.resources.displayMetrics.density,
+            nearTop = y < OverlayStyle.statusBarHeight(service) + 120 * service.resources.displayMetrics.density,
         )
     }
 
@@ -2016,7 +1920,7 @@ internal object ScreenAgent {
             lineTo(ex, ey)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 320L)
-        val topZone = statusBar(service) + 120 * service.resources.displayMetrics.density
+        val topZone = OverlayStyle.statusBarHeight(service) + 120 * service.resources.displayMetrics.density
         return dispatchStroke(service, stroke, nearTop = minOf(sy, ey) < topZone)
     }
 
@@ -2368,8 +2272,9 @@ internal object ScreenAgent {
             error is ApiException && (error.code == 401 || error.code == 403) ->
                 "$name anahtarı geçersiz veya yetkisiz."
             error is ApiException && error.code == 429 -> "$name kotası veya hız sınırı doldu."
-            error is ApiException && error.code == 404 -> "$name modeli bulunamadı; Yapay zekâ ayarlarını kontrol et."
-            else -> "$name hatası: ${error.message?.take(120) ?: "bilinmeyen hata"}"
+            error is ApiException && error.code == 404 -> "$name modeli bulunamadı. Anahtarlar ve modeller sayfasından başka model seç."
+            // Ham "… hatası: <İngilizce API metni>" yerine insan dili; ayrıntı günlükte.
+            else -> "Yapay zekâ cevap vermedi. Biraz sonra yeniden dene."
         }
     }
 
@@ -2421,206 +2326,88 @@ internal object ScreenAgent {
 
     // ---- Ortak kart yardımcıları ----
 
-    @SuppressLint("ClickableViewAccessibility")
-    private fun dismissibleFrame(service: AccessibilityService, onDismiss: () -> Unit): FrameLayout {
-        val d = service.resources.displayMetrics.density
-        fun dp(v: Float) = (v * d).toInt()
-        return object : FrameLayout(service) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    onDismiss()
-                    return true
-                }
-                return super.dispatchKeyEvent(event)
-            }
-        }.apply {
-            clipToPadding = false
-            clipChildren = false
-            setPadding(dp(8f), dp(4f), dp(8f), dp(16f))
-            setOnTouchListener { _, event ->
-                val shown = getChildAt(0)
-                if (event.actionMasked == MotionEvent.ACTION_DOWN && shown != null &&
-                    (event.x < shown.left || event.x > shown.right || event.y < shown.top || event.y > shown.bottom)
-                ) {
-                    onDismiss()
-                    return@setOnTouchListener true
-                }
-                if (event.actionMasked == MotionEvent.ACTION_OUTSIDE && event.rawX == 0f && event.rawY == 0f) {
-                    onDismiss()
-                }
-                false
-            }
-        }
-    }
-
-    private fun darkCard(service: Context, d: Float): LinearLayout {
-        fun dp(v: Float) = (v * d).toInt()
-        return LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = 20f * d
-                setColor(CARD_BG)
-                setStroke(dp(1f), CARD_STROKE)
-            }
-            elevation = 12f * d
-            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            setPadding(dp(16f), dp(14f), dp(16f), dp(14f))
-            isClickable = true
-        }
-    }
-
-    private fun cardHeader(service: Context, title: String, d: Float, onClose: () -> Unit): LinearLayout {
-        fun dp(v: Float) = (v * d).toInt()
-        return LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            addView(
-                TextView(service).apply {
-                    text = title
-                    setTextColor(Color.WHITE)
-                    textSize = 17f
-                    typeface = Typeface.DEFAULT_BOLD
-                },
-                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            addView(
-                TextView(service).apply {
-                    text = "⠿"
-                    setTextColor(MUTED)
-                    textSize = 18f
-                    contentDescription = "Kartı taşı"
-                    setPadding(0, 0, dp(10f), 0)
-                },
-            )
-            addView(
-                TextView(service).apply {
-                    text = "✕"
-                    setTextColor(MUTED)
-                    textSize = 16f
-                    gravity = Gravity.CENTER
-                    minWidth = dp(34f)
-                    minHeight = dp(34f)
-                    contentDescription = "Kapat"
-                    background = RippleDrawable(ColorStateList.valueOf(RIPPLE), null, null)
-                    isClickable = true
-                    setOnClickListener { onClose() }
-                },
-            )
-        }
-    }
-
-    private fun buildInputRow(
+    /**
+     * Kartı alttaki pencereye koyar: klavye açılınca üstüne çıkar, başlıktan
+     * sürüklenir, sistemin animasyon ölçeğine uyarak belirir. Eklenemezse null.
+     */
+    private fun attachCard(
         service: AccessibilityService,
-        d: Float,
-        hintText: String,
-        sendDesc: String,
-        onSubmit: (String) -> Unit,
-    ): LinearLayout {
-        fun dp(v: Float) = (v * d).toInt()
-        val input = EditText(service).apply {
-            hint = hintText
-            setHintTextColor(HINT_INPUT)
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setSingleLine(true)
-            minHeight = dp(48f)
-            background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), fieldDrawable(d, ACCENT))
-                addState(intArrayOf(), fieldDrawable(d, CARD_STROKE))
-            }
-            setPadding(dp(16f), dp(12f), dp(16f), dp(12f))
-        }
-        val send = SendButton(service).apply {
-            contentDescription = sendDesc
-            foreground = RippleDrawable(
-                ColorStateList.valueOf(0x40000000),
-                null,
-                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.BLACK) },
-            )
-            isEnabled = false
-            alpha = 0.4f
-        }
-        fun submit() {
-            val text = input.text.toString().trim()
-            if (text.isEmpty()) return
-            (service.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-                ?.hideSoftInputFromWindow(input.windowToken, 0)
-            onSubmit(text)
-        }
-        input.addTextChangedListener(
-            object : android.text.TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-                override fun afterTextChanged(s: android.text.Editable?) {
-                    val ready = !s.isNullOrBlank()
-                    send.isEnabled = ready
-                    send.alpha = if (ready) 1f else 0.4f
-                }
-            },
-        )
-        input.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEND) {
-                submit()
-                true
-            } else {
-                false
-            }
-        }
-        send.setOnClickListener { submit() }
-        return LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(10f), 0, 0)
-            addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(
-                send,
-                LinearLayout.LayoutParams(dp(48f), dp(48f)).apply { marginStart = dp(8f) },
-            )
-        }
-    }
-
-    private fun attachCardWindow(
-        service: AccessibilityService,
-        manager: WindowManager,
         frame: FrameLayout,
-        card: View,
-        dragHandle: View,
-        d: Float,
-        onAttached: () -> Unit,
-    ) {
-        val metrics = service.resources.displayMetrics
-        fun dp(v: Float) = (v * d).toInt()
-        val width = minOf(metrics.widthPixels - dp(16f), dp(560f))
-        frame.addView(
-            card,
-            FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL),
-        )
-        val windowWidth = width + frame.paddingLeft + frame.paddingRight
-        val params = WindowManager.LayoutParams(
-            windowWidth,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = (metrics.widthPixels - windowWidth) / 2
-            y = statusBar(service)
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
-        }
-        dragBy(dragHandle, frame, params, manager, metrics, dp(72f), statusBar(service))
-        runCatching {
-            manager.addView(frame, params)
-            onAttached()
-        }
+        card: LinearLayout,
+        header: View,
+    ): View? {
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
+        frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = true)
+        if (runCatching { manager.addView(frame, params) }.isFailure) return null
+        OverlayStyle.liftAboveKeyboard(frame)
+        header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
+        // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
         QuickCursorService.raise()
-        card.alpha = 0f
-        card.translationY = -12f * d
-        card.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
+        return frame
+    }
+
+    /** Kartı geldiği kenara çekip pencereyi kaldırır; servis kapanırken de güvenli. */
+    private fun removeCard(service: AccessibilityService, view: View) {
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val remove = { runCatching { manager?.removeView(view) }; Unit }
+        val card = (view as? ViewGroup)?.getChildAt(0)
+        if (card != null) OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove) else remove()
+    }
+
+    /** Tam genişlikte, üstünde [topDp] boşluk bırakan yerleşim. */
+    private fun matchWidth(context: Context, topDp: Int) =
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = OverlayStyle.dp(context, topDp)
+        }
+
+    /**
+     * Tam genişlikte, en az 48 yüksekliğinde dokunulabilir satır. Uzun
+     * seçenek metni çipte kesiliyordu; satırda tamamı okunuyor. [selected]
+     * modelin sunduğu seçenekleri 'Diğer' menüsünden ayırır.
+     */
+    private fun choiceRow(
+        context: Context,
+        p: OverlayStyle.Palette,
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit,
+    ): TextView = ChoiceRow(context).apply {
+        val role = OverlayStyle.text(context, p, OverlayStyle.TextRole.BODY)
+        typeface = role.typeface
+        setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, role.textSize)
+        includeFontPadding = false
+        text = label
+        setTextColor(if (selected) p.onAccentContainer else p.onSurface)
+        gravity = Gravity.CENTER_VERTICAL or Gravity.START
+        minHeight = OverlayStyle.dp(context, OverlayStyle.Size.TOUCH)
+        val side = OverlayStyle.dp(context, OverlayStyle.Space.MD)
+        val top = OverlayStyle.dp(context, OverlayStyle.Space.XS)
+        setPadding(side, top, side, top)
+        background = OverlayStyle.rippleBackground(
+            context,
+            p,
+            if (selected) p.accentContainer else p.field,
+            OverlayStyle.dp(context, OverlayStyle.Radius.PANEL).toFloat(),
+            if (selected) p.accent else p.stroke,
+        )
+        setOnClickListener { onClick() }
+    }
+
+    /** TalkBack'e "düğme" diyen, kapatılınca solan satır. */
+    private class ChoiceRow(context: Context) : TextView(context) {
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
+
+        override fun setEnabled(enabled: Boolean) {
+            super.setEnabled(enabled)
+            alpha = if (enabled) 1f else 0.38f
+        }
     }
 
     // ---- Diğer yardımcılar ----
@@ -2638,103 +2425,15 @@ internal object ScreenAgent {
     }
 
     private fun actionLabel(action: AgentAction): String = when (action.action) {
-        "tap" -> "Dokunuluyor…"
-        "long_press" -> "Uzun basılıyor…"
-        "type" -> "Yazılıyor…"
-        "scroll" -> "Kaydırılıyor…"
-        "back" -> "Geri gidiliyor…"
-        "home" -> "Ana ekrana dönülüyor…"
-        "open_app" -> "Uygulama açılıyor…"
-        "wait" -> "Bekleniyor…"
-        else -> "Uygulanıyor…"
-    }
-
-    private fun optionChip(
-        context: Context,
-        label: String,
-        d: Float,
-        accent: Boolean,
-        onClick: () -> Unit,
-    ): TextView = TextView(context).apply {
-        text = label
-        setTextColor(Color.WHITE)
-        textSize = 13f
-        gravity = Gravity.CENTER
-        minHeight = (32 * d).toInt()
-        setPadding((12 * d).toInt(), (5 * d).toInt(), (12 * d).toInt(), (5 * d).toInt())
-        background = chipBackground(d, accent)
-        layoutParams = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-        ).apply { marginEnd = (6 * d).toInt() }
-        isClickable = true
-        setOnClickListener { onClick() }
-    }
-
-    private fun chipBackground(d: Float, selected: Boolean): RippleDrawable {
-        val shape = GradientDrawable().apply {
-            cornerRadius = 100f * d
-            setColor(if (selected) ACCENT_BG else CHIP_BG)
-            setStroke((1 * d).toInt(), if (selected) ACCENT else CHIP_STROKE)
-        }
-        return RippleDrawable(ColorStateList.valueOf(RIPPLE), shape, null)
-    }
-
-    private fun fieldDrawable(d: Float, stroke: Int) = GradientDrawable().apply {
-        cornerRadius = 24f * d
-        setColor(FIELD_BG)
-        setStroke((1 * d).toInt(), stroke)
-    }
-
-    @SuppressLint("ClickableViewAccessibility")
-    private fun dragBy(
-        handle: View,
-        window: View,
-        params: WindowManager.LayoutParams,
-        manager: WindowManager,
-        metrics: android.util.DisplayMetrics,
-        keep: Int,
-        top: Int,
-    ) {
-        var startX = 0f
-        var startY = 0f
-        var fromX = 0
-        var fromY = 0
-        handle.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    startX = event.rawX
-                    startY = event.rawY
-                    fromX = params.x
-                    fromY = params.y
-                    true
-                }
-
-                MotionEvent.ACTION_MOVE -> {
-                    params.x = (fromX + (event.rawX - startX).toInt())
-                        .coerceIn(keep - params.width, metrics.widthPixels - keep)
-                    params.y = (fromY + (event.rawY - startY).toInt())
-                        .coerceIn(top, metrics.heightPixels - keep)
-                    runCatching { manager.updateViewLayout(window, params) }
-                    true
-                }
-
-                else -> true
-            }
-        }
-    }
-
-    private fun statusBar(context: Context): Int {
-        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) {
-            context.resources.getDimensionPixelSize(id)
-        } else {
-            (24 * context.resources.displayMetrics.density).toInt()
-        }
-    }
-
-    private fun toast(context: Context, text: String) {
-        Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+        "tap" -> "dokunuluyor…"
+        "long_press" -> "uzun basılıyor…"
+        "type" -> "yazılıyor…"
+        "scroll" -> "kaydırılıyor…"
+        "back" -> "geri gidiliyor…"
+        "home" -> "ana ekrana dönülüyor…"
+        "open_app" -> "uygulama açılıyor…"
+        "wait" -> "bekleniyor…"
+        else -> "uygulanıyor…"
     }
 
     // AiSettings ile birebir aynı tercih adları.
@@ -2788,22 +2487,6 @@ internal object ScreenAgent {
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-    private const val CARD_BG = 0xF724272E.toInt()
-    private const val CARD_STROKE = 0x33FFFFFF
-    private const val PANEL_BG = 0x12FFFFFF
-    private const val FIELD_BG = 0x1AFFFFFF
-    private const val CHIP_BG = 0x1FFFFFFF
-    private const val CHIP_STROKE = 0x29FFFFFF
-    private const val RIPPLE = 0x40FFFFFF
-    private const val MUTED = 0xA6FFFFFF.toInt()
-    private const val HINT_INPUT = 0x99FFFFFF.toInt()
-    private const val ANSWER = 0xF2FFFFFF.toInt()
-    private const val ACCENT = 0xFF8AB4F8.toInt()
-    private const val ACCENT_BG = 0x338AB4F8
-    private const val SUCCESS = 0xFF81C995.toInt()
-    private const val WARNING = 0xFFFDD663.toInt()
-    private const val DANGER = 0xFFF28B82.toInt()
-    private const val STOP_BG = 0xFFD93025.toInt()
 
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()

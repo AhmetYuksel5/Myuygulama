@@ -3,8 +3,6 @@ package com.ahmety.uygulama.feature.gestures
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.KeyguardManager
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -14,6 +12,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.core.designsystem.MerkezNotifier
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -34,7 +34,7 @@ data class AgentJob(val id: Long, val task: String, val atMillis: Long, val repe
  *
  * Kullanıcı ayrı bir ekranda saat kurmuyor: ajana "yarın 9'da şunu yap"
  * deyince model işi o an yapmak yerine "schedule" döndürüyor, görev buraya
- * yazılıyor. Saat gelince Android alarmı Merkez'i uyandırıyor, ekran yanıyor,
+ * yazılıyor. Saat gelince Android alarmı uygulamayı uyandırıyor, ekran yanıyor,
  * kaydırma kilidi kalkıyor ve görev başlıyor. Alarmlar telefon yeniden
  * başlayınca siliniyor; açılışta ve güncellemeden sonra yeniden kuruluyor.
  */
@@ -44,7 +44,6 @@ object AgentScheduler {
     private const val KEY_JOBS = "jobs"
     internal const val EXTRA_ID = "is"
     internal const val EXTRA_TASK = "gorev"
-    private const val CHANNEL = "ajan_zamanlayici"
 
     private val TR = Locale.forLanguageTag("tr")
 
@@ -119,7 +118,8 @@ object AgentScheduler {
             .putExtra(EXTRA_TASK, job.task)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         runCatching { context.startActivity(wake) }.onFailure {
-            notify(context, "Zamanlanmış görev başlatılamadı", "${job.task.take(80)} · My Uygulama'yı açıp tekrar dene.")
+            // Bildirime dokununca Ekran ajanı sayfası açılıyor; metindeki öneri böylece gerçek oluyor.
+            notify(context, TITLE_NOT_STARTED, job.task, "My Uygulama'yı açıp yeniden dene")
         }
     }
 
@@ -127,7 +127,7 @@ object AgentScheduler {
     internal fun runNow(context: Context, task: String) {
         val service = QuickCursorService.current()
         if (service == null) {
-            notify(context, "Zamanlanmış görev çalışamadı", "Erişilebilirlik kapalı: ${task.take(80)}")
+            notify(context, TITLE_NOT_STARTED, task, "Kenar ve imleç kapalı")
             return
         }
         Handler(Looper.getMainLooper()).post { ScreenAgent.startScheduled(service, task) }
@@ -200,19 +200,47 @@ object AgentScheduler {
         return day + repeat
     }
 
-    internal fun notify(context: Context, title: String, text: String) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Ekran ajanı zamanlayıcısı", NotificationManager.IMPORTANCE_DEFAULT),
+    // Bildirim başlıkları (DESIGN.md §6). Uygulama adı başlıkta yok: bildirim zaten onu gösteriyor.
+    internal const val TITLE_DONE = "Zamanlanmış görev tamamlandı"
+    internal const val TITLE_ASK = "Zamanlanmış görev bilgi bekliyor"
+    internal const val TITLE_STOPPED = "Zamanlanmış görev durduruldu"
+    internal const val TITLE_FAILED = "Zamanlanmış görev yapılamadı"
+    internal const val TITLE_NOT_STARTED = "Zamanlanmış görev başlatılamadı"
+
+    /** Sonuç türünün Türkçe başlığı; önceden İngilizce adı ("done", "ask") görünüyordu. */
+    internal fun titleFor(kind: OutcomeKind): String = when (kind) {
+        OutcomeKind.DONE -> TITLE_DONE
+        OutcomeKind.ASK -> TITLE_ASK
+        OutcomeKind.STOPPED -> TITLE_STOPPED
+        OutcomeKind.ERROR, OutcomeKind.SENSITIVE -> TITLE_FAILED
+    }
+
+    /**
+     * Zamanlanmış görevin bildirimi: '<görev>: <tek satır sonuç>.' Kimlik
+     * görevin kendisinden türüyor: aynı görevin "başlatılamadı" ve sonuç
+     * bildirimleri üst üste yığılmıyor, biri ötekinin yerini alıyor. Dokununca
+     * Ekran ajanı sayfası açılıyor (günlük ve zamanlanmış görevler orada).
+     */
+    internal fun notify(context: Context, title: String, task: String, result: String) {
+        val line = "${oneLine(task, 80)}: ${oneLine(result, 200)}"
+        val text = if (line.endsWith(".") || line.endsWith("?") || line.endsWith("!") || line.endsWith("…")) line else "$line."
+        val full = result.trim()
+        MerkezNotifier.post(
+            context = context,
+            kind = MerkezNotifier.Kind.AGENT,
+            id = task.trim().hashCode(),
+            title = title,
+            text = text,
+            route = MerkezDeepLink.Route.AGENT,
+            // Uzun sonuç açılınca tamamı okunsun; kısa satır yalnız ilk cümle.
+            bigText = if (full.length > 200 || full.contains('\n')) "${task.trim().take(200)}:\n$full".take(1_000) else null,
         )
-        val notification = android.app.Notification.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_popup_reminder)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(android.app.Notification.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
-            .build()
-        runCatching { manager.notify((System.currentTimeMillis() % 100_000).toInt() + 9000, notification) }
+    }
+
+    /** Satır sonlarını boşluğa çevirip [max] karakterde keser. */
+    private fun oneLine(value: String, max: Int): String {
+        val flat = value.replace(Regex("\\s+"), " ").trim()
+        return if (flat.length <= max) flat else flat.take(max - 1).trimEnd() + "…"
     }
 
     private val DAY_KEYS = mapOf(
@@ -235,7 +263,7 @@ class AgentAlarmReceiver : BroadcastReceiver() {
     }
 }
 
-/** Telefon açılınca ve Merkez güncellenince: alarmlar silinmiş olabiliyor, yeniden kuruluyor. */
+/** Telefon açılınca ve uygulama güncellenince: alarmlar silinmiş olabiliyor, yeniden kuruluyor. */
 class AgentRearmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         AgentScheduler.rearmAll(context)
@@ -264,7 +292,7 @@ class AgentWakeActivity : Activity() {
             object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() = go(task)
                 override fun onDismissCancelled() {
-                    AgentScheduler.notify(applicationContext, "Zamanlanmış görev bekliyor", "Kilit açılmadı: ${task.take(80)}")
+                    AgentScheduler.notify(applicationContext, AgentScheduler.TITLE_NOT_STARTED, task, "kilit açılmadı")
                     finish()
                 }
                 override fun onDismissError() = go(task)

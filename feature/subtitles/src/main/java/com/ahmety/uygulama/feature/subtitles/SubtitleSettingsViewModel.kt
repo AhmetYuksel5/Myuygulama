@@ -2,6 +2,7 @@ package com.ahmety.uygulama.feature.subtitles
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.ahmety.uygulama.core.designsystem.CheckState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -9,12 +10,24 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
+/** Ayar penceresinin gördüğü kayıtlı bilgiler. */
+data class SubtitleAccount(
+    /** Maskeli anahtar ("abcd…wxyz"); kayıt yoksa null. */
+    val savedHint: String?,
+    val apiKey: String,
+    val username: String,
+    val password: String,
+)
+
 /**
- * Ayar ekranındaki "bağlantıyı sına" düğmesi.
+ * OpenSubtitles ayar penceresi.
  *
- * Hatanın anahtardan mı, hesaptan mı, sunucudan mı geldiğini ayırt etmek
- * için giriş ve arama ayrı ayrı deneniyor; film ararken tek bir "503"
- * görmek yerine hangi adımın düştüğü yazılıyor.
+ * Ayarlar enjekte edilen tek [SubtitleSettings] örneğinden okunuyor;
+ * eskiden ekran kendi örneğini kuruyordu ve arama ekranı ile pencere aynı
+ * şeyi iki ayrı yerden okuyordu.
+ *
+ * Bağlantı denemesi hatanın anahtardan mı, hesaptan mı, sunucudan mı
+ * geldiğini ayırt etmek için giriş ve aramayı ayrı ayrı deniyor.
  */
 @HiltViewModel
 class SubtitleSettingsViewModel @Inject constructor(
@@ -22,28 +35,126 @@ class SubtitleSettingsViewModel @Inject constructor(
     private val settings: SubtitleSettings,
 ) : ViewModel() {
 
-    private val _message = MutableStateFlow<String?>(null)
-    val message: StateFlow<String?> = _message.asStateFlow()
+    private val _account = MutableStateFlow(read())
+    val account: StateFlow<SubtitleAccount> = _account.asStateFlow()
 
-    fun test() {
-        if (!settings.configured) {
-            _message.value = "Önce API anahtarını gir."
+    private val _check = MutableStateFlow<CheckState>(CheckState.Idle)
+    val check: StateFlow<CheckState> = _check.asStateFlow()
+
+    private fun read() = SubtitleAccount(
+        savedHint = settings.maskedKey().takeIf { it.isNotBlank() },
+        apiKey = settings.apiKey,
+        username = settings.username,
+        password = settings.password,
+    )
+
+    /** Pencere yeniden açılınca güncel kaydı göstersin. */
+    fun refresh() {
+        _account.value = read()
+    }
+
+    /**
+     * Kaydeder. Kart yalnız dolu alanları gönderiyor; boş kullanıcı adı ve
+     * parola bilerek silinmiş demek (alanlar kayıtlı değerle dolu açılıyor).
+     */
+    fun save(values: Map<String, String>) {
+        values[FIELD_API]?.let { settings.apiKey = it }
+        settings.username = values[FIELD_USER].orEmpty()
+        settings.password = values[FIELD_PASS].orEmpty()
+        _check.value = CheckState.Idle
+        refresh()
+    }
+
+    fun remove() {
+        settings.clear()
+        _check.value = CheckState.Idle
+        refresh()
+    }
+
+    /** Pencere kapanınca eski deneme sonucu bir dahaki açılışta görünmesin. */
+    fun resetCheck() {
+        if (_check.value != CheckState.Running) _check.value = CheckState.Idle
+    }
+
+    /**
+     * 'Bağlantıyı dene': YAZILAN değerleri dener, alanlar boşsa kayıtlıları.
+     *
+     * İstemci bilgileri yalnız [SubtitleSettings]'ten okuyor; yazılan
+     * değerleri denemek için onları kısa süreliğine ayarlara koyup deneme
+     * bitince eskilerini (oturum jetonu ve sunucu adresi dâhil) geri
+     * yazıyoruz. Böylece kaydetmeden önce yanlış anahtar yakalanıyor ve
+     * kayıtlı hesap bozulmuyor.
+     */
+    fun test(values: Map<String, String>) {
+        if (_check.value == CheckState.Running) return
+        val apiKey = values[FIELD_API] ?: settings.apiKey
+        if (apiKey.isBlank()) {
+            _check.value = CheckState.Failed("Önce API anahtarını gir.")
             return
         }
-        _message.value = "Deneniyor…"
+        val trial = values.isNotEmpty()
+        val username = if (trial) values[FIELD_USER].orEmpty() else settings.username
+        val password = if (trial) values[FIELD_PASS].orEmpty() else settings.password
+        _check.value = CheckState.Running
         viewModelScope.launch {
-            if (settings.username.isNotBlank()) {
-                val login = client.login()
-                if (login is SubtitleResult.Failed) {
-                    _message.value = "Giriş başarısız: ${login.reason}"
-                    return@launch
+            val saved = Snapshot(settings)
+            if (trial) {
+                settings.apiKey = apiKey
+                settings.username = username
+                settings.password = password
+                // Başka hesabın jetonuyla denemek yanıltır.
+                if (apiKey != saved.apiKey || username != saved.username || password != saved.password) {
+                    settings.token = ""
                 }
             }
-            _message.value = when (val result = client.search("matrix", 1999)) {
-                is SubtitleResult.Failed -> "Arama başarısız: ${result.reason}"
-                is SubtitleResult.Ok ->
-                    "Çalışıyor. Deneme aramasında ${result.value.size} altyazı bulundu."
+            val result = try {
+                run()
+            } finally {
+                if (trial) saved.restore(settings)
+            }
+            _check.value = result
+        }
+    }
+
+    private suspend fun run(): CheckState {
+        if (settings.username.isNotBlank()) {
+            val login = client.login()
+            if (login is SubtitleResult.Failed) {
+                return CheckState.Failed(SubtitleErrors.of(login.reason, "Giriş yapılamadı.").message, login.reason)
             }
         }
+        return when (val result = client.search("matrix", 1999)) {
+            is SubtitleResult.Failed -> {
+                CheckState.Failed(
+                    SubtitleErrors.of(result.reason, "Deneme araması yapılamadı.").message,
+                    result.reason,
+                )
+            }
+            is SubtitleResult.Ok ->
+                CheckState.Ok("Bağlantı çalışıyor · deneme aramasında ${result.value.size} altyazı")
+        }
+    }
+
+    /** Denemeden önceki kayıt; deneme bitince aynen geri yazılıyor. */
+    private class Snapshot(settings: SubtitleSettings) {
+        val apiKey = settings.apiKey
+        val username = settings.username
+        val password = settings.password
+        val token = settings.token
+        val baseUrl = settings.baseUrl
+
+        fun restore(settings: SubtitleSettings) {
+            settings.apiKey = apiKey
+            settings.username = username
+            settings.password = password
+            settings.token = token
+            settings.baseUrl = baseUrl
+        }
+    }
+
+    companion object {
+        const val FIELD_API = "api"
+        const val FIELD_USER = "user"
+        const val FIELD_PASS = "pass"
     }
 }
