@@ -3,6 +3,7 @@ package com.ahmety.uygulama.feature.gestures
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
@@ -137,8 +138,10 @@ object CallButtons {
 
     private fun show(key: String) {
         val service = QuickCursorService.current() ?: return
-        // Telefon uygulaması tam ekran açıksa düğmeleri zaten parmak hizasında.
-        if (fullScreenCall(service)) return
+        // Telefon uygulaması tam ekran açıksa düğmeleri zaten parmak hizasında;
+        // bizimkiler de çıkarsa ekranda iki takım Cevapla/Reddet oluyordu.
+        // Kilitliyken gelen arama her zaman tam ekran açılır.
+        if (phoneLocked(service) || fullScreenCall(service)) return
         hide()
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         val d = service.resources.displayMetrics.density
@@ -224,7 +227,24 @@ object CallButtons {
         }
         // Çalan arama en geç bir dakikada biter; haber kaçarsa düğmeler kalmasın.
         handler.postDelayed({ if (shownKey == key) hide() }, TIMEOUT_MS)
+        watchFullScreen(key)
     }
+
+    /**
+     * Arama ekranı çoğu zaman düğmelerimiz çıktıktan sonra tam ekrana
+     * büyüyor (üstten inen şerit → tam ekran, ya da ekran kilitleniyor).
+     * O an bizimkiler çekilsin; yoksa iki takım düğme üst üste duruyor.
+     */
+    private fun watchFullScreen(key: String) {
+        handler.postDelayed({
+            if (shownKey != key) return@postDelayed
+            val service = QuickCursorService.current() ?: return@postDelayed
+            if (phoneLocked(service) || fullScreenCall(service)) hide() else watchFullScreen(key)
+        }, WATCH_MS)
+    }
+
+    private fun phoneLocked(context: Context): Boolean =
+        context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
 
     private fun answer(service: AccessibilityService) {
         if (answerIntent?.let { runCatching { it.send() }.isSuccess } == true) return
@@ -296,6 +316,7 @@ object CallButtons {
     // Telefon uygulamaları: Honor'un kişiler/telefon uygulaması ve Android'in arama ekranı.
     private val CALL_PACKAGES = listOf("incallui", "dialer", "contacts", "telecom", "phone")
     private const val TIMEOUT_MS = 60_000L
+    private const val WATCH_MS = 400L
 
     /**
      * Basılıyken düğme %97'ye iner: büyük hapta dalga tek başına zor
