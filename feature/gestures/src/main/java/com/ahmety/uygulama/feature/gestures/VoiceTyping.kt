@@ -25,8 +25,11 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import android.widget.Toast
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -178,6 +181,15 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             return
         }
         val view = MicButton(service, buttonColor(prefs))
+        // TalkBack'te çift dokunuş tıklama olarak gelir; dokunma dinleyicisi
+        // parmağı kendisi işlediği için bu yalnız erişilebilirlikten çalışır.
+        view.setOnClickListener { tap() }
+        view.onCancelAction = {
+            if (button?.state == MicButton.RECORDING) {
+                cancelRecording()
+                toast("Kayıt iptal edildi")
+            }
+        }
         val newParams = WindowManager.LayoutParams(
             size,
             size,
@@ -225,7 +237,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 longFired = true
                 cancelRecording()
                 GestureFeedback.vibrateOnce(service, 30L)
-                toast("Kayıt iptal edildi.")
+                toast("Kayıt iptal edildi")
             }
         }
 
@@ -292,11 +304,14 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         if (ContextCompat.checkSelfPermission(service, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            toast("Mikrofon izni yok: My Uygulama → İzinler → Mikrofon.")
+            // Yol tarifi yerine izin sayfası açılıyor (DESIGN §7.1).
+            toast("Mikrofon izni yok.")
+            OverlayStyle.openApp(service, MerkezDeepLink.Route.PERMISSIONS)
             return
         }
         if (apiKey().isBlank()) {
-            toast("OpenAI anahtarı girilmemiş: My Uygulama → Yapay zekâ.")
+            toast("OpenAI anahtarı yok.")
+            OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
             return
         }
         // Arka plandaki bir uygulamanın mikrofonu açık tutabilmesi için
@@ -322,13 +337,20 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         heard = ""
         if (!rec.start()) {
             VoiceRecordService.stop(service)
-            toast("Mikrofon açılamadı; başka bir uygulama kullanıyor olabilir.")
+            toast("Mikrofon açılamadı. Başka bir uygulama kullanıyor olabilir.")
             return
         }
         recorder = rec
+        active = java.lang.ref.WeakReference(this)
         startedAt = SystemClock.uptimeMillis()
         button?.state = MicButton.RECORDING
-        if (prefs.getBoolean(KEY_PREVIEW, true)) bubble.show("", anchor())
+        if (prefs.getBoolean(KEY_PREVIEW, true)) {
+            // İptalin yolu görünmüyordu; ilk birkaç kullanımda balonda söyleniyor.
+            val tips = prefs.getInt(KEY_CANCEL_TIPS, 0)
+            bubble.tip = tips < CANCEL_TIP_TIMES
+            if (bubble.tip) prefs.edit().putInt(KEY_CANCEL_TIPS, tips + 1).apply()
+            bubble.show("", anchor())
+        }
         GestureFeedback.vibrateOnce(service, 15L)
     }
 
@@ -342,6 +364,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     private fun cancelRecording() {
         recorder?.cancel()
         recorder = null
+        if (active?.get() === this) active = null
         VoiceRecordService.stop(service)
         bubble.hide()
         button?.state = MicButton.IDLE
@@ -350,6 +373,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     private fun stopAndTranscribe() {
         val rec = recorder ?: return
         recorder = null
+        if (active?.get() === this) active = null
         val duration = SystemClock.uptimeMillis() - startedAt
         val file = File(service.cacheDir, "sesli_yazma.wav")
         val saved = rec.stop(file)
@@ -359,7 +383,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             !saved || duration < MIN_MS -> {
                 button?.state = MicButton.IDLE
                 bubble.hide()
-                toast("Kayıt çok kısa.")
+                toast("Kayıt çok kısa")
                 return
             }
             rec.loudest < SILENCE -> {
@@ -380,8 +404,9 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 button?.state = MicButton.IDLE
                 bubble.hide()
                 result
-                    .onSuccess { text -> if (text.isNotBlank()) insert(text.trim()) else toast("Konuşma anlaşılamadı.") }
-                    .onFailure { toast(it.message ?: "Yazıya çevrilemedi.") }
+                    .onSuccess { text -> if (text.isNotBlank()) insert(text.trim()) else toast("Konuşma anlaşılamadı") }
+                    // Sunucunun İngilizce hata metni gösterilmiyor (DESIGN §7.6).
+                    .onFailure { toast("Ses yazıya çevrilemedi. Biraz sonra yeniden dene.") }
                 handler.post(refresh)
             }
         }.start()
@@ -453,7 +478,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val node = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
         if (node == null || !node.isEditable) {
             copy(spoken)
-            toast("Yazı kutusu bulunamadı; panoya kopyalandı.")
+            toast("Yazı kutusu bulunamadı. Panoya kopyalandı.")
             return
         }
         // Boş kutunun soluk ipucu yazısı ("Mesaj") bazı uygulamalarda metin
@@ -487,7 +512,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         }
         copy(piece)
         if (!node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
-            toast("Kutuya yazılamadı; panoya kopyalandı.")
+            toast("Kutuya yazılamadı. Panoya kopyalandı.")
         }
     }
 
@@ -501,10 +526,26 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             .getString(AI_KEY, null).orEmpty().trim()
 
     private fun toast(text: String) {
-        Toast.makeText(service, text, Toast.LENGTH_SHORT).show()
+        OverlayStyle.toast(service, text)
     }
 
     companion object {
+        /** Kaydı süren örnek; bildirimdeki "Bitir" ona ulaşsın diye. */
+        @Volatile
+        private var active: java.lang.ref.WeakReference<VoiceTyping>? = null
+
+        /**
+         * Süren kaydı mikrofona dokunulmuş gibi bitirir. Kayıt yoksa false:
+         * hizmet artık gereksiz, kendini kapatsın.
+         */
+        internal fun finishActive(): Boolean {
+            val typing = active?.get() ?: return false
+            typing.handler.post {
+                if (typing.button?.state == MicButton.RECORDING) typing.stopAndTranscribe()
+            }
+            return true
+        }
+
         const val PREFS = "merkez_sesli_yazma"
         const val KEY_ENABLED = "enabled"
         const val KEY_PREVIEW = "preview"
@@ -528,6 +569,10 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val KEY_RIGHT = "right_dp"
         private const val KEY_UP = "up_dp"
 
+        /** "Uzun basınca iptal olur" ipucunun kaç kez gösterildiği. */
+        private const val KEY_CANCEL_TIPS = "iptal_ipucu"
+        private const val CANCEL_TIP_TIMES = 3
+
         // Anahtar, yapay zekâ ayarlarının durduğu dosyadan okunuyor; bu
         // modül o modüle bağlı değil, anahtarı ikinci bir yere yazmamak için.
         private const val AI_PREFS = "merkez_yapay_zeka"
@@ -542,7 +587,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val HINT_CHARS = 600
         private const val OLD_MODEL = "gpt-4o-transcribe"
 
-        private const val SIZE_DP = 44f
+        // 48: en küçük dokunma hedefi (DESIGN §1 ilke 10).
+        private const val SIZE_DP = 48f
         private const val DEFAULT_RIGHT_DP = 8f
         private const val DEFAULT_UP_DP = 6f
         private const val DRAG_DP = 10f
@@ -570,8 +616,48 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
         set(value) {
             field = value
             level = 0f
+            describe()
             invalidate()
         }
+
+    /** Kayıt sürerken erişilebilirlikteki "İptal" eylemi; uzun basışın karşılığı. */
+    var onCancelAction: (() -> Unit)? = null
+
+    private var cancelActionId: Int? = null
+
+    init {
+        contentDescription = "Sesli yazma"
+        isClickable = true
+        isFocusable = true
+        describe()
+    }
+
+    /** TalkBack durumu ve eylemleri söylesin: düğme yalnız çizimden ibaretti. */
+    private fun describe() {
+        ViewCompat.setStateDescription(
+            this,
+            when (state) {
+                RECORDING -> "Dinliyor"
+                BUSY -> "Yazıya çevriliyor"
+                else -> "Hazır"
+            },
+        )
+        ViewCompat.replaceAccessibilityAction(
+            this,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_CLICK,
+            if (state == RECORDING) "Bitir" else "Başlat",
+            null,
+        )
+        cancelActionId?.let { ViewCompat.removeAccessibilityAction(this, it) }
+        cancelActionId = if (state == RECORDING) {
+            ViewCompat.addAccessibilityAction(this, "İptal") { _, _ ->
+                onCancelAction?.invoke()
+                true
+            }
+        } else {
+            null
+        }
+    }
 
     /** Kayıttaki ses seviyesi, 0–1; düğmenin etrafındaki halka büyüyor. */
     var level = 0f
@@ -583,12 +669,12 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
     private val d = resources.displayMetrics.density
     private val disc = Paint(Paint.ANTI_ALIAS_FLAG)
     private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.WHITE
+        color = OverlayStyle.Fixed.ON_FILL
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeWidth = 2f * d
     }
-    private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val solid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = OverlayStyle.Fixed.ON_FILL }
     private val arc = RectF()
 
     override fun onDraw(canvas: Canvas) {
@@ -596,7 +682,8 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
         val cy = height / 2f
         val r = width / 2f - 2f * d
         disc.color = when (state) {
-            RECORDING -> Color.rgb(0xD9, 0x3B, 0x3B)
+            // Kayıt kırmızısı uygulamanın tek "durdur" rengi (DESIGN §5 Fixed.DANGER).
+            RECORDING -> OverlayStyle.Fixed.DANGER
             else -> Color.argb(235, Color.red(idle), Color.green(idle), Color.blue(idle))
         }
         // Kayıtta sesle büyüyen dış halka: konuşmanın duyulduğu görülsün.
@@ -647,43 +734,70 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
 internal class PreviewBubble(private val service: AccessibilityService) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = service.resources.displayMetrics.density
-    private var view: android.widget.TextView? = null
+    private var view: android.widget.LinearLayout? = null
+    private var label: android.widget.TextView? = null
+    private var tipLabel: android.widget.TextView? = null
     private var params: WindowManager.LayoutParams? = null
     private var anchor = Rect()
+
+    /** Balonun altında "Uzun basınca iptal olur" görünsün mü; ilk birkaç kullanımda. */
+    var tip = false
 
     fun show(text: String, at: Rect) {
         anchor = at
         val shown = view ?: create() ?: return
-        shown.text = text.ifBlank { "Dinliyor…" }.takeLast(MAX_CHARS)
-        shown.alpha = if (text.isBlank()) 0.7f else 1f
+        label?.text = text.ifBlank { "Dinliyor…" }.takeLast(MAX_CHARS)
+        label?.alpha = if (text.isBlank()) 0.7f else 1f
+        tipLabel?.visibility = if (tip) View.VISIBLE else View.GONE
         place(shown)
     }
 
     fun busy() {
         val shown = view ?: return
-        val current = shown.text.toString().takeIf { it != "Dinliyor…" }.orEmpty()
-        shown.text = if (current.isBlank()) "Yazıya çevriliyor…" else current
-        shown.alpha = 0.7f
+        val current = label?.text?.toString()?.takeIf { it != "Dinliyor…" }.orEmpty()
+        label?.text = if (current.isBlank()) "Yazıya çevriliyor…" else current
+        label?.alpha = 0.7f
+        // Kayıt bitti; iptal ipucu artık geçerli değil.
+        tipLabel?.visibility = View.GONE
+        place(shown)
     }
 
     fun hide() {
         view?.let { runCatching { windowManager.removeView(it) } }
         view = null
+        label = null
+        tipLabel = null
         params = null
     }
 
-    private fun create(): android.widget.TextView? {
-        val text = android.widget.TextView(service).apply {
-            setTextColor(Color.WHITE)
-            textSize = 15f
-            maxLines = 5
+    private fun create(): android.widget.LinearLayout? {
+        // HUD: her temada koyu, altındaki uygulamanın üstünde okunur kalsın.
+        val p = OverlayStyle.palette(service, hud = true)
+        val text = OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, maxLines = 5).apply {
             ellipsize = android.text.TextUtils.TruncateAt.START
-            val p = (12 * density).toInt()
-            setPadding(p, (9 * density).toInt(), p, (9 * density).toInt())
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val hint = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Uzun basınca iptal olur", color = p.muted).apply {
+            visibility = View.GONE
+        }
+        val box = android.widget.LinearLayout(service).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            val padH = OverlayStyle.dp(service, OverlayStyle.Space.SM)
+            val padV = OverlayStyle.dp(service, 10)
+            setPadding(padH, padV, padH, padV)
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = 16f * density
-                setColor(Color.argb(235, 0x24, 0x27, 0x2E))
+                cornerRadius = OverlayStyle.dp(service, OverlayStyle.Radius.BUBBLE).toFloat()
+                setColor(p.surface)
+                setStroke(maxOf(1, OverlayStyle.dp(service, 1)), p.stroke)
             }
+            addView(text)
+            addView(
+                hint,
+                android.widget.LinearLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = OverlayStyle.dp(service, OverlayStyle.Space.XXS) },
+            )
         }
         val lp = WindowManager.LayoutParams(
             (WIDTH_DP * density).toInt(),
@@ -696,15 +810,16 @@ internal class PreviewBubble(private val service: AccessibilityService) {
             PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.TOP or Gravity.START }
         return runCatching {
-            windowManager.addView(text, lp)
-            view = text
-            params = lp
-            text
-        }.getOrNull()
+            windowManager.addView(box, lp)
+            view = box
+            label = text
+            tipLabel = hint
+            box
+        }.getOrNull()?.also { params = lp }
     }
 
     /** Balonun alt kenarı mikrofonun üstünde, sağ kenarı mikrofonla hizalı. */
-    private fun place(shown: android.widget.TextView) {
+    private fun place(shown: View) {
         val lp = params ?: return
         val width = lp.width
         shown.measure(

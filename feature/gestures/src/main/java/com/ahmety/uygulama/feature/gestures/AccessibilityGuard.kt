@@ -1,7 +1,5 @@
 package com.ahmety.uygulama.feature.gestures
 
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -11,6 +9,9 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.core.designsystem.MerkezNotifier
+import com.ahmety.uygulama.core.designsystem.R
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -41,7 +42,7 @@ object AccessibilityGuard {
     /** Kullanıcının anahtarı: kapalıyken kasıtlı kapatılan servis geri açılmıyor. */
     private const val KEY_GUARD = "guard"
 
-    private const val CHANNEL = "erisilebilirlik_bekcisi"
+    // Kanal kimliği ("erisilebilirlik_bekcisi") artık MerkezNotifier.Kind.EDGE'de; aynı kalıyor.
     private const val NOTIFICATION_ID = 7301
     private const val CRASH_FILE = "son_cokme.txt"
     private const val WRITE_SECURE = "android.permission.WRITE_SECURE_SETTINGS"
@@ -158,33 +159,38 @@ object AccessibilityGuard {
         }.getOrDefault(false)
     }
 
+    /**
+     * "Kenar ve imleç durdu" bildirimi. Çökme ayrıntısı bildirimde yok:
+     * istisna metni kullanıcıya bir şey söylemiyordu; "Ayrıntı" onu Sorun
+     * giderme sayfasına götürüyor, kayıt orada kopyalanabiliyor.
+     */
     private fun showNotice(context: Context) {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Erişilebilirlik bekçisi", NotificationManager.IMPORTANCE_HIGH),
-        )
         val open = PendingIntent.getActivity(
             context,
             0,
             Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val crash = lastCrash(context)?.lineSequence()?.take(2)?.joinToString(" · ")
-        val text = "İmleç, kenar hareketleri ve sesli yazma durdu. Açmak için dokun." +
-            if (crash != null) "\nSon çökme: $crash" else ""
-        val notification = NotificationCompat.Builder(context, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_notify_error)
-            .setContentTitle("My Uygulama erişilebilirlik kapandı")
-            .setContentText("Açmak için dokun.")
-            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(open)
-            .setAutoCancel(true)
-            .build()
-        runCatching { manager.notify(NOTIFICATION_ID, notification) }
+        val details = NotificationCompat.Action(
+            R.drawable.mz_ic_info,
+            "Ayrıntı",
+            MerkezDeepLink.pendingIntent(context, MerkezDeepLink.Route.TROUBLESHOOT),
+        )
+        MerkezNotifier.post(
+            context,
+            MerkezNotifier.Kind.EDGE,
+            NOTIFICATION_ID,
+            title = "Kenar ve imleç durdu",
+            text = "Yeniden açmak için dokun.",
+            route = null,
+            bigText = "Kenar hareketleri, tek elle imleç ve sesli yazma şu an çalışmıyor. Açmak için dokun.",
+            actions = listOf(details),
+            contentIntent = open,
+        )
     }
 
     private fun cancelNotice(context: Context) {
-        context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        MerkezNotifier.cancel(context, NOTIFICATION_ID)
     }
 
     /** Erişilebilirlik ayarını izleyen gözlemci; [stop] ile bırakılıyor. */
@@ -241,7 +247,7 @@ object AccessibilityGuard {
     // ---- Kapanma geçmişi ----
 
     /**
-     * Android'in Merkez'in her kapanışı için tuttuğu kayıt: ne zaman ve
+     * Android'in uygulamanın her kapanışı için tuttuğu kayıt: ne zaman ve
      * neden (çökme, bellek, zorla durdurma, güç yönetimi…). Servisin
      * kapanma sebebi tahminle bulunamadı; bu kayıt kesin söylüyor.
      */

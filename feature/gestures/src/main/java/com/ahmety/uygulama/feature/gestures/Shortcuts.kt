@@ -6,7 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.widget.Toast
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -200,11 +200,7 @@ internal fun switchToLastApp(service: AccessibilityService): Boolean {
     if (target == null) {
         // Sessizce hiçbir şey olmaması, bozuk sanılıyordu. Liste ancak
         // uygulamalar arasında gezindikçe doluyor; bunu söylemek yetiyor.
-        Toast.makeText(
-            service,
-            "Henüz geçilecek bir önceki uygulama yok; iki uygulama arasında geçince dolacak.",
-            Toast.LENGTH_SHORT,
-        ).show()
+        OverlayStyle.toast(service, "Geçilecek önceki uygulama yok.")
         return false
     }
     // Hemen bir önceki uygulamaya dönülüyorsa sistemin kendi hızlı geçişi

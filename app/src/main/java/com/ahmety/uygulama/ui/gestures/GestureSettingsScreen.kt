@@ -1,65 +1,80 @@
 package com.ahmety.uygulama.ui.gestures
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import com.ahmety.uygulama.core.designsystem.MerkezTopBar
-import com.ahmety.uygulama.core.designsystem.longPressHint
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.atan2
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ahmety.uygulama.core.designsystem.AppPickerSheet
+import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.designsystem.InfoSpec
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.PickerApp
+import com.ahmety.uygulama.core.designsystem.ServiceBanner
+import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
+import com.ahmety.uygulama.core.designsystem.SettingsMultiChoiceRow
+import com.ahmety.uygulama.core.designsystem.SettingsNavRow
+import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
+import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
+import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
+import com.ahmety.uygulama.core.designsystem.StatusLine
+import com.ahmety.uygulama.core.designsystem.StatusTone
+import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.feature.gestures.GestureAction
 import com.ahmety.uygulama.feature.gestures.GestureFeedback
 import com.ahmety.uygulama.feature.gestures.GestureSettings
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/** Yön ayrımı açısının saklanan sınırları ([GestureSettings.backAngleDegrees] ile aynı). */
+private const val ANGLE_MIN = 15
+private const val ANGLE_MAX = 75
+
+// Kenar seçimi tek bir küme olarak gösteriliyor; ayarda iki ayrı anahtar.
+private enum class Edge(val label: String) { LEFT("Sol"), RIGHT("Sağ") }
 
 @Composable
 fun GestureSettingsScreen(
@@ -78,8 +93,6 @@ fun GestureSettingsScreen(
     var heightDp by remember { mutableIntStateOf(settings.heightDp) }
     var offsetDp by remember { mutableIntStateOf(settings.verticalOffsetDp) }
     var opacity by remember { mutableIntStateOf(settings.opacityPercent) }
-    val cursorSettings = remember { com.ahmety.uygulama.feature.gestures.QuickCursorSettings(context) }
-    var cycle by remember { mutableIntStateOf(cursorSettings.carouselCount) }
     var vibrate by remember { mutableStateOf(settings.vibrateEnabled) }
     var sound by remember { mutableStateOf(settings.soundEnabled) }
     var soundVolume by remember { mutableIntStateOf(settings.soundVolume) }
@@ -92,6 +105,12 @@ fun GestureSettingsScreen(
     var longPressMs by remember { mutableIntStateOf(settings.longPressMs) }
     var doubleTap by remember { mutableStateOf(settings.doubleTapAction) }
 
+    // Her jest kendi uygulamasını taşıyor; seçici hangi jest için açıldıysa onun anahtarı.
+    var pickingFor by rememberSaveable { mutableStateOf<String?>(null) }
+    // Seçilen uygulamanın adı satırda görünsün diye sürüm sayacı: paket adı
+    // değişince etiket yeniden okunuyor.
+    var appRevision by remember { mutableIntStateOf(0) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -103,340 +122,500 @@ fun GestureSettingsScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        MerkezTopBar(title = "Kenar hareketleri", onBack = onBack)
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    val openAccessibility = { context.startActivity(GestureSettings.accessibilitySettingsIntent()) }
 
-        ServiceCard(
-            enabled = serviceEnabled,
-            explanation = "\"Son uygulamalar\", \"bildirimler\" gibi komutları verebilmenin " +
-                "tek yolu erişilebilirlik servisi. Farkımız: bu servis ekran içeriğini " +
-                "okuma bayrağı kapalı — şifreni, bakiyeni göremez, yalnızca jesti alır.",
-            onOpen = { context.startActivity(GestureSettings.accessibilitySettingsIntent()) },
-        )
+    // Bir jestin satırda görünen değeri: "Uygulama aç" ise hangi uygulama olduğu da.
+    fun actionValue(action: GestureAction, gestureKey: String): String? {
+        if (action != GestureAction.OPEN_APP) return null
+        val pkg = settings.appFor(gestureKey)
+        val label = if (pkg.isBlank()) {
+            null
+        } else {
+            runCatching {
+                val pm = context.packageManager
+                pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+            }.getOrNull()
+        }
+        return if (label == null) "Uygulama aç: seçilmedi" else "Uygulama aç: $label"
+    }
 
-        Toggle("Şeridi göster", enabled) {
-            enabled = it
-            settings.enabled = it
+    // "Uygulama aç" seçilince eylem hemen kaydedilir (eskisi gibi) ve hangi
+    // uygulama olduğunu sormak için seçici açılır; yeniden seçilirse uygulama
+    // değiştirilebilir.
+    fun choose(action: GestureAction, gestureKey: String, apply: (GestureAction) -> Unit) {
+        apply(action)
+        if (action == GestureAction.OPEN_APP) pickingFor = gestureKey
+    }
+
+    val choices = remember { gestureChoices() }
+
+    MerkezScreen(title = "Kenar hareketleri", onBack = onBack, modifier = modifier) {
+        item(key = "service") {
+            if (serviceEnabled) {
+                // Açıkken de sistem sayfasına giden yol kalsın (eski kartta 'Ayarlar' vardı).
+                StatusLine(
+                    text = "Kenar ve imleç açık",
+                    tone = StatusTone.Ok,
+                    actionLabel = "Ayarları aç",
+                    onAction = openAccessibility,
+                )
+            } else {
+                ServiceBanner(
+                    name = "Kenar ve imleç",
+                    enabled = false,
+                    onOpen = openAccessibility,
+                    consequence = "Kenar hareketleri çalışmaz",
+                    restrictedHint = true,
+                )
+            }
         }
 
-        Text(
-            text = "Hangi kenarlar",
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.longPressHint(
-                title = "Hangi kenarlar",
-                hint = "İkisini birden açabilirsin. Şeridin kapladığı alanda sistemin kenardan geri hareketi devre dışı bırakılır; çakışma olursa şeridi kısalt veya kaydır.",
+        settingsGroup(
+            key = "strip",
+            title = "Şerit",
+            info = InfoSpec(
+                title = "Kenar şeridi",
+                text = "İki kenarı birden açabilirsin. Şeridin kapladığı yerde sistemin kenardan " +
+                    "geri hareketi çalışmaz; çakışma olursa şeridi kısalt ya da kaydır.\n\n" +
+                    "Son uygulamalar ve bildirimler gibi komutları vermenin tek yolu Kenar ve imleç " +
+                    "hizmeti. Bu hizmet ekranın içeriğini okumaz: şifreni ya da bakiyeni göremez, " +
+                    "yalnız parmak hareketini alır.",
             ),
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(
-                selected = showLeft,
-                onClick = {
-                    showLeft = !showLeft
-                    settings.showLeft = showLeft
+        ) {
+            SettingsSwitchRow(
+                title = "Şeridi göster",
+                checked = enabled,
+                onCheckedChange = {
+                    enabled = it
+                    settings.enabled = it
                 },
-                label = { Text("Sol") },
+                summary = if (enabled) "Kenardaki şerit hareketleri alır" else "Kenar hareketleri kapalı",
             )
-            FilterChip(
-                selected = showRight,
-                onClick = {
-                    showRight = !showRight
-                    settings.showRight = showRight
+            SettingsMultiChoiceRow(
+                title = "Hangi kenar",
+                options = Edge.entries.toList(),
+                selected = buildSet {
+                    if (showLeft) add(Edge.LEFT)
+                    if (showRight) add(Edge.RIGHT)
                 },
-                label = { Text("Sağ") },
+                onToggle = { edge ->
+                    when (edge) {
+                        Edge.LEFT -> {
+                            showLeft = !showLeft
+                            settings.showLeft = showLeft
+                        }
+                        Edge.RIGHT -> {
+                            showRight = !showRight
+                            settings.showRight = showRight
+                        }
+                    }
+                },
+                label = { it.label },
+                minSelected = 1,
+                enabled = enabled,
+            )
+            // Şerit kaydırıcıları her adımda kaydediyor: hizmet ayarları
+            // dinleyip şeridi anında yeniden çiziyor, canlı önizleme bu.
+            SettingsSliderRow(
+                title = "Şerit genişliği",
+                value = widthDp.toFloat(),
+                onValueChange = { v ->
+                    val n = v.roundToInt()
+                    if (n != widthDp) {
+                        widthDp = n
+                        settings.widthDp = n
+                    }
+                },
+                valueRange = 2f..16f,
+                step = 1f,
+                valueLabel = { MerkezFormat.word(it.roundToInt(), 2..16, listOf("Çok ince", "İnce", "Orta", "Kalın", "Çok kalın")) },
+                startLabel = "İnce",
+                endLabel = "Kalın",
+                enabled = enabled,
+            )
+            SettingsSliderRow(
+                title = "Şerit boyu",
+                value = heightDp.toFloat(),
+                onValueChange = { v ->
+                    val n = v.roundToInt()
+                    if (n != heightDp) {
+                        heightDp = n
+                        settings.heightDp = n
+                    }
+                },
+                valueRange = 60f..500f,
+                step = 20f,
+                valueLabel = { MerkezFormat.screenShare(it.roundToInt(), screenHeightDp) },
+                startLabel = "Kısa",
+                endLabel = "Uzun",
+                summary = "Ekran yüksekliğinin payı",
+                info = InfoSpec(
+                    title = "Şerit boyu",
+                    text = "Şerit çok uzunsa sistemin geri hareketiyle çakışabilir.",
+                ),
+                enabled = enabled,
+            )
+            // Saklanan değer merkeze göre kayma: eksi yukarı, artı aşağı
+            // (hizmet onu pencerenin y'sine CENTER_VERTICAL ile veriyor).
+            // Kaydırıcı ters çevrildi ki sağa çekmek şeridi yukarı taşısın.
+            SettingsSliderRow(
+                title = "Şeridin yeri",
+                value = (-offsetDp).toFloat(),
+                onValueChange = { v ->
+                    val n = -v.roundToInt()
+                    if (n != offsetDp) {
+                        offsetDp = n
+                        settings.verticalOffsetDp = n
+                    }
+                },
+                valueRange = -300f..300f,
+                step = 20f,
+                valueLabel = { MerkezFormat.position(it.roundToInt(), negative = "Aşağıda", positive = "Yukarıda") },
+                startLabel = "Aşağıda",
+                endLabel = "Yukarıda",
+                enabled = enabled,
+            )
+            SettingsSliderRow(
+                title = "Görünürlük",
+                value = opacity.toFloat(),
+                onValueChange = { v ->
+                    val n = v.roundToInt()
+                    if (n != opacity) {
+                        opacity = n
+                        settings.opacityPercent = n
+                    }
+                },
+                valueRange = 0f..100f,
+                step = 1f,
+                valueLabel = { MerkezFormat.percent(it.roundToInt()) },
+                startLabel = "Görünmez",
+                endLabel = "Belirgin",
+                summary = "Görünmezken de dokunuşu algılar",
+                info = InfoSpec(
+                    title = "Görünürlük",
+                    text = "En düşükte şerit görünmez olur ama dokunuşu yine alır. Kilit ekranında şerit çizilmez.",
+                ),
+                enabled = enabled,
             )
         }
 
-        Text(
-            text = "Yön ayrımı",
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.longPressHint(
+        settingsGroup(key = "gestures", title = "Hareketler") {
+            SettingsChoiceRow(
+                title = "Yukarı kaydırınca",
+                choices = choices,
+                selected = up,
+                onSelect = { a -> choose(a, GestureSettings.GESTURE_UP) { up = it; settings.swipeUpAction = it } },
+                valueOverride = remember(up, appRevision) { actionValue(up, GestureSettings.GESTURE_UP) },
+                enabled = enabled,
+            )
+            SettingsChoiceRow(
+                title = "Aşağı kaydırınca",
+                choices = choices,
+                selected = down,
+                onSelect = { a -> choose(a, GestureSettings.GESTURE_DOWN) { down = it; settings.swipeDownAction = it } },
+                valueOverride = remember(down, appRevision) { actionValue(down, GestureSettings.GESTURE_DOWN) },
+                enabled = enabled,
+            )
+            SettingsChoiceRow(
+                title = "İçeri kaydırınca",
+                choices = choices,
+                selected = inward,
+                onSelect = { a -> choose(a, GestureSettings.GESTURE_IN) { inward = it; settings.swipeInAction = it } },
+                valueOverride = remember(inward, appRevision) { actionValue(inward, GestureSettings.GESTURE_IN) },
+                enabled = enabled,
+            )
+            SettingsChoiceRow(
+                title = "Uzun basınca",
+                choices = choices,
+                selected = longPress,
+                onSelect = { a -> choose(a, GestureSettings.GESTURE_LONG) { longPress = it; settings.longPressAction = it } },
+                valueOverride = remember(longPress, appRevision) { actionValue(longPress, GestureSettings.GESTURE_LONG) },
+                enabled = enabled,
+            )
+            SettingsSliderRow(
+                title = "Basılı tutma süresi",
+                value = longPressMs.toFloat(),
+                onValueChange = { v ->
+                    val n = v.roundToInt()
+                    if (n != longPressMs) {
+                        longPressMs = n
+                        settings.longPressMs = n
+                    }
+                },
+                valueRange = 100f..800f,
+                step = 10f,
+                valueLabel = { MerkezFormat.seconds(it.roundToInt()) },
+                startLabel = "Kısa",
+                endLabel = "Uzun",
+                enabled = enabled && longPress != GestureAction.NONE,
+                dependent = true,
+            )
+            SettingsChoiceRow(
+                title = "Çift dokununca",
+                choices = choices,
+                selected = doubleTap,
+                onSelect = { a -> choose(a, GestureSettings.GESTURE_DOUBLE) { doubleTap = it; settings.doubleTapAction = it } },
+                valueOverride = remember(doubleTap, appRevision) { actionValue(doubleTap, GestureSettings.GESTURE_DOUBLE) },
+                enabled = enabled,
+            )
+            SettingsSliderRow(
                 title = "Yön ayrımı",
-                hint = "Parmağın yatayla yaptığı açı bu çizginin altındaysa içeri (geri), üstündeyse yukarı/aşağı sayılır. Oku sürükleyerek ayarla.",
-            ),
-        )
-        AnglePicker(
-            angle = backAngle,
-            onAngleChange = {
-                backAngle = it
-                settings.backAngleDegrees = it
+                value = backAngle.toFloat(),
+                onValueChange = { v ->
+                    val n = v.roundToInt().coerceIn(ANGLE_MIN, ANGLE_MAX)
+                    if (n != backAngle) {
+                        backAngle = n
+                        settings.backAngleDegrees = n
+                    }
+                },
+                valueRange = ANGLE_MIN.toFloat()..ANGLE_MAX.toFloat(),
+                step = 1f,
+                valueLabel = { MerkezFormat.degrees(it.roundToInt()) },
+                startLabel = "Dikey baskın",
+                endLabel = "İçeri baskın",
+                info = InfoSpec(
+                    title = "Yön ayrımı",
+                    text = "Parmağın yatayla yaptığı açı bu çizginin altındaysa hareket içeri (geri) " +
+                        "sayılır, üstündeyse yukarı ya da aşağı. Çizimdeki kolu sürükleyerek ya da " +
+                        "dokunarak da ayarlayabilirsin.",
+                ),
+                enabled = enabled,
+                preview = {
+                    AnglePreview(
+                        angle = backAngle,
+                        enabled = enabled,
+                        onAngleChange = {
+                            backAngle = it
+                            settings.backAngleDegrees = it
+                        },
+                    )
+                },
+            )
+        }
+
+        settingsGroup(key = "feedback", title = "Geri bildirim") {
+            SettingsSwitchRow(
+                title = "Titreşim",
+                checked = vibrate,
+                onCheckedChange = {
+                    vibrate = it
+                    settings.vibrateEnabled = it
+                    if (it) GestureFeedback.vibrate(context, settings)
+                },
+                enabled = enabled,
+            )
+            SettingsSegmentedRow(
+                title = "Titreşim gücü",
+                options = listOf(0, 1, 2),
+                selected = vibrateStrength,
+                onSelect = {
+                    vibrateStrength = it
+                    settings.vibrateStrength = it
+                    // Farkı hissettirmek için hemen titreştir.
+                    GestureFeedback.vibrate(context, settings)
+                },
+                label = { listOf("Hafif", "Orta", "Güçlü")[it] },
+                enabled = enabled && vibrate,
+                dependent = true,
+            )
+            SettingsSwitchRow(
+                title = "Bip sesi",
+                checked = sound,
+                onCheckedChange = {
+                    sound = it
+                    settings.soundEnabled = it
+                    if (it) GestureFeedback.beep(settings)
+                },
+                info = InfoSpec(
+                    title = "Bip sesi",
+                    text = "Hareket algılanınca kısa bir bip çalar. Düzeyi telefonun ses ayarından bağımsızdır.",
+                ),
+                enabled = enabled,
+            )
+            SettingsSliderRow(
+                title = "Bip sesi düzeyi",
+                value = soundVolume.toFloat(),
+                onValueChange = { v ->
+                    val n = v.roundToInt()
+                    if (n != soundVolume) {
+                        soundVolume = n
+                        settings.soundVolume = n
+                    }
+                },
+                // Sürüklerken her adımda çalarsa bip yığılıyor; bırakınca bir kez duyulsun.
+                onValueChangeFinished = { GestureFeedback.beep(settings) },
+                valueRange = 5f..100f,
+                step = 5f,
+                valueLabel = { MerkezFormat.percent(it.roundToInt()) },
+                startLabel = "Kısık",
+                endLabel = "Yüksek",
+                enabled = enabled && sound,
+                dependent = true,
+            )
+        }
+
+        settingsGroup(key = "related", title = "İlgili") {
+            SettingsNavRow(
+                title = "Uygulama geçişi",
+                onClick = onOpenAppSwitch,
+                summary = "Son uygulamalar paneli, önceki uygulama",
+                icon = MerkezIcons.Swap,
+            )
+        }
+    }
+
+    val gestureKey = pickingFor
+    if (gestureKey != null) {
+        val apps by produceState<List<PickerApp>?>(initialValue = null) {
+            value = loadPickerApps(context)
+        }
+        AppPickerSheet(
+            title = "Hangi uygulama açılsın?",
+            apps = apps,
+            onDismiss = { pickingFor = null },
+            onPick = { app ->
+                settings.setAppFor(gestureKey, app.id)
+                appRevision++
             },
         )
-
-        Text("Jestlere atanan eylemler", style = MaterialTheme.typography.labelLarge)
-        ActionPicker("Yukarı kaydır", up, GestureSettings.GESTURE_UP, settings) {
-            up = it; settings.swipeUpAction = it
-        }
-        ActionPicker("Aşağı kaydır", down, GestureSettings.GESTURE_DOWN, settings) {
-            down = it; settings.swipeDownAction = it
-        }
-        ActionPicker("İçeri kaydır", inward, GestureSettings.GESTURE_IN, settings) {
-            inward = it; settings.swipeInAction = it
-        }
-        ActionPicker("Uzun bas", longPress, GestureSettings.GESTURE_LONG, settings) {
-            longPress = it; settings.longPressAction = it
-        }
-        Stepper("Uzun basma süresi", longPressMs, 100..800, step = 10, suffix = "ms") {
-            longPressMs = it; settings.longPressMs = it
-        }
-        ActionPicker("Çift dokun", doubleTap, GestureSettings.GESTURE_DOUBLE, settings) {
-            doubleTap = it; settings.doubleTapAction = it
-        }
-
-        Text("Boyut ve konum", style = MaterialTheme.typography.labelLarge)
-        Stepper("Kalınlık", widthDp, 2..16, suffix = "dp") { widthDp = it; settings.widthDp = it }
-        Stepper(
-            label = "Uzunluk",
-            value = heightDp,
-            range = 60..500,
-            step = 20,
-            suffix = "dp",
-            hint = "Android kenar başına en fazla 200dp alanda sistem geri hareketini bırakır; 200dp üstünde sistem geri hareketi devreye girebilir.",
-        ) {
-            heightDp = it; settings.heightDp = it
-        }
-        Stepper(
-            label = "Dikey konum",
-            value = offsetDp,
-            range = -300..300,
-            step = 20,
-            suffix = "dp",
-            hint = "Negatif değer yukarı, pozitif değer aşağı taşır.",
-        ) {
-            offsetDp = it; settings.verticalOffsetDp = it
-        }
-        Stepper(
-            label = "Saydamlık",
-            value = opacity,
-            range = 0..100,
-            step = 1,
-            suffix = "%",
-            hint = "0'da şerit görünmez olur ama dokunmayı yine alır. Kilit ekranında çizilmez.",
-        ) {
-            opacity = it; settings.opacityPercent = it
-        }
-
-        var ownRecents by remember { mutableStateOf(settings.ownRecents) }
-        Toggle(
-            label = "Son uygulamalar için My Uygulama'nın panelini kullan",
-            checked = ownRecents,
-            hint = "Açıkken son kullandığın 10 uygulamayı My Uygulama'nın panelinde gösterir; uzun basınca listeden çıkarır.",
-        ) {
-            ownRecents = it
-            settings.ownRecents = it
-        }
-        HiddenAppsButton()
-
-        // "Önceki uygulama" eylemi buradan da atanabildiği için ayarı burada da var.
-        Stepper("Önceki uygulama: kaç uygulama arasında", cycle, 2..4, step = 1, suffix = "") {
-            cycle = it
-            cursorSettings.carouselCount = it
-        }
-
-        Toggle("Titreşim", vibrate) {
-            vibrate = it
-            settings.vibrateEnabled = it
-            if (it) GestureFeedback.vibrate(context, settings)
-        }
-        if (vibrate) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Hafif", "Orta", "Güçlü").forEachIndexed { index, label ->
-                    FilterChip(
-                        selected = vibrateStrength == index,
-                        onClick = {
-                            vibrateStrength = index
-                            settings.vibrateStrength = index
-                            GestureFeedback.vibrate(context, settings)
-                        },
-                        label = { Text(label) },
-                    )
-                }
-            }
-        }
-
-        Toggle(
-            label = "Bip sesi",
-            checked = sound,
-            hint = "Jest algılanınca kısa bip çalar; ses yüksekliği sistem sesinden bağımsızdır.",
-        ) {
-            sound = it
-            settings.soundEnabled = it
-            if (it) GestureFeedback.beep(settings)
-        }
-        if (sound) {
-            Stepper("Ses yüksekliği", soundVolume, 5..100, step = 5, suffix = "%") {
-                soundVolume = it
-                settings.soundVolume = it
-                // Değişikliği duyabilmek için hemen çal.
-                GestureFeedback.beep(settings)
-            }
-        }
     }
 }
 
 /**
- * Çeyrek daire üzerinde sürüklenen ok: geri ile dikey kaydırmayı ayıran açı.
- * Sayı yerine açıyı göstermek, hangi parmak hareketinin neye karşılık geldiğini
- * doğrudan anlatıyor.
+ * Eylem listesi: 14 eylem, simgeli ve gruplu. Sıra grup sırasıdır; seçim
+ * penceresi aynı gruptaki ardışık seçeneklerin üstüne tek başlık koyuyor.
+ */
+private fun gestureChoices(): List<Choice<GestureAction>> {
+    val system = "Sistem"
+    val app = "My Uygulama"
+    val other = "Diğer"
+    fun c(a: GestureAction, group: String, icon: ImageVector) = Choice(a, a.label, icon = icon, group = group)
+    return listOf(
+        c(GestureAction.BACK, system, MerkezIcons.Back),
+        c(GestureAction.HOME, system, MerkezIcons.Home),
+        c(GestureAction.RECENTS, system, MerkezIcons.Recents),
+        c(GestureAction.LAST_APP, system, MerkezIcons.Swap),
+        c(GestureAction.NOTIFICATIONS, system, MerkezIcons.Bell),
+        c(GestureAction.QUICK_SETTINGS, system, MerkezIcons.Settings),
+        c(GestureAction.LOCK_SCREEN, system, MerkezIcons.Lock),
+        c(GestureAction.SCREENSHOT, system, MerkezIcons.Crop),
+        c(GestureAction.POWER_DIALOG, system, PowerIcon),
+        c(GestureAction.ASK_SCREEN, app, MerkezIcons.Sparkle),
+        c(GestureAction.SCREEN_AGENT, app, MerkezIcons.Agent),
+        c(GestureAction.TEXT_SHOT, app, MerkezIcons.TextSize),
+        c(GestureAction.OPEN_APP, other, MerkezIcons.Apps),
+        c(GestureAction.NONE, other, MerkezIcons.Close),
+    )
+}
+
+/**
+ * Güç menüsü simgesi. Kitte güç simgesi yok; kit dosyasına dokunulmadığı
+ * için aynı çizgi diliyle (24 kutu, 1,8 çizgi, yuvarlak uç) burada çiziliyor.
+ */
+private val PowerIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KenarGuc",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        addPath(
+            pathData = addPathNodes("M12 3.5V11.5M7.2 6.3A7.5 7.5 0 1 0 16.8 6.3"),
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+        )
+    }.build()
+}
+
+/**
+ * Yön ayrımının çizimi: çeyrek daire üzerinde sürüklenen kol. Sayı tek
+ * başına hangi parmak hareketinin neye sayılacağını anlatmıyordu; çizim
+ * anlatıyor. Sol üst köşe merkez: sağa doğru yatay (içeri), aşağı doğru
+ * dikey (yukarı/aşağı). Dokunarak da, sürükleyerek de ayarlanır.
  */
 @Composable
-private fun AnglePicker(
+private fun AnglePreview(
     angle: Int,
+    enabled: Boolean,
     onAngleChange: (Int) -> Unit,
 ) {
-    val outline = MaterialTheme.colorScheme.outlineVariant
+    // İz için outline: outlineVariant zemine karşı 3:1'i tutturmuyordu.
+    val track = MaterialTheme.colorScheme.outline
     val accent = MaterialTheme.colorScheme.primary
-    val onSurface = MaterialTheme.colorScheme.onSurfaceVariant
+    val change by rememberUpdatedState(onAngleChange)
 
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    fun angleAt(position: Offset): Int {
+        val dx = position.x.coerceAtLeast(1f)
+        val dy = position.y.coerceAtLeast(0f)
+        val degrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
+        return degrees.roundToInt().coerceIn(ANGLE_MIN, ANGLE_MAX)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+    ) {
         Canvas(
             modifier = Modifier
-                .size(150.dp)
-                .pointerInput(Unit) {
-                    detectDragGestures { change, _ ->
-                        change.consume()
-                        // Sol üst köşe merkez: sağa doğru yatay, aşağı doğru dikey.
-                        val dx = change.position.x.coerceAtLeast(1f)
-                        val dy = change.position.y.coerceAtLeast(0f)
-                        val degrees = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble()))
-                        onAngleChange(degrees.toInt().coerceIn(15, 75))
+                .size(MerkezSizes.touch * 2.5f)
+                .semantics {
+                    contentDescription = "Yön ayrımı açısı"
+                    stateDescription = MerkezFormat.degrees(angle)
+                    progressBarRangeInfo = ProgressBarRangeInfo(
+                        current = angle.toFloat(),
+                        range = ANGLE_MIN.toFloat()..ANGLE_MAX.toFloat(),
+                        steps = ANGLE_MAX - ANGLE_MIN - 1,
+                    )
+                    if (enabled) {
+                        setProgress { target ->
+                            change(target.roundToInt().coerceIn(ANGLE_MIN, ANGLE_MAX))
+                            true
+                        }
+                    }
+                }
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    detectTapGestures { change(angleAt(it)) }
+                }
+                .pointerInput(enabled) {
+                    if (!enabled) return@pointerInput
+                    detectDragGestures { pointer, _ ->
+                        pointer.consume()
+                        change(angleAt(pointer.position))
                     }
                 },
         ) {
             val radius = size.minDimension
-            // Çeyrek daire: yatay (içeri) ve dikey (aşağı) kenarlar.
-            drawLine(outline, Offset.Zero, Offset(radius, 0f), strokeWidth = 3f)
-            drawLine(outline, Offset.Zero, Offset(0f, radius), strokeWidth = 3f)
+            val line = 2.dp.toPx()
+            // Çeyrek daire: yatay (içeri) ve dikey (yukarı/aşağı) kenarlar.
+            drawLine(track, Offset.Zero, Offset(radius, 0f), strokeWidth = line)
+            drawLine(track, Offset.Zero, Offset(0f, radius), strokeWidth = line)
             drawArc(
-                color = outline,
+                color = track,
                 startAngle = 0f,
                 sweepAngle = 90f,
                 useCenter = false,
                 topLeft = Offset(-radius, -radius),
                 size = Size(radius * 2, radius * 2),
-                style = Stroke(width = 3f),
+                style = Stroke(width = line),
             )
-
-            // Ayrım çizgisi ve ok.
+            // Ayrım kolu ve tutamak; tutamak parmağın bulacağı büyüklükte.
+            val handle = 12.dp.toPx()
+            val reach = radius - handle
             val radians = Math.toRadians(angle.toDouble())
-            val endX = (radius * kotlin.math.cos(radians)).toFloat()
-            val endY = (radius * kotlin.math.sin(radians)).toFloat()
-            drawLine(accent, Offset.Zero, Offset(endX, endY), strokeWidth = 8f)
-            drawCircle(accent, radius = 14f, center = Offset(endX, endY))
+            val end = Offset((reach * cos(radians)).toFloat(), (reach * sin(radians)).toFloat())
+            drawLine(accent, Offset.Zero, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
+            drawCircle(accent, radius = handle, center = end)
         }
-
-        Column(modifier = Modifier.padding(start = 12.dp)) {
-            Text("$angle°", style = MaterialTheme.typography.headlineSmall)
-            Text(
-                text = "altı: içeri",
-                style = MaterialTheme.typography.labelSmall,
-                color = onSurface,
-            )
-            Text(
-                text = "üstü: yukarı/aşağı",
-                style = MaterialTheme.typography.labelSmall,
-                color = onSurface,
-            )
-        }
-    }
-}
-
-/**
- * Bir jestin eylemi. "Uygulama aç" seçilirse hemen altında hangi uygulamanın
- * açılacağı da seçiliyor; her jest kendi uygulamasını taşıyor.
- */
-@Composable
-private fun ActionPicker(
-    label: String,
-    value: GestureAction,
-    gestureKey: String,
-    settings: GestureSettings,
-    onChange: (GestureAction) -> Unit,
-) {
-    val context = LocalContext.current
-    var open by remember { mutableStateOf(false) }
-    var picking by remember { mutableStateOf(false) }
-    var packageName by remember { mutableStateOf(settings.appFor(gestureKey)) }
-
-    val appLabel = remember(packageName) {
-        if (packageName.isBlank()) {
-            null
-        } else {
-            runCatching {
-                val manager = context.packageManager
-                manager.getApplicationLabel(manager.getApplicationInfo(packageName, 0)).toString()
-            }.getOrNull()
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            Box {
-                OutlinedButton(onClick = { open = true }) { Text(value.label) }
-                DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                    GestureAction.entries.forEach { action ->
-                        DropdownMenuItem(
-                            text = { Text(action.label) },
-                            onClick = {
-                                open = false
-                                onChange(action)
-                            },
-                        )
-                    }
-                }
-            }
-        }
-
-        if (value == GestureAction.OPEN_APP) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = { picking = true }) {
-                    Text(appLabel ?: "Uygulama seç")
-                }
-            }
-        }
-    }
-
-    if (picking) {
-        // Liste yalnızca kutu açılınca hazırlanıyor: paket sorgusu birkaç yüz
-        // uygulamada yavaş, ayar ekranını her açılışta bekletmesin.
-        val apps = remember { loadLaunchableApps(context) }
-        AlertDialog(
-            onDismissRequest = { picking = false },
-            title = { Text("Uygulama seç") },
-            text = {
-                LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
-                    items(apps) { app ->
-                        Text(
-                            text = app.label,
-                            style = MaterialTheme.typography.bodyLarge,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    settings.setAppFor(gestureKey, app.packageName)
-                                    packageName = app.packageName
-                                    picking = false
-                                }
-                                .padding(vertical = 12.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { picking = false }) { Text("Vazgeç") }
-            },
+        Text(
+            text = "Altı: içeri · Üstü: yukarı ya da aşağı",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

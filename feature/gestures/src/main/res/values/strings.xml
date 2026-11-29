@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="quick_cursor_label">My Uygulama</string>
-    <string name="quick_cursor_description">Kenar hareketleri ve tek elle imleç: kenardaki şeritten kaydırarak sistem komutları, dipteki çubuktan imleç ve kısayollar. Ekran içeriğini okumaz.</string>
+    <!-- Son uygulamalar paneli açıkken küçük resimler kendiliğinden alınıyor (AppThumbnails.schedule); "yalnız sen başlattığında" sözü o yüzden elle başlatılan araçlarla sınırlı. -->
+    <string name="quick_cursor_description">Kenar hareketleri, tek elle imleç, kısayol çubuğu ve sesli yazma için. Ekrana sor, Ekran ajanı, Ekrandaki numaralar ve Yazı görüntüsü, yalnız sen başlattığında ekrandaki yazıyı ve görüntüyü okur. Kendi son uygulamalar panelini açtıysan, panelde göstermek için açtığın uygulamaların küçük bir ekran görüntüsü alınır ve yalnız bu telefonda saklanır.</string>
 </resources>

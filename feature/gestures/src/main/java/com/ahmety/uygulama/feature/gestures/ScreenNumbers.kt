@@ -3,14 +3,8 @@ package com.ahmety.uygulama.feature.gestures
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.view.Gravity
-import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -19,12 +13,12 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
+import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
  * "Numaralar" kısayolu: ekranda görünen telefon numaraları ve her biri için
- * Ara / WhatsApp / Business.
+ * Ara / WhatsApp / WA Business.
  *
  * WhatsApp'ta bir numaraya dokununca WhatsApp kendi aramasını yapıyor;
  * telefonun hattından aramanın yolu yoktu. Son aramalarda kayıtlı olmayan bir
@@ -36,21 +30,31 @@ import android.widget.Toast
 internal object ScreenNumbers {
 
     private var root: View? = null
+    private var rootCard: View? = null
 
     fun open(service: AccessibilityService) {
-        close(service)
+        close(service, animated = false)
         val numbers = collect(service)
         if (numbers.isEmpty()) {
-            Toast.makeText(service, "Ekranda telefon numarası bulunamadı.", Toast.LENGTH_SHORT).show()
+            // Kart açılmadı; söylenecek yer yok, kısa bildirim.
+            OverlayStyle.toast(service, "Ekranda telefon numarası bulunamadı.")
             return
         }
         show(service, numbers)
     }
 
-    private fun close(service: AccessibilityService) {
+    /**
+     * Kartı kapatır. Dışarı dokunuş ve geri tuşu aynı anda gelebildiği için
+     * birden çok çağrı zararsız olmalı. [animated] false iken (yeni kart
+     * açılırken) hemen kalkar ki eskisiyle üst üste binmesin.
+     */
+    private fun close(service: AccessibilityService, animated: Boolean = true) {
         val view = root ?: return
+        val card = rootCard
         root = null
-        runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }
+        rootCard = null
+        val remove = { runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }; Unit }
+        if (!animated || card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove)
     }
 
     // ---- Numaraları bulma ----
@@ -116,71 +120,68 @@ internal object ScreenNumbers {
 
     private fun show(service: AccessibilityService, numbers: List<String>) {
         val manager = service.getSystemService(WindowManager::class.java) ?: return
-        val d = service.resources.displayMetrics.density
-        fun dp(v: Float) = (v * d).toInt()
+        // Etkileşimli kart: telefonun açık/koyu temasını izler (DESIGN §5).
+        val p = OverlayStyle.palette(service)
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
 
-        val frame = object : FrameLayout(service) {
-            override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-                if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    close(service)
-                    return true
-                }
-                return super.dispatchKeyEvent(event)
-            }
-        }
-        frame.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) close(service)
-            false
-        }
-        val card = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = 20f * d
-                setColor(CARD_BG)
-                setStroke(dp(1f), 0x33FFFFFF)
-            }
-            elevation = 12f * d
-            setPadding(dp(16f), dp(14f), dp(16f), dp(10f))
-        }
-        card.addView(
-            TextView(service).apply {
-                text = "Ekrandaki numaralar"
-                setTextColor(Color.WHITE)
-                textSize = 16f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(0, 0, 0, dp(8f))
-            },
+        // Geri tuşu, ✕ ve kartın dışına dokunuş kapatır.
+        val frame = OverlayStyle.dismissibleWindow(service, { close(service) })
+        val card = OverlayStyle.card(service, p)
+        val header = OverlayStyle.header(
+            service,
+            p,
+            "Ekrandaki numaralar",
+            onClose = { close(service) },
+            dragHandle = true,
         )
+        card.addView(header)
+
         val business = runCatching {
             service.packageManager.getLaunchIntentForPackage(BUSINESS) != null
         }.getOrDefault(false)
         val list = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        numbers.forEach { number ->
+        numbers.forEachIndexed { index, number ->
+            if (index > 0) {
+                // Numaralar arası ince çizgi: hangi düğmenin hangi numaraya ait olduğu karışmasın.
+                list.addView(
+                    View(service).apply {
+                        setBackgroundColor(p.stroke)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1))).apply {
+                        topMargin = dp(OverlayStyle.Space.SM)
+                        bottomMargin = dp(OverlayStyle.Space.XS)
+                    },
+                )
+            }
+            val spoken = pretty(number)
             list.addView(
-                TextView(service).apply {
-                    text = pretty(number)
-                    setTextColor(Color.WHITE)
-                    textSize = 17f
-                    setPadding(0, dp(6f), 0, dp(4f))
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY_LARGE, spoken).apply {
+                    // Rakamlar eş genişlikte: alt alta numaralar hizalı okunsun.
+                    fontFeatureSettings = "tnum"
+                    setPadding(0, dp(OverlayStyle.Space.XS), 0, dp(OverlayStyle.Space.XS))
                 },
             )
-            val row = LinearLayout(service).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, dp(8f))
-            }
-            row.addView(button(service, d, "Ara", ACCENT_CALL) {
-                close(service)
-                open(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
-            })
-            row.addView(button(service, d, "WhatsApp", ACCENT_WA) {
-                close(service)
-                openWhatsApp(service, number, WHATSAPP)
-            })
-            if (business) {
-                row.addView(button(service, d, "Business", ACCENT_WA) {
+            val row = OverlayStyle.wrapRow(service)
+            row.addView(
+                OverlayStyle.button(service, p, "Ara", OverlayStyle.Tone.CALL, icon = R.drawable.mz_ic_phone) {
                     close(service)
-                    openWhatsApp(service, number, BUSINESS)
-                })
+                    open(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")), "Arama başlatılamadı.")
+                }.apply { contentDescription = "$spoken numarasını ara" },
+            )
+            row.addView(
+                OverlayStyle.button(service, p, "WhatsApp", OverlayStyle.Tone.NEUTRAL, icon = R.drawable.mz_ic_chat) {
+                    close(service)
+                    openWhatsApp(service, number, WHATSAPP)
+                }.apply { contentDescription = "$spoken numarasına WhatsApp'tan yaz" },
+            )
+            if (business) {
+                row.addView(
+                    OverlayStyle.button(service, p, "WA Business", OverlayStyle.Tone.NEUTRAL, icon = R.drawable.mz_ic_chat) {
+                        close(service)
+                        openWhatsApp(service, number, BUSINESS)
+                    }.apply { contentDescription = "$spoken numarasına WhatsApp Business'tan yaz" },
+                )
             }
             list.addView(row)
         }
@@ -190,62 +191,37 @@ internal object ScreenNumbers {
                 override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                     super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxHeight, MeasureSpec.AT_MOST))
                 }
-            }.apply { addView(list) },
+            }.apply {
+                isVerticalScrollBarEnabled = false
+                addView(list)
+            },
         )
-        val width = minOf(service.resources.displayMetrics.widthPixels - dp(24f), dp(520f))
-        frame.addView(card, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
+        frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val params = WindowManager.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            // Başparmak hizası: ekranın alt kısmı.
-            gravity = Gravity.BOTTOM
-            y = dp(96f)
-        }
+        // Başparmak hizası: ekranın altı (DESIGN §5 yerleşim tablosu).
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = true)
         runCatching {
             manager.addView(frame, params)
             root = frame
+            rootCard = card
+            header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
+            OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
         }
         QuickCursorService.raise()
     }
-
-    private fun button(context: Context, d: Float, label: String, color: Int, onClick: () -> Unit) =
-        TextView(context).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            minHeight = (40 * d).toInt()
-            setPadding((16 * d).toInt(), 0, (16 * d).toInt(), 0)
-            background = GradientDrawable().apply {
-                cornerRadius = 20f * d
-                setColor(color)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginEnd = (8 * d).toInt() }
-            isClickable = true
-            setOnClickListener { onClick() }
-        }
 
     private fun openWhatsApp(service: AccessibilityService, number: String, pkg: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${forWhatsApp(number)}"))
         val installed = runCatching { service.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
         if (installed) intent.setPackage(pkg)
-        open(service, intent)
+        open(service, intent, "WhatsApp açılamadı.")
     }
 
-    private fun open(service: AccessibilityService, intent: Intent) {
+    /** Kart kapandıktan sonra çağrılıyor; hata mesajının gideceği kart kalmadığı için kısa bildirim. */
+    private fun open(service: AccessibilityService, intent: Intent, failure: String) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { service.startActivity(intent) }.onFailure {
-            Toast.makeText(service, "Açılamadı.", Toast.LENGTH_SHORT).show()
+            OverlayStyle.toast(service, failure)
         }
     }
 
@@ -256,7 +232,4 @@ internal object ScreenNumbers {
     private const val MAX = 8
     private const val WHATSAPP = "com.whatsapp"
     private const val BUSINESS = "com.whatsapp.w4b"
-    private const val CARD_BG = 0xF724272E.toInt()
-    private const val ACCENT_CALL = 0xFF2E7D32.toInt()
-    private const val ACCENT_WA = 0xFF128C7E.toInt()
 }

@@ -1,14 +1,15 @@
 package com.ahmety.uygulama.feature.gestures
 
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import com.ahmety.uygulama.core.designsystem.MerkezNotifier
+import com.ahmety.uygulama.core.designsystem.R
 
 /**
  * Sesli yazma kaydı sürerken açık duran ön plan hizmeti.
@@ -16,21 +17,35 @@ import android.os.IBinder
  * Kaydı kendisi yapmıyor; yalnız varlığı yetiyor. Android, ekranda
  * görünmeyen bir uygulamanın mikrofonu dinlemesine ancak böyle bildirimli
  * bir hizmet varken izin veriyor. Yoksa kayıt hata vermeden sessiz çıkıyor.
+ *
+ * Bildirim öteki bildirimlerle aynı aileden (MerkezNotifier): marka simgesi
+ * ve rengi, kanal kimliği eskisiyle aynı ki ikinci bir "Sesli yazma"
+ * kanalı açılmasın.
  */
 class VoiceRecordService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val manager = getSystemService(NotificationManager::class.java)
-        manager?.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Sesli yazma", NotificationManager.IMPORTANCE_LOW),
+        if (intent?.action == ACTION_FINISH) {
+            // Bildirimdeki "Bitir": mikrofona dokunmakla aynı yol. Kayıt
+            // bitince VoiceTyping hizmeti kendisi durduruyor.
+            if (!VoiceTyping.finishActive()) stopSelf()
+            return START_NOT_STICKY
+        }
+        val finish = PendingIntent.getService(
+            this,
+            ID,
+            Intent(this, VoiceRecordService::class.java).setAction(ACTION_FINISH),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val notification = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("Dinliyor")
-            .setContentText("Bitirmek için mikrofon düğmesine dokun.")
+        val notification = MerkezNotifier.builder(this, MerkezNotifier.Kind.VOICE)
+            .setContentTitle("Dinleniyor")
+            .setContentText("Bitirmek için mikrofona dokun.")
             .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .addAction(NotificationCompat.Action(R.drawable.mz_ic_stop, "Bitir", finish))
             .build()
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -43,8 +58,8 @@ class VoiceRecordService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "sesli_yazma"
         private const val ID = 4107
+        private const val ACTION_FINISH = "com.ahmety.uygulama.SESLI_YAZMA_BITIR"
 
         fun start(context: Context) {
             // Başlatılamazsa kayıt yine denenir; ses gelmezse kullanıcıya

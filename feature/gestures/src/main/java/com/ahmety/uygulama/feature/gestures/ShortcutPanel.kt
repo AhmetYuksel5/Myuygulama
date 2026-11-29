@@ -2,7 +2,7 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
-import android.graphics.Color
+import android.content.res.ColorStateList
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -14,13 +14,17 @@ import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
+import androidx.annotation.DrawableRes
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
  * Diğer uygulamaların üstünde açılan kısayol çubuğu.
  *
  * Dipteki tutamağa çift dokununca açılıyor; tek elle kullanıldığı için
- * kart ekranın dibinde duruyor. Dışına dokunmak ya da geri tuşu kapatıyor.
+ * ekranın dibinde bir alt pencere gibi duruyor. Dışına dokunmak, ✕ ya da
+ * geri tuşu kapatıyor.
  *
  * Compose değil düz görünümlerle yazıldı: bu modülde Compose yok ve
  * erişilebilirlik katmanına Compose asmak uygulamanın kendi yaşam
@@ -29,55 +33,111 @@ import android.widget.TextView
 internal class ShortcutPanel(private val service: AccessibilityService) {
 
     private var root: View? = null
+    private var sheet: View? = null
 
     val showing: Boolean get() = root != null
 
     fun toggle() {
-        if (showing) hide() else show()
+        if (showing) dismiss() else show()
     }
 
     fun show() {
         if (showing) return
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val density = service.resources.displayMetrics.density
+        // Etkileşimli kart: telefonun açık/koyu temasını izler (DESIGN §5).
+        val p = OverlayStyle.palette(service)
         val items = ShortcutStore(service).items
+        fun dp(v: Number) = OverlayStyle.dp(service, v)
 
         val frame = object : FrameLayout(service) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
-                    hide()
+                    dismiss()
                     return true
                 }
                 return super.dispatchKeyEvent(event)
             }
         }
-        frame.setBackgroundColor(SCRIM)
-        frame.setOnClickListener { hide() }
+        frame.setBackgroundColor(p.scrim)
+        frame.setOnClickListener { dismiss() }
+        frame.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 
-        val pad = (16 * density).toInt()
-        val card = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
+        val card = OverlayStyle.card(service, p).apply {
+            // Alt pencere: yalnız üst köşeler yuvarlak, alt kenar ekranın dibine oturuyor.
+            val r = dp(OverlayStyle.Radius.CARD).toFloat()
             background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(CARD)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+                setColor(p.surface)
+                setStroke(maxOf(1, dp(1)), p.stroke)
             }
-            setPadding(pad, pad, pad, pad)
+            setPadding(
+                dp(OverlayStyle.Space.MD),
+                dp(OverlayStyle.Space.XS),
+                dp(OverlayStyle.Space.MD),
+                dp(OverlayStyle.Space.MD) + OverlayStyle.navBarHeight(service),
+            )
             // Kartın içine basmak paneli kapatmasın.
             isClickable = true
         }
 
+        // Tutamak: bunun bir alt pencere olduğunu ve aşağı doğru kapandığını gösteriyor.
+        card.addView(
+            View(service).apply {
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(2).toFloat()
+                    setColor(p.hint)
+                }
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(32), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(OverlayStyle.Space.XXS)
+            },
+        )
+
+        val header = OverlayStyle.header(service, p, "Kısayollar", onClose = { dismiss() })
+        // Düzenle ✕'nin solunda: kısayolları değiştirmenin yolu panelden de görünsün.
+        val edit = OverlayStyle.iconButton(service, p, R.drawable.mz_ic_edit, "Düzenle", onClick = {
+            hide()
+            OverlayStyle.openApp(service, MerkezDeepLink.Route.SHORTCUTS)
+        })
+        header.addView(
+            edit,
+            (header.childCount - 1).coerceAtLeast(0),
+            LinearLayout.LayoutParams(dp(OverlayStyle.Size.TOUCH), dp(OverlayStyle.Size.TOUCH)),
+        )
+        card.addView(header)
+
         if (items.isEmpty()) {
             card.addView(
-                TextView(service).apply {
-                    text = "Kısayol yok. Daha → Tek elle imleç → Kısayollar'dan ekle."
-                    setTextColor(Color.WHITE)
-                    textSize = 14f
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Henüz kısayol yok.", color = p.muted),
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    topMargin = dp(OverlayStyle.Space.XS)
+                    bottomMargin = dp(OverlayStyle.Space.SM)
+                },
+            )
+            card.addView(
+                OverlayStyle.button(service, p, "Kısayol ekle", OverlayStyle.Tone.PRIMARY) {
+                    hide()
+                    OverlayStyle.openApp(service, MerkezDeepLink.Route.SHORTCUTS)
                 },
             )
         } else {
             val grid = GridLayout(service).apply { columnCount = COLUMNS }
-            items.forEach { item -> grid.addView(itemView(item, density)) }
-            card.addView(grid)
+            items.forEach { item -> grid.addView(itemView(item, p)) }
+            card.addView(
+                grid,
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(OverlayStyle.Space.XXS)
+                },
+            )
         }
 
         frame.addView(
@@ -85,12 +145,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply {
-                gravity = Gravity.BOTTOM
-                val m = (12 * density).toInt()
-                // Altta biraz daha boşluk: gezinme çubuğunun üstünde dursun.
-                setMargins(m, m, m, (36 * density).toInt())
-            },
+            ).apply { gravity = Gravity.BOTTOM },
         )
 
         val params = WindowManager.LayoutParams(
@@ -98,98 +153,141 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             ViewGroup.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             // Odaklanabilir: geri tuşu panele gelsin. Dokunmayı da bu
-            // pencere alıyor, arkadaki uygulamaya geçmesin.
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            // pencere alıyor, arkadaki uygulamaya geçmesin. Gezinme
+            // çubuğunun arkasına da uzanıyor; payı kartın alt dolgusu veriyor.
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT,
         )
         runCatching {
             manager.addView(frame, params)
             root = frame
+            sheet = card
+            OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
         }
     }
 
+    /**
+     * Hemen kaldırır. Kısayol çalıştırılırken bu kullanılıyor: açılan
+     * uygulama ya da ekran okuması panelin altında kalmasın.
+     */
     fun hide() {
         val view = root ?: return
         root = null
+        sheet = null
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         runCatching { manager?.removeView(view) }
     }
 
+    /** Kullanıcı kapattığında: aşağı kayarak çekilir. Birden çok çağrı zararsız. */
+    private fun dismiss() {
+        val view = root ?: return
+        val card = sheet
+        root = null
+        sheet = null
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        val remove = { runCatching { manager?.removeView(view) }; Unit }
+        if (card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove)
+    }
+
     /** Tek kısayol: yuvarlak bir simge ve altında adı. */
-    private fun itemView(item: Shortcut, density: Float): View {
+    private fun itemView(item: Shortcut, p: OverlayStyle.Palette): View {
+        fun dp(v: Number) = OverlayStyle.dp(service, v)
         val cell = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             isClickable = true
+            isFocusable = true
+            background = OverlayStyle.ripple(p, dp(OverlayStyle.Radius.BUBBLE).toFloat())
+            contentDescription = item.label
             setOnClickListener {
                 // Önce kapanıyor: açılan uygulama panelin altında kalmasın.
                 hide()
                 val ok = runShortcut(service, item)
                 GestureFeedback.vibrateOnce(service, if (ok) 15L else 8L)
             }
-            val p = (6 * density).toInt()
-            setPadding(p, p, p, p)
+            setPadding(dp(4), dp(8), dp(4), dp(4))
         }
 
-        val size = (48 * density).toInt()
+        val size = dp(48)
         val icon = if (item.kind == ShortcutKind.APP) AppIcons.get(service, item.value) else null
         if (icon != null) {
             cell.addView(
                 ImageView(service).apply {
                     setImageDrawable(icon)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     layoutParams = LinearLayout.LayoutParams(size, size)
                 },
             )
         } else {
-            // Uygulama değilse ya da simgesi okunamadıysa: baş harfi taşıyan
-            // yuvarlak. Türüne göre rengi değişiyor, hangisi olduğu bir
-            // bakışta anlaşılsın diye.
+            // Uygulama değilse ya da simgesi okunamadıysa: türünü gösteren
+            // çizgi simge, renkli dairede. Eskiden baş harf vardı; "G" geri mi
+            // güç mü, bakınca anlaşılmıyordu.
+            val (fill, tint) = when (item.kind) {
+                ShortcutKind.CALL -> OverlayStyle.Fixed.CALL to OverlayStyle.Fixed.ON_FILL
+                ShortcutKind.WHATSAPP -> OverlayStyle.Fixed.WHATSAPP to OverlayStyle.Fixed.ON_FILL
+                else -> p.accentContainer to p.onAccentContainer
+            }
             cell.addView(
-                TextView(service).apply {
-                    text = item.label.trim().take(1).uppercase()
-                    setTextColor(Color.WHITE)
-                    textSize = 20f
-                    gravity = Gravity.CENTER
+                ImageView(service).apply {
+                    setImageResource(iconFor(item))
+                    imageTintList = ColorStateList.valueOf(tint)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    val pad = (size - dp(OverlayStyle.Size.ICON_LARGE)) / 2
+                    setPadding(pad, pad, pad, pad)
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
-                        setColor(
-                            when (item.kind) {
-                                ShortcutKind.CALL -> CALL_TINT
-                                ShortcutKind.WHATSAPP -> WHATSAPP_TINT
-                                else -> SYSTEM_TINT
-                            },
-                        )
+                        setColor(fill)
                     }
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     layoutParams = LinearLayout.LayoutParams(size, size)
                 },
             )
         }
 
         cell.addView(
-            TextView(service).apply {
-                text = item.label
-                setTextColor(Color.WHITE)
-                textSize = 11f
-                maxLines = 1
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.MICRO, item.label, maxLines = 1).apply {
                 gravity = Gravity.CENTER
-                setPadding(0, (4 * density).toInt(), 0, 0)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                setPadding(0, dp(6), 0, 0)
             },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
         cell.layoutParams = GridLayout.LayoutParams().apply {
-            width = (76 * density).toInt()
-            val m = (4 * density).toInt()
+            width = dp(76)
+            height = dp(88)
+            val m = dp(4)
             setMargins(m, m, m, m)
         }
         return cell
     }
 
+    /** Simgesi olmayan kısayolun çizgi simgesi; bir anlam, bir simge. */
+    @DrawableRes
+    private fun iconFor(item: Shortcut): Int = when (item.kind) {
+        ShortcutKind.CALL -> R.drawable.mz_ic_phone
+        ShortcutKind.WHATSAPP -> R.drawable.mz_ic_chat
+        ShortcutKind.APP -> R.drawable.mz_ic_apps
+        ShortcutKind.SYSTEM -> when (item.value) {
+            "back" -> R.drawable.mz_ic_back
+            "home" -> R.drawable.mz_ic_home
+            "recents" -> R.drawable.mz_ic_recents
+            "last_app" -> R.drawable.mz_ic_chevron_left
+            "notifications" -> R.drawable.mz_ic_bell
+            "quick_settings" -> R.drawable.mz_ic_tune
+            "lock" -> R.drawable.mz_ic_lock
+            "screenshot" -> R.drawable.mz_ic_screenshot
+            "power" -> R.drawable.mz_ic_power
+            "ask_screen" -> R.drawable.mz_ic_sparkle
+            "screen_agent" -> R.drawable.mz_ic_agent
+            "text_shot" -> R.drawable.mz_ic_text
+            "numbers" -> R.drawable.mz_ic_phone
+            else -> R.drawable.mz_ic_apps
+        }
+    }
+
     private companion object {
         const val COLUMNS = 4
-        val SCRIM = Color.argb(150, 0, 0, 0)
-        val CARD = Color.argb(255, 28, 28, 32)
-        val CALL_TINT = Color.argb(255, 46, 125, 50)
-        val WHATSAPP_TINT = Color.argb(255, 18, 140, 126)
-        val SYSTEM_TINT = Color.argb(255, 69, 90, 120)
     }
 }

@@ -2,26 +2,29 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
+import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
-import android.widget.TextView
+import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,6 +58,9 @@ object CallButtons {
     private var declineIntent: PendingIntent? = null
     private var callPackage: String = ""
 
+    /** Bildirimin başlığı (arayanın adı ya da numarası); düğmelerin üstünde gösteriliyor. */
+    private var callerLabel: String? = null
+
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, true)
 
@@ -87,6 +93,7 @@ object CallButtons {
         answerIntent = answer
         declineIntent = decline
         callPackage = sbn.packageName
+        callerLabel = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
         if (isEnabled(context)) handler.post { show(sbn.key) }
     }
 
@@ -105,6 +112,7 @@ object CallButtons {
                 hide()
                 answerIntent = null
                 declineIntent = null
+                callerLabel = null
             }
         }
     }
@@ -136,36 +144,65 @@ object CallButtons {
         val d = service.resources.displayMetrics.density
         fun dp(v: Float) = (v * d).toInt()
 
+        val p = OverlayStyle.palette(service, hud = true)
+        val column = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16f), 0, dp(16f), dp(8f))
+            clipToPadding = false
+            clipChildren = false
+        }
+        // Kim arıyor: bildirim söylediyse küçük bir HUD kartında. Düğmeler
+        // ekranın altında, arama ekranı üstte; kimin aradığını görmek için
+        // yukarı bakmak gerekmesin.
+        val caller = callerLabel?.takeIf { it.isNotBlank() }
+        if (caller != null) {
+            column.addView(
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, caller, maxLines = 1).apply {
+                    gravity = Gravity.CENTER
+                    val padH = dp(OverlayStyle.Space.MD.toFloat())
+                    val padV = dp(OverlayStyle.Space.XS.toFloat())
+                    setPadding(padH, padV, padH, padV)
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(OverlayStyle.Radius.BUBBLE.toFloat()).toFloat()
+                        setColor(p.surface)
+                        setStroke(maxOf(1, dp(1f)), p.stroke)
+                    }
+                    elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { bottomMargin = dp(12f) },
+            )
+        }
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(16f), 0, dp(16f), 0)
+            clipToPadding = false
+            clipChildren = false
         }
-        fun pill(label: String, color: Int, onClick: () -> Unit) = TextView(service).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 18f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                cornerRadius = 32f * d
-                setColor(color)
-            }
-            elevation = 10f * d
-            isClickable = true
-            setOnClickListener {
+        fun pill(label: String, description: String, tone: OverlayStyle.Tone, icon: Int, onClick: () -> Unit) =
+            OverlayStyle.button(service, p, label, tone, icon = icon, heightDp = OverlayStyle.Size.BIG_BUTTON) {
                 onClick()
                 hide()
+            }.apply {
+                // Uzaktan, telefon elden kayarken de okunsun diye biraz daha büyük.
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                contentDescription = description
+                elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
+                setOnTouchListener(PressScale)
             }
-        }
         row.addView(
-            pill("Reddet", DECLINE_COLOR) { decline(service) },
+            pill("Reddet", "Aramayı reddet", OverlayStyle.Tone.DANGER, R.drawable.mz_ic_call_end) { decline(service) },
             LinearLayout.LayoutParams(0, dp(64f), 1f).apply { marginEnd = dp(12f) },
         )
         row.addView(
-            pill("Cevapla", ANSWER_COLOR) { answer(service) },
+            pill("Cevapla", "Aramayı cevapla", OverlayStyle.Tone.CALL, R.drawable.mz_ic_phone) { answer(service) },
             LinearLayout.LayoutParams(0, dp(64f), 1f),
         )
+        column.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -180,8 +217,9 @@ object CallButtons {
             y = (service.resources.displayMetrics.heightPixels * 0.18f).toInt()
         }
         runCatching {
-            manager.addView(row, params)
-            root = row
+            manager.addView(column, params)
+            root = column
+            OverlayStyle.animateIn(column, OverlayStyle.Position.BOTTOM)
             shownKey = key
         }
         // Çalan arama en geç bir dakikada biter; haber kaçarsa düğmeler kalmasın.
@@ -258,6 +296,22 @@ object CallButtons {
     // Telefon uygulamaları: Honor'un kişiler/telefon uygulaması ve Android'in arama ekranı.
     private val CALL_PACKAGES = listOf("incallui", "dialer", "contacts", "telecom", "phone")
     private const val TIMEOUT_MS = 60_000L
-    private const val ANSWER_COLOR = 0xFF2E7D32.toInt()
-    private const val DECLINE_COLOR = 0xFFD93025.toInt()
+
+    /**
+     * Basılıyken düğme %97'ye iner: büyük hapta dalga tek başına zor
+     * seçiliyordu, basıldığı eldeki his ile de anlaşılsın. Dokunuşu
+     * tüketmez, tıklama yine düğmeye gider.
+     */
+    private object PressScale : View.OnTouchListener {
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            val animate = OverlayStyle.animationScale(v.context) > 0f
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (animate) v.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90L).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                    if (animate) v.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
+            }
+            return false
+        }
+    }
 }

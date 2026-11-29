@@ -6,21 +6,18 @@ import android.app.ActivityOptions
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -33,10 +30,13 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
- * "Son uygulamalar" eylemi: ayara göre Merkez'in paneli ya da sistemin ekranı.
+ * "Son uygulamalar" eylemi: ayara göre kendi panelimiz ya da sistemin ekranı.
  */
 internal fun openRecents(service: AccessibilityService): Boolean =
     if (GestureSettings(service).ownRecents) {
@@ -46,7 +46,7 @@ internal fun openRecents(service: AccessibilityService): Boolean =
     }
 
 /**
- * Merkez'in kendi son uygulamalar paneli.
+ * Uygulamanın kendi son uygulamalar paneli.
  *
  * Bazı telefonlarda sistemin son uygulamalar ekranı kayıyor, sırayı
  * karıştırıyor. Sıra "önceki uygulama" geçişinin tuttuğu kayıttan geliyor;
@@ -70,8 +70,16 @@ internal object RecentAppsPanel {
     private var hint: TextView? = null
     private var countLabel: TextView? = null
     private var settingsButton: TextView? = null
+    private var undoStrip: View? = null
     private val cards = mutableListOf<View>()
     private var settingsMode = false
+
+    /**
+     * "Tümünü temizle"ye basıldı ama kayıt henüz silinmedi: 4 sn geri
+     * alınabilsin diye silme panel kapanırken ya da süre dolunca yapılıyor.
+     */
+    private var pendingClear: Runnable? = null
+    private var pendingClearContext: Context? = null
 
     // Açılış geçişinin durumu: panel ancak ikisi de olunca kalkıyor.
     private var launching: String? = null
@@ -110,7 +118,8 @@ internal object RecentAppsPanel {
         if (root != null) return true
         val apps = listOfNotNull(current) + AppHistory.others(service, COUNT - if (current != null) 1 else 0)
         if (apps.isEmpty()) {
-            Toast.makeText(service, "Henüz son uygulama yok; uygulamalar arasında geçtikçe dolacak.", Toast.LENGTH_SHORT).show()
+            // Panel açılmadığı için mesajın gidecek kartı yok; kısa bildirim yeterli.
+            OverlayStyle.toast(service, "Henüz son uygulama yok. Uygulamalar arasında geçtikçe dolar.")
             return false
         }
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
@@ -145,16 +154,16 @@ internal object RecentAppsPanel {
             isClickable = false
         }
         column = stack
-        hint = TextView(service).apply {
-            text = "Ayarlarını açmak istediğin uygulamaya dokun"
-            setTextColor(0xB3FFFFFF.toInt())
-            textSize = 13f
+        val p = OverlayStyle.palette(service, hud = true)
+        hint = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Bilgisini açmak istediğin uygulamaya dokun", color = p.muted).apply {
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(d, 8))
+            setPadding(0, 0, 0, dp(d, OverlayStyle.Space.XS))
             visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         stack.addView(hint)
         stack.addView(header(service, d))
+        stack.addView(undoBar(service, p, d))
         val built = buildGrid(service, apps, d)
         grid = built
         stack.addView(built)
@@ -165,7 +174,7 @@ internal object RecentAppsPanel {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM,
-            ).apply { setMargins(dp(d, 16), 0, dp(d, 16), dp(d, 24) + navBar(service)) },
+            ).apply { setMargins(dp(d, 16), 0, dp(d, 16), dp(d, 24) + OverlayStyle.navBarHeight(service)) },
         )
 
         val shown = runCatching {
@@ -198,6 +207,8 @@ internal object RecentAppsPanel {
     fun hide(service: AccessibilityService) {
         val view = root ?: return
         if (launching != null) return
+        // Geri al süresi dolmadan kapandı: temizlik artık kesin.
+        commitClear()
         blurTo(0, if (animate(service)) EXIT_MS else 0L, EXIT)
         root = null
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -304,74 +315,179 @@ internal object RecentAppsPanel {
 
     /** Başlık ve düğmeler: kartların hemen üstünde, başparmağa yakın. */
     private fun header(service: AccessibilityService, d: Float): View {
-        val row = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(d, 4), 0, 0, dp(d, 16))
-        }
-        val titles = LinearLayout(service).apply {
+        val p = OverlayStyle.palette(service, hud = true)
+        val block = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            addView(
-                TextView(service).apply {
-                    text = "Son uygulamalar"
-                    setTextColor(0xCCFFFFFF.toInt())
-                    textSize = 15f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                },
-            )
-            // Kaç uygulama olduğu: dörtten fazlası varsa kaydırılabildiği görülsün.
-            val count = TextView(service).apply {
-                setTextColor(0x99FFFFFF.toInt())
-                textSize = 12f
-            }
-            countLabel = count
-            addView(count)
+            setPadding(dp(d, 4), 0, 0, dp(d, OverlayStyle.Space.MD))
         }
-        row.addView(titles, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val settings = pill(service, d, "⚙  Ayarlar") { toggleSettings(d) }
-        settingsButton = settings
-        row.addView(settings)
-        row.addView(Space(service), LinearLayout.LayoutParams(dp(d, 8), 1))
-        row.addView(
-            // Android kapatılan uygulamayı haber vermiyor; liste kendiliğinden boşalmıyor.
-            pill(service, d, "Temizle") {
-                AppHistory.clearOthers(service)
-                Toast.makeText(service, "Liste temizlendi.", Toast.LENGTH_SHORT).show()
-                hide(service)
+        block.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.TITLE, "Son uygulamalar").apply {
+                isAccessibilityHeading = true
             },
         )
-        return row
-    }
-
-    private fun pill(service: Context, d: Float, label: String, onClick: () -> Unit) =
-        TextView(service).apply {
-            text = label
-            setTextColor(0xE6FFFFFF.toInt())
-            textSize = 14f
-            gravity = Gravity.CENTER
-            minHeight = dp(d, 48)
-            setPadding(dp(d, 16), 0, dp(d, 16), 0)
-            background = pillBackground(d, active = false)
-            isClickable = true
-            setOnClickListener { onClick() }
+        // Kaç uygulama olduğu ve kaldırmanın yolu: kaydırma hareketi görünmüyor,
+        // bilinmezse liste hiç boşaltılamıyordu.
+        val count = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, color = p.muted, maxLines = 2)
+        countLabel = count
+        block.addView(
+            count,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(d, 2) },
+        )
+        // Haplar sarar: dar ekranda ya da büyük yazıda yan yana sığmayınca alta geçsin.
+        val buttons = OverlayStyle.wrapRow(service).apply {
+            setPadding(0, dp(d, OverlayStyle.Space.SM), 0, 0)
         }
-
-    private fun pillBackground(d: Float, active: Boolean) = GradientDrawable().apply {
-        cornerRadius = 24f * d
-        setColor(if (active) ACCENT else 0x24FFFFFF)
+        val settings = OverlayStyle.button(
+            service,
+            p,
+            "Uygulama bilgisi",
+            OverlayStyle.Tone.NEUTRAL,
+            icon = R.drawable.mz_ic_info,
+        ) { toggleSettings(service, d) }
+        ViewCompat.setStateDescription(settings, "Kapalı")
+        settingsButton = settings
+        buttons.addView(settings)
+        // Android kapatılan uygulamayı haber vermiyor; liste kendiliğinden boşalmıyor.
+        buttons.addView(
+            OverlayStyle.button(service, p, "Tümünü temizle", OverlayStyle.Tone.NEUTRAL) {
+                clearAll(service, d)
+            },
+        )
+        block.addView(buttons)
+        return block
     }
 
-    private fun toggleSettings(d: Float) {
+    /**
+     * Temizlikten sonra 4 sn duran "Temizlendi · Geri al" şeridi. Tek
+     * dokunuşla bütün liste gidiyordu; yanlışlıkla basılınca geri getirmenin
+     * yolu yoktu.
+     */
+    private fun undoBar(service: AccessibilityService, p: OverlayStyle.Palette, d: Float): View {
+        val bar = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            val pad = dp(d, OverlayStyle.Space.MD)
+            setPadding(pad, 0, dp(d, OverlayStyle.Space.XXS), 0)
+            background = OverlayStyle.rippleBackground(
+                service,
+                p,
+                p.surface,
+                dp(d, OverlayStyle.Radius.BUBBLE).toFloat(),
+                p.stroke,
+            )
+            elevation = dp(d, OverlayStyle.Size.ELEVATION_HUD).toFloat()
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        bar.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, "Temizlendi"),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        bar.addView(
+            OverlayStyle.button(service, p, "Geri al", OverlayStyle.Tone.TEXT) { undoClear(service, d) },
+        )
+        return LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(bar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            setPadding(0, 0, 0, dp(d, OverlayStyle.Space.SM))
+            visibility = View.GONE
+            undoStrip = this
+        }
+    }
+
+    /** Listeyi görünüşte boşaltır; kayıttan silme 4 sn sonra ya da panel kapanınca. */
+    private fun clearAll(service: AccessibilityService, d: Float) {
+        if (launching != null || pendingClear != null) return
+        val keep = listOfNotNull(current)
+        val run = Runnable {
+            commitClear()
+            hide(service)
+        }
+        pendingClear = run
+        pendingClearContext = service.applicationContext ?: service
+        handler.postDelayed(run, UNDO_MS)
+        replaceGrid(service, keep, d)
+        undoStrip?.visibility = View.VISIBLE
+    }
+
+    private fun undoClear(service: AccessibilityService, d: Float) {
+        val run = pendingClear ?: return
+        handler.removeCallbacks(run)
+        pendingClear = null
+        pendingClearContext = null
+        undoStrip?.visibility = View.GONE
+        val apps = listOfNotNull(current) + AppHistory.others(service, COUNT - if (current != null) 1 else 0)
+        replaceGrid(service, apps, d)
+    }
+
+    /** Bekleyen temizliği kayda geçirir; bekleyen yoksa bir şey yapmaz. */
+    private fun commitClear() {
+        val run = pendingClear ?: return
+        handler.removeCallbacks(run)
+        pendingClear = null
+        pendingClearContext?.let { AppHistory.clearOthers(it) }
+        pendingClearContext = null
+    }
+
+    /** Izgarayı verilen listeyle yeniden kurar; liste boşsa ızgara gizlenir. */
+    private fun replaceGrid(service: AccessibilityService, apps: List<String>, d: Float) {
+        val stack = column ?: return
+        val old = grid ?: return
+        val index = stack.indexOfChild(old)
+        stack.removeView(old)
+        val fresh = if (apps.isEmpty()) {
+            countLabel?.text = "Liste boş"
+            cards.clear()
+            Space(service)
+        } else {
+            buildGrid(service, apps, d)
+        }
+        grid = fresh
+        stack.addView(fresh, index)
+        if (settingsMode) applySettingsMode(service, d)
+        if (animate(service)) {
+            fresh.alpha = 0f
+            fresh.animate().alpha(1f).setDuration(200).setInterpolator(EMPHASIZED).start()
+        }
+    }
+
+    private fun toggleSettings(service: Context, d: Float) {
         settingsMode = !settingsMode
+        applySettingsMode(service, d)
+    }
+
+    /**
+     * Bilgi kipini düğmeye, ipucuna ve kartlara yansıtır. Açıkken düğme
+     * dolu vurgu rengine geçer: kipin açık olduğu yalnız ipucu satırından
+     * anlaşılmıyordu.
+     */
+    private fun applySettingsMode(service: Context, d: Float) {
+        val p = OverlayStyle.palette(service, hud = true)
+        val on = settingsMode
         settingsButton?.apply {
-            background = pillBackground(d, settingsMode)
-            setTextColor(if (settingsMode) Color.WHITE else 0xE6FFFFFF.toInt())
+            val radius = dp(d, OverlayStyle.Size.BUTTON / 2).toFloat()
+            background = OverlayStyle.rippleBackground(
+                service,
+                p,
+                if (on) p.accent else p.field,
+                radius,
+                if (on) null else p.stroke,
+            )
+            val color = if (on) p.onAccent else p.onSurface
+            setTextColor(color)
+            compoundDrawablesRelative.firstOrNull()?.setTint(color)
+            ViewCompat.setStateDescription(this, if (on) "Açık" else "Kapalı")
         }
-        hint?.visibility = if (settingsMode) View.VISIBLE else View.GONE
-        cards.forEach { card -> (card.tag as? GradientDrawable)?.setStroke(
-            dp(d, if (settingsMode) 2 else 1),
-            if (settingsMode) ACCENT else 0x1FFFFFFF,
-        ) }
+        hint?.visibility = if (on) View.VISIBLE else View.GONE
+        cards.forEach { card ->
+            (card.tag as? GradientDrawable)?.setStroke(
+                dp(d, if (on) 2 else 1),
+                if (on) p.accent else p.stroke,
+            )
+        }
     }
 
     /**
@@ -415,8 +531,8 @@ internal object RecentAppsPanel {
             }
         }
         countLabel?.text = when {
-            apps.size > VISIBLE_ROWS * 2 -> "${apps.size} uygulama · aşağı kaydır"
-            else -> "${apps.size} uygulama"
+            apps.size > VISIBLE_ROWS * 2 -> "${apps.size} uygulama · aşağı kaydır, kaldırmak için yana kaydır"
+            else -> "${apps.size} uygulama · kaldırmak için yana kaydır"
         }
         return scroll.apply {
             isVerticalScrollBarEnabled = false
@@ -431,18 +547,23 @@ internal object RecentAppsPanel {
 
     /** Kart: uygulamanın son ekranı, üstte karartılmış şeritte simge ve ad. */
     private fun card(service: AccessibilityService, pkg: String, d: Float, width: Int, height: Int): View {
-        val radius = 24f * d
+        val p = OverlayStyle.palette(service, hud = true)
+        val radius = dp(d, OverlayStyle.Radius.CARD).toFloat()
         val shape = GradientDrawable().apply {
             cornerRadius = radius
-            setColor(0xFF1E2127.toInt())
-            setStroke(dp(d, 1), 0x1FFFFFFF)
+            setColor(p.surface)
+            setStroke(dp(d, 1), p.stroke)
         }
         val shot = AppThumbnails.get(service, pkg)
+        val name = label(service, pkg)
         val card = FrameLayout(service).apply {
             background = shape
             tag = shape
             clipToOutline = true
             isClickable = true
+            // Dokunuş görünsün: görüntünün üstünde dalga (DESIGN §5, her dokunulur dalga taşır).
+            foreground = OverlayStyle.ripple(p, radius)
+            contentDescription = if (pkg == current) "$name, açık" else name
         }
         if (shot != null) {
             card.addView(
@@ -452,13 +573,17 @@ internal object RecentAppsPanel {
                     scaleType = ImageView.ScaleType.MATRIX
                     val scale = width.toFloat() / shot.width
                     imageMatrix = Matrix().apply { setScale(scale, scale) }
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },
                 FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
         } else {
             // Görüntü yok (henüz çekilmedi ya da banka gibi izin vermiyor).
             card.addView(
-                ImageView(service).apply { setImageDrawable(AppIcons.get(service, pkg)) },
+                ImageView(service).apply {
+                    setImageDrawable(AppIcons.get(service, pkg))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
                 FrameLayout.LayoutParams(dp(d, 56), dp(d, 56), Gravity.CENTER_HORIZONTAL).apply {
                     topMargin = (height * 0.4f).toInt() - dp(d, 28)
                 },
@@ -469,34 +594,28 @@ internal object RecentAppsPanel {
             // Ad kartın tepesinde: hangi uygulama olduğu ilk bakışta görülsün.
             gravity = Gravity.CENTER_VERTICAL or Gravity.TOP
             setPadding(dp(d, 12), dp(d, 12), dp(d, 12), 0)
-            background = gradient(0xB3000000.toInt(), 0x00000000)
+            // Görüntü açık renkli olsa da ad okunsun diye üstten koyulaşan şerit.
+            background = gradient(p.scrim, 0x00000000)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(
                 ImageView(service).apply { setImageDrawable(AppIcons.get(service, pkg)) },
-                LinearLayout.LayoutParams(dp(d, 20), dp(d, 20)),
+                LinearLayout.LayoutParams(dp(d, OverlayStyle.Size.ICON), dp(d, OverlayStyle.Size.ICON)),
             )
             addView(
-                TextView(service).apply {
-                    text = label(service, pkg)
-                    setTextColor(Color.WHITE)
-                    textSize = 14f
-                    typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                    setPadding(dp(d, 8), 0, 0, 0)
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, name, maxLines = 1).apply {
+                    setPadding(dp(d, OverlayStyle.Space.XS), 0, 0, 0)
                 },
             )
         }
         card.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 64), Gravity.TOP))
         if (pkg == current) {
             card.addView(
-                TextView(service).apply {
-                    text = "Açık"
-                    setTextColor(Color.WHITE)
-                    textSize = 12f
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.MICRO, "Açık", color = p.onAccentContainer).apply {
                     setPadding(dp(d, 10), dp(d, 4), dp(d, 10), dp(d, 4))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     background = GradientDrawable().apply {
-                        cornerRadius = 12f * d
-                        setColor(ACCENT)
+                        cornerRadius = dp(d, OverlayStyle.Radius.BADGE).toFloat()
+                        setColor(p.accentContainer)
                     }
                 },
                 FrameLayout.LayoutParams(
@@ -507,6 +626,13 @@ internal object RecentAppsPanel {
                 ).apply { setMargins(0, 0, dp(d, 10), dp(d, 10)) },
             )
         }
+        // TalkBack kullanıcısı kaydıramıyor; uzun basışın ne yaptığı söylensin.
+        ViewCompat.replaceAccessibilityAction(
+            card,
+            AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+            "Listeden kaldır",
+            null,
+        )
 
         card.setOnClickListener {
             if (launching != null) return@setOnClickListener
@@ -590,7 +716,7 @@ internal object RecentAppsPanel {
                 setImageBitmap(shot)
                 scaleType = ImageView.ScaleType.MATRIX
             } else {
-                setBackgroundColor(0xFF121418.toInt())
+                setBackgroundColor(OverlayStyle.palette(service, hud = true).surface)
                 setImageDrawable(AppIcons.get(service, pkg))
                 scaleType = ImageView.ScaleType.CENTER
             }
@@ -655,6 +781,7 @@ internal object RecentAppsPanel {
     private fun finishLaunch() {
         if (launching == null || !zoomDone || !windowSeen) return
         launching = null
+        commitClear()
         handler.removeCallbacksAndMessages(null)
         val view = root ?: return
         root = null
@@ -690,25 +817,19 @@ internal object RecentAppsPanel {
         }
         leave
             .withEndAction {
-                val apps = listOfNotNull(current?.takeIf { it != pkg }) +
+                // Temizlik geri alınabilir beklerken kayıt henüz dolu; oradan
+                // okunursa temizlenen uygulamalar geri dönerdi.
+                val others = if (pendingClear != null) {
+                    emptyList()
+                } else {
                     AppHistory.others(service, COUNT - if (current != null && current != pkg) 1 else 0)
+                }
+                val apps = listOfNotNull(current?.takeIf { it != pkg }) + others
                 if (apps.isEmpty()) {
                     hide(service)
                     return@withEndAction
                 }
-                val stack = column ?: return@withEndAction
-                val old = grid ?: return@withEndAction
-                val index = stack.indexOfChild(old)
-                stack.removeView(old)
-                val fresh = buildGrid(service, apps, d)
-                grid = fresh
-                stack.addView(fresh, index)
-                if (settingsMode) {
-                    settingsMode = false
-                    toggleSettings(d)
-                }
-                fresh.alpha = 0f
-                fresh.animate().alpha(1f).setDuration(300).setInterpolator(EMPHASIZED).start()
+                replaceGrid(service, apps, d)
             }.start()
     }
 
@@ -817,23 +938,16 @@ internal object RecentAppsPanel {
 
     private fun dp(d: Float, v: Int) = (v * d).toInt()
 
-    private fun navBar(context: Context): Int {
-        val id = context.resources.getIdentifier("navigation_bar_height", "dimen", "android")
-        return if (id > 0) context.resources.getDimensionPixelSize(id) else 0
-    }
-
     private fun label(context: Context, pkg: String): String = runCatching {
         context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
 
     /** Sistem animasyonları kapatıldıysa panel de kıpırdamasın. */
-    private fun animate(context: Context): Boolean = runCatching {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-    }.getOrDefault(true)
+    private fun animate(context: Context): Boolean = OverlayStyle.animationScale(context) > 0f
 
     private const val COUNT = 10
     private const val VISIBLE_ROWS = 2
-    private const val ACCENT = 0xFF3D7BFF.toInt()
+    private const val UNDO_MS = 4000L
     private const val BLUR_DP = 40
     private const val SCRIM_MS = 280L
     private const val CARD_MS = 380L

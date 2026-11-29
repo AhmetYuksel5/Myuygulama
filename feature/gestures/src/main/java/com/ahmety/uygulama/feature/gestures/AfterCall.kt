@@ -5,10 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -19,8 +15,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.TextView
+import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.overlay.CountdownBar
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
  * Görüşme bitince üstte küçük kart: WhatsApp'tan yaz, SMS gönder.
@@ -43,6 +42,7 @@ object AfterCall {
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
+    private var rootCard: View? = null
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -92,105 +92,116 @@ object AfterCall {
         val service = QuickCursorService.current() ?: return
         close()
         val manager = service.getSystemService(WindowManager::class.java) ?: return
-        val d = service.resources.displayMetrics.density
-        fun dp(v: Float) = (v * d).toInt()
+        // Etkileşimli kart: telefonun açık/koyu temasını izler (DESIGN §5).
+        val p = OverlayStyle.palette(service)
         val number = ScreenNumbers.normalize(rawNumber) ?: rawNumber.filter { it.isDigit() || it == '+' }
 
-        val card = LinearLayout(service).apply {
+        val card = OverlayStyle.card(service, p)
+        var bar: CountdownBar? = null
+        // Pencerenin kökü kartın her dokunuşunu (düğmeler dahil) görüyor:
+        // herhangi bir dokunuş sayacı durdurur, kullanıcı okuyor ya da karar veriyor.
+        val window = object : FrameLayout(service) {
+            override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    bar?.let { b ->
+                        b.cancel()
+                        b.visibility = View.GONE
+                    }
+                }
+                return super.dispatchTouchEvent(event)
+            }
+        }.apply {
+            // Gölge pencerenin kenarında kesilmesin diye saydam pay.
+            val pad = OverlayStyle.dp(service, OverlayStyle.Size.WINDOW_PAD)
+            setPadding(pad, pad, pad, pad)
+            clipToPadding = false
+            clipChildren = false
+        }
+
+        val top = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = 18f * d
-                setColor(CARD_BG)
-                setStroke(dp(1f), 0x33FFFFFF)
-            }
-            elevation = 10f * d
-            setPadding(dp(14f), dp(8f), dp(6f), dp(8f))
+            minimumHeight = OverlayStyle.dp(service, OverlayStyle.Size.TOUCH)
         }
-        card.addView(
-            TextView(service).apply {
-                text = name.ifBlank { ScreenNumbers.pretty(number) }
-                setTextColor(Color.WHITE)
-                textSize = 14f
-                typeface = Typeface.DEFAULT_BOLD
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            },
+        top.addView(
+            OverlayStyle.text(
+                service,
+                p,
+                OverlayStyle.TextRole.LABEL,
+                name.ifBlank { ScreenNumbers.pretty(number) },
+                maxLines = 1,
+            ).apply { isAccessibilityHeading = true },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
         )
-        fun chip(label: String, color: Int, onClick: () -> Unit) = TextView(service).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            minHeight = dp(36f)
-            setPadding(dp(12f), 0, dp(12f), 0)
-            background = GradientDrawable().apply {
-                cornerRadius = 18f * d
-                setColor(color)
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { marginStart = dp(6f) }
-            isClickable = true
-            setOnClickListener {
+        top.addView(
+            OverlayStyle.closeButton(service, p) { close() },
+            LinearLayout.LayoutParams(
+                OverlayStyle.dp(service, OverlayStyle.Size.TOUCH),
+                OverlayStyle.dp(service, OverlayStyle.Size.TOUCH),
+            ).apply { marginEnd = -OverlayStyle.dp(service, OverlayStyle.Space.XS) },
+        )
+        card.addView(top)
+
+        val actions = OverlayStyle.wrapRow(service)
+        fun action(label: String, tone: OverlayStyle.Tone, icon: Int, onClick: () -> Unit) =
+            OverlayStyle.button(service, p, label, tone, icon = icon) {
                 close()
                 onClick()
             }
-        }
         val business = runCatching { service.packageManager.getLaunchIntentForPackage(BUSINESS) != null }
             .getOrDefault(false)
         val whatsapp = runCatching { service.packageManager.getLaunchIntentForPackage(WHATSAPP) != null }
             .getOrDefault(false)
         val wa = "https://wa.me/${ScreenNumbers.forWhatsApp(number)}"
         if (whatsapp || !business) {
-            card.addView(chip("WhatsApp", WA_COLOR) { open(service, Intent(Intent.ACTION_VIEW, Uri.parse(wa)).setPackageIf(service, WHATSAPP)) })
+            actions.addView(
+                action("WhatsApp", OverlayStyle.Tone.WHATSAPP, R.drawable.mz_ic_chat) {
+                    open(service, Intent(Intent.ACTION_VIEW, Uri.parse(wa)).setPackageIf(service, WHATSAPP))
+                },
+            )
         }
         if (business) {
-            card.addView(chip("Business", WA_COLOR) { open(service, Intent(Intent.ACTION_VIEW, Uri.parse(wa)).setPackage(BUSINESS)) })
+            actions.addView(
+                action("WA Business", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_chat) {
+                    open(service, Intent(Intent.ACTION_VIEW, Uri.parse(wa)).setPackage(BUSINESS))
+                },
+            )
         }
-        card.addView(chip("SMS", SMS_COLOR) { open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))) })
-        card.addView(
-            TextView(service).apply {
-                text = "✕"
-                setTextColor(0xA6FFFFFF.toInt())
-                textSize = 15f
-                gravity = Gravity.CENTER
-                minWidth = dp(34f)
-                minHeight = dp(34f)
-                isClickable = true
-                setOnClickListener { close() }
+        actions.addView(
+            action("SMS", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_sms) {
+                open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
             },
         )
-        // Karta dokununca sayaç duruyor: kullanıcı okuyor ya da karar veriyor.
-        var timerOn = true
-        card.setOnTouchListener { _, event ->
-            if (event.actionMasked == MotionEvent.ACTION_DOWN) timerOn = false
-            false
-        }
+        card.addView(
+            actions,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
+            },
+        )
 
-        val width = minOf(service.resources.displayMetrics.widthPixels - dp(16f), dp(560f))
-        val params = WindowManager.LayoutParams(
-            width,
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            // Kartın dışı alttaki uygulamaya geçiyor; ekranı kaplamıyor.
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = statusBar(service) + dp(6f)
-        }
-        runCatching {
-            manager.addView(card, params)
-            root = card
-        }
+        // Kalan süre görünsün; "Kapanmasın" seçiliyse çubuk yok.
         val seconds = seconds(context)
         if (seconds > 0) {
-            handler.postDelayed({ if (timerOn && root === card) close() }, seconds * 1_000L)
+            val countdown = OverlayStyle.countdownBar(service, p, seconds * 1_000L) {
+                if (root === window) close()
+            }
+            bar = countdown
+            card.addView(
+                countdown,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = OverlayStyle.dp(service, OverlayStyle.Space.SM)
+                },
+            )
+        }
+        window.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+
+        // Kartın dışı alttaki uygulamaya geçiyor; ekranı kaplamıyor, odak almıyor.
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.TOP, focusable = false)
+        runCatching {
+            manager.addView(window, params)
+            root = window
+            rootCard = card
+            OverlayStyle.animateIn(card, OverlayStyle.Position.TOP)
         }
     }
 
@@ -203,23 +214,19 @@ object AfterCall {
         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
+    /** Birden çok kez çağrılabilir (süre dolarken ✕'ye basılması gibi); ikincisi bir şey yapmaz. */
     private fun close() {
         val view = root ?: return
+        val card = rootCard
         root = null
+        rootCard = null
         val service = QuickCursorService.current() ?: return
-        runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }
-    }
-
-    private fun statusBar(context: Context): Int {
-        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) context.resources.getDimensionPixelSize(id) else 0
+        val remove = { runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }; Unit }
+        if (card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.TOP, remove)
     }
 
     private const val WHATSAPP = "com.whatsapp"
     private const val BUSINESS = "com.whatsapp.w4b"
-    private const val CARD_BG = 0xF724272E.toInt()
-    private const val WA_COLOR = 0xFF128C7E.toInt()
-    private const val SMS_COLOR = 0xFF3C4043.toInt()
 }
 
 /** Telefon durumu: çalıyor, konuşuluyor, boşta. */

@@ -2,7 +2,6 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -15,7 +14,7 @@ import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
  * Uygulama geçişinden sonra ekranın ortasında beliren yarı saydam şerit.
@@ -36,7 +35,7 @@ internal object AppCarousel {
     private val handler = Handler(Looper.getMainLooper())
     private val close = Runnable { hide() }
 
-    fun show(service: AccessibilityService) {
+    fun show(service: AccessibilityService, notice: String? = null) {
         val count = QuickCursorSettings(service).carouselCount
         val recent = AppHistory.snapshot(service, count)
         if (recent.size < 2) return
@@ -53,7 +52,7 @@ internal object AppCarousel {
             return
         }
         hide()
-        build(service, active)
+        build(service, active, notice)
         restartTimer()
     }
 
@@ -66,23 +65,31 @@ internal object AppCarousel {
      */
     fun nextTarget(service: AccessibilityService): String? = AppHistory.previous(service)
 
-    private fun build(service: AccessibilityService, active: String) {
+    private fun build(service: AccessibilityService, active: String, notice: String? = null) {
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        val density = service.resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
+        val p = OverlayStyle.palette(service, hud = true)
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
         val cellWidth = dp(CELL_DP)
 
-        val frame = FrameLayout(service).apply {
+        // Dış kart: HUD yüzeyi, köşe 24. Ad satırı ve "Unutuldu" notu da içinde.
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable().apply {
-                cornerRadius = 24f * density
-                setColor(Color.argb(170, 20, 20, 24))
+                cornerRadius = dp(OverlayStyle.Radius.CARD).toFloat()
+                setColor(p.surface)
+                setStroke(maxOf(1, dp(1)), p.stroke)
             }
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            elevation = dp(OverlayStyle.Size.ELEVATION_HUD).toFloat()
+            val pad = dp(OverlayStyle.Space.SM)
+            setPadding(pad, pad, pad, pad)
         }
+        val frame = FrameLayout(service)
         val marker = View(service).apply {
+            // Köşe 12 = kart 24 − dolgu 12: iç içe köşeler paralel dursun.
             background = GradientDrawable().apply {
-                cornerRadius = 16f * density
-                setColor(Color.argb(80, 255, 255, 255))
+                cornerRadius = dp(OverlayStyle.Radius.CARD - OverlayStyle.Space.SM).toFloat()
+                setColor(p.accentContainer)
             }
         }
         // Yükseklik sabit: "ebeveyn kadar" verilince kaydırılabilir pencere
@@ -91,11 +98,17 @@ internal object AppCarousel {
 
         val row = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         val packages = service.packageManager
+        val cellRadius = dp(OverlayStyle.Radius.CARD - OverlayStyle.Space.SM).toFloat()
         order.forEach { name ->
+            val label = runCatching {
+                packages.getApplicationLabel(packages.getApplicationInfo(name, 0)).toString()
+            }.getOrDefault(name)
             val cell = LinearLayout(service).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(8), dp(8), dp(8), dp(6))
+                background = OverlayStyle.ripple(p, cellRadius)
+                contentDescription = label
                 setOnClickListener {
                     val now = AppHistory.snapshot(service, 1).firstOrNull()
                     if (name != now && launchPackage(service, name)) {
@@ -105,39 +118,57 @@ internal object AppCarousel {
                     restartTimer()
                 }
                 // Uzun basış: kapatılmış uygulamayı listeden çıkar. Şerit
-                // yeni listeyle baştan çiziliyor.
+                // yeni listeyle baştan çiziliyor; ne olduğu notla söyleniyor,
+                // yoksa şerit sessizce kısalıyor ve yanlış basış fark edilmiyordu.
                 setOnLongClickListener {
                     AppHistory.forget(service, name)
                     GestureFeedback.vibrateOnce(service, 25L)
                     order = emptyList()
                     val now = AppHistory.snapshot(service, 1).firstOrNull()
                     hide()
-                    if (now != null) show(service)
+                    if (now != null) show(service, notice = "Unutuldu")
                     true
                 }
             }
+            androidx.core.view.ViewCompat.replaceAccessibilityAction(
+                cell,
+                androidx.core.view.accessibility.AccessibilityNodeInfoCompat.AccessibilityActionCompat.ACTION_LONG_CLICK,
+                "Listeden kaldır",
+                null,
+            )
             cell.addView(
                 ImageView(service).apply {
                     setImageDrawable(AppIcons.get(service, name))
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     layoutParams = LinearLayout.LayoutParams(dp(48), dp(48))
                 },
             )
             cell.addView(
-                TextView(service).apply {
-                    text = runCatching {
-                        packages.getApplicationLabel(packages.getApplicationInfo(name, 0))
-                    }.getOrDefault(name)
-                    setTextColor(Color.WHITE)
-                    textSize = 11f
-                    maxLines = 1
-                    maxWidth = dp(72)
+                // 12 en küçük okunur boy; uzun adlar sonda üç noktayla kısalıyor.
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.MICRO, label, maxLines = 1).apply {
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                    maxWidth = dp(CELL_DP - 8)
                     gravity = Gravity.CENTER
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     setPadding(0, dp(4), 0, 0)
                 },
             )
             row.addView(cell, LinearLayout.LayoutParams(cellWidth, dp(CELL_HEIGHT_DP)))
         }
         frame.addView(row)
+        card.addView(frame)
+        if (notice != null) {
+            card.addView(
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, notice, color = p.muted).apply {
+                    gravity = Gravity.CENTER
+                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                },
+                LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                ).apply { topMargin = dp(OverlayStyle.Space.XS) },
+            )
+        }
 
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -148,17 +179,29 @@ internal object AppCarousel {
             PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.CENTER }
 
+        // Gölge pencere kenarında kesilmesin diye kartın çevresinde saydam pay.
+        val window = FrameLayout(service).apply {
+            val pad = dp(OverlayStyle.Size.WINDOW_PAD)
+            setPadding(pad, pad, pad, pad)
+            clipToPadding = false
+            clipChildren = false
+            addView(card)
+        }
+
         runCatching {
-            manager.addView(frame, params)
-            root = frame
+            manager.addView(window, params)
+            root = window
             highlight = marker
             // İlk açılışta vurgu, geçilmeden önceki uygulamanın üstünden
             // yeni uygulamaya kayarak geliyor: geçişin yönü görülsün.
             val from = order.indexOf(active).let { if (it == 0) 1 else 0 }
             moveHighlight(from, animate = false)
             moveHighlight(order.indexOf(active), animate = true)
-            frame.alpha = 0f
-            frame.animate().alpha(1f).setDuration(120).start()
+            // Animasyon ölçeği 0 ise hiç kıpırdamadan görünür.
+            if (OverlayStyle.animationScale(service) > 0f) {
+                card.alpha = 0f
+                card.animate().alpha(1f).setDuration(120).start()
+            }
         }
     }
 
@@ -166,7 +209,7 @@ internal object AppCarousel {
         val marker = highlight ?: return
         if (index < 0) return
         val x = index * CELL_DP * marker.resources.displayMetrics.density
-        if (animate) {
+        if (animate && OverlayStyle.animationScale(marker.context) > 0f) {
             marker.animate()
                 .translationX(x)
                 .setDuration(220)

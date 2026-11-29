@@ -9,6 +9,7 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.os.SystemClock
 import android.view.View
+import com.ahmety.uygulama.core.designsystem.MerkezTokens
 import kotlin.math.hypot
 import kotlin.math.sqrt
 
@@ -30,7 +31,9 @@ internal class HandleView(context: Context) : View(context) {
     // görüyorsun" oluyor.
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.argb(255, 210, 210, 214)
+        // Tutamak rengi uygulamanın açık nötr tonundan (HUD yazı rengi):
+        // koyu ve açık ekranda aynı açık gri, beyaz halkayla seçiliyor.
+        color = MerkezTokens.OverlayDark.onSurface
     }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
