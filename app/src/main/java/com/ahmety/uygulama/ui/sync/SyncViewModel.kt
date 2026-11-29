@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.ui.sync
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,6 +14,7 @@ import com.ahmety.uygulama.core.database.sync.SyncEngine
 import com.ahmety.uygulama.core.database.sync.SyncError
 import com.ahmety.uygulama.core.database.sync.SyncOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,20 +25,37 @@ data class SyncUiState(
     val folderLabel: String? = null,
     val recoveryKey: String? = null,
     val running: Boolean = false,
+    /**
+     * Bir kez gösterilecek kısa sonuç (snackbar). Ekran gösterince
+     * [SyncViewModel.clearMessage] ile siler; kalıcı durum aşağıdaki alanlarda.
+     */
     val message: String? = null,
     val mode: SyncMode = SyncMode.LAN,
     /** Bu cihazın ağda görünen adı. */
     val deviceName: String = "",
-    /** Ağda bulunan Merkez cihazları. */
+    /** Ağda bulunan diğer cihazlar. */
     val peers: List<String> = emptyList(),
     val listening: Boolean = false,
     /** GitHub yolu: "kullanıcı/depo" ve maskelenmiş anahtar. */
     val repository: String = "",
     val maskedToken: String = "",
+    /** Son başarılı eşitlemenin zamanı; hiç eşitlenmediyse null. */
+    val lastSyncAt: Long? = null,
+    /** Son başarılı eşitlemenin tek satırlık özeti. */
+    val lastSummary: String? = null,
+    /**
+     * Son denemenin hatası; başarıyla silinir. Tipli tutuluyor ki ekran
+     * hatayı metnin "Hata" ile başlayıp başlamadığından tahmin etmesin.
+     */
+    val lastError: SyncProblem? = null,
 )
+
+/** Eşitleme hatası: insan diliyle metin ve yalnız 'Ayrıntı'da görünen kod. */
+data class SyncProblem(val message: String, val detail: String)
 
 @HiltViewModel
 class SyncViewModel @Inject constructor(
+    @ApplicationContext context: Context,
     private val engine: SyncEngine,
     private val transport: DocumentTreeTransport,
     private val active: ActiveTransport,
@@ -45,7 +64,19 @@ class SyncViewModel @Inject constructor(
     private val crypto: SyncCrypto,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow(SyncUiState())
+    /**
+     * Son eşitlemenin zamanı ve özeti. Eşitleme motoru bunu tutmuyordu;
+     * "işe yarıyor mu" sorusunun cevabı sayfanın en üstünde olsun diye
+     * burada, ayrı bir dosyada saklanıyor (motorun verisine dokunmadan).
+     */
+    private val history = context.getSharedPreferences(HISTORY_PREFS, Context.MODE_PRIVATE)
+
+    private val _uiState = MutableStateFlow(
+        SyncUiState(
+            lastSyncAt = history.getLong(KEY_LAST_AT, 0L).takeIf { it > 0L },
+            lastSummary = history.getString(KEY_LAST_SUMMARY, null),
+        ),
+    )
     val uiState: StateFlow<SyncUiState> = _uiState.asStateFlow()
 
     init {
@@ -82,10 +113,10 @@ class SyncViewModel @Inject constructor(
     /** Hazır değil uyarısının yol başına değişen karşılığı. */
     private fun notReady(): String = when (active.mode) {
         SyncMode.LAN ->
-            "İkinci telefon görünmüyor. İkisi de aynı Wi-Fi'de ve bu ekranda açık mı?"
+            "İkinci telefon görünmüyor. İkisi de aynı Wi-Fi'de ve bu sayfada açık olmalı."
 
-        SyncMode.GITHUB -> "Önce GitHub deposunu ve erişim anahtarını gir."
-        SyncMode.FOLDER -> "Önce paylaşılan klasörü seç."
+        SyncMode.GITHUB -> "GitHub deposu kurulmadı. Önce depoyu ve erişim jetonunu gir."
+        SyncMode.FOLDER -> "Paylaşılan klasör seçilmedi. Önce klasörü seç."
     }
 
     private fun refresh() {
@@ -100,20 +131,21 @@ class SyncViewModel @Inject constructor(
     }
 
     /**
-     * GitHub deposunu ve anahtarını kaydeder.
+     * GitHub deposunu ve anahtarını kaydeder. Anahtar boşsa kayıtlı olan
+     * kalır (yalnız depo adı değiştirilebilsin).
      *
      * Anahtar ekranda bir daha tam hâliyle görünmüyor; yalnızca maskesi.
+     * Başarıda ileti yok: kayıt kartı 'Kaydedildi' diyor, ikisi üst üste
+     * binmesin.
      */
     fun setGitHub(repository: String, token: String) {
         github.repository = repository
         if (token.isNotBlank()) github.token = token
-        _uiState.value = _uiState.value.copy(
-            message = if (github.configured) {
-                "GitHub ayarlandı."
-            } else {
-                "Depo \"kullanıcı/depo\" biçiminde olmalı ve anahtar boş kalmamalı."
-            },
-        )
+        if (!github.configured) {
+            _uiState.value = _uiState.value.copy(
+                message = "Depo 'kullanıcı/depo' biçiminde olmalı ve jeton boş kalmamalı",
+            )
+        }
         refresh()
     }
 
@@ -125,7 +157,7 @@ class SyncViewModel @Inject constructor(
     fun setFolder(uri: Uri) {
         val ok = transport.setFolder(uri)
         _uiState.value = _uiState.value.copy(
-            message = if (ok) null else "Klasör erişimi alınamadı.",
+            message = if (ok) null else "Klasöre erişilemedi",
         )
         refresh()
     }
@@ -141,10 +173,15 @@ class SyncViewModel @Inject constructor(
         refresh()
     }
 
+    /**
+     * Başka telefonun anahtarını alır. Anahtar ekranda dörderli bloklar
+     * hâlinde gösterilip öyle kopyalanabildiği için boşluklar atılıyor;
+     * Base64'te boşluk yok, anlamı değişmiyor.
+     */
     fun importKey(value: String) {
-        val ok = crypto.importKey(value)
+        val ok = crypto.importKey(value.filterNot { it.isWhitespace() })
         _uiState.value = _uiState.value.copy(
-            message = if (ok) "Anahtar alındı." else "Anahtar geçersiz görünüyor.",
+            message = if (ok) "Anahtar değişti" else "Anahtar geçersiz görünüyor",
         )
         refresh()
     }
@@ -154,46 +191,63 @@ class SyncViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(running = true, message = null)
         viewModelScope.launch {
             val outcome = engine.sync()
-            _uiState.value = _uiState.value.copy(
-                running = false,
-                message = if (outcome.error == SyncError.NO_FOLDER) {
-                    notReady()
-                } else {
-                    describe(outcome)
-                },
-            )
+            val error = outcome.error
+            _uiState.value = if (error == null) {
+                val now = System.currentTimeMillis()
+                val summary = describe(outcome)
+                history.edit().putLong(KEY_LAST_AT, now).putString(KEY_LAST_SUMMARY, summary).apply()
+                _uiState.value.copy(
+                    running = false,
+                    lastSyncAt = now,
+                    lastSummary = summary,
+                    lastError = null,
+                    message = "Eşitlendi · $summary",
+                )
+            } else {
+                val text = if (error == SyncError.NO_FOLDER) notReady() else problem(error)
+                _uiState.value.copy(
+                    running = false,
+                    lastError = SyncProblem(text, "SyncError.${error.name}"),
+                    message = "Eşitlenemedi",
+                )
+            }
         }
     }
 
     fun clearMessage() {
         _uiState.value = _uiState.value.copy(message = null)
     }
+
+    private companion object {
+        const val HISTORY_PREFS = "esitleme_gecmisi"
+        const val KEY_LAST_AT = "son_zaman"
+        const val KEY_LAST_SUMMARY = "son_ozet"
+    }
 }
 
-private fun describe(outcome: SyncOutcome): String = when (outcome.error) {
+/** Hata kalıbı: ne oldu, ne yapmalı. */
+private fun problem(error: SyncError): String = when (error) {
     SyncError.NO_FOLDER ->
-        "Hazır değil: klasör yolunda klasörü seç, ağ yolunda ikinci telefonun " +
-            "da bu ekranda açık olması gerekiyor."
-    SyncError.NO_KEY -> "Önce kurtarma anahtarını oluştur veya gir."
+        "Hazır değil. Klasör yolunda klasörü seç; ağ yolunda ikinci telefon da bu sayfada açık olmalı."
+    SyncError.NO_KEY -> "Eşitleme anahtarı yok. Önce anahtar oluştur ya da diğer telefonunkini gir."
     SyncError.WRITE_FAILED ->
-        "Yazılamadı. Klasör yolunda erişim izni, GitHub yolunda depo adı ve " +
-            "anahtar hâlâ geçerli mi?"
+        "Yazılamadı. Klasör izninin, GitHub'da depo adının ve jetonun hâlâ geçerli olduğunu kontrol et."
     SyncError.DECRYPT_FAILED ->
-        "Karşı cihazın dosyaları çözülemedi — iki cihazda aynı kurtarma anahtarı var mı?"
+        "Diğer telefonun verisi çözülemedi. İki telefonda aynı eşitleme anahtarı olmalı."
+}
 
-    null -> buildString {
-        append("${outcome.exportedChanges} değişiklik gönderildi")
-        append(", ${outcome.importedChanges} değişiklik alındı")
-        if (outcome.skippedChanges > 0) {
-            // Atlananlar hata değil: yereldeki kayıt daha yeniyse gelen uygulanmaz.
-            append(" (${outcome.skippedChanges} eski kayıt atlandı)")
-        }
-        append(".")
-        if (outcome.receivedFiles > 0) {
-            append(" ${outcome.receivedFiles} kitap/altyazı dosyası alındı.")
-        }
-        if (outcome.sentParts > 0) {
-            append(" ${outcome.sentParts} dosya parçası gönderildi.")
-        }
+/** Başarılı eşitlemenin tek satırlık özeti: '3 gönderildi, 2 alındı'. */
+private fun describe(outcome: SyncOutcome): String = buildString {
+    append("${outcome.exportedChanges} değişiklik gönderildi")
+    append(", ${outcome.importedChanges} alındı")
+    if (outcome.skippedChanges > 0) {
+        // Atlananlar hata değil: yereldeki kayıt daha yeniyse gelen uygulanmaz.
+        append(", ${outcome.skippedChanges} eski kayıt atlandı")
+    }
+    if (outcome.receivedFiles > 0) {
+        append(", ${outcome.receivedFiles} dosya alındı")
+    }
+    if (outcome.sentParts > 0) {
+        append(", ${outcome.sentParts} dosya parçası gönderildi")
     }
 }

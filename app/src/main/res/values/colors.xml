@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#241C6E</color>
+
+    <!--
+        Takvim bildirimi Compose değil RemoteViews; MerkezTokens'a koddan
+        değil kaynaktan ulaşabiliyor. Değerler MerkezTokens.Light ile aynı
+        tutuluyor ki bugün hapı uygulamanın marka rengini taşısın.
+    -->
+    <color name="merkez_primary">#4B3FD6</color>
+    <color name="merkez_on_primary">#FFFFFF</color>
+    <!-- Okların rengi: bildirimin yazı rengiyle aynı ton (onSurface). -->
+    <color name="merkez_takvim_yazi">#1C1B1A</color>
+    <!-- Hafta sonu zemini: yazı renginin %8'i, iki temada da göze batmıyor. -->
+    <color name="merkez_takvim_haftasonu">#141C1B1A</color>
 </resources>

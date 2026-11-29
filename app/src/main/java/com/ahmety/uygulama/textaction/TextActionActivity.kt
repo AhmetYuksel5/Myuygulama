@@ -7,23 +7,22 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -36,17 +35,28 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ahmety.uygulama.core.ai.WordInfo
+import com.ahmety.uygulama.core.designsystem.ErrorState
+import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezReadingType
+import com.ahmety.uygulama.core.designsystem.MerkezSegmented
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTheme
+import com.ahmety.uygulama.core.designsystem.StatusCard
+import com.ahmety.uygulama.core.designsystem.StatusLine
+import com.ahmety.uygulama.core.designsystem.StatusTone
+import com.ahmety.uygulama.core.designsystem.WordChipGroup
+import com.ahmety.uygulama.core.designsystem.WordChipKind
 import com.ahmety.uygulama.core.model.HighlightColor
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -59,7 +69,11 @@ import dagger.hilt.android.AndroidEntryPoint
  *    kendi seçim menüsünü koyduğu için seçim menüsü orada çıkmıyor.
  *
  * Metni yapay zekâya kendi ölçütlerimizle sorup sonucu gösteriyor; kullanıcı
- * isterse bilinmeyen kelimelere, isterse notlara ekliyor.
+ * isterse kelimelere ekliyor. Paylaşılan şey bir sayfa adresiyse kutu
+ * okuma listesine kaydetmeyi öneriyor.
+ *
+ * Kendi Scaffold'u olmadığı için uygulamanın bildirim kanalı burada yok;
+ * sonuçlar kutunun içinde satır olarak gösteriliyor.
  */
 @AndroidEntryPoint
 class TextActionActivity : ComponentActivity() {
@@ -77,9 +91,9 @@ class TextActionActivity : ComponentActivity() {
         shared = incoming
         setContent {
             MerkezTheme {
-                // Kapatma düğmesi yok: kutu kayan pencere, dışına dokununca
-                // sistem zaten kapatıyor.
-                shared?.let { TextActionDialog(shared = it) }
+                // Dışına dokunmak da kapatıyor ama bu her kullanıcının
+                // bildiği bir şey değil; alt satırda görünür bir 'Kapat' var.
+                shared?.let { TextActionDialog(shared = it, onClose = ::finish) }
             }
         }
     }
@@ -122,33 +136,78 @@ data class SharedText(
     val fromShare: Boolean,
 )
 
+/**
+ * Kutunun kabuğu: kayan pencere, gövde kayar, alt düğme satırı yapışık.
+ *
+ * Eskiden düğmeler kaydırılan sütunun sonundaydı; uzun bir açıklamada
+ * 'Ekle'ye ulaşmak için aşağı kaydırmak gerekiyordu. Artık gövde ne kadar
+ * uzarsa uzasın düğmeler hep altta, başparmağın yanında.
+ */
 @Composable
 private fun TextActionDialog(
     shared: SharedText,
+    onClose: () -> Unit,
     viewModel: TextActionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(shared) {
         viewModel.start(shared.text, shared.subject, shared.fromShare)
     }
+    // 'Ayarları aç' ile anahtar girip geri dönülünce kutu kendini yeniler.
+    LifecycleResumeEffect(Unit) {
+        viewModel.refreshKey()
+        onPauseOrDispose { }
+    }
+
+    // Ekranın en çok %85'i: kutu tepeye yapışıp arkasındaki uygulamayı
+    // tamamen kapatmasın, "başka yerdeyim" hissi kalsın.
+    val maxHeight = LocalConfiguration.current.screenHeightDp.dp * 0.85f
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.heightIn(max = maxHeight),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 560.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-        ) {
-            if (state.url != null) {
-                PageContent(state = state, viewModel = viewModel)
-            } else {
-                WordContent(state = state, viewModel = viewModel)
+        Column(modifier = Modifier.padding(DialogPadding)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm),
+            ) {
+                if (state.url != null) {
+                    PageContent(state = state)
+                } else {
+                    WordContent(state = state, viewModel = viewModel)
+                }
             }
+            Spacer(Modifier.height(MerkezSpacing.md))
+            ButtonRow(onClose = onClose) {
+                if (state.url != null) {
+                    PageButtons(state = state, viewModel = viewModel)
+                } else {
+                    WordButtons(state = state, viewModel = viewModel)
+                }
+            }
+        }
+    }
+}
+
+/** Pencere dolgusu 24: köşe yarıçapı 32 olduğu için yazı kavise değmesin. */
+private val DialogPadding = PaddingValues(MerkezSpacing.md + MerkezSpacing.xs)
+
+/** Solda 'Kapat', sağda eylemler; eylemler sığmazsa alt satıra sarar. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ButtonRow(onClose: () -> Unit, actions: @Composable () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        TextButton(onClick = onClose) { Text("Kapat") }
+        FlowRow(
+            modifier = Modifier.weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
+            verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+        ) {
+            actions()
         }
     }
 }
@@ -158,307 +217,260 @@ private fun TextActionDialog(
  *
  * Tarayıcıdan "paylaş" deyince gelen adres kelime destesine düşmemeli;
  * oraya bir sayfanın adresini yazmanın anlamı yok. Yine de ayırma kuralı
- * yanılabildiği için kelime tarafına geçiş kapısı duruyor.
+ * yanılabildiği için kelime tarafına geçiş kapısı (alt satırda
+ * 'Kelimelere ekle') duruyor.
  */
 @Composable
-private fun ColumnScope.PageContent(
-    state: TextActionUiState,
-    viewModel: TextActionViewModel,
-) {
-    Text(
-        text = state.pageTitle,
-        style = MaterialTheme.typography.titleMedium,
-        maxLines = 3,
-        overflow = TextOverflow.Ellipsis,
-    )
-    Text(
-        text = state.url.orEmpty(),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.padding(top = 6.dp),
-    )
-
-    if (state.savingPage) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 16.dp),
-        ) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(
-                text = "Sayfa indiriliyor…",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(start = 12.dp),
-            )
-        }
+private fun PageContent(state: TextActionUiState) {
+    val context = LocalContext.current
+    Column {
+        Text(
+            text = state.pageTitle.ifBlank { "Adsız" },
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = state.url.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
+
+    if (state.savingPage) InlineProgress("Sayfa indiriliyor…")
 
     state.error?.let { error ->
-        Text(
-            text = error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 14.dp),
-        )
+        ErrorState(message = error, detail = state.errorDetail, inline = true)
     }
 
-    state.saved?.let { saved ->
-        Text(
-            text = saved,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 14.dp),
+    if (state.saved != null) {
+        val articleId = state.savedArticleId
+        StatusLine(
+            text = "Okuma listesine eklendi",
+            tone = StatusTone.Ok,
+            actionLabel = articleId?.let { "Aç" },
+            // Makale rotası uygulamanın içinde; derin bağlantı uygulamayı
+            // o makaleyle açıyor, kutu işini bitirdiği için kapanıyor.
+            onAction = articleId?.let {
+                {
+                    MerkezDeepLink.open(context, "article/$it")
+                    (context as? ComponentActivity)?.finish()
+                }
+            },
         )
-    }
-
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = 18.dp),
-    ) {
-        Button(
-            enabled = !state.savingPage && state.saved == null,
-            onClick = viewModel::saveToPocket,
-        ) { Text("Pocket'a kaydet") }
-        if (state.saved == null) {
-            TextButton(onClick = viewModel::useAsWord) { Text("Kelime olarak ekle") }
-        }
     }
 }
 
-/** Seçilen metnin kelime olarak işlendiği kutu — eski davranış. */
+@Composable
+private fun PageButtons(state: TextActionUiState, viewModel: TextActionViewModel) {
+    if (state.saved == null) {
+        TextButton(onClick = viewModel::useAsWord) { Text("Kelimelere ekle") }
+    }
+    Button(
+        enabled = !state.savingPage && state.saved == null,
+        onClick = viewModel::saveToPocket,
+    ) { Text("Okuma listesine kaydet") }
+}
+
+/** Seçilen metnin kelime olarak işlendiği kutu. */
 @Composable
 private fun ColumnScope.WordContent(
     state: TextActionUiState,
     viewModel: TextActionViewModel,
 ) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
+    val context = LocalContext.current
+
+    // Seçilen sözcük okunan metnin parçası: okuma yazısıyla (Literata).
+    // Eski sahte italik kaldırıldı; yazı tipinin italik dosyası yok.
+    Text(text = state.text, style = MerkezReadingType.headword)
+
+    // Tür: kelime (mavi kalem) ya da ifade (kırmızı kalem). Seçime bakarak
+    // kendiliğinden geliyor; eklemeden önce burada durması gerekiyor çünkü
+    // rengi sonradan değiştirmek kartın bilgisini attırıyor. Eskiden
+    // etiketsiz renkli bir daireydi, neye yaradığı anlaşılmıyordu.
+    Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs)) {
         Text(
-            text = "“${state.text}”",
-            style = MaterialTheme.typography.titleMedium,
-            fontStyle = FontStyle.Italic,
-            modifier = Modifier.weight(1f),
+            text = "Tür",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        // Kalem: kırmızı ifade, mavi kelime. Seçime bakarak
-        // kendiliğinden geliyor, dokununca öbürüne çevriliyor.
-        // Eklemeden önce burada durması gerekiyor çünkü rengi
-        // sonradan değiştirmek kartın bilgisini attırıyor.
-        Box(
-            modifier = Modifier
-                .padding(start = 12.dp)
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(
-                    if (state.pen == HighlightColor.RED) PEN_RED else PEN_BLUE,
-                )
-                .clickable(onClick = viewModel::togglePen)
-                .semantics {
-                    contentDescription = if (state.pen == HighlightColor.RED) {
-                        "Kırmızı: ifade. Dokunup maviye çevir."
-                    } else {
-                        "Mavi: kelime. Dokunup kırmızıya çevir."
-                    }
-                },
+        MerkezSegmented(
+            options = PEN_OPTIONS,
+            selected = state.pen,
+            onSelect = { if (it != state.pen) viewModel.togglePen() },
+            label = { if (it == HighlightColor.RED) "İfade" else "Kelime" },
         )
     }
 
-    if (state.loading) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 16.dp),
-        ) {
-            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-            Text(
-                text = "Anlamı getiriliyor…",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.padding(start = 12.dp),
-            )
-        }
+    if (state.keyMissing) {
+        StatusCard(
+            title = "OpenAI anahtarı eklenmemiş",
+            tone = StatusTone.Warning,
+            summary = "Anlamı getirmek için gerekiyor; kelimeyi yine de ekleyebilirsin.",
+            actionLabel = "Ayarları aç",
+            onAction = { MerkezDeepLink.open(context, MerkezDeepLink.Route.AI_KEYS) },
+        )
     }
+
+    if (state.loading) InlineProgress("Anlamı getiriliyor…")
 
     state.error?.let { error ->
-        Text(
-            text = error,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(top = 14.dp),
-        )
-        if (state.aiConfigured) {
-            TextButton(onClick = viewModel::ask) { Text("Yeniden dene") }
-        }
-    }
-
-    state.info?.let { info ->
-        if (info.meaning.isNotBlank()) {
-            Text(
-                text = info.meaning,
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 14.dp),
-            )
-        }
-        if (info.definition.isNotBlank()) {
-            Text(
-                text = info.definition,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-        info.examples.forEachIndexed { index, example ->
-            LabeledLine(lead = "${index + 1}.", text = example)
-        }
-        if (info.root.isNotBlank()) {
-            LabeledLine(lead = "Kök", text = info.root, dim = true)
-        }
-        if (info.family.isNotEmpty()) {
-            LabeledLine(lead = "Aile", text = info.family.joinToString(" · "), dim = true)
-        }
-        if (info.synonyms.isNotEmpty() ||
-            info.antonyms.isNotEmpty() ||
-            info.related.isNotEmpty()
-        ) {
-            WordChips(
-                synonyms = info.synonyms,
-                antonyms = info.antonyms,
-                related = info.related,
-            )
-        }
-        info.confusions.forEach { line ->
-            LabeledLine(lead = "Karıştırma", text = line, dim = true)
-        }
-        info.collocations.forEach { group ->
-            LabeledLine(lead = group.pattern, text = group.words.joinToString(" · "), dim = true)
-        }
-    }
-
-    state.saved?.let { saved ->
-        Text(
-            text = saved,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.primary,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 14.dp),
+        ErrorState(
+            message = error,
+            detail = state.errorDetail,
+            actionLabel = if (state.aiConfigured) "Yeniden dene" else null,
+            onAction = if (state.aiConfigured) viewModel::ask else null,
+            inline = true,
         )
     }
 
-    // Sorulan sorunun cevabı: kutuda duruyor ve "Ekle"
+    state.info?.let { WordInfoBlocks(it) }
+
+    // 'Bu zaten kelimelerde vardı.' düğmenin 'Eklendi'sinden fazlasını
+    // söylüyor; o yüzden yalnız o durumda satır olarak da yazılıyor.
+    if (state.addedToVocab && state.saved != null && state.saved != ADDED) {
+        StatusLine(text = state.saved.removeSuffix("."), tone = StatusTone.Neutral)
+    }
+
+    // Sorulan sorunun cevabı: kutuda duruyor ve 'Kelimelere ekle'
     // basıldığında kartın altına da yazılıyor.
     if (state.answer.isNotBlank()) {
-        Text(
-            text = state.answer,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.padding(top = 14.dp),
-        )
+        Text(text = state.answer, style = MaterialTheme.typography.bodyMedium)
+    }
+
+    if (state.aiConfigured) {
+        TextButton(
+            onClick = viewModel::toggleQuestion,
+            contentPadding = PaddingValues(horizontal = MerkezSpacing.xs),
+        ) {
+            Text(if (state.asking) "Soruyu kapat" else "Soru sor")
+        }
     }
 
     if (state.asking) {
         OutlinedTextField(
             value = state.question,
             onValueChange = viewModel::setQuestion,
-            label = { Text("Sorun") },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 14.dp),
+            label = { Text("Soru") },
+            placeholder = { Text("Bu kelimeyle ilgili ne sormak istersin?") },
+            trailingIcon = {
+                if (state.answering) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(MerkezSizes.progressInline),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    IconButton(
+                        enabled = state.question.isNotBlank(),
+                        onClick = viewModel::sendQuestion,
+                    ) {
+                        Icon(MerkezIcons.Send, contentDescription = "Gönder")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
         )
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(top = 6.dp),
-        ) {
-            Button(
-                enabled = !state.answering && state.question.isNotBlank(),
-                onClick = viewModel::sendQuestion,
-            ) { Text("Gönder") }
-            if (state.answering) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun WordButtons(state: TextActionUiState, viewModel: TextActionViewModel) {
+    // Başarıdan sonra düğme yerinde kalıp 'Eklendi' der: ayrı bir başarı
+    // yazısı aramak gerekmesin, ikinci kez basılıp çift kayıt da açılmasın.
+    if (state.addedToVocab) {
+        Button(onClick = {}, enabled = false) {
+            Icon(
+                MerkezIcons.Check,
+                contentDescription = null,
+                modifier = Modifier.size(MerkezSizes.iconSmall),
+            )
+            Spacer(Modifier.size(MerkezSpacing.xs))
+            Text("Eklendi")
+        }
+    } else {
+        Button(onClick = viewModel::addToVocab) { Text("Kelimelere ekle") }
+    }
+}
+
+/**
+ * Yapay zekânın getirdiği bilgi: her parça kendi etiketiyle. Eskiden
+ * "Kök", "Aile" gibi küçük ön ekler satırın başındaydı ve sabit genişlikte
+ * kırpılıyordu; etiket üstte, içerik altta okuması daha kolay.
+ */
+@Composable
+private fun WordInfoBlocks(info: WordInfo) {
+    if (info.meaning.isNotBlank() || info.definition.isNotBlank()) {
+        Column {
+            if (info.meaning.isNotBlank()) {
+                Text(
+                    text = info.meaning,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            if (info.definition.isNotBlank()) {
+                Text(
+                    text = info.definition,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
-
-    // Tek satır, iki düğme. "Kapat" yok: kutunun dışına dokunmak
-    // zaten kapatıyor, ikinci bir yol gereksiz yer kaplıyordu.
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.padding(top = 18.dp),
-    ) {
-        Button(onClick = viewModel::addToVocab) { Text("Ekle") }
-        if (state.aiConfigured) {
-            TextButton(onClick = viewModel::toggleQuestion) {
-                Text(if (state.asking) "Soruyu kapat" else "Soru sor")
+    if (info.examples.isNotEmpty()) {
+        LabeledBlock("Örnekler") {
+            info.examples.forEachIndexed { index, example ->
+                Text(
+                    text = "${index + 1}. $example",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+    }
+    if (info.root.isNotBlank()) {
+        LabeledBlock("Kök") { BlockText(info.root) }
+    }
+    if (info.family.isNotEmpty()) {
+        LabeledBlock("Aynı kökten") { BlockText(info.family.joinToString(" · ")) }
+    }
+    WordChipGroup(label = "Eş anlamlı", words = info.synonyms, kind = WordChipKind.Synonym)
+    WordChipGroup(label = "Zıt anlamlı", words = info.antonyms, kind = WordChipKind.Antonym)
+    WordChipGroup(label = "İlgili", words = info.related, kind = WordChipKind.Related)
+    if (info.confusions.isNotEmpty()) {
+        LabeledBlock("Sık karıştırılan") {
+            info.confusions.forEach { BlockText(it) }
+        }
+    }
+    if (info.collocations.isNotEmpty()) {
+        LabeledBlock("Birlikte kullanılanlar") {
+            info.collocations.forEach { group ->
+                BlockText("${group.pattern} ${group.words.joinToString(" · ")}")
             }
         }
     }
 }
 
 @Composable
-private fun LabeledLine(lead: String, text: String, dim: Boolean = false) {
-    Row(modifier = Modifier.padding(top = 8.dp)) {
+private fun LabeledBlock(label: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs)) {
         Text(
-            text = lead,
-            style = MaterialTheme.typography.bodyMedium,
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            // Eşdizim kalıbının adı ("fiil +") sayıdan geniş.
-            modifier = Modifier.width(if (dim) 74.dp else 22.dp),
         )
-        Text(
-            text = text,
-            style = if (dim) {
-                MaterialTheme.typography.bodySmall
-            } else {
-                MaterialTheme.typography.bodyMedium
-            },
-            color = if (dim) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun WordChips(
-    synonyms: List<String>,
-    antonyms: List<String>,
-    related: List<String>,
-) {
-    val neutral = MaterialTheme.colorScheme.surfaceVariant
-    val onNeutral = MaterialTheme.colorScheme.onSurfaceVariant
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 12.dp),
-    ) {
-        synonyms.forEach { Chip(it, CHIP_BLUE, Color.White) }
-        antonyms.forEach { Chip(it, CHIP_RED, Color.White) }
-        related.forEach { Chip(it, neutral, onNeutral) }
+        content()
     }
 }
 
 @Composable
-private fun Chip(text: String, background: Color, content: Color) {
-    Box(
-        modifier = Modifier
-            .background(background, RoundedCornerShape(50))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        Text(text = text, style = MaterialTheme.typography.labelMedium, color = content)
-    }
+private fun BlockText(text: String) {
+    Text(text = text, style = MaterialTheme.typography.bodyMedium)
 }
 
-private val CHIP_BLUE = Color(0xFF1565C0)
-private val CHIP_RED = Color(0xFFB3261E)
+/** Segmentin sırası: önce kelime (mavi), sonra ifade (kırmızı). */
+private val PEN_OPTIONS = listOf(HighlightColor.BLUE, HighlightColor.RED)
 
-/** Kelime listesindeki kalem şeridiyle aynı tonlar. */
-private val PEN_BLUE = Color(0xFF1565C0)
-private val PEN_RED = Color(0xFFB3261E)
+/** VM'nin yeni eklemede yazdığı ileti; 'zaten vardı' bundan ayrılıyor. */
+private const val ADDED = "Kelimelere eklendi."

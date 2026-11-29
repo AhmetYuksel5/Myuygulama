@@ -72,3 +72,11 @@ private fun isTrailer(line: String): Boolean =
         line.startsWith("Claude-Session:", ignoreCase = true) ||
         line.startsWith("Generated with", ignoreCase = true) ||
         line == "[skip ci]"
+
+/**
+ * Notun öne çıkan ilk maddesi ("Güncellendi" bildiriminin metni). Madde
+ * yoksa başlığa düşülmüyor: başlık commit'in kısa adı, kullanıcıya
+ * yazılmış bir cümle değil.
+ */
+fun firstReleaseNote(raw: String): String? =
+    formatReleaseNotes(raw).firstNotNullOfOrNull { (it as? NoteBlock.Bullet)?.text }

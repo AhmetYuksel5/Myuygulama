@@ -15,13 +15,14 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 /**
  * Uygulamanın çalışması için gereken izinler.
  *
  * Bu uygulama Play Store'a çıkmadığı için mağazanın kısıtladığı izinleri
- * (tüm dosyalara erişim, tam zamanlı alarm, pil kısıtlamasından muafiyet)
+ * (tüm dosyalara erişim, tam saatinde alarm, arka planda kapanmama)
  * serbestçe isteyebiliyoruz. Yine de her izin, ne işe yaradığı yazılı olarak
  * ve tek tek isteniyor; toptan bir "hepsine izin ver" düğmesi yok.
  */
@@ -33,96 +34,72 @@ enum class PermissionKind {
     SPECIAL,
 }
 
+/**
+ * İzinler sayfasındaki grup adları, görünme sırasıyla.
+ *
+ * Eskiden on bir izin tek uzun listedeydi ve hangisinin neye yaradığı
+ * yalnız uzun basınca okunuyordu. Diğer sayfasının gruplarına benzer
+ * başlıklar, bir izni hangi özelliğin istediğini ilk bakışta söylüyor.
+ */
+object PermissionGroups {
+    const val BASIC = "Temel"
+    const val EDGE = "Kenar, imleç ve ekran"
+    const val PHONE = "Telefon"
+    const val CALENDAR = "Takvim ve hatırlatma"
+    const val FILES = "Dosyalar ve güncelleme"
+    const val DEVELOPER = "Geliştirici"
+
+    val ORDER = listOf(BASIC, EDGE, PHONE, CALENDAR, FILES, DEVELOPER)
+}
+
 data class PermissionSpec(
     val id: String,
     val title: String,
+    /** Sayfada her zaman görünen tek cümlelik gerekçe. */
     val rationale: String,
     val kind: PermissionKind,
     /** RUNTIME izinler için istenecek Android izin adları. */
     val manifestPermissions: List<String> = emptyList(),
     val isGranted: (Context) -> Boolean,
-    /** SPECIAL izinler için ayarlar ekranını açan intent. */
+    /**
+     * SPECIAL izinler için ayarlar ekranını açan intent. null ise izin
+     * telefondan verilemiyor (bilgisayardan verilen izin); satır yalnız
+     * durumu gösteriyor.
+     */
     val settingsIntent: ((Context) -> Intent)? = null,
+    /** [PermissionGroups] içindeki grup adı. */
+    val group: String = PermissionGroups.BASIC,
+    /** Grup içindeki sıra; eksikler yine de öne alınıyor. */
+    val sort: Int = 0,
 )
 
-fun permissionSpecs(): List<PermissionSpec> = buildList {
+/** Uygulamanın kendi ayar sayfası: özel ekranı olmayan izinlerin ortak kapısı. */
+private fun appDetails(context: Context): Intent = Intent(
+    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+    Uri.fromParts("package", context.packageName, null),
+)
+
+/**
+ * Bütün izinler.
+ *
+ * @param includeDeveloper bilgisayardan verilen "güvenli ayarları yazma"
+ *  izni de listeye girsin mi. Varsayılan hayır: telefondan verilemeyen bir
+ *  izin Diğer sekmesindeki "izin eksik" rozetini hiç sönmeyecek şekilde
+ *  yakardı. İzinler sayfası onu yalnız durum olarak gösterir.
+ */
+fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = buildList {
+    // --- Temel ---------------------------------------------------------
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         add(
             PermissionSpec(
                 id = "notifications",
                 title = "Bildirimler",
-                rationale = "Alışkanlık hatırlatıcıları ve takvim uyarıları için.",
+                rationale = "Hatırlatma, takvim ve güncelleme bildirimleri için",
                 kind = PermissionKind.RUNTIME,
                 manifestPermissions = listOf(Manifest.permission.POST_NOTIFICATIONS),
                 isGranted = { it.hasPermission(Manifest.permission.POST_NOTIFICATIONS) },
-            ),
-        )
-    }
-
-    add(
-        PermissionSpec(
-            id = "microphone",
-            title = "Mikrofon",
-            rationale = "Klavyenin üstündeki mikrofonla sesli yazma için. Ses yalnız " +
-                "düğmeye dokunup konuşurken kaydediliyor ve yazıya çevrilmek üzere " +
-                "OpenAI'ye gidiyor.",
-            kind = PermissionKind.RUNTIME,
-            manifestPermissions = listOf(Manifest.permission.RECORD_AUDIO),
-            isGranted = { it.hasPermission(Manifest.permission.RECORD_AUDIO) },
-        ),
-    )
-
-    add(
-        PermissionSpec(
-            id = "calls",
-            title = "Telefon ve arama kaydı",
-            rationale = "Görüşme bitince üstte çıkan WhatsApp / SMS kartı için: görüşmenin " +
-                "bittiğini ve son aramanın numarasını öğrenmek. Numara telefondan çıkmaz.",
-            kind = PermissionKind.RUNTIME,
-            manifestPermissions = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG),
-            isGranted = {
-                it.hasPermission(Manifest.permission.READ_PHONE_STATE) &&
-                    it.hasPermission(Manifest.permission.READ_CALL_LOG)
-            },
-        ),
-    )
-
-    add(
-        PermissionSpec(
-            id = "calendar",
-            title = "Takvim",
-            rationale = "Google takvimin cihazdaki takvim sağlayıcısı üzerinden okunup " +
-                "yazılabilmesi için. Bu sayede ayrı bir hesap girişine gerek kalmıyor.",
-            kind = PermissionKind.RUNTIME,
-            manifestPermissions = listOf(
-                Manifest.permission.READ_CALENDAR,
-                Manifest.permission.WRITE_CALENDAR,
-            ),
-            isGranted = {
-                it.hasPermission(Manifest.permission.READ_CALENDAR) &&
-                    it.hasPermission(Manifest.permission.WRITE_CALENDAR)
-            },
-        ),
-    )
-
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        add(
-            PermissionSpec(
-                id = "exact_alarm",
-                title = "Tam zamanlı alarm",
-                rationale = "Hatırlatıcıların dakikası dakikasına çalması için. " +
-                    "İzin verilmezse bildirimler gecikmeli gelebilir.",
-                kind = PermissionKind.SPECIAL,
-                isGranted = { context ->
-                    val alarmManager = context.getSystemService(AlarmManager::class.java)
-                    alarmManager?.canScheduleExactAlarms() == true
-                },
-                settingsIntent = { context ->
-                    Intent(
-                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                        Uri.fromParts("package", context.packageName, null),
-                    )
-                },
+                group = PermissionGroups.BASIC,
+                sort = 0,
             ),
         )
     }
@@ -130,9 +107,8 @@ fun permissionSpecs(): List<PermissionSpec> = buildList {
     add(
         PermissionSpec(
             id = "battery",
-            title = "Pil kısıtlamasından muaf tut",
-            rationale = "Arka plandaki yedekleme, haber çekme ve hatırlatıcıların " +
-                "sistem tarafından uykuya alınmaması için.",
+            title = "Arka planda kapanmasın",
+            rationale = "Yedekleme ve hatırlatmalar uykuya alınmasın",
             kind = PermissionKind.SPECIAL,
             isGranted = { context ->
                 val powerManager = context.getSystemService(PowerManager::class.java)
@@ -144,32 +120,58 @@ fun permissionSpecs(): List<PermissionSpec> = buildList {
                     Uri.fromParts("package", context.packageName, null),
                 )
             },
+            group = PermissionGroups.BASIC,
+            sort = 1,
         ),
     )
 
-    // Erişilebilirlik servisleri. Sistem bunları kendiliğinden kapatabiliyor
-    // (üreticinin pil temizleyicisi, uzun süre kullanılmayan uygulama), o
-    // yüzden durumlarını burada görüp tek dokunuşla geri açabilmek gerekiyor.
-    // Kenar hareketleri ve imleç tek serviste: izin listesinde tek satır.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // Android, uzun süre açılmayan uygulamanın izinlerini kendiliğinden
+        // geri alıyor; telefon seyrek kullanılınca erişilebilirlik hizmeti de
+        // bu yüzden düşebiliyor. Ayrı bir ekranı yok: uygulama bilgisinde
+        // "kullanılmıyorsa izinleri kaldır" anahtarı kapatılıyor.
+        add(
+            PermissionSpec(
+                id = "auto_revoke",
+                title = "İzinler geri alınmasın",
+                rationale = "Uzun süre açmasan da Android izinleri geri almaz",
+                kind = PermissionKind.SPECIAL,
+                isGranted = { context ->
+                    runCatching { context.packageManager.isAutoRevokeWhitelisted }
+                        .getOrDefault(false)
+                },
+                settingsIntent = ::appDetails,
+                group = PermissionGroups.BASIC,
+                sort = 2,
+            ),
+        )
+    }
+
+    // --- Kenar, imleç ve ekran ------------------------------------------
+    // Erişilebilirlik hizmeti sistem tarafından kendiliğinden kapatılabiliyor
+    // (üreticinin pil temizleyicisi, uzun süre kullanılmayan uygulama); o
+    // yüzden durumu burada görünüp tek dokunuşla geri açılabilmeli. Kenar
+    // hareketleri ve imleç tek hizmette: listede tek satır.
     add(
         PermissionSpec(
             id = "quick_cursor",
-            title = "Myuygulama (kenar hareketleri ve imleç)",
-            rationale = "Kenardan kaydırma, tek elle imleç ve kısayol çubuğu. " +
-                "Tek erişilebilirlik servisi olarak çalışıyor.",
+            title = "Kenar ve imleç (erişilebilirlik)",
+            rationale = "Kenardan kaydırma, tek elle imleç ve kısayol çubuğu",
             kind = PermissionKind.SPECIAL,
             isGranted = { it.isAccessibilityServiceOn(QuickCursorService::class.java.name) },
             settingsIntent = { Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+            group = PermissionGroups.EDGE,
+            sort = 0,
         ),
     )
 
+    // Bankalar (Enpara gibi) ekranlarını erişilebilirlikten gizliyor; bu izin
+    // olmadan önceki uygulamaya geçiş onları göremiyor.
     add(
         PermissionSpec(
             id = "usage_access",
-            title = "Kullanım erişimi",
-            rationale = "\"Önceki uygulama\" geçişinin hangi uygulamanın önde " +
-                "olduğunu doğru bilmesi için. Bankalar (Enpara gibi) ekranlarını " +
-                "erişilebilirlikten gizliyor; bu izin olmadan listede görünmüyorlar.",
+            title = "Son uygulamaları görme",
+            rationale = "Önceki uygulamaya geçiş doğru uygulamayı bulsun",
             kind = PermissionKind.SPECIAL,
             isGranted = { context ->
                 runCatching {
@@ -186,42 +188,137 @@ fun permissionSpecs(): List<PermissionSpec> = buildList {
                     Uri.fromParts("package", context.packageName, null),
                 )
             },
+            group = PermissionGroups.EDGE,
+            sort = 1,
         ),
     )
 
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    // Ses yalnız mikrofona dokunup konuşurken kaydediliyor ve yazıya
+    // çevrilmek üzere OpenAI'ye gidiyor.
+    add(
+        PermissionSpec(
+            id = "microphone",
+            title = "Mikrofon",
+            rationale = "Sesli yazma için; yalnız konuşurken kaydeder",
+            kind = PermissionKind.RUNTIME,
+            manifestPermissions = listOf(Manifest.permission.RECORD_AUDIO),
+            isGranted = { it.hasPermission(Manifest.permission.RECORD_AUDIO) },
+            group = PermissionGroups.EDGE,
+            sort = 2,
+        ),
+    )
+
+    // --- Telefon ---------------------------------------------------------
+    // Numara telefondan çıkmıyor; yalnız görüşmenin bittiğini ve son
+    // aramanın numarasını öğrenmek için.
+    add(
+        PermissionSpec(
+            id = "calls",
+            title = "Telefon ve arama kaydı",
+            rationale = "Görüşme bitince mesaj kartını göstermek için",
+            kind = PermissionKind.RUNTIME,
+            manifestPermissions = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG),
+            isGranted = {
+                it.hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+                    it.hasPermission(Manifest.permission.READ_CALL_LOG)
+            },
+            group = PermissionGroups.PHONE,
+            sort = 0,
+        ),
+    )
+
+    // Aramalar sayfası bunu kendi satırında da istiyor; burada da görünsün ki
+    // eksik izinlerin hepsi tek yerden okunabilsin.
+    add(
+        PermissionSpec(
+            id = "answer_calls",
+            title = "Aramaları yanıtlama",
+            rationale = "Cevapla ve Reddet düğmeleri için",
+            kind = PermissionKind.RUNTIME,
+            manifestPermissions = listOf(
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.ANSWER_PHONE_CALLS,
+            ),
+            isGranted = {
+                it.hasPermission(Manifest.permission.READ_PHONE_STATE) &&
+                    it.hasPermission(Manifest.permission.ANSWER_PHONE_CALLS)
+            },
+            group = PermissionGroups.PHONE,
+            sort = 1,
+        ),
+    )
+
+    // Bildirim süzgeci bu erişimle çalışıyor; sürekli bağlı olduğu için
+    // kenar ve imleç hizmetinin kapanmasını da o fark ediyor.
+    add(
+        PermissionSpec(
+            id = "notification_access",
+            title = "Bildirim erişimi",
+            rationale = "Bildirim süzgeci istemediğin bildirimleri gizler",
+            kind = PermissionKind.SPECIAL,
+            isGranted = { context ->
+                context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
+            },
+            settingsIntent = { Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS) },
+            group = PermissionGroups.PHONE,
+            sort = 2,
+        ),
+    )
+
+    // --- Takvim ve hatırlatma -------------------------------------------
+    // Takvim cihazdaki sağlayıcı üzerinden okunup yazılıyor; ayrı bir hesap
+    // girişine gerek kalmıyor.
+    add(
+        PermissionSpec(
+            id = "calendar",
+            title = "Takvim",
+            rationale = "Telefondaki takvimi okuyup yazmak için",
+            kind = PermissionKind.RUNTIME,
+            manifestPermissions = listOf(
+                Manifest.permission.READ_CALENDAR,
+                Manifest.permission.WRITE_CALENDAR,
+            ),
+            isGranted = {
+                it.hasPermission(Manifest.permission.READ_CALENDAR) &&
+                    it.hasPermission(Manifest.permission.WRITE_CALENDAR)
+            },
+            group = PermissionGroups.CALENDAR,
+            sort = 0,
+        ),
+    )
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        // Verilmezse Android hatırlatmaları pil için toplayıp geciktiriyor.
         add(
             PermissionSpec(
-                id = "auto_revoke",
-                title = "Kullanılmayınca izinleri kaldırma",
-                rationale = "Android, uzun süre açılmayan uygulamanın izinlerini " +
-                    "kendiliğinden geri alıyor. Bu telefonu seyrek kullanıyorsan " +
-                    "erişilebilirlik servisleri de bu yüzden düşebilir. Kapalı " +
-                    "olması gerekiyor: ayarlarda \"kullanılmıyorsa izinleri " +
-                    "kaldır\" anahtarını kapat.",
+                id = "exact_alarm",
+                title = "Tam saatinde hatırlatma",
+                rationale = "Hatırlatmalar dakikası dakikasına çalsın",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { context ->
-                    runCatching { context.packageManager.isAutoRevokeWhitelisted }
-                        .getOrDefault(false)
+                    val alarmManager = context.getSystemService(AlarmManager::class.java)
+                    alarmManager?.canScheduleExactAlarms() == true
                 },
                 settingsIntent = { context ->
                     Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
                         Uri.fromParts("package", context.packageName, null),
                     )
                 },
+                group = PermissionGroups.CALENDAR,
+                sort = 1,
             ),
         )
     }
 
+    // --- Dosyalar ve güncelleme -----------------------------------------
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        // Görünür klasörde dursun ki uygulama silinse de dosyalar kalsın.
         add(
             PermissionSpec(
                 id = "all_files",
                 title = "Tüm dosyalara erişim",
-                rationale = "PDF'lerin, kasadaki dosyaların ve yedeklerin telefonda " +
-                    "görünür bir klasörde (Merkez/) tutulabilmesi için. Uygulamayı " +
-                    "silsen bile dosyaların yerinde kalır.",
+                rationale = "PDF ve yedekler My Uygulama klasöründe dursun",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { Environment.isExternalStorageManager() },
                 settingsIntent = { context ->
@@ -230,6 +327,46 @@ fun permissionSpecs(): List<PermissionSpec> = buildList {
                         Uri.fromParts("package", context.packageName, null),
                     )
                 },
+                group = PermissionGroups.FILES,
+                sort = 0,
+            ),
+        )
+    }
+
+    // Play Store'da olmadığımız için güncellemeyi uygulama kendisi kuruyor;
+    // Android buna ancak kullanıcı bir kez izin verirse müsaade ediyor.
+    add(
+        PermissionSpec(
+            id = "install_packages",
+            title = "Bilinmeyen uygulamaları yükle",
+            rationale = "Güncellemeleri uygulamanın içinden kurmak için",
+            kind = PermissionKind.SPECIAL,
+            isGranted = { context -> context.packageManager.canRequestPackageInstalls() },
+            settingsIntent = { context ->
+                Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.fromParts("package", context.packageName, null),
+                )
+            },
+            group = PermissionGroups.FILES,
+            sort = 1,
+        ),
+    )
+
+    // --- Geliştirici -----------------------------------------------------
+    // Telefondan verilemiyor, yalnız bilgisayardan adb ile. Verilirse bekçi
+    // kapanan hizmeti kendisi geri açıyor. Komut Sorun giderme'de.
+    if (includeDeveloper) {
+        add(
+            PermissionSpec(
+                id = "write_secure_settings",
+                title = "Güvenli ayarları yazma",
+                rationale = "Bilgisayardan verilir · Diğer › Sorun giderme",
+                kind = PermissionKind.SPECIAL,
+                isGranted = { it.hasPermission(Manifest.permission.WRITE_SECURE_SETTINGS) },
+                settingsIntent = null,
+                group = PermissionGroups.DEVELOPER,
+                sort = 0,
             ),
         )
     }

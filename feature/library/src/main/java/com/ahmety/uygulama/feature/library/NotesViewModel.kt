@@ -64,13 +64,12 @@ class NotesViewModel @Inject constructor(
         repository.observeArchivedByType(EntryType.NOTE),
         repository.observeByType(EntryType.HIGHLIGHT),
     ) { notes, articles, archived, allHighlights ->
-        // Kitaptaki kelime işaretlemeleri buraya düşmemeli: bir kitapta
-        // yüzlerce kelime işaretlenebiliyor, liste kullanılmaz hale geliyordu.
-        // Başka uygulamalardan "kelimelere ekle" ile gelenler de kelime
-        // destesine ait; not defterinde ikinci kez görünmesinler.
-        val hiddenKinds = setOf(HighlightRef.KIND_BOOK, HighlightRef.KIND_SELECTION)
+        // Alıntılar yalnız makalelerde işaretlenen yerler. Önce "gizlenecek
+        // türler" listesi tutuluyordu; film, yüklenen liste ve elle eklenen
+        // kelimeler o listede olmadığı için alıntıların arasına sızıyor,
+        // sekmedeki sayı da şişiyordu. Tersine çevrildi: yalnız makale.
         val highlights = allHighlights.filter {
-            HighlightRef.kind(it.source) !in hiddenKinds
+            HighlightRef.kind(it.source) == HighlightRef.KIND_ARTICLE
         }
         // Sabitlenenler üstte; gerisi güncellenme sırasına göre geliyor.
         val sorted = notes.sortedByDescending { NoteStyle.decode(it.source).pinned }

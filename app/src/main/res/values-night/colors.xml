@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Koyu bildirim zemininde açık tema rengi (#4B3FD6) yazıyla yeterli
+        kontrast vermiyordu; MerkezTokens.Dark değerleri kullanılıyor.
+    -->
+    <color name="merkez_primary">#B9B2FF</color>
+    <color name="merkez_on_primary">#251C86</color>
+    <color name="merkez_takvim_yazi">#E6E3DE</color>
+    <color name="merkez_takvim_haftasonu">#14E6E3DE</color>
+</resources>

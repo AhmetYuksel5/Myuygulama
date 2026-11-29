@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     Tek bir gün. Genişlik ağırlıkla: yedi hücre satırı tam bölüyor.
-    Yükseklik yazının sığdığı en küçük değere indirildi; satır arası
-    boşluk diye ayrı bir şey yok, satırlar bitişik duruyor.
+    Yükseklik 28: bugün hapı rahat sığıyor. 32 olunca altı haftalık bir
+    ay (48 üst satır + gün adları + 6 satır ≈ 255) açık bildirime Android
+    12'den beri verilen ~252'yi aşıyor, son satır kırpılıyordu; kapalı
+    görünümde de gün adları + bir hafta 48'e ancak sığıyordu.
 -->
 <TextView xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/takvim_hucre_yazi"
     android:layout_width="0dp"
-    android:layout_height="20dp"
+    android:layout_height="28dp"
     android:layout_weight="1"
     android:gravity="center"
     android:includeFontPadding="false"

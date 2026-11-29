@@ -1,15 +1,20 @@
 package com.ahmety.uygulama.takvim
 
+import android.Manifest
 import android.app.AlarmManager
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.ahmety.uygulama.R
+import com.ahmety.uygulama.core.designsystem.MerkezNotifier
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.YearMonth
@@ -39,7 +44,11 @@ object TakvimBildirimi {
      * telefonun bildirimi kendiliğinden açık göstermesini sağlamadı ve
      * karşılığında durum çubuğunda simge bıraktı. Geri alındı; şimdi tam
      * tersi yönde, en düşük öneme çekildi.
+     *
+     * Kanalı artık MerkezNotifier.Kind.CALENDAR kuruyor; oradaki kimlik
+     * bununla aynı olmalı (kit app modülünü göremediği için elle tekrar).
      */
+    @Suppress("unused")
     private const val CHANNEL_ID = "takvim_v4"
     private val ESKI_CHANNEL_IDS = listOf("takvim", "takvim_v2", "takvim_v3")
     private const val NOTIFICATION_ID = 4201
@@ -53,6 +62,10 @@ object TakvimBildirimi {
 
     /** Gece yarısı: gösterilen ay bugüne dönsün, daire doğru güne kaysın. */
     const val ACTION_GUN_DONDU = "com.ahmety.uygulama.TAKVIM_GUN_DONDU"
+
+    private val GUNLER = listOf(
+        "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar",
+    )
 
     private val AYLAR = listOf(
         "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
@@ -99,11 +112,25 @@ object TakvimBildirimi {
         val bugun = LocalDate.now()
         val kayma = prefs(context).getInt(KEY_KAYMA, 0)
         val ay = YearMonth.from(bugun).plusMonths(kayma.toLong())
+        val buAy = ay == YearMonth.from(bugun)
+        val ayBasligi = "${AYLAR[ay.monthValue - 1]} ${ay.year}"
+
+        // Bugün hapının yazısı tema kaynağından: açık temada beyaz, koyuda
+        // koyu çivit. Sabit beyaz koyu temadaki açık mor hapın üstünde
+        // okunmuyordu.
+        val bugunYazi = ContextCompat.getColor(context, R.color.merkez_on_primary)
 
         val govde = RemoteViews(context.packageName, R.layout.takvim_bildirim)
+        govde.setTextViewText(R.id.takvim_ay, ayBasligi)
         govde.setOnClickPendingIntent(R.id.takvim_geri, yayin(context, ACTION_GERI))
         govde.setOnClickPendingIntent(R.id.takvim_ileri, yayin(context, ACTION_ILERI))
         govde.setOnClickPendingIntent(R.id.takvim_bugun_dugme, yayin(context, ACTION_BUGUN))
+        // 'Bugün' yalnız başka bir aya gidilmişken işe yarıyor; bu aydayken
+        // basmak hiçbir şey değiştirmeyeceği için gösterilmiyor.
+        govde.setViewVisibility(
+            R.id.takvim_bugun_dugme,
+            if (buAy) View.GONE else View.VISIBLE,
+        )
 
         // Günler. Ay pazartesiyle başlamıyorsa baştaki hücreler boş kalıyor.
         govde.removeAllViews(R.id.takvim_gunler)
@@ -111,37 +138,25 @@ object TakvimBildirimi {
         val gunSayisi = ay.lengthOfMonth()
         val toplamHucre = ilkGunSutunu + gunSayisi
         val satirSayisi = (toplamHucre + 6) / 7
-        val buAy = ay == YearMonth.from(bugun)
 
         for (satir in 0 until satirSayisi) {
             val satirGorunum = RemoteViews(context.packageName, R.layout.takvim_satir)
             for (sutun in 0..6) {
                 val sira = satir * 7 + sutun
                 val gun = sira - ilkGunSutunu + 1
-                val hucre = RemoteViews(context.packageName, R.layout.takvim_hucre)
-                if (gun in 1..gunSayisi) {
-                    hucre.setTextViewText(R.id.takvim_hucre_yazi, gun.toString())
-                    when {
-                        // Bugün her zaman öne çıkıyor: hafta sonuna denk
-                        // gelse bile daire kazanıyor.
-                        buAy && gun == bugun.dayOfMonth -> {
-                            hucre.setInt(
-                                R.id.takvim_hucre_yazi,
-                                "setBackgroundResource",
-                                R.drawable.takvim_bugun,
-                            )
-                            hucre.setTextColor(R.id.takvim_hucre_yazi, 0xFFFFFFFF.toInt())
-                        }
-
-                        // Son iki sütun cumartesi ve pazar.
-                        sutun >= 5 -> hucre.setInt(
-                            R.id.takvim_hucre_yazi,
-                            "setBackgroundResource",
-                            R.drawable.takvim_haftasonu,
-                        )
-                    }
+                val hucre = if (gun in 1..gunSayisi) {
+                    // Son iki sütun cumartesi ve pazar.
+                    gunHucresi(
+                        context,
+                        gun = gun,
+                        bugunMu = buAy && gun == bugun.dayOfMonth,
+                        haftaSonu = sutun >= 5,
+                        bugunYazi = bugunYazi,
+                    )
                 } else {
-                    hucre.setTextViewText(R.id.takvim_hucre_yazi, "")
+                    RemoteViews(context.packageName, R.layout.takvim_hucre).apply {
+                        setTextViewText(R.id.takvim_hucre_yazi, "")
+                    }
                 }
                 satirGorunum.addView(R.id.takvim_satir, hucre)
             }
@@ -149,54 +164,98 @@ object TakvimBildirimi {
         }
 
         // Kapalı hâlde sistem yalnızca bir satırlık yer veriyor; bütün ay
-        // oraya sığmıyor. Sığan şey içinde bulunulan hafta: çubuğu indirir
-        // indirmez, açmadan görülüyor.
-        val kapali = RemoteViews(context.packageName, R.layout.takvim_satir)
+        // oraya sığmıyor. Sığan şey gün adlarıyla içinde bulunulan hafta:
+        // çubuğu indirir indirmez, açmadan görülüyor. Aynı düzen kullanılıyor
+        // ki sütunlar açık görünümle birebir hizalı kalsın; yalnız üst satır
+        // (oklar ve ay) gizleniyor.
+        val kapali = RemoteViews(context.packageName, R.layout.takvim_bildirim)
+        kapali.setViewVisibility(R.id.takvim_baslik_satiri, View.GONE)
+        kapali.removeAllViews(R.id.takvim_gunler)
+        val hafta = RemoteViews(context.packageName, R.layout.takvim_satir)
         val haftaBasi = bugun.minusDays((bugun.dayOfWeek.value - 1).toLong())
         for (gun in 0..6) {
             val tarih = haftaBasi.plusDays(gun.toLong())
-            val hucre = RemoteViews(context.packageName, R.layout.takvim_hucre)
-            hucre.setTextViewText(R.id.takvim_hucre_yazi, tarih.dayOfMonth.toString())
-            when {
-                tarih == bugun -> {
-                    hucre.setInt(
-                        R.id.takvim_hucre_yazi,
-                        "setBackgroundResource",
-                        R.drawable.takvim_bugun,
-                    )
-                    hucre.setTextColor(R.id.takvim_hucre_yazi, 0xFFFFFFFF.toInt())
-                }
-
-                gun >= 5 -> hucre.setInt(
-                    R.id.takvim_hucre_yazi,
-                    "setBackgroundResource",
-                    R.drawable.takvim_haftasonu,
-                )
-            }
-            kapali.addView(R.id.takvim_satir, hucre)
+            hafta.addView(
+                R.id.takvim_satir,
+                gunHucresi(
+                    context,
+                    gun = tarih.dayOfMonth,
+                    bugunMu = tarih == bugun,
+                    haftaSonu = gun >= 5,
+                    bugunYazi = bugunYazi,
+                ),
+            )
         }
+        kapali.addView(R.id.takvim_gunler, hafta)
 
-        val bildirim = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
-            .setContentTitle("${AYLAR[ay.monthValue - 1]} ${ay.year}")
-            .setContentText("${bugun.dayOfMonth} ${AYLAR[bugun.monthValue - 1]}")
-            // Kapalı hâlde başlık, açılınca takvim. Kapalı hâl için ayrı bir
-            // düzen çizmiyoruz: sistemin kendi satırı zaten yeterli.
+        // Simge, marka rengi ve kanal MerkezNotifier'dan: öbür bildirimlerle
+        // aynı aileden görünsün. Kanal kimliği (takvim_v4) aynı kaldı.
+        val bildirim = MerkezNotifier.builder(context, MerkezNotifier.Kind.CALENDAR)
+            .setContentTitle(ayBasligi)
+            .setContentText(
+                "${bugun.dayOfMonth} ${AYLAR[bugun.monthValue - 1]} " +
+                    GUNLER[bugun.dayOfWeek.value - 1],
+            )
             .setStyle(NotificationCompat.DecoratedCustomViewStyle())
             .setCustomContentView(kapali)
             .setCustomBigContentView(govde)
             // Dokununca uygulama açılmıyor: takvim burada duruyor, başka
-            // bir yere gitmek için bir sebep yok.
+            // bir yere gitmek için bir sebep yok. Sürekli durduğu için
+            // dokununca kendiliğinden kapanması da istenmiyor.
+            .setAutoCancel(false)
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
 
-        runCatching {
+        // Bildirim izni yoksa (Android 13+) takvim hiç görünmez. Ayar açık
+        // kalırsa Diğer'deki anahtar açık görünüp hiçbir şey göstermiyordu;
+        // kapalı kaydediliyor ki anahtar gerçeği söylesin.
+        val gonderildi = izinVar(context) && runCatching {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, bildirim)
+        }.isSuccess
+        if (!gonderildi) {
+            prefs(context).edit().putBoolean(KEY_ACIK, false).apply()
+            alarmIptal(context)
         }
     }
+
+    /** Ayın bir günü; bugünse marka renginde hap, hafta sonuysa hafif zemin. */
+    private fun gunHucresi(
+        context: Context,
+        gun: Int,
+        bugunMu: Boolean,
+        haftaSonu: Boolean,
+        bugunYazi: Int,
+    ): RemoteViews {
+        val hucre = RemoteViews(context.packageName, R.layout.takvim_hucre)
+        hucre.setTextViewText(R.id.takvim_hucre_yazi, gun.toString())
+        when {
+            // Bugün her zaman öne çıkıyor: hafta sonuna denk gelse bile
+            // hap kazanıyor.
+            bugunMu -> {
+                hucre.setInt(
+                    R.id.takvim_hucre_yazi,
+                    "setBackgroundResource",
+                    R.drawable.takvim_bugun,
+                )
+                hucre.setTextColor(R.id.takvim_hucre_yazi, bugunYazi)
+            }
+
+            haftaSonu -> hucre.setInt(
+                R.id.takvim_hucre_yazi,
+                "setBackgroundResource",
+                R.drawable.takvim_haftasonu,
+            )
+        }
+        return hucre
+    }
+
+    private fun izinVar(context: Context): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
 
     /**
      * Bir sonraki gece yarısı için günlük yenileme kurar.
@@ -239,25 +298,12 @@ object TakvimBildirimi {
         ESKI_CHANNEL_IDS.forEach { eski ->
             runCatching { manager.deleteNotificationChannel(eski) }
         }
-
-        // En düşük önem. Sebebi tek başına şu: bu seviyede bildirim durum
-        // çubuğunda simge göstermiyor. Sistem simgeyi gizlemek için ayrı
-        // bir anahtar sunmuyor, önem düzeyine bağlamış.
-        //
-        // Bedeli de var: bildirim çubuğun altına iniyor ve telefon onu
-        // hiçbir zaman kendiliğinden açık göstermiyor. Bilinerek seçildi.
-        val kanal = NotificationChannel(
-            CHANNEL_ID,
-            "Takvim",
-            NotificationManager.IMPORTANCE_MIN,
-        ).apply {
-            description = "Bildirim çubuğunda duran ay takvimi"
-            setShowBadge(false)
-            setSound(null, null)
-            enableVibration(false)
-            enableLights(false)
-        }
-        manager.createNotificationChannel(kanal)
+        // Kanalın kendisini MerkezNotifier kuruyor (en düşük önem, sessiz).
+        // En düşük önem bilinçli: bu seviyede bildirim durum çubuğunda simge
+        // göstermiyor; sistem simgeyi gizlemek için ayrı bir anahtar sunmuyor.
+        // Bedeli, bildirimin çubuğun altına inmesi ve kendiliğinden açık
+        // gösterilmemesi.
+        MerkezNotifier.ensureChannel(context, MerkezNotifier.Kind.CALENDAR)
     }
 
     private fun prefs(context: Context) =

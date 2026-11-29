@@ -1,28 +1,25 @@
 package com.ahmety.uygulama.core.designsystem
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Checkbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,7 +37,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -59,12 +59,7 @@ import kotlinx.coroutines.delay
 
 /** Renklerin ekrandaki karşılığı. */
 @Composable
-fun highlightPaint(color: HighlightColor): Color = when (color) {
-    HighlightColor.YELLOW -> Color(0xFFFFE082)
-    HighlightColor.BLUE -> Color(0xFF90CAF9)
-    HighlightColor.GREEN -> Color(0xFFA5D6A7)
-    HighlightColor.RED -> Color(0xFFEF9A9A)
-}
+fun highlightPaint(color: HighlightColor): Color = MerkezHighlight.dot(color)
 
 /** Renk kutusunun beklettiği seçim: seçilen metin ve geçtiği cümle. */
 data class PendingHighlight(val word: String, val sentence: String)
@@ -367,10 +362,10 @@ private fun markedAt(
 fun SelectionPreview(text: String, modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.inverseSurface,
         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-        shadowElevation = 6.dp,
+        shadowElevation = 3.dp,
     ) {
         Text(
             text = text,
@@ -378,11 +373,18 @@ fun SelectionPreview(text: String, modifier: Modifier = Modifier) {
             textAlign = TextAlign.Center,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
         )
     }
 }
 
+/**
+ * Seçim kutusu: seçilen metin, kısa anlamı, kalemler, ayrıntı ve soru.
+ *
+ * Alt pencere, ortadaki kutu değil: okurken başparmak ekranın altında ve
+ * pencere çağıranın temasını (okuma şeması) giyiyor, Gece sayfasının
+ * üstünde beyaz bir kutu açılmıyor.
+ */
 @Composable
 fun ColorPickerDialog(
     request: PendingHighlight,
@@ -407,156 +409,155 @@ fun ColorPickerDialog(
     // gösterilmesi ekranı dolduruyordu, saklanması ise kelimenin hangi
     // cümlede görüldüğünü hatırlatan tek şey.
     val keepContext = true
+    val colors = MaterialTheme.colorScheme
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = request.word,
-                maxLines = 4,
-                overflow = TextOverflow.Ellipsis,
-                style = if (request.word.length > 40) {
-                    MaterialTheme.typography.bodyMedium
-                } else {
-                    MaterialTheme.typography.titleMedium
-                },
-            )
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Çeviri seçimin hemen altında: kutuda ilk okunacak şey o.
-                // Kalemler onun altında duruyor — önce ne olduğunu görüp
-                // sonra işaretleyip işaretlememeye karar veriyorsun.
-                gloss?.let { info ->
-                    when {
-                        info.busy -> Text(
-                            text = "Anlamına bakılıyor…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+    MerkezSheet(onDismiss = onDismiss) {
+        val close = rememberCloseSheet()
+        val askNow = {
+            val q = question.trim()
+            if (q.isNotEmpty() && answer?.busy != true) onAsk?.invoke(q)
+        }
 
-                        info.text.isNotBlank() -> Text(
-                            text = info.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+        // Seçilen metin okunan metnin parçası, o yüzden okuma tipiyle.
+        // Uzun seçim (cümle) başlık boyunda pencereyi dolduruyordu.
+        val long = request.word.length > 40
+        Text(
+            text = request.word,
+            style = if (long) MerkezReadingType.body(17.sp) else MerkezReadingType.headword,
+            color = colors.onSurface,
+            maxLines = if (long) 3 else 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.semantics { heading() },
+        )
 
-                        info.error.isNotBlank() -> Text(
-                            text = info.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
+        // Çeviri seçimin hemen altında: kutuda ilk okunacak şey o.
+        // Kalemler onun altında duruyor — önce ne olduğunu görüp sonra
+        // işaretleyip işaretlememeye karar veriyorsun.
+        gloss?.let { info ->
+            when {
+                info.busy -> InlineProgress("Anlamına bakılıyor…")
+                info.text.isNotBlank() -> Text(
+                    text = info.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.onSurface,
+                )
+                info.error.isNotBlank() -> Text(
+                    text = info.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = colors.error,
+                )
+            }
+        }
 
-                // Renkler kendini anlatıyor; ad yazmaya gerek yok.
-                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    HighlightColor.entries.forEach { color ->
-                        Box(
-                            modifier = Modifier
-                                .size(46.dp)
-                                .background(highlightPaint(color), CircleShape)
-                                .then(
-                                    if (color == current) {
-                                        Modifier.border(
-                                            3.dp,
-                                            MaterialTheme.colorScheme.onSurface,
-                                            CircleShape,
-                                        )
-                                    } else {
-                                        Modifier
-                                    },
-                                )
-                                // Seçili renge tekrar basmak işareti kaldırıyor:
-                                // "Kaldır" düğmesini aramak gerekmiyor.
-                                .clickable {
-                                    if (color == current) onRemove() else onPick(color, keepContext)
-                                },
-                        )
-                    }
-                }
+        // Her noktanın altında kısa adı var: renk tek başına anlam
+        // taşımasın, mavinin "bilmediğim" demek olduğu görünsün. Seçili
+        // renge yeniden dokunmak bir şey yapmıyor; işareti yanlışlıkla
+        // silmek kolaydı, kaldırmak artık yalnız aşağıdaki düğmeyle.
+        val entries = HighlightColor.entries
+        ColorSwatchRow(
+            swatches = entries.map {
+                Swatch(MerkezHighlight.dot(it), it.label, MerkezHighlight.shortLabel(it))
+            },
+            selectedIndex = current?.let { entries.indexOf(it) } ?: -1,
+            onSelect = { index ->
+                val color = entries[index]
+                if (color != current) onPick(color, keepContext)
+            },
+            showCaptions = true,
+        )
 
-                // Dolu düğme: renkli bir yazıyken basılabilir olduğu belli
-                // olmuyordu.
+        if (onDetail != null || onAsk != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+            ) {
                 if (onDetail != null) {
-                    FilledTonalButton(
-                        onClick = onDetail,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            text = "Ayrıntı",
-                            style = MaterialTheme.typography.labelLarge,
+                    FilledTonalButton(onClick = onDetail) {
+                        Icon(
+                            MerkezIcons.Info,
+                            contentDescription = null,
+                            modifier = Modifier.size(MerkezSizes.iconSmall),
                         )
+                        Spacer(Modifier.width(MerkezSpacing.xs))
+                        Text("Ayrıntı")
                     }
                 }
-
-                // "Soru sor" en altta ve hafif. Hazır "Bilgi al" notu çoğu
-                // zaman sorulmayan bir soruya cevap veriyordu; şimdi soruyu
-                // okuyan soruyor. Alan dokununca açılıyor.
+                // Soru sormak ikincil: hazır "Bilgi al" notu çoğu zaman
+                // sorulmayan bir soruya cevap veriyordu; şimdi soruyu okuyan
+                // soruyor. Alan dokununca açılıyor.
                 if (onAsk != null) {
                     TextButton(
                         onClick = { asking = !asking },
-                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.textButtonColors(contentColor = colors.primary),
+                    ) { Text("Soru sor") }
+                }
+            }
+        }
+
+        if (onAsk != null && asking) {
+            MerkezTextField(
+                value = question,
+                onValueChange = { question = it },
+                label = "Soru",
+                placeholder = "Bu kelimeyle ilgili ne sormak istersin?",
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                onImeAction = askNow,
+                trailing = {
+                    IconButton(
+                        onClick = askNow,
+                        enabled = answer?.busy != true && question.isNotBlank(),
                     ) {
-                        Text(
-                            text = "Soru sor",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Icon(
+                            MerkezIcons.Send,
+                            contentDescription = "Sor",
+                            modifier = Modifier.size(MerkezSizes.iconSmall),
                         )
                     }
-                    if (asking) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            OutlinedTextField(
-                                value = question,
-                                onValueChange = { question = it },
-                                placeholder = { Text("Sorun…") },
-                                singleLine = true,
-                                modifier = Modifier.weight(1f),
+                },
+            )
+        }
+
+        answer?.let { info ->
+            if (info.busy || info.text.isNotBlank() || info.error.isNotBlank()) {
+                Surface(
+                    color = colors.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(Modifier.padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm)) {
+                        when {
+                            info.busy -> InlineProgress("Bakılıyor…")
+                            info.text.isNotBlank() -> Text(
+                                text = info.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurface,
                             )
-                            FilledTonalButton(
-                                onClick = { if (question.isNotBlank()) onAsk(question.trim()) },
-                                enabled = answer?.busy != true && question.isNotBlank(),
-                            ) { Text("Sor") }
+                            else -> Text(
+                                text = info.error,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.error,
+                            )
                         }
                     }
                 }
-
-                answer?.let { info ->
-                    when {
-                        info.busy -> Text(
-                            text = "Bakılıyor…",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-
-                        info.text.isNotBlank() -> Text(
-                            text = info.text,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-
-                        info.error.isNotBlank() -> Text(
-                            text = info.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                }
             }
-        },
-        // "Kapat" yok: dışarı dokunmak kapatıyor ve renklerden birine
-        // basmak zaten kutuyu kapatıyor. Bir kutuda yapacak iş varken
-        // ayrıca "kapat" aramak gereksiz.
-        confirmButton = {},
-        dismissButton = {
+        }
+
+        // Kaldırma ayrık ve hata renginde, solda; kapatma sağda.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (current != null) {
-                TextButton(onClick = onRemove) {
-                    Text("Kaldır", color = MaterialTheme.colorScheme.error)
-                }
+                TextButton(
+                    onClick = onRemove,
+                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
+                ) { Text("İşareti kaldır") }
             }
-        },
-    )
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { close {} }) { Text("Kapat") }
+        }
+    }
 }
 
 // --- Metin yardımcıları (saf fonksiyonlar) ---
@@ -680,33 +681,20 @@ private const val MAX_SENTENCE_WORDS = 10
  */
 private const val WINDOW_WORDS = 15
 
-/** Composable olmayan yerlerden kullanılabilen renk eşlemesi. */
 /**
  * Metnin arkasına sürülen işaret rengi.
  *
  * İki takım var: aydınlık zemin için pastel, koyu zemin için derin. Tek
  * takım varken gece temasında sarı işaret parlıyor ve üstündeki yazı
- * okunmuyordu — fosforlu kalemi siyah kâğıda sürmek gibi.
+ * okunmuyordu — fosforlu kalemi siyah kâğıda sürmek gibi. Değerler tek
+ * kaynaktan ([MerkezHighlight]) gelir: seçicideki nokta sayfadaki izle aynı.
  *
  * Hangi takımın kullanılacağına metnin rengine bakarak karar veriliyor:
  * okuma zemini sistem temasından bağımsız seçiliyor (Kâğıt, Krem, Gece,
  * Mürekkep), o yüzden sistemin karanlık olup olmaması burada yanıltıcı.
  */
-private fun paintOf(color: HighlightColor, onDarkPage: Boolean): Color = when {
-    onDarkPage -> when (color) {
-        HighlightColor.YELLOW -> Color(0xFF4A3A12)
-        HighlightColor.BLUE -> Color(0xFF123553)
-        HighlightColor.GREEN -> Color(0xFF14401F)
-        HighlightColor.RED -> Color(0xFF4A1830)
-    }
-
-    else -> when (color) {
-        HighlightColor.YELLOW -> Color(0xFFFDE7A6)
-        HighlightColor.BLUE -> Color(0xFFCFE4FA)
-        HighlightColor.GREEN -> Color(0xFFC9EBC9)
-        HighlightColor.RED -> Color(0xFFFAD3DD)
-    }
-}
+private fun paintOf(color: HighlightColor, onDarkPage: Boolean): Color =
+    MerkezHighlight.mark(color, onDarkPage)
 
 /** Düz metin ve içindeki eğik yazı aralıkları. */
 private data class ItalicText(val text: String, val spans: List<IntRange>)

@@ -1,24 +1,30 @@
 package com.ahmety.uygulama.core.lookup
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.ahmety.uygulama.core.ai.WordInfo
+import com.ahmety.uygulama.core.designsystem.ErrorState
+import com.ahmety.uygulama.core.designsystem.LoadingState
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTopBar
 import com.ahmety.uygulama.core.designsystem.WordCard
 import com.ahmety.uygulama.core.model.VocabWord
 
@@ -54,57 +60,68 @@ fun WordDetailDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 24.dp),
+        // Tam ekran ve kendi zemini: kart eskiden perdenin üstüne zeminsiz
+        // çiziliyordu ve açık temada yükleme yazısı siyah perdede okunmuyordu.
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.fillMaxSize(),
         ) {
-            Box(modifier = Modifier.weight(1f)) {
-                val info = detail.info
-                if (info == null) {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                    ) {
-                        if (detail.error.isBlank()) {
-                            CircularProgressIndicator()
-                            Text(
-                                if (detail.passage) {
-                                    "Cümle çözülüyor…"
-                                } else {
-                                    "Kelime kartı hazırlanıyor…"
-                                },
-                            )
-                        } else {
-                            Text(
-                                text = detail.error,
-                                color = MaterialTheme.colorScheme.error,
+            Column(Modifier.fillMaxSize()) {
+                MerkezTopBar(
+                    title = detail.word,
+                    onBack = onDismiss,
+                    actions = {
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                MerkezIcons.Close,
+                                contentDescription = "Kapat",
+                                modifier = Modifier.size(MerkezSizes.iconSmall),
                             )
                         }
+                    },
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = MerkezSpacing.md)
+                        .padding(bottom = MerkezSpacing.md),
+                ) {
+                    val info = detail.info
+                    when {
+                        info != null -> WordCard(
+                            word = info.toVocabWord(detail.context, detail.passage),
+                            tint = Color.Transparent,
+                            interactive = false,
+                            revealed = true,
+                            enriching = detail.busy,
+                            onMoreExamples = onMoreExamples,
+                            // Aynı pencere her kelime için yeniden kullanılıyor;
+                            // konum kelimeye bağlanmazsa yeni kart öncekinin
+                            // bıraktığı yerden açılıyor.
+                            scrollState = rememberSaveable(
+                                detail.word,
+                                saver = ScrollState.Saver,
+                            ) { ScrollState(0) },
+                        )
+
+                        detail.error.isNotBlank() -> ErrorState(
+                            message = detail.error,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+
+                        else -> LoadingState(
+                            text = if (detail.passage) {
+                                "Cümle çözülüyor…"
+                            } else {
+                                "Kelime kartı hazırlanıyor…"
+                            },
+                            modifier = Modifier.align(Alignment.Center),
+                        )
                     }
-                } else {
-                    WordCard(
-                        word = info.toVocabWord(detail.context, detail.passage),
-                        tint = Color.Transparent,
-                        interactive = false,
-                        revealed = true,
-                        enriching = detail.busy,
-                        onMoreExamples = onMoreExamples,
-                        // Aynı pencere her kelime için yeniden kullanılıyor;
-                        // konum kelimeye bağlanmazsa yeni kart öncekinin
-                        // bıraktığı yerden açılıyor.
-                        scrollState = rememberSaveable(
-                            detail.word,
-                            saver = ScrollState.Saver,
-                        ) { ScrollState(0) },
-                    )
                 }
             }
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.align(Alignment.End),
-            ) { Text("Kapat") }
         }
     }
 }

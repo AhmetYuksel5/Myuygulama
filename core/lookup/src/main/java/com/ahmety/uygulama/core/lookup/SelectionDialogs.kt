@@ -4,8 +4,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.material3.MaterialTheme
 import com.ahmety.uygulama.core.designsystem.ColorPickerDialog
 import com.ahmety.uygulama.core.designsystem.PendingHighlight
+import com.ahmety.uygulama.core.designsystem.ReaderTheme
+import com.ahmety.uygulama.core.designsystem.readerColorScheme
 import com.ahmety.uygulama.core.model.HighlightColor
 
 /**
@@ -17,9 +20,36 @@ import com.ahmety.uygulama.core.model.HighlightColor
  * hatırlaması gerekmiyor.
  *
  * [onPick] ikinci parametre: bağlam cümlesi de kaydedilsin mi.
+ *
+ * @param theme okuyucunun teması. Pencereler (alt pencere, kart) ayrı bir
+ *  pencerede açıldığı için çağıran okuma temasının içinde değilse uygulama
+ *  renklerine dönüyordu; verilirse okuma şeması burada yeniden kurulur.
+ *  Çağıran zaten `ReaderThemeProvider` içindeyse null bırakılabilir.
  */
 @Composable
 fun SelectionDialogs(
+    request: PendingHighlight?,
+    current: HighlightColor?,
+    lookup: SelectionLookup,
+    onPick: (HighlightColor, Boolean) -> Unit,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+    theme: ReaderTheme? = null,
+) {
+    if (theme != null) {
+        // Sağlayıcının kendisi değil yalnız şeması: ReaderThemeProvider
+        // tam ekran bir zemin çizer, burada okuyucunun üstüne ikinci bir
+        // sayfa açardı.
+        MaterialTheme(colorScheme = readerColorScheme(theme, MaterialTheme.colorScheme)) {
+            SelectionDialogsContent(request, current, lookup, onPick, onRemove, onDismiss)
+        }
+    } else {
+        SelectionDialogsContent(request, current, lookup, onPick, onRemove, onDismiss)
+    }
+}
+
+@Composable
+private fun SelectionDialogsContent(
     request: PendingHighlight?,
     current: HighlightColor?,
     lookup: SelectionLookup,

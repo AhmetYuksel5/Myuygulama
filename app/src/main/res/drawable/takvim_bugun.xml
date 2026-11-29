@@ -1,12 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    Bugünün zemini.
+    Bugünün zemini: marka renginde hap.
 
-    Daire değil yuvarlak köşeli dikdörtgen: hücre eninden çok daha alçak
-    olduğu için "oval" bir şekil basık bir elips olarak çiziliyordu.
+    Hücre eninden alçak olduğu için daire basık bir elips çiziliyordu;
+    yarıçap yüksekliğin yarısı olunca iki ucu yuvarlak bir hap oluyor.
+    Yanlardan biraz içeri çekildi ki geniş ekranda şerit gibi durmasın.
 -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="rectangle">
-    <solid android:color="#5B4CE0" />
-    <corners android:radius="6dp" />
-</shape>
+<inset xmlns:android="http://schemas.android.com/apk/res/android"
+    android:insetLeft="6dp"
+    android:insetRight="6dp"
+    android:insetTop="2dp"
+    android:insetBottom="2dp">
+    <shape android:shape="rectangle">
+        <solid android:color="@color/merkez_primary" />
+        <corners android:radius="14dp" />
+    </shape>
+</inset>

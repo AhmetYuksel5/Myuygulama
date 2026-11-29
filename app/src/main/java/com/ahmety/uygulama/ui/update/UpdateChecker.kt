@@ -30,6 +30,16 @@ data class UpdateInfo(
     val sizeBytes: Long,
 )
 
+/** Elle denetimin sonucu; "güncel" ile "ulaşılamadı" ayrı durumlar. */
+sealed interface UpdateCheckResult {
+    data class Available(val info: UpdateInfo) : UpdateCheckResult
+
+    data object UpToDate : UpdateCheckResult
+
+    /** GitHub'a ulaşılamadı ya da cevap okunamadı (çoğunlukla internet yok). */
+    data object Failed : UpdateCheckResult
+}
+
 /**
  * Play Store'da olmadığımız için güncellemeyi kendimiz yönetiyoruz:
  * GitHub Release'lerine bakıyor, yenisi varsa APK'yı indirip kurulum
@@ -53,8 +63,18 @@ class UpdateChecker @Inject constructor(
         context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
     }.getOrDefault("")
 
-    /** @return yeni sürüm varsa bilgisi, yoksa null */
-    suspend fun check(): UpdateInfo? = withContext(Dispatchers.IO) { checkLatest()?.update }
+    /**
+     * Elle denetim. Sonuç tipli: eskiden ulaşılamayınca da null dönüyordu ve
+     * pencere internet yokken "en güncel sürümü kullanıyorsun" diyordu.
+     */
+    suspend fun check(): UpdateCheckResult = withContext(Dispatchers.IO) {
+        val latest = runCatching { checkLatest() }.getOrNull()
+        when {
+            latest == null -> UpdateCheckResult.Failed
+            latest.update == null -> UpdateCheckResult.UpToDate
+            else -> UpdateCheckResult.Available(latest.update)
+        }
+    }
 
     /**
      * Son sürüme bakar. null: GitHub'a ulaşılamadı; [Latest.update] null ise
@@ -130,15 +150,16 @@ class UpdateChecker @Inject constructor(
     }
 
     /**
-     * Kurulum oturumuyla kurar. Böylece Merkez paketin kurucusu oluyor ve
+     * Kurulum oturumuyla kurar. Böylece uygulama paketin kurucusu oluyor ve
      * Android 12+ sonraki güncellemeleri sormadan kuruyor (My Asistan'daki
      * düzen). İlk güncelleme, dosya yöneticisinden kurulmuş olduğu için bir
      * kez onay ister. Oturum açılamazsa eski yol: kurulum ekranı.
      *
      * [background] doğruysa onay gerektiğinde ekrana bir şey açılmıyor,
      * bildirim düşüyor; kurulum ekranına düşme yolu da kapalı.
+     * [versionName] yalnız o bildirimin başlığı için ('Güncelleme hazır: 0.301').
      */
-    fun install(file: File, background: Boolean = false): Boolean {
+    fun install(file: File, background: Boolean = false, versionName: String? = null): Boolean {
         val opened = runCatching {
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -154,6 +175,7 @@ class UpdateChecker @Inject constructor(
                 }
                 val result = Intent(context, InstallResultReceiver::class.java)
                     .putExtra(InstallResultReceiver.EXTRA_BACKGROUND, background)
+                    .putExtra(InstallResultReceiver.EXTRA_VERSION, versionName)
                 // Sistem sonuca bilgi ekliyor; değiştirilebilir olmak zorunda.
                 val pending = PendingIntent.getBroadcast(
                     context,
@@ -247,7 +269,7 @@ class UpdateChecker @Inject constructor(
                     context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
                         .putLong("silent_code", info.versionCode).apply()
                 }
-                val opened = install(file, background = true)
+                val opened = install(file, background = true, versionName = info.versionName)
                 if (!opened) InstallResultReceiver.notifyAvailable(context, info.versionName)
                 if (!silent) markNotified(info.versionCode)
             } finally {

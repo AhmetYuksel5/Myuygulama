@@ -28,7 +28,7 @@ data class TextActionUiState(
     val text: String = "",
     /**
      * Paylaşılan şey bir sayfa bağlantısıysa adres burada durur ve kutu
-     * kelime kutusu olmaktan çıkıp Pocket kutusuna dönüşür. Boşsa her şey
+     * kelime kutusu olmaktan çıkıp okuma listesi kutusuna dönüşür. Boşsa her şey
      * eskisi gibi: seçilen metin kelime olarak işleniyor.
      */
     val url: String? = null,
@@ -38,7 +38,19 @@ data class TextActionUiState(
     val aiConfigured: Boolean = false,
     val loading: Boolean = false,
     val info: WordInfo? = null,
+    /** İnsan diliyle hata: 'Ne oldu. Ne yapmalı.' */
     val error: String? = null,
+    /**
+     * Hatanın ham hâli (istisna metni, sunucu cevabı). Kutuda yalnız
+     * 'Ayrıntı' açılınca görünür; düz metinde kullanıcıyı korkutuyordu.
+     */
+    val errorDetail: String? = null,
+    /**
+     * Anahtar girilmemiş. Eskiden "Araçlar → Yapay zekâ" diye yol tarif eden
+     * bir hata metniydi; artık tipli durum, kutu doğrudan ayarı açan bir
+     * düğme gösteriyor.
+     */
+    val keyMissing: Boolean = false,
     /**
      * Eklenirken kullanılacak kalem. Seçime bakarak kendiliğinden
      * belirleniyor ama kullanıcı çevirebiliyor.
@@ -46,6 +58,10 @@ data class TextActionUiState(
     val pen: HighlightColor = HighlightColor.BLUE,
     /** Kaydedildikten sonra kutuda görünen kısa bilgi. */
     val saved: String? = null,
+    /** Kelimelere eklendi (ya da zaten vardı): düğme 'Eklendi'ye döner. */
+    val addedToVocab: Boolean = false,
+    /** Okuma listesine kaydedilen makalenin kimliği; 'Aç' onu açar. */
+    val savedArticleId: Long? = null,
     /** Soru kutusu açık mı. */
     val asking: Boolean = false,
     val question: String = "",
@@ -89,6 +105,7 @@ class TextActionViewModel @Inject constructor(
             url = url,
             pageTitle = url?.let { pageTitle(raw, it, subject) }.orEmpty(),
             aiConfigured = settings.configured,
+            keyMissing = !settings.configured,
             // Tek kelime mavi, ifade kırmızı. Başlangıç değeri; kutunun
             // üstündeki daireden çevrilebiliyor.
             pen = penFor(text),
@@ -122,7 +139,19 @@ class TextActionViewModel @Inject constructor(
     }
 
     /**
-     * Sayfayı Pocket'a indirir.
+     * Ayarlardan dönünce anahtar girilmiş olabilir: kutu kapanıp yeniden
+     * açılmadan anlam getirilsin. Etkinlik öne her geldiğinde çağrılıyor.
+     */
+    fun refreshKey() {
+        val current = _state.value
+        val configured = settings.configured
+        if (configured == current.aiConfigured) return
+        _state.value = current.copy(aiConfigured = configured, keyMissing = !configured)
+        if (configured && current.url == null && current.info == null && current.text.isNotBlank()) ask()
+    }
+
+    /**
+     * Sayfayı okuma listesine indirir.
      *
      * [NonCancellable]: indirme birkaç saniye sürüyor, kullanıcı bu sırada
      * kutunun dışına dokunursa etkinlik kapanır ve kayıt yarıda kalırdı.
@@ -130,19 +159,33 @@ class TextActionViewModel @Inject constructor(
     fun saveToPocket() {
         val url = _state.value.url ?: return
         if (_state.value.savingPage) return
-        _state.value = _state.value.copy(savingPage = true, error = null, saved = null)
+        _state.value = _state.value.copy(
+            savingPage = true,
+            error = null,
+            errorDetail = null,
+            saved = null,
+        )
         viewModelScope.launch {
             withContext(NonCancellable) {
                 when (val result = readerRepository.saveFromUrl(url)) {
                     is SaveArticleResult.Saved -> _state.value = _state.value.copy(
                         savingPage = false,
-                        saved = "Pocket'a eklendi: ${result.title}",
+                        saved = "Okuma listesine eklendi.",
+                        savedArticleId = result.entryId,
                     )
 
-                    is SaveArticleResult.Failed -> _state.value = _state.value.copy(
-                        savingPage = false,
-                        error = result.reason,
-                    )
+                    // Okunabilir metin çıkmadıysa deponun gerekçesi teknik
+                    // ("komut dosyasıyla yükleniyor…"); kutuda tek bir
+                    // insan cümlesi, aslı 'Ayrıntı'da. Öbür gerekçeler
+                    // zaten kısa ve Türkçe.
+                    is SaveArticleResult.Failed -> {
+                        val technical = result.reason.startsWith("Sayfadan okunabilir")
+                        _state.value = _state.value.copy(
+                            savingPage = false,
+                            error = if (technical) PAGE_ERROR else result.reason,
+                            errorDetail = result.reason.takeIf { technical },
+                        )
+                    }
                 }
             }
         }
@@ -156,7 +199,7 @@ class TextActionViewModel @Inject constructor(
     fun useAsWord() {
         val current = _state.value
         if (current.url == null) return
-        _state.value = current.copy(url = null, error = null, saved = null)
+        _state.value = current.copy(url = null, error = null, errorDetail = null, saved = null)
         if (settings.configured && current.text.isNotBlank()) ask()
     }
 
@@ -164,10 +207,10 @@ class TextActionViewModel @Inject constructor(
         val text = _state.value.text
         if (text.isBlank() || _state.value.loading) return
         if (!settings.configured) {
-            _state.value = _state.value.copy(error = "Önce Araçlar → Yapay zekâ'dan anahtarı gir.")
+            _state.value = _state.value.copy(aiConfigured = false, keyMissing = true)
             return
         }
-        _state.value = _state.value.copy(loading = true, error = null)
+        _state.value = _state.value.copy(loading = true, error = null, errorDetail = null)
         viewModelScope.launch {
             // Kalem hangisiyse sorgu da o kalıpta: kırmızı "anlamadığım
             // ifade" demek ve çeviri, sade İngilizce, içindeki kalıplar
@@ -178,11 +221,15 @@ class TextActionViewModel @Inject constructor(
                     loading = false,
                     info = result.value,
                     error = null,
+                    // Kart eklendikten sonra gelen anlam da karta yazılabilsin:
+                    // düğme yeniden 'Kelimelere ekle' olur, basınca kart
+                    // zenginleştirilir (eskiden 'Ekle' hep basılabiliyordu).
+                    addedToVocab = false,
                 )
 
-                is AiResult.Failed -> _state.value = _state.value.copy(
-                    loading = false,
-                    error = result.reason,
+                is AiResult.Failed -> _state.value = aiFailure(
+                    _state.value.copy(loading = false),
+                    result.reason,
                 )
             }
         }
@@ -225,6 +272,7 @@ class TextActionViewModel @Inject constructor(
                 }
                 _state.value = _state.value.copy(
                     saved = if (already) "Bu zaten kelimelerde vardı." else "Kelimelere eklendi.",
+                    addedToVocab = true,
                 )
             }
         }
@@ -245,7 +293,13 @@ class TextActionViewModel @Inject constructor(
         } else {
             HighlightColor.RED
         }
-        _state.value = current.copy(pen = next, info = null, error = null)
+        _state.value = current.copy(
+            pen = next,
+            info = null,
+            error = null,
+            errorDetail = null,
+            addedToVocab = false,
+        )
         if (settings.configured && current.text.isNotBlank()) ask()
     }
 
@@ -271,23 +325,49 @@ class TextActionViewModel @Inject constructor(
         val question = current.question.trim()
         if (text.isBlank() || question.isBlank() || current.answering) return
         if (!settings.configured) {
-            _state.value = current.copy(error = "Önce Araçlar → Yapay zekâ'dan anahtarı gir.")
+            _state.value = current.copy(aiConfigured = false, keyMissing = true)
             return
         }
-        _state.value = current.copy(answering = true, error = null)
+        _state.value = current.copy(answering = true, error = null, errorDetail = null)
         viewModelScope.launch {
             when (val result = client.askAbout(text, question, context = text, card = cardSummary())) {
                 is AiResult.Ok -> _state.value = _state.value.copy(
                     answering = false,
                     answer = result.value,
+                    // Yeni cevap karta yalnız eklemeyle yazılıyor; ekledikten
+                    // sonra sorulan soru için düğme yeniden açılır.
+                    addedToVocab = false,
                 )
 
-                is AiResult.Failed -> _state.value = _state.value.copy(
-                    answering = false,
-                    error = result.reason,
+                is AiResult.Failed -> _state.value = aiFailure(
+                    _state.value.copy(answering = false),
+                    result.reason,
                 )
             }
         }
+    }
+
+    /**
+     * Yapay zekâ hatasını kutuya yazılacak hâle getirir.
+     *
+     * İstemcinin gerekçesi kimi zaman istisna metni taşıyor ("Bağlantı
+     * kurulamadı: Unable to resolve host…"); o kısım yalnız 'Ayrıntı'da
+     * kalıyor. Anahtar eksikse hata değil tipli durum: kutu 'Ayarları aç'
+     * düğmesini gösteriyor.
+     */
+    private fun aiFailure(base: TextActionUiState, reason: String): TextActionUiState = when {
+        reason.startsWith("OpenAI anahtarı") ->
+            base.copy(keyMissing = true, error = null, errorDetail = null)
+
+        reason.startsWith("Bağlantı kurulamadı") ->
+            base.copy(error = NO_INTERNET, errorDetail = reason)
+
+        // Anahtarın reddi ya da kota gibi kendisi zaten Türkçe ve kısa olan
+        // gerekçeler olduğu gibi gösteriliyor.
+        reason.length <= SHORT_REASON && !reason.contains('(') ->
+            base.copy(error = reason, errorDetail = null)
+
+        else -> base.copy(error = AI_DOWN, errorDetail = reason)
     }
 
     /** Kartın o anki özeti; soruyu bağlamıyla birlikte sormak için. */
@@ -321,5 +401,13 @@ class TextActionViewModel @Inject constructor(
 
         /** Adresin yanındaki metin bundan uzunsa paylaşılan şey bir sayfa değil. */
         const val MAX_TITLE_LENGTH = 160
+
+        /** Bundan kısa ve parantezsiz gerekçe zaten insan diliyle yazılmış sayılıyor. */
+        const val SHORT_REASON = 60
+
+        const val NO_INTERNET = "İnternet bağlantısı yok. Bağlanınca yeniden dene."
+        const val AI_DOWN = "Yapay zekâ şu an cevap vermiyor. Biraz sonra yeniden dene."
+        const val PAGE_ERROR =
+            "Bu sayfa okunamadı. Bazı siteler yazıyı yalnız tarayıcıda gösteriyor."
     }
 }

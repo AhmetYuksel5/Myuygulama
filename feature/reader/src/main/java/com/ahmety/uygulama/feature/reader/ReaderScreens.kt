@@ -1,72 +1,106 @@
 package com.ahmety.uygulama.feature.reader
 
-import androidx.compose.foundation.layout.Arrangement
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import android.graphics.BitmapFactory
-import com.ahmety.uygulama.core.database.repository.EntryRepository
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
-import com.ahmety.uygulama.core.lookup.SelectionDialogs
-import com.ahmety.uygulama.core.lookup.SelectionLookup
-import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.database.repository.EntryRepository
+import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
+import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.LoadingState
+import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezReadingType
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.PendingHighlight
+import com.ahmety.uygulama.core.designsystem.ReaderBarButton
+import com.ahmety.uygulama.core.designsystem.ReaderBottomBar
+import com.ahmety.uygulama.core.designsystem.ReaderChrome
 import com.ahmety.uygulama.core.designsystem.ReaderDisplayDialog
 import com.ahmety.uygulama.core.designsystem.ReaderPrefs
+import com.ahmety.uygulama.core.designsystem.ReaderThemeProvider
+import com.ahmety.uygulama.core.designsystem.ReaderTopBar
 import com.ahmety.uygulama.core.designsystem.SelectionPreview
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.lookup.SelectionDialogs
+import com.ahmety.uygulama.core.lookup.SelectionLookup
 import com.ahmety.uygulama.core.model.Entry
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import javax.inject.Inject
 
 data class SaveArticleUiState(
     val saving: Boolean = false,
-    val message: String? = null,
+    /** Kayıt olmadıysa deponun verdiği ham neden; yalnız 'Ayrıntı'da. */
+    val failure: String? = null,
     val savedEntryId: Long? = null,
 )
 
@@ -78,29 +112,63 @@ class SaveArticleViewModel @Inject constructor(
     private val _uiState = MutableStateFlow(SaveArticleUiState())
     val uiState: StateFlow<SaveArticleUiState> = _uiState.asStateFlow()
 
+    /**
+     * Pencere kayıt sürerken kapatıldıysa sonucun gideceği yer. Pencere
+     * gitmiş olsa da iş yarıda bırakılmıyor: kullanıcı beklemek istemedi,
+     * vazgeçmek istemedi.
+     */
+    private var detached: Pair<(Long) -> Unit, (String) -> Unit>? = null
+
     fun save(url: String) {
         if (_uiState.value.saving) return
         _uiState.value = SaveArticleUiState(saving = true)
         viewModelScope.launch {
-            when (val result = readerRepository.saveFromUrl(url)) {
-                is SaveArticleResult.Saved -> _uiState.value = SaveArticleUiState(
-                    message = "Kaydedildi: ${result.title}",
-                    savedEntryId = result.entryId,
-                )
+            // İndirme yarıda kesilmesin: pencere kapanınca da sürüyor.
+            val result = withContext(NonCancellable) { readerRepository.saveFromUrl(url) }
+            val background = detached
+            detached = null
+            when (result) {
+                is SaveArticleResult.Saved -> if (background != null) {
+                    _uiState.value = SaveArticleUiState()
+                    background.first(result.entryId)
+                } else {
+                    _uiState.value = SaveArticleUiState(savedEntryId = result.entryId)
+                }
 
-                is SaveArticleResult.Failed -> _uiState.value = SaveArticleUiState(
-                    message = result.reason,
-                )
+                is SaveArticleResult.Failed -> if (background != null) {
+                    _uiState.value = SaveArticleUiState()
+                    background.second(result.reason)
+                } else {
+                    _uiState.value = SaveArticleUiState(failure = result.reason)
+                }
             }
         }
     }
+
+    /** Pencere kapandı ama kayıt sürüyor; sonuç bildirimle gelecek. */
+    fun continueInBackground(onSaved: (Long) -> Unit, onFailed: (String) -> Unit) {
+        if (_uiState.value.saving) {
+            detached = onSaved to onFailed
+        } else {
+            reset()
+        }
+    }
+
+    /** Pencere yeniden açıldı: sonucu yeniden pencere gösterir. */
+    fun attach() {
+        detached = null
+        if (!_uiState.value.saving) reset()
+    }
+
+    /** Panodaki metinden sayfa adresi; yoksa null. */
+    fun findUrl(text: String): String? = readerRepository.findUrl(text)
 
     fun reset() {
         _uiState.value = SaveArticleUiState()
     }
 }
 
-/** URL yapıştırıp makale kaydetme kutusu. */
+/** URL yapıştırıp makale kaydetme penceresi. */
 @Composable
 fun SaveArticleDialog(
     onDismiss: () -> Unit,
@@ -109,6 +177,17 @@ fun SaveArticleDialog(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var url by remember { mutableStateOf("") }
+    val snackbar = rememberMerkezSnackbar()
+    @Suppress("DEPRECATION")
+    val clipboard = LocalClipboardManager.current
+
+    // Panoda bir adres varsa hazır gelsin: makale çoğu zaman tarayıcıdan
+    // "bağlantıyı kopyala" ile geliyor ve yapıştırmak ayrı bir adımdı.
+    LaunchedEffect(Unit) {
+        viewModel.attach()
+        val copied = runCatching { clipboard.getText()?.text }.getOrNull()
+        copied?.let(viewModel::findUrl)?.let { if (url.isBlank()) url = it }
+    }
 
     LaunchedEffect(state.savedEntryId) {
         state.savedEntryId?.let {
@@ -117,55 +196,60 @@ fun SaveArticleDialog(
         }
     }
 
-    AlertDialog(
-        onDismissRequest = {
-            if (!state.saving) {
-                viewModel.reset()
-                onDismiss()
-            }
-        },
-        title = { Text("Makale kaydet") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Adresi yapıştır; sayfa indirilir, okunabilir hâle " +
-                        "getirilir ve çevrimdışı saklanır.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("https://…") },
-                    singleLine = true,
-                    enabled = !state.saving,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (state.saving) {
-                    CircularProgressIndicator(modifier = Modifier.padding(top = 4.dp))
-                }
-                state.message?.let {
-                    Text(it, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = url.isNotBlank() && !state.saving,
-                onClick = { viewModel.save(url) },
-            ) {
-                Text("Kaydet")
-            }
-        },
-        dismissButton = {
-            TextButton(enabled = !state.saving, onClick = {
-                viewModel.reset()
-                onDismiss()
-            }) {
-                Text("Kapat")
-            }
-        },
-    )
+    // 'Vazgeç' kayıt sürerken de çalışıyor: pencere kapanır, iş sürer ve
+    // bitince bildirim gelir. Eskiden kayıt bitene kadar pencereden
+    // çıkmanın yolu yoktu.
+    val dismiss = {
+        if (state.saving) {
+            viewModel.continueInBackground(
+                onSaved = { id ->
+                    snackbar.show("Okuma listesine kaydedildi", actionLabel = "Aç", onAction = { onSaved(id) })
+                },
+                onFailed = { snackbar.show("Bu sayfa okunamadı") },
+            )
+        } else {
+            viewModel.reset()
+        }
+        onDismiss()
+    }
+    val canSave = url.isNotBlank() && !state.saving
+    val save = { if (canSave) viewModel.save(url.trim()) }
+
+    MerkezConfirmDialog(
+        title = "Makale kaydet",
+        confirmLabel = "Kaydet",
+        onConfirm = { save() },
+        onDismiss = dismiss,
+        confirmEnabled = canSave,
+    ) {
+        Text(
+            text = "Sayfa indirilir, okunur hâle getirilir ve internetsiz de açılır.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        MerkezTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = "Sayfa adresi",
+            placeholder = "https://…",
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                imeAction = ImeAction.Done,
+            ),
+            onImeAction = { save() },
+            pasteButton = true,
+        )
+        if (state.saving) {
+            InlineProgress("Sayfa indiriliyor…")
+        }
+        state.failure?.let { reason ->
+            ErrorState(
+                message = "Bu sayfa okunamadı. Bazı siteler yazıyı yalnız tarayıcıda gösteriyor.",
+                detail = reason,
+                inline = true,
+            )
+        }
+    }
 }
 
 @HiltViewModel
@@ -178,6 +262,13 @@ class ArticleViewModel @Inject constructor(
 
     private val _entry = MutableStateFlow<Entry?>(null)
     val entry: StateFlow<Entry?> = _entry.asStateFlow()
+
+    /**
+     * Kayıt arandı mı. Makale silinmişse [entry] null kalıyor; bu olmadan
+     * yükleniyor ile bulunamadı ayırt edilemiyordu ve ekran boş kalıyordu.
+     */
+    private val _loaded = MutableStateFlow(false)
+    val loaded: StateFlow<Boolean> = _loaded.asStateFlow()
 
     /**
      * Seçim kutusunun arkası: karşılık, soru, kart. E-kitapla aynı
@@ -200,6 +291,7 @@ class ArticleViewModel @Inject constructor(
         articleId = id
         viewModelScope.launch {
             _entry.value = entryRepository.getById(id)
+            _loaded.value = true
             refresh()
             // Dosyadan okuma ana iş parçacığında yapılmıyor: küçük bir JPEG
             // bile açılırken kaydırmayı takıyor.
@@ -260,6 +352,19 @@ class ArticleViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Makaleyi siler. Kapak resmi de gidiyor; yoksa dosyalar birikiyor
+     * (Okuma listesindeki silmeyle aynı).
+     */
+    fun delete(onDone: () -> Unit) {
+        val id = articleId
+        viewModelScope.launch {
+            entryRepository.deleteEntry(id)
+            readerRepository.deletePreview(id)
+            onDone()
+        }
+    }
+
     /** Bu sayfaya ait işaretleme kayıtları. */
     private suspend fun marks(): List<Entry> = entryRepository
         .listByType(EntryType.HIGHLIGHT)
@@ -285,7 +390,11 @@ class ArticleViewModel @Inject constructor(
  * cümleyi, uzun basıp sürüklemek araya giren her şeyi seçiyor. Eskiden
  * paragrafa uzun basınca paragrafın tamamı alıntılanıyordu; iki okuma
  * ekranının birbirine benzememesi için bir sebep yok.
+ *
+ * Ekran sürükleyici: alt sekme çubuğu yok, çubuklar dokununca açılıp
+ * kapanıyor, durum çubuğunun arkası okuma temasıyla boyanıyor.
  */
+@OptIn(FlowPreview::class)
 @Composable
 fun ArticleRoute(
     entryId: Long,
@@ -294,6 +403,7 @@ fun ArticleRoute(
     viewModel: ArticleViewModel = hiltViewModel(),
 ) {
     val entry by viewModel.entry.collectAsStateWithLifecycle()
+    val loaded by viewModel.loaded.collectAsStateWithLifecycle()
     val colors by viewModel.colors.collectAsStateWithLifecycle()
     val cover by viewModel.cover.collectAsStateWithLifecycle()
     LaunchedEffect(entryId) { viewModel.load(entryId) }
@@ -305,125 +415,392 @@ fun ArticleRoute(
     // davranması için bir sebep yoktu; makale tarafında hiç ayar yoktu.
     val context = LocalContext.current
     val prefs = remember { ReaderPrefs(context) }
+    val memory = remember { ArticleMemory(context) }
     var theme by remember { mutableStateOf(prefs.theme) }
     var fontSize by remember { mutableStateOf(prefs.fontSizeSp) }
     var marginDp by remember { mutableStateOf(prefs.marginDp) }
     var showDisplay by remember { mutableStateOf(false) }
+    var chromeVisible by rememberSaveable { mutableStateOf(true) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var hintVisible by remember { mutableStateOf(!memory.hintDismissed) }
 
-    val article = entry ?: return
+    // İlk işaretten sonra ipucu bir daha gösterilmiyor: işi öğrenilmiş.
+    LaunchedEffect(colors.isNotEmpty()) {
+        if (colors.isNotEmpty() && hintVisible) {
+            hintVisible = false
+            memory.hintDismissed = true
+        }
+    }
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(theme.background),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = marginDp.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            // Sayfanın kendi kapak görseli. Süs olsun diye duruyor:
-            // yazının hangi yazı olduğunu bir bakışta hatırlatıyor.
-            cover?.let { image ->
-                Image(
-                    bitmap = image,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                        .clip(RoundedCornerShape(14.dp)),
-                )
+    val listState = rememberLazyListState()
+
+    // Kaldığın yer makale başına saklanıyor: uzun bir yazıya dönünce
+    // baştan aramak gerekmesin.
+    var restored by remember(entryId) { mutableStateOf(false) }
+    // Silinen makalenin yeri yeniden yazılmasın.
+    var deleted by remember(entryId) { mutableStateOf(false) }
+    LaunchedEffect(entry?.id) {
+        if (entry == null || restored) return@LaunchedEffect
+        memory.position(entryId)?.let { (index, offset) ->
+            listState.scrollToItem(index, offset)
+        }
+        restored = true
+    }
+    LaunchedEffect(listState, restored) {
+        if (!restored) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .distinctUntilChanged()
+            .debounce(400)
+            .collect { (index, offset) -> if (!deleted) memory.savePosition(entryId, index, offset) }
+    }
+    // Bekleme yüzünden son kaydırma kaybolmasın: geri basınca hemen çıkılıyor
+    // ve son yer henüz yazılmamış olabiliyor; ekrandan çıkarken bir kez daha.
+    DisposableEffect(entryId) {
+        onDispose {
+            if (restored && !deleted) {
+                memory.savePosition(entryId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             }
-            Text(
-                text = article.title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = theme.text,
-            )
-            article.source?.let { source ->
-                Text(
-                    text = source.substringAfter("://").substringBefore('/')
-                        .removePrefix("www."),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = theme.text.copy(alpha = 0.65f),
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (colors.isEmpty()) {
-                        "Kelimeye çift dokun → işaretle"
-                    } else {
-                        "${colors.size} işaret"
+        }
+    }
+
+    val paragraphs = remember(entry?.body) { entry?.body?.split("\n\n").orEmpty() }
+    val site = entry?.source?.let { siteOf(it) }
+
+    ReaderThemeProvider(theme) {
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        ReaderChrome(
+            visible = chromeVisible || entry == null,
+            top = {
+                ReaderTopBar(
+                    title = site ?: entry?.title.orEmpty(),
+                    onBack = onBack,
+                    actions = {
+                        if (entry != null) {
+                            Box {
+                                IconButton(onClick = { menuOpen = true }) {
+                                    Icon(MerkezIcons.MoreVert, contentDescription = "Diğer seçenekler")
+                                }
+                                ArticleMenu(
+                                    expanded = menuOpen,
+                                    hasSource = entry?.source != null,
+                                    onDismiss = { menuOpen = false },
+                                    onOpenOriginal = {
+                                        menuOpen = false
+                                        entry?.source?.let { openOriginal(context, it) }
+                                    },
+                                    onShare = {
+                                        menuOpen = false
+                                        entry?.let { shareArticle(context, it) }
+                                    },
+                                    onDelete = {
+                                        menuOpen = false
+                                        confirmDelete = true
+                                    },
+                                )
+                            }
+                        }
                     },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = theme.text.copy(alpha = 0.55f),
-                    modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { showDisplay = true }) {
-                    Icon(
-                        MerkezIcons.TextSize,
-                        contentDescription = "Görünüm",
-                        tint = theme.text.copy(alpha = 0.75f),
+            },
+            bottom = {
+                if (entry != null) {
+                    val progress by remember(listState) {
+                        derivedStateOf {
+                            val total = listState.layoutInfo.totalItemsCount
+                            when {
+                                total == 0 -> 0f
+                                !listState.canScrollForward -> 1f
+                                else -> listState.firstVisibleItemIndex.toFloat() / total
+                            }
+                        }
+                    }
+                    val percent = MerkezFormat.percent((progress * 100).roundToInt())
+                    ReaderBottomBar(
+                        progress = progress,
+                        positionText = if (colors.isEmpty()) {
+                            percent
+                        } else {
+                            "$percent · ${MerkezFormat.count(colors.size, "işaret")}"
+                        },
+                        endActions = {
+                            ReaderBarButton(
+                                icon = MerkezIcons.TextSize,
+                                label = "Görünüm",
+                                onClick = { showDisplay = true },
+                            )
+                        },
                     )
                 }
-            }
-
-            article.body.split("\n\n").forEach { paragraph ->
-                HighlightableParagraph(
-                    raw = paragraph,
-                    colors = colors,
-                    textColor = theme.text,
-                    fontSizeSp = fontSize,
-                    onSelection = { text, sentence ->
-                        pending = PendingHighlight(text, sentence)
-                    },
-                    onPreview = { preview = it },
+            },
+            modifier = modifier,
+        ) {
+            val article = entry
+            when {
+                article == null && !loaded -> LoadingState(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .wrapContentHeight(),
                 )
+
+                article == null -> ErrorState(
+                    message = "Makale bulunamadı",
+                    actionLabel = "Geri dön",
+                    onAction = onBack,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .wrapContentHeight(),
+                )
+
+                else -> Box(Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        // Üstte ve altta çubukların boyu kadar boşluk: başlık
+                        // ve son satır açık çubukların arkasında kalmasın.
+                        contentPadding = PaddingValues(
+                            start = marginDp.dp,
+                            end = marginDp.dp,
+                            top = MerkezSizes.rowOneLine + MerkezSpacing.sm,
+                            bottom = MerkezSizes.readerBar + navBottom + MerkezSpacing.md,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+                    ) {
+                        item(key = "baslik") {
+                            Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm)) {
+                                // Sayfanın kendi kapak görseli. Süs olsun diye
+                                // duruyor: yazının hangi yazı olduğunu bir
+                                // bakışta hatırlatıyor.
+                                cover?.let { image ->
+                                    Image(
+                                        bitmap = image,
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(16f / 9f)
+                                            .clip(MaterialTheme.shapes.medium),
+                                    )
+                                }
+                                Text(
+                                    text = article.title.ifBlank { "Adsız" },
+                                    style = MerkezReadingType.title,
+                                    color = if (article.title.isBlank()) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                                site?.let {
+                                    Text(
+                                        text = it,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                if (hintVisible) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "Kelimeye çift dokun: işaretle",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(onClick = {
+                                            hintVisible = false
+                                            memory.hintDismissed = true
+                                        }) {
+                                            Icon(
+                                                MerkezIcons.Close,
+                                                contentDescription = "İpucunu kapat",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(MerkezSizes.iconSmall),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        items(paragraphs.size) { index ->
+                            HighlightableParagraph(
+                                raw = paragraphs[index],
+                                colors = colors,
+                                textColor = theme.text,
+                                fontSizeSp = fontSize,
+                                // Metne tek dokunuş çubukları açıp kapatıyor.
+                                onZoneTap = { chromeVisible = !chromeVisible },
+                                onSelection = { text, sentence ->
+                                    pending = PendingHighlight(text, sentence)
+                                },
+                                onPreview = { preview = it },
+                            )
+                        }
+                    }
+
+                    preview?.let { text ->
+                        SelectionPreview(
+                            text = text,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = MerkezSpacing.lg)
+                                .padding(
+                                    top = if (chromeVisible) {
+                                        MerkezSizes.rowOneLine + MerkezSpacing.sm
+                                    } else {
+                                        MerkezSpacing.sm
+                                    },
+                                ),
+                        )
+                    }
+                }
             }
         }
 
-        preview?.let { text ->
-            SelectionPreview(
-                text = text,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+        if (showDisplay) {
+            ReaderDisplayDialog(
+                theme = theme,
+                fontSizeSp = fontSize,
+                marginDp = marginDp,
+                onTheme = { theme = it; prefs.theme = it },
+                onFontSize = { fontSize = it; prefs.fontSizeSp = it },
+                onMargin = { marginDp = it; prefs.marginDp = it },
+                onDismiss = { showDisplay = false },
             )
         }
-    }
 
-    if (showDisplay) {
-        ReaderDisplayDialog(
-            theme = theme,
-            fontSizeSp = fontSize,
-            marginDp = marginDp,
-            onTheme = { theme = it; prefs.theme = it },
-            onFontSize = { fontSize = it; prefs.fontSizeSp = it },
-            onMargin = { marginDp = it; prefs.marginDp = it },
-            onDismiss = { showDisplay = false },
+        if (confirmDelete) {
+            MerkezConfirmDialog(
+                title = "Makale silinsin mi?",
+                text = "Makale ve kapak resmi bu telefondan silinir.",
+                confirmLabel = "Sil",
+                destructive = true,
+                onConfirm = {
+                    confirmDelete = false
+                    deleted = true
+                    memory.forget(entryId)
+                    viewModel.delete(onBack)
+                },
+                onDismiss = { confirmDelete = false },
+            )
+        }
+
+        // Okuma temasının içinde: seçim kutusu ve kart da onu giyiyor.
+        SelectionDialogs(
+            request = pending,
+            current = pending?.let { colors[it.word.lowercase()] },
+            lookup = viewModel.words,
+            onPick = { color, keepContext ->
+                pending?.let { request ->
+                    viewModel.highlight(
+                        word = request.word,
+                        contextSentence = if (keepContext) request.sentence else "",
+                        color = color,
+                    )
+                }
+                pending = null
+            },
+            onRemove = {
+                pending?.let { viewModel.removeHighlight(it.word) }
+                pending = null
+            },
+            onDismiss = { pending = null },
         )
     }
+}
 
-    SelectionDialogs(
-        request = pending,
-        current = pending?.let { colors[it.word.lowercase()] },
-        lookup = viewModel.words,
-        onPick = { color, keepContext ->
-            pending?.let { request ->
-                viewModel.highlight(
-                    word = request.word,
-                    contextSentence = if (keepContext) request.sentence else "",
-                    color = color,
-                )
-            }
-            pending = null
-        },
-        onRemove = {
-            pending?.let { viewModel.removeHighlight(it.word) }
-            pending = null
-        },
-        onDismiss = { pending = null },
-    )
+/** Üç eylem: menü kuralına göre simgeli açılır liste. */
+@Composable
+private fun ArticleMenu(
+    expanded: Boolean,
+    hasSource: Boolean,
+    onDismiss: () -> Unit,
+    onOpenOriginal: () -> Unit,
+    onShare: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        if (hasSource) {
+            DropdownMenuItem(
+                text = { Text("Orijinali aç") },
+                leadingIcon = { Icon(MerkezIcons.OpenExternal, contentDescription = null) },
+                onClick = onOpenOriginal,
+            )
+        }
+        DropdownMenuItem(
+            text = { Text("Paylaş") },
+            leadingIcon = { Icon(MerkezIcons.Share, contentDescription = null) },
+            onClick = onShare,
+        )
+        // Silme en sonda ve hata renginde.
+        DropdownMenuItem(
+            text = { Text("Sil", color = MaterialTheme.colorScheme.error) },
+            leadingIcon = {
+                Icon(MerkezIcons.Trash, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+            },
+            onClick = onDelete,
+        )
+    }
+}
+
+/** Adresin site kısmı: "https://www.ornek.com/yazi" → "ornek.com". */
+private fun siteOf(url: String): String =
+    url.substringAfter("://").substringBefore('/').removePrefix("www.")
+
+/** Sayfanın kendisini tarayıcıda açar; açacak uygulama yoksa sessizce geçer. */
+private fun openOriginal(context: Context, url: String) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
+/** Başlık ve adres paylaşılır; metnin tamamı değil, yazı başkasının. */
+private fun shareArticle(context: Context, article: Entry) {
+    val text = listOfNotNull(article.title.takeIf { it.isNotBlank() }, article.source)
+        .joinToString("\n")
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_SUBJECT, article.title)
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching {
+        context.startActivity(
+            Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
+/**
+ * Makale ekranının küçük hafızası: kaldığın yer ve ipucunun kapatıldığı.
+ * Okuma tercihleri ([ReaderPrefs]) kitapla ortak; bunlar yalnız makaleye ait.
+ */
+private class ArticleMemory(context: Context) {
+    private val prefs = context.getSharedPreferences("makale_okuyucu", Context.MODE_PRIVATE)
+
+    var hintDismissed: Boolean
+        get() = prefs.getBoolean(KEY_HINT, false)
+        set(value) = prefs.edit().putBoolean(KEY_HINT, value).apply()
+
+    /** Liste öğesi sırası ve kaydırma payı; hiç okunmadıysa null. */
+    fun position(id: Long): Pair<Int, Int>? {
+        val raw = prefs.getString("$KEY_POSITION$id", null) ?: return null
+        val index = raw.substringBefore(':').toIntOrNull() ?: return null
+        val offset = raw.substringAfter(':', "0").toIntOrNull() ?: 0
+        return index to offset
+    }
+
+    fun savePosition(id: Long, index: Int, offset: Int) {
+        prefs.edit().putString("$KEY_POSITION$id", "$index:$offset").apply()
+    }
+
+    /** Makale silinince yeri de gider; yoksa anahtarlar birikiyor. */
+    fun forget(id: Long) {
+        prefs.edit().remove("$KEY_POSITION$id").apply()
+    }
+
+    private companion object {
+        const val KEY_HINT = "ipucu_kapali"
+        const val KEY_POSITION = "konum_"
+    }
 }

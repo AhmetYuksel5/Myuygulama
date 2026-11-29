@@ -1,49 +1,70 @@
 package com.ahmety.uygulama.ui.sync
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
-import androidx.compose.runtime.DisposableEffect
-import com.ahmety.uygulama.core.database.sync.SyncMode
 import androidx.compose.material3.MaterialTheme
-import com.ahmety.uygulama.core.designsystem.MerkezTopBar
-import com.ahmety.uygulama.core.designsystem.longPressHint
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ahmety.uygulama.core.database.sync.SyncMode
+import com.ahmety.uygulama.core.designsystem.ActionEmphasis
+import com.ahmety.uygulama.core.designsystem.CopyableText
+import com.ahmety.uygulama.core.designsystem.CredentialCard
+import com.ahmety.uygulama.core.designsystem.CredentialField
+import com.ahmety.uygulama.core.designsystem.ErrorState
+import com.ahmety.uygulama.core.designsystem.InfoSpec
+import com.ahmety.uygulama.core.designsystem.InlineEmpty
+import com.ahmety.uygulama.core.designsystem.MerkezBottomActionBar
+import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import com.ahmety.uygulama.core.designsystem.RowAction
+import com.ahmety.uygulama.core.designsystem.SettingsActionRow
+import com.ahmety.uygulama.core.designsystem.SettingsButtonRow
+import com.ahmety.uygulama.core.designsystem.SettingsNavRow
+import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
+import com.ahmety.uygulama.core.designsystem.StatusCard
+import com.ahmety.uygulama.core.designsystem.StatusLine
+import com.ahmety.uygulama.core.designsystem.StatusTone
+import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.core.designsystem.settingsRow
 
 /**
- * İki telefon arasındaki senkronun kurulum ekranı.
+ * İki telefon arasındaki eşitlemenin sayfası.
  *
- * İki yol var. **Aynı ağ**: telefonlar birbirini yerel ağda bulup dosyaları
- * doğrudan veriyor — bulut yok, hesap yok, üçüncü uygulama yok.
- * **Paylaşılan klasör**: bir klasör seçilir ve o klasörü iki telefon
- * arasında taşımak başka bir aracın işidir (Syncthing, FolderSync). Veri
- * biçimi ikisinde de aynı; yolu değiştirmek veriyi bozmuyor.
+ * Üç yol var. **Aynı Wi-Fi**: telefonlar birbirini yerel ağda bulup
+ * dosyaları doğrudan veriyor — bulut yok, hesap yok, üçüncü uygulama yok.
+ * **Klasör**: bir klasör seçilir ve o klasörü iki telefon arasında taşımak
+ * başka bir aracın işidir (Syncthing, FolderSync). **GitHub**: özel bir
+ * depo orta yer olur, mobil veriyle de çalışır. Veri biçimi üçünde de
+ * aynı; yolu değiştirmek veriyi bozmuyor.
+ *
+ * Eskiden numaralı kartlar ('1. Yol', '2. …') ve en altta düz bir sonuç
+ * satırı vardı; sonuç kaydırınca kayboluyordu. Şimdi en üstte son
+ * eşitlemenin durumu, altta yapışık 'Şimdi eşitle' duruyor.
  */
 @Composable
 fun SyncScreen(
@@ -52,8 +73,14 @@ fun SyncScreen(
     viewModel: SyncViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    var keyInput by remember { mutableStateOf("") }
+    val snackbar = rememberMerkezSnackbar()
+
+    var showKey by rememberSaveable { mutableStateOf(false) }
+    var importSheet by rememberSaveable { mutableStateOf(false) }
+    // Onay bekleyen yeni anahtar; null değilse onay penceresi açık.
+    var pendingKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmFolderRemove by rememberSaveable { mutableStateOf(false) }
+    var showErrorDetail by rememberSaveable { mutableStateOf(false) }
 
     // Duyuru ve sunucu yalnızca bu ekran açıkken çalışıyor.
     DisposableEffect(Unit) {
@@ -61,217 +88,337 @@ fun SyncScreen(
         onDispose { viewModel.stopPeering() }
     }
 
+    // Kısa sonuçlar snackbar'la; kalıcı durum üstteki kartta.
+    LaunchedEffect(state.message) {
+        val message = state.message ?: return@LaunchedEffect
+        snackbar.show(message)
+        viewModel.clearMessage()
+    }
+
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> uri?.let(viewModel::setFolder) }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+    MerkezScreen(
+        title = "Eşitleme",
+        onBack = onBack,
+        modifier = modifier,
+        bottomBar = {
+            MerkezBottomActionBar(
+                primaryLabel = if (state.running) "Eşitleniyor…" else "Şimdi eşitle",
+                onPrimary = viewModel::syncNow,
+                busy = state.running,
+            )
+        },
     ) {
-        MerkezTopBar(title = "Senkronizasyon", onBack = onBack)
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "1. Yol",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.longPressHint(
-                        title = "Senkronizasyon yolu",
-                        hint = when (state.mode) {
-                            SyncMode.LAN -> "İki telefon aynı Wi-Fi'de ve bu ekranda açıkken birbirini bulur; aynı kurtarma anahtarıyla şifreli aktarır."
-                            SyncMode.GITHUB -> "Mobil veriyle de çalışır; giden tüm veriler kurtarma anahtarıyla şifrelenir."
-                            SyncMode.FOLDER -> "Seçilen klasörü iki telefon arasında taşımak için Syncthing gibi bir araç gerekir."
-                        },
-                    ),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = state.mode == SyncMode.LAN,
-                        onClick = { viewModel.setMode(SyncMode.LAN) },
-                        label = { Text("Aynı ağ") },
+        item(key = "durum") {
+            val error = state.lastError
+            val lastAt = state.lastSyncAt
+            when {
+                error != null -> {
+                    StatusCard(
+                        title = "Eşitlenemedi",
+                        tone = StatusTone.Error,
+                        summary = error.message,
+                        secondaryLabel = if (showErrorDetail) "Gizle" else "Ayrıntı",
+                        onSecondary = { showErrorDetail = !showErrorDetail },
                     )
-                    FilterChip(
-                        selected = state.mode == SyncMode.GITHUB,
-                        onClick = { viewModel.setMode(SyncMode.GITHUB) },
-                        label = { Text("GitHub") },
-                    )
-                    FilterChip(
-                        selected = state.mode == SyncMode.FOLDER,
-                        onClick = { viewModel.setMode(SyncMode.FOLDER) },
-                        label = { Text("Klasör") },
-                    )
-                }
-            }
-        }
-
-        if (state.mode == SyncMode.LAN) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text("2. Cihazlar", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Bu cihaz: ${state.deviceName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        text = when {
-                            !state.listening -> "Ağ dinlenemiyor."
-                            state.peers.isEmpty() -> "Cihaz bulunamadı."
-                            else -> "Bulundu: " + state.peers.joinToString(", ")
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        if (state.mode == SyncMode.GITHUB) {
-            var repository by remember(state.repository) { mutableStateOf(state.repository) }
-            var token by remember { mutableStateOf("") }
-
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "2. GitHub deposu",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.longPressHint(
-                            title = "GitHub deposu",
-                            hint = "Özel bir GitHub deposu ve içerik yazma yetkili erişim anahtarı gerekir.",
-                        ),
-                    )
-                    OutlinedTextField(
-                        value = repository,
-                        onValueChange = { repository = it },
-                        singleLine = true,
-                        label = { Text("kullanıcı/depo") },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    if (state.maskedToken.isNotBlank()) {
-                        Text(
-                            text = "Kayıtlı anahtar: ${state.maskedToken}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    if (showErrorDetail) {
+                        CopyableText(
+                            text = error.detail,
+                            label = "Ayrıntı",
+                            modifier = Modifier.padding(top = MerkezSpacing.xs),
                         )
                     }
-                    OutlinedTextField(
-                        value = token,
-                        onValueChange = { token = it },
-                        singleLine = true,
-                        label = {
-                            Text(
-                                if (state.maskedToken.isBlank()) "Erişim anahtarı" else "Yeni anahtar",
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
+                }
+
+                lastAt != null -> StatusCard(
+                    title = "Son eşitleme: ${MerkezFormat.date(lastAt)}",
+                    tone = StatusTone.Ok,
+                    summary = state.lastSummary,
+                )
+
+                else -> StatusCard(
+                    title = "Henüz eşitlenmedi",
+                    tone = StatusTone.Neutral,
+                    summary = "Yolu seç, anahtarı kur, sonra 'Şimdi eşitle'.",
+                )
+            }
+        }
+
+        settingsGroup(key = "yol") {
+            // Görüntü sırası yalnız burada: saklanan değer SyncMode'un kendisi.
+            SettingsSegmentedRow(
+                title = "Nasıl eşitlensin?",
+                options = listOf(SyncMode.LAN, SyncMode.FOLDER, SyncMode.GITHUB),
+                selected = state.mode,
+                onSelect = viewModel::setMode,
+                label = { modeLabel(it) },
+                summary = modeSummary(state.mode),
+            )
+        }
+
+        when (state.mode) {
+            SyncMode.LAN -> settingsGroup(
+                key = "yol_lan",
+                title = "Aynı Wi-Fi",
+                info = InfoSpec(
+                    title = "Aynı Wi-Fi",
+                    text = "İki telefon aynı Wi-Fi'de ve bu sayfada açıkken birbirini bulur. " +
+                        "Veri, eşitleme anahtarıyla şifreli olarak doğrudan aktarılır.",
+                ),
+            ) {
+                ValueRow(title = "Bu telefon", value = state.deviceName.ifBlank { "Adsız" })
+                when {
+                    !state.listening -> ErrorState(
+                        message = "Ağ dinlenemiyor. Wi-Fi'ye bağlı olduğunu kontrol et.",
+                        actionLabel = "Yeniden dene",
+                        onAction = viewModel::startPeering,
+                        inline = true,
+                        modifier = Modifier.settingsRow(),
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = {
-                                viewModel.setGitHub(repository, token)
-                                token = ""
-                            },
-                        ) { Text("Kaydet") }
-                        if (state.maskedToken.isNotBlank()) {
-                            OutlinedButton(onClick = viewModel::clearGitHub) { Text("Kaldır") }
-                        }
+
+                    state.peers.isEmpty() -> InlineEmpty(
+                        text = "Aynı ağda başka cihaz bulunamadı",
+                        modifier = Modifier.settingsRow(),
+                    )
+
+                    else -> state.peers.forEach { name ->
+                        StatusLine(text = "Bulundu: $name", tone = StatusTone.Ok)
                     }
                 }
             }
-        }
 
-        if (state.mode == SyncMode.FOLDER) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+            SyncMode.FOLDER -> settingsGroup(
+                key = "yol_klasor",
+                title = "Klasör",
+                info = InfoSpec(
+                    title = "Paylaşılan klasör",
+                    text = "Seçilen klasörü iki telefon arasında taşımak için Syncthing gibi bir araç gerekir. " +
+                        "Klasöre yazılan her şey eşitleme anahtarıyla şifrelenir.",
+                ),
             ) {
-                Text("2. Paylaşılan klasör", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = state.folderLabel?.let { "Seçili: $it" } ?: "Seçilmedi.",
-                    style = MaterialTheme.typography.bodyMedium,
+                SettingsNavRow(
+                    title = "Paylaşılan klasör",
+                    onClick = { folderPicker.launch(null) },
+                    value = state.folderLabel ?: "Seçilmedi",
+                    status = if (state.folderLabel == null) StatusTone.Warning else null,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { folderPicker.launch(null) }) {
-                        Text(if (state.folderLabel == null) "Klasör seç" else "Değiştir")
-                    }
-                    if (state.folderLabel != null) {
-                        OutlinedButton(onClick = viewModel::clearFolder) { Text("Kaldır") }
-                    }
+                if (state.folderLabel != null) {
+                    SettingsActionRow(
+                        title = "Kaldır",
+                        onClick = { confirmFolderRemove = true },
+                        destructive = true,
+                    )
                 }
             }
-        }
-        }
 
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "3. Kurtarma anahtarı",
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.longPressHint(
-                        title = "Kurtarma anahtarı",
-                        hint = "Dışarı çıkan her şey bu anahtarla şifrelenir. Birinci telefonda oluştur, ikinci telefona aynısını gir.",
+            SyncMode.GITHUB -> item(key = "yol_github") {
+                CredentialCard(
+                    title = "GitHub deposu",
+                    purpose = "Mobil veriyle de çalışır; veri şifreli gider",
+                    savedHint = state.maskedToken.ifBlank { null },
+                    account = state.repository.ifBlank { null },
+                    fields = listOf(
+                        CredentialField(
+                            key = KEY_REPO,
+                            label = "Depo (kullanıcı/depo)",
+                            secret = false,
+                            keyboardType = KeyboardType.Uri,
+                            initial = state.repository,
+                        ),
+                        // Jeton kayıtlıysa boş bırakılabilir: yalnız depo adı
+                        // değişsin, jeton yeniden yazılmasın.
+                        CredentialField(
+                            key = KEY_TOKEN,
+                            label = "Erişim jetonu",
+                            secret = true,
+                            optional = state.maskedToken.isNotBlank(),
+                        ),
                     ),
-                )
-
-                val key = state.recoveryKey
-                if (key == null) {
-                    Button(onClick = viewModel::generateKey) { Text("Anahtar oluştur") }
-                } else {
-                    Text(text = key, style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = { context.copyToClipboard(key) }) {
-                        Text("Kopyala")
-                    }
-                }
-
-                OutlinedTextField(
-                    value = keyInput,
-                    onValueChange = { keyInput = it },
-                    label = { Text("Diğer cihazın anahtarını yapıştır") },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                TextButton(
-                    enabled = keyInput.isNotBlank(),
-                    onClick = {
-                        viewModel.importKey(keyInput)
-                        keyInput = ""
+                    onSave = { values ->
+                        viewModel.setGitHub(values[KEY_REPO].orEmpty(), values[KEY_TOKEN].orEmpty())
                     },
-                ) {
-                    Text("Anahtarı kullan")
-                }
+                    onRemove = viewModel::clearGitHub,
+                    help = InfoSpec(
+                        title = "GitHub deposu",
+                        text = "Özel bir GitHub deposu ve içeriğe yazma yetkisi olan bir erişim jetonu gerekir. " +
+                            "Mobil veriyle de çalışır; giden her şey eşitleme anahtarıyla şifrelenir.",
+                    ),
+                    removeConfirmText = "Depo adı ve jeton bu telefondan silinir. Depodaki veriye dokunulmaz.",
+                    modifier = Modifier.padding(top = MerkezSpacing.sm),
+                )
             }
         }
 
-        Button(
-            onClick = viewModel::syncNow,
-            enabled = !state.running,
-            modifier = Modifier.fillMaxWidth(),
+        settingsGroup(
+            key = "anahtar",
+            title = "Eşitleme anahtarı",
+            footer = "İki telefon aynı anahtarı kullanmalı",
+            info = InfoSpec(
+                title = "Eşitleme anahtarı",
+                text = "Dışarı çıkan her şey bu anahtarla şifrelenir. Birinci telefonda oluştur, " +
+                    "ikinci telefona aynısını gir.",
+            ),
         ) {
-            Text(if (state.running) "Senkronlanıyor…" else "Şimdi senkronla")
+            val key = state.recoveryKey
+            if (key == null) {
+                SettingsButtonRow(
+                    actions = listOf(
+                        RowAction("Anahtar oluştur", onClick = viewModel::generateKey, emphasis = ActionEmphasis.Tonal),
+                    ),
+                    modifier = Modifier
+                        .settingsRow()
+                        .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+                )
+            } else {
+                SettingsNavRow(
+                    title = "Anahtarı göster",
+                    onClick = { showKey = true },
+                    summary = "Diğer telefona girmek için",
+                )
+            }
+            SettingsNavRow(
+                title = "Başka telefonun anahtarını kullan",
+                onClick = { importSheet = true },
+            )
         }
+    }
 
-        state.message?.let { message ->
-            Text(text = message, style = MaterialTheme.typography.bodyMedium)
+    val key = state.recoveryKey
+    if (showKey && key != null) {
+        MerkezSheet(onDismiss = { showKey = false }, title = "Eşitleme anahtarı") {
+            Text(
+                "Bu anahtarı diğer telefonda 'Başka telefonun anahtarını kullan' ile gir.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CopyableText(text = groupKey(key), label = "Eşitleme anahtarı")
         }
+    }
+
+    if (importSheet) {
+        ImportKeySheet(
+            onDismiss = { importSheet = false },
+            onUse = { value ->
+                // Anahtar yoksa kaybedilecek bir şey yok, onay gereksiz.
+                if (state.recoveryKey == null) viewModel.importKey(value) else pendingKey = value
+            },
+        )
+    }
+
+    pendingKey?.let { value ->
+        MerkezConfirmDialog(
+            title = "Bu telefonun anahtarı değişsin mi?",
+            text = "Eski anahtarla eşitlenen veriye bu telefondan ulaşılamaz.",
+            confirmLabel = "Değiştir",
+            destructive = true,
+            onConfirm = {
+                pendingKey = null
+                viewModel.importKey(value)
+            },
+            onDismiss = { pendingKey = null },
+        )
+    }
+
+    if (confirmFolderRemove) {
+        MerkezConfirmDialog(
+            title = "Klasör kaldırılsın mı?",
+            text = "Bu telefon klasörü unutur. Klasördeki dosyalara dokunulmaz.",
+            confirmLabel = "Kaldır",
+            destructive = true,
+            onConfirm = {
+                confirmFolderRemove = false
+                viewModel.clearFolder()
+            },
+            onDismiss = { confirmFolderRemove = false },
+        )
     }
 }
 
-private fun Context.copyToClipboard(value: String) {
-    val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
-    manager.setPrimaryClip(ClipData.newPlainText("My Uygulama kurtarma anahtarı", value))
+private const val KEY_REPO = "depo"
+private const val KEY_TOKEN = "jeton"
+
+private fun modeLabel(mode: SyncMode): String = when (mode) {
+    SyncMode.LAN -> "Aynı Wi-Fi"
+    SyncMode.FOLDER -> "Klasör"
+    SyncMode.GITHUB -> "GitHub"
+}
+
+private fun modeSummary(mode: SyncMode): String = when (mode) {
+    SyncMode.LAN -> "İki telefon aynı ağda ve bu sayfada açıkken"
+    SyncMode.FOLDER -> "Klasörü Syncthing gibi bir araç taşır"
+    SyncMode.GITHUB -> "Özel bir depo üzerinden, mobil veriyle de"
+}
+
+/**
+ * Anahtarı dörderli bloklara böler: elle başka telefona yazılırken yer
+ * kaybetmek zorlaşıyor. Alırken boşluklar atıldığı için kopyalanan bu
+ * hâli de geçerli.
+ */
+private fun groupKey(key: String): String = key.chunked(4).joinToString(" ")
+
+/** Yalnız bilgi veren satır ('Bu telefon': cihaz adı); dokunulacak bir şey yok. */
+@Composable
+private fun ValueRow(title: String, value: String) {
+    Row(
+        modifier = Modifier
+            .settingsRow()
+            .fillMaxWidth()
+            .heightIn(min = MerkezSizes.rowOneLine)
+            .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+/** Başka telefonun anahtarını yapıştırma alt penceresi. */
+@Composable
+private fun ImportKeySheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
+    var input by rememberSaveable { mutableStateOf("") }
+    MerkezSheet(onDismiss = onDismiss, title = "Başka telefonun anahtarı") {
+        val close = rememberCloseSheet()
+        Text(
+            "Diğer telefonda Eşitleme › Anahtarı göster'den kopyala ve buraya yapıştır.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        MerkezTextField(
+            value = input,
+            onValueChange = { input = it },
+            label = "Eşitleme anahtarı",
+            singleLine = false,
+            minLines = 2,
+            pasteButton = true,
+        )
+        SettingsButtonRow(
+            actions = listOf(
+                RowAction(
+                    label = "Anahtarı kullan",
+                    onClick = {
+                        val value = input
+                        close { onUse(value) }
+                    },
+                    emphasis = ActionEmphasis.Primary,
+                    enabled = input.isNotBlank(),
+                ),
+            ),
+            alignEnd = true,
+        )
+    }
 }

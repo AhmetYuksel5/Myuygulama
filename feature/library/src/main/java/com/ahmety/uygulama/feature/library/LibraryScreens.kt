@@ -3,7 +3,6 @@
 package com.ahmety.uygulama.feature.library
 
 import android.graphics.BitmapFactory
-import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -31,14 +30,27 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
 import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MonogramTile
 import com.ahmety.uygulama.core.designsystem.highlightPaint
-import com.ahmety.uygulama.core.designsystem.pressable
+import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.MerkezHighlight
+import com.ahmety.uygulama.core.designsystem.MerkezListRow
+import com.ahmety.uygulama.core.designsystem.MerkezReadingType
+import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSegmented
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.SectionHeader
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -217,7 +229,7 @@ private fun NoteCard(
 
     Surface(
         color = background,
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier
             .fillMaxWidth()
             .combinedClickable(onClick = onOpen, onLongClick = { menuOpen = true }),
@@ -335,12 +347,18 @@ private fun NoteImage(path: String, modifier: Modifier = Modifier) {
             contentScale = ContentScale.Crop,
             modifier = modifier
                 .height(120.dp)
-                .clip(RoundedCornerShape(10.dp)),
+                .clip(MaterialTheme.shapes.small),
         )
     }
 }
 
-/** Pocket muadili: kaydedilen makaleler (oku-sonra). */
+/** Okuma listesinin iki sayfası; segmentle değişir, başlık sabit kalır. */
+private enum class PocketPage { Articles, Quotes }
+
+/**
+ * Okuma listesi (eski adı 'Pocket'): kaydedilen makaleler, makalelerde
+ * işaretlenen alıntılar ve elle seçilmiş öneriler.
+ */
 @Composable
 fun PocketRoute(
     onOpenArticle: (Long) -> Unit,
@@ -350,92 +368,124 @@ fun PocketRoute(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val saving by viewModel.savingSuggestion.collectAsStateWithLifecycle()
-    var showHighlights by remember { mutableStateOf(false) }
+    // Sekmeden çıkıp dönünce aynı sayfa açık kalsın.
+    var page by rememberSaveable { mutableStateOf(PocketPage.Articles) }
+    val snackbar = rememberMerkezSnackbar()
+    val uriHandler = LocalUriHandler.current
 
-    Box(modifier = modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            // Kaydedilenler kart değil düz satır; aradaki boşluğu satırın
-            // kendi dolgusu ve ince çizgi veriyor. Yatay boşluk da satıra
-            // ait: çizginin kenardan 20dp içeride durması gerekiyor.
-            contentPadding = PaddingValues(top = 16.dp, bottom = 96.dp),
-        ) {
-            item {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = if (showHighlights) "Alıntılar" else "Pocket",
-                        style = MaterialTheme.typography.headlineSmall,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // Alıntılar aksi hâlde yalnızca makalenin içinde görünür,
-                    // "kaydettim ama nerede?" hissi doğuyordu.
-                    if (state.highlights.isNotEmpty() || showHighlights) {
-                        OutlinedButton(onClick = { showHighlights = !showHighlights }) {
-                            Text(
-                                if (showHighlights) {
-                                    "Makaleler"
-                                } else {
-                                    "Alıntılar (${state.highlights.size})"
-                                },
-                            )
-                        }
-                    }
-                }
+    // Silme geri alınabilir: kayıt hemen gizlenir, 'Geri al' gelmezse
+    // silinir. Kimlik kümede kalıyor, çünkü veritabanı akışı kaydı bir an
+    // sonra düşürüyor; kümeden erken çıkarılsa satır bir kez geri yanıp
+    // sönüyordu. Kimlikler yeniden kullanılmadığı için zararı yok.
+    var hidden by remember { mutableStateOf(emptySet<Long>()) }
+    val articles = state.articles.filterNot { it.id in hidden }
+    val quotes = state.highlights.filterNot { it.id in hidden }
+
+    fun deleteWithUndo(entry: Entry, message: String) {
+        hidden = hidden + entry.id
+        snackbar.showUndo(
+            message = message,
+            onUndo = { hidden = hidden - entry.id },
+            onExpire = { viewModel.delete(entry) },
+        )
+    }
+
+    // Boş makale listesinde ana eylem zaten boş durumun düğmesi; FAB ikinci
+    // kez aynı şeyi söylemesin.
+    val showFab = state.loaded && !(page == PocketPage.Articles && articles.isEmpty())
+
+    MerkezScreen(
+        title = "Okuma listesi",
+        modifier = modifier,
+        gutter = false,
+        floatingActionButton = {
+            if (showFab) {
+                ExtendedFloatingActionButton(
+                    onClick = onAddArticle,
+                    icon = { Icon(MerkezIcons.Add, contentDescription = null) },
+                    text = { Text("Makale kaydet") },
+                )
             }
+        },
+    ) {
+        // Segment her zaman görünür: alıntılar eskiden yalnız varsa çıkan
+        // bir düğmenin arkasındaydı ve "kaydettim ama nerede?" diye
+        // aranıyordu.
+        item(key = "segment") {
+            MerkezSegmented(
+                options = PocketPage.entries,
+                selected = page,
+                onSelect = { page = it },
+                label = {
+                    when (it) {
+                        PocketPage.Articles -> "Makaleler"
+                        PocketPage.Quotes -> "Alıntılar"
+                    }
+                },
+                count = { if (it == PocketPage.Quotes) quotes.size else null },
+                modifier = Modifier.padding(
+                    horizontal = MerkezSpacing.gutter,
+                    vertical = MerkezSpacing.xs,
+                ),
+            )
+        }
 
-            if (showHighlights) {
-                if (state.highlights.isEmpty()) {
-                    item {
+        if (!state.loaded) return@MerkezScreen
+
+        when (page) {
+            PocketPage.Quotes -> {
+                if (quotes.isEmpty()) {
+                    item(key = "quotes-empty") {
                         MerkezEmptyState(
                             title = "Alıntı yok",
-                            description = "Bir makaleyi açıp kelimeye çift dokunduğunda " +
-                                "işaretlerin burada birikir.",
-                            glyph = { MerkezGlyphs.CardStack() },
+                            description = "Makalede bir yeri işaretleyince burada görünür.",
+                            glyph = { MerkezGlyphs.Quote() },
                         )
                     }
                 }
-                items(state.highlights, key = { it.id }) { entry ->
-                    EntryCard(
+                items(quotes, key = { it.id }) { entry ->
+                    val articleId = HighlightRef.sourceId(entry.source)
+                    val articleTitle = state.articles
+                        .firstOrNull { it.id == articleId }
+                        ?.title
+                        ?.takeIf { it.isNotBlank() }
+                    QuoteRow(
                         entry = entry,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                        onClick = {
-                            entry.source
-                                ?.removePrefix("article:")
-                                ?.toLongOrNull()
-                                ?.let(onOpenArticle)
-                        },
-                        onDelete = { viewModel.delete(entry) },
+                        articleTitle = articleTitle,
+                        modifier = Modifier.animateItem(),
+                        // Kaynak "article:34;color=…" biçiminde; önek atılıp
+                        // sayıya çevrilince renk kuyruğu yüzünden hep null
+                        // çıkıyor, alıntıya dokunmak hiçbir şey açmıyordu.
+                        onClick = { articleId?.let(onOpenArticle) },
+                        onDelete = { deleteWithUndo(entry, "Alıntı silindi") },
                     )
                 }
-            } else {
-                if (state.loaded && state.articles.isEmpty()) {
-                    item {
+            }
+
+            PocketPage.Articles -> {
+                if (articles.isEmpty()) {
+                    item(key = "articles-empty") {
                         MerkezEmptyState(
-                            title = "Pocket boş",
-                            description = "Bir sayfayı paylaş ya da sağ alttaki düğmeden " +
-                                "adresini yapıştır; okunabilir hâle getirilip " +
-                                "çevrimdışı saklanır.",
+                            title = "Kaydedilen makale yok",
+                            description = "Bir sayfanın adresini yapıştırıp kaydet.",
                             glyph = { MerkezGlyphs.Pages() },
-                            actionLabel = "Sayfa kaydet",
+                            actionLabel = "Makale kaydet",
                             onAction = onAddArticle,
                         )
                     }
                 }
 
-                items(state.articles, key = { it.id }) { entry ->
-                    SaveRow(
+                items(articles, key = { it.id }) { entry ->
+                    val url = entry.source?.takeIf { it.startsWith("http") }
+                    ArticleRow(
                         // Kaydedilen ya da silinen satır sıçramak yerine
                         // yerine akıyor.
                         modifier = Modifier.animateItem(),
                         entry = entry,
                         preview = viewModel::previewFile,
                         onClick = { onOpenArticle(entry.id) },
-                        onDelete = { viewModel.delete(entry) },
+                        onOpenOriginal = url?.let { { runCatching { uriHandler.openUri(it) } } },
+                        onDelete = { deleteWithUndo(entry, "Makale silindi") },
                     )
                 }
 
@@ -444,23 +494,21 @@ fun PocketRoute(
                 val saved = state.articles.mapNotNull { it.source }.toSet()
                 val open = ARTICLE_SUGGESTIONS.filterNot { it.url in saved }
                 if (open.isNotEmpty()) {
-                    item {
-                        Text(
-                            text = "ÖNERİLER",
-                            style = MaterialTheme.typography.labelSmall,
-                            letterSpacing = 1.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    item(key = "suggestions-header") {
+                        // Kit başlığı kendi 16'lık girintisiyle geliyor;
+                        // sayfa kenarsız olduğu için satırların 20'lik
+                        // hizasına buradan tamamlanıyor.
+                        SectionHeader(
+                            text = "Öneriler",
                             modifier = Modifier.padding(
-                                start = 20.dp,
-                                end = 20.dp,
-                                top = 24.dp,
-                                bottom = 8.dp,
+                                start = MerkezSpacing.xxs,
+                                end = MerkezSpacing.gutter,
                             ),
                         )
                     }
                     items(open, key = { it.url }) { suggestion ->
                         SuggestionRow(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                            modifier = Modifier.animateItem(),
                             suggestion = suggestion,
                             saving = saving == suggestion.url,
                             onSave = { viewModel.saveSuggestion(suggestion.url) },
@@ -469,15 +517,172 @@ fun PocketRoute(
                 }
             }
         }
+    }
+}
 
-        FloatingActionButton(
-            onClick = onAddArticle,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp),
-        ) {
-            Icon(MerkezIcons.Add, contentDescription = "Makale kaydet")
+/** Kenarsız sayfada satırın içi: solda sayfa kenarı, sağda ⋮'nin kendi dolgusu. */
+private val RowPadding = PaddingValues(
+    start = MerkezSpacing.gutter,
+    end = MerkezSpacing.xs,
+    top = MerkezSpacing.sm,
+    bottom = MerkezSpacing.sm,
+)
+
+/** Satırlar arası ince çizgi; yazının hizasında, kenara değmiyor. */
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = MerkezSpacing.gutter),
+        color = MaterialTheme.colorScheme.outlineVariant,
+    )
+}
+
+/**
+ * Kaydedilmiş bir sayfanın satırı.
+ *
+ * Kart yok — düz satır, altında ince bir çizgi; kartların her satırda
+ * ürettiği kenar kalabalığı yerine listeye tek bir ritim veriyor. Resim
+ * sağda ve küçük; yoksa site adının baş harfi duruyor.
+ */
+@Composable
+private fun ArticleRow(
+    entry: Entry,
+    preview: (Long) -> File?,
+    onClick: () -> Unit,
+    onOpenOriginal: (() -> Unit)?,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val image = articleImage(entry.id, preview)
+    val minutes = remember(entry.id) { readingMinutes(entry.body) }
+    val site = remember(entry.source) { siteOf(entry.source) }
+
+    Column(modifier) {
+        MerkezListRow(
+            headline = entry.title.ifBlank { "Adsız" },
+            headlineMaxLines = 3,
+            // Künye bodySmall: başlık göz taranan şey, site ve süre ikincil.
+            meta = listOfNotNull(site, "$minutes dk").joinToString(" · "),
+            onClick = onClick,
+            contentPadding = RowPadding,
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MonogramTile(
+                        seed = entry.source ?: entry.title,
+                        label = site ?: entry.title,
+                        image = image,
+                        // 3:2 oranı makale görsellerinin çoğuna uyuyor.
+                        modifier = Modifier.size(
+                            width = MerkezSizes.thumb * 1.5f,
+                            height = MerkezSizes.thumb,
+                        ),
+                    )
+                    RowMenu(onOpenOriginal = onOpenOriginal, onDelete = onDelete)
+                }
+            },
+        )
+        RowDivider()
+    }
+}
+
+/**
+ * Makalede işaretlenen bir yer.
+ *
+ * Soldaki çubuk işaretin rengi: mavi bilmediğin kelime, kırmızı ifade.
+ * Cümle okuma yazısıyla (Literata) dizilir, çünkü bu makalenin kendisinden
+ * bir parça; işaretlenen sözcük üstte küçük etiket olarak durur.
+ */
+@Composable
+private fun QuoteRow(
+    entry: Entry,
+    articleTitle: String?,
+    onClick: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val sentence = entry.body.trim()
+    val meta = buildList {
+        articleTitle?.let(::add)
+        entry.tags.forEach { add("#${it.name}") }
+    }.joinToString(" · ").takeIf { it.isNotBlank() }
+
+    Column(modifier) {
+        MerkezListRow(
+            headline = sentence.ifBlank { entry.title.ifBlank { "Adsız" } },
+            overline = entry.title.takeIf { sentence.isNotBlank() && it.isNotBlank() },
+            headlineStyle = MerkezReadingType.body(15.sp),
+            headlineMaxLines = 3,
+            meta = meta,
+            accent = HighlightRef.color(entry.source)?.let(MerkezHighlight::dot),
+            onClick = onClick,
+            contentPadding = RowPadding,
+            trailing = { RowMenu(onOpenOriginal = null, onDelete = onDelete) },
+        )
+        RowDivider()
+    }
+}
+
+/** Satırın ⋮ menüsü. Silme hata renginde ve en sonda. */
+@Composable
+private fun RowMenu(onOpenOriginal: (() -> Unit)?, onDelete: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
         }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (onOpenOriginal != null) {
+                DropdownMenuItem(
+                    text = { Text("Orijinali aç") },
+                    leadingIcon = { Icon(MerkezIcons.OpenExternal, contentDescription = null) },
+                    onClick = {
+                        open = false
+                        onOpenOriginal()
+                    },
+                )
+            }
+            val error = MaterialTheme.colorScheme.error
+            DropdownMenuItem(
+                text = { Text("Sil") },
+                leadingIcon = { Icon(MerkezIcons.Trash, contentDescription = null) },
+                colors = MenuDefaults.itemColors(textColor = error, leadingIconColor = error),
+                onClick = {
+                    open = false
+                    onDelete()
+                },
+            )
+        }
+    }
+}
+
+/** Önerilen bir yazı: tek dokunuşla kaydedilip listeye giriyor. */
+@Composable
+private fun SuggestionRow(
+    suggestion: ArticleSuggestion,
+    saving: Boolean,
+    onSave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        MerkezListRow(
+            headline = suggestion.title,
+            headlineMaxLines = 3,
+            meta = suggestion.note,
+            contentPadding = PaddingValues(
+                horizontal = MerkezSpacing.gutter,
+                vertical = MerkezSpacing.sm,
+            ),
+            trailing = {
+                // Kaydedilirken düğmenin yerinde ilerleme duruyor; satır
+                // genişliği değişip başlık yeniden kırılmasın diye aynı yerde.
+                if (saving) {
+                    InlineProgress("Kaydediliyor…")
+                } else {
+                    FilledTonalButton(onClick = onSave) { Text("Kaydet") }
+                }
+            },
+        )
+        RowDivider()
     }
 }
 
@@ -492,6 +697,8 @@ fun NoteEditorRoute(
     var tagInput by remember { mutableStateOf("") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Compose ekranında Toast yok: dış Scaffold'un bildirim kanalı.
+    val snackbar = rememberMerkezSnackbar()
 
     val pickImage = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
@@ -502,7 +709,7 @@ fun NoteEditorRoute(
                 if (path != null) {
                     viewModel.addImage(path)
                 } else {
-                    Toast.makeText(context, "Fotoğraf eklenemedi", Toast.LENGTH_SHORT).show()
+                    snackbar.show("Fotoğraf eklenemedi")
                 }
             }
         }
@@ -710,157 +917,21 @@ fun SearchRoute(
                                 EntryType.ARTICLE -> onOpenArticle(entry.id)
                                 // Alıntı, alındığı makaleyi açar; aksi hâlde
                                 // sonuca dokunmak hiçbir şey yapmıyordu.
+                                // Kaynak "article:34;color=…": sayıyı
+                                // ortak çözücü ayıklıyor, renk kuyruğu
+                                // sayıyı bozmasın. Yalnız makale işareti:
+                                // kitap/film kimliği makale diye açılmasın.
                                 EntryType.HIGHLIGHT -> entry.source
-                                    ?.removePrefix("article:")
-                                    ?.toLongOrNull()
+                                    ?.takeIf {
+                                        HighlightRef.kind(it) == HighlightRef.KIND_ARTICLE
+                                    }
+                                    ?.let(HighlightRef::sourceId)
                                     ?.let(onOpenArticle)
                                 else -> Unit
                             }
                         },
                     )
                 }
-            }
-        }
-    }
-}
-
-/**
- * Kaydedilmiş bir sayfanın satırı.
- *
- * Ölçüler Pocket'ın kendi Android kaynağından: uygulama kapanırken açık
- * kaynak yayımlandı, satırın layout dosyası elimizde. Kart yok — düz satır,
- * altında ince bir çizgi; kartların her satırda ürettiği kenar kalabalığı
- * yerine listeye tek bir ritim veriyor. Resim sağda ve küçük (90x60), yoksa
- * metin genişliyor.
- *
- * Künye satırındaki numara: alan adı uzunsa kısalıyor, süre kısalmıyor.
- * Bu yüzden "· 7 dk" bütün listede aynı hizada duruyor.
- */
-@Composable
-private fun SaveRow(
-    entry: Entry,
-    preview: (Long) -> File?,
-    onClick: () -> Unit,
-    onDelete: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    val image = articleImage(entry.id, preview)
-    val minutes = remember(entry.id) { readingMinutes(entry.body) }
-    val site = remember(entry.source) { siteOf(entry.source) }
-
-    Column(modifier = modifier.pressable(onClick = onClick)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 108.dp)
-                .padding(top = 16.dp, bottom = 16.dp),
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(start = 20.dp),
-            ) {
-                Text(
-                    text = entry.title.ifBlank { "(başlıksız)" },
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 10.dp),
-                ) {
-                    if (site != null) {
-                        Text(
-                            text = site,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            // fill = false: alan adı yer kalmayınca kısalıyor,
-                            // süreyi ekrandan itmiyor.
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    Text(
-                        text = if (site == null) "$minutes dk" else " · $minutes dk",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                }
-            }
-
-            // Sağ sütun sabit genişlikte: resim üstte, menü altta.
-            Column(
-                modifier = Modifier.width(130.dp),
-                horizontalAlignment = Alignment.End,
-            ) {
-                MonogramTile(
-                    seed = entry.source ?: entry.title,
-                    label = site ?: entry.title,
-                    image = image,
-                    modifier = Modifier
-                        .padding(end = 20.dp)
-                        .size(width = 90.dp, height = 60.dp),
-                )
-                Box(modifier = Modifier.padding(end = 8.dp)) {
-                    IconButton(onClick = { menuOpen = true }) {
-                        Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
-                    }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Sil") },
-                            onClick = {
-                                menuOpen = false
-                                onDelete()
-                            },
-                        )
-                    }
-                }
-            }
-        }
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            thickness = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant,
-        )
-    }
-}
-
-/** Önerilen bir yazı: tek dokunuşla kaydedilip listeye giriyor. */
-@Composable
-private fun SuggestionRow(
-    suggestion: ArticleSuggestion,
-    saving: Boolean,
-    onSave: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = suggestion.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = suggestion.note,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-            TextButton(onClick = onSave, enabled = !saving) {
-                Text(if (saving) "Alınıyor…" else "Kaydet")
             }
         }
     }
@@ -923,7 +994,7 @@ private fun EntryCard(
                     modifier = Modifier
                         .padding(end = 10.dp, top = 4.dp)
                         .size(width = 4.dp, height = 34.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                        .clip(CircleShape)
                         .background(highlightPaint(color)),
                 )
             }
