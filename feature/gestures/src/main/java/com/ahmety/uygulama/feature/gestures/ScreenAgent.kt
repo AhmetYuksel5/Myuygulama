@@ -721,6 +721,20 @@ internal object ScreenAgent {
         startRun(service, session, config.copy(provider = effectiveProvider), resumed = true)
     }
 
+    private fun isSettingsPackage(service: AccessibilityService, pkg: String): Boolean {
+        val settings = runCatching {
+            service.packageManager.resolveActivity(Intent(android.provider.Settings.ACTION_SETTINGS), 0)?.activityInfo?.packageName
+        }.getOrNull() ?: "com.android.settings"
+        return pkg == settings
+    }
+
+    private fun openSettingsHome(service: AccessibilityService): Boolean = runCatching {
+        service.startActivity(
+            Intent(android.provider.Settings.ACTION_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        )
+    }.isSuccess
+
     // ---- Durum yazısı (dokunulmaz, yarı saydam) + sürüklenir "Durdur" düğmesi ----
     //
     // Eskiden üstte tek bir koyu hap vardı; WhatsApp gibi uygulamalarda üst
@@ -947,6 +961,13 @@ internal object ScreenAgent {
         // aramak yerine doğrudan biliyor (Honor'un menüleri alışılmışın dışında).
         val settingsMapText = SettingsMap.relevant(service, session.goal)
             .take(MAX_MEMORY_CHARS)
+        // Günlükte görünsün: harita kullanıldı mı, kaç satır gitti.
+        val mapTotal = SettingsMap.lineCount(service)
+        if (mapTotal == 0) {
+            AgentLog.add(session, "   ayar haritası: taranmamış")
+        } else {
+            AgentLog.add(session, "   ayar haritası: ${settingsMapText.lines().count { it.isNotBlank() }}/$mapTotal satır göreve uydu")
+        }
         // Takılma izleri: Haiku zorlanınca birkaç adımlığına Opus devralıyor.
         val ladder = ModelLadder(config, forceSmart = session.forceSmart)
         session.forceSmart = false
@@ -1961,6 +1982,10 @@ internal object ScreenAgent {
                 query.isEmpty() -> "uygulama adı boş"
                 pkg == null -> "uygulama bulunamadı: $query (çekmecede ya da aramada ara)"
                 BankAccess.blocked(service, pkg) -> "güvenlik nedeniyle açılmadı: ajana kapalı banka"
+                // Ayarlar her seferinde ana sayfasından açılıyor: son kalınan
+                // arama sayfasında açılınca ajan eski aramanın içinde dönüyordu.
+                isSettingsPackage(service, pkg) && onMainBlocking { openSettingsHome(service) } == true ->
+                    "uygulama açıldı: ${appLabel(service, pkg)} (ana sayfa)"
                 onMainBlocking { launchPackage(service, pkg) } == true -> "uygulama açıldı: ${appLabel(service, pkg)}"
                 else -> "uygulama açılamadı: $query"
             }
