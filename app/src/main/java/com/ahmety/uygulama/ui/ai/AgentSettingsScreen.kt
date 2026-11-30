@@ -25,8 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -71,6 +73,7 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.AgentJob
 import com.ahmety.uygulama.feature.gestures.AgentScheduler
 import com.ahmety.uygulama.feature.gestures.BankAccess
+import com.ahmety.uygulama.feature.gestures.SettingsMap
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -101,6 +104,8 @@ data class AgentUiState(
     val allowedBanks: Set<String> = emptySet(),
     val usage: List<AgentUsageRow> = emptyList(),
     val usageSince: Long = 0,
+    /** Ayar haritasındaki satır sayısı; 0 ise hiç taranmadı. */
+    val mapLines: Int = 0,
 )
 
 @HiltViewModel
@@ -133,6 +138,7 @@ class AgentSettingsViewModel @Inject constructor(
                 allowedBanks = BankAccess.allowed(context),
                 usage = settings.agentUsage(),
                 usageSince = settings.agentUsageSince(),
+                mapLines = SettingsMap.lineCount(context),
             )
         }
         // Paket sorgusu ve simgeler ana iş parçacığını tutmasın.
@@ -183,6 +189,16 @@ class AgentSettingsViewModel @Inject constructor(
         _state.update { it.copy(hiddenJobs = it.hiddenJobs - id, jobs = AgentScheduler.list(context)) }
     }
 
+    /** false: erişilebilirlik hizmeti kapalı ya da tarama zaten sürüyor. */
+    fun startMap(): Boolean = SettingsMap.start(context)
+
+    fun clearMap() {
+        SettingsMap.clear(context)
+        _state.update { it.copy(mapLines = 0) }
+    }
+
+    fun mapText(): String = SettingsMap.saved(context)
+
     fun resetUsage() {
         settings.resetAgentUsage()
         _state.update { it.copy(usage = settings.agentUsage(), usageSince = settings.agentUsageSince()) }
@@ -209,6 +225,8 @@ fun AgentSettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     var usageOpen by rememberSaveable { mutableStateOf(false) }
+    var mapOpen by rememberSaveable { mutableStateOf(false) }
+    var mapClear by rememberSaveable { mutableStateOf(false) }
 
     val visibleJobs = state.jobs.filter { it.id !in state.hiddenJobs }
     val claude = state.provider == AgentProvider.CLAUDE
@@ -311,6 +329,41 @@ fun AgentSettingsScreen(
             }
         }
 
+        settingsGroup(
+            key = "harita",
+            title = "Ayar haritası",
+            footer = "Ajan Ayarlar'da yolunu bu haritadan bulur. Tarama yalnız menüleri açar; anahtarlara ve silme düğmelerine dokunmaz.",
+            info = InfoSpec(
+                title = "Ayar haritası",
+                text = "Telefonun Ayarlar menülerini bir kez gezip neyin nerede olduğunu kaydeder. Birkaç dakika sürer, yapay zekâ kullanılmaz. Taramada telefona dokunma; bitince bu sayfaya dönülür. Telefon güncellenip menüler değişirse yeniden tara.",
+            ),
+        ) {
+            SettingsNavRow(
+                title = "Haritayı gör",
+                onClick = { mapOpen = true },
+                value = if (state.mapLines > 0) MerkezFormat.count(state.mapLines, "satır") else "Taranmadı",
+                enabled = state.mapLines > 0,
+            )
+            SettingsButtonRow(
+                actions = buildList {
+                    add(
+                        RowAction(
+                            label = if (state.mapLines > 0) "Yeniden tara" else "Ayarları tara",
+                            onClick = {
+                                if (!viewModel.startMap()) {
+                                    snackbar.show("Kenar ve imleç hizmeti kapalı ya da tarama sürüyor")
+                                }
+                            },
+                        ),
+                    )
+                    if (state.mapLines > 0) {
+                        add(RowAction(label = "Sil", onClick = { mapClear = true }, emphasis = ActionEmphasis.Destructive))
+                    }
+                },
+                modifier = Modifier.settingsRow(),
+            )
+        }
+
         settingsGroup(key = "harcama") {
             val total = state.usage.sumOf { it.usd }
             SettingsNavRow(
@@ -353,6 +406,21 @@ fun AgentSettingsScreen(
         }
     }
 
+    if (mapOpen) {
+        SettingsMapSheet(text = remember { viewModel.mapText() }, onDismiss = { mapOpen = false })
+    }
+    if (mapClear) {
+        MerkezConfirmDialog(
+            title = "Ayar haritası silinsin mi?",
+            confirmLabel = "Sil",
+            onConfirm = {
+                viewModel.clearMap()
+                mapClear = false
+            },
+            onDismiss = { mapClear = false },
+            destructive = true,
+        )
+    }
     if (usageOpen) {
         UsageSheet(
             rows = state.usage,
@@ -521,5 +589,32 @@ private fun BankSwitchRow(bank: BankItem, checked: Boolean, onCheckedChange: (Bo
                 null
             },
         )
+    }
+}
+
+/** Harita uzun olabiliyor (yüzlerce satır); arama kutusuyla süzülerek okunuyor. */
+@Composable
+private fun SettingsMapSheet(text: String, onDismiss: () -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    val lines = remember(text) { text.lines().filter { it.isNotBlank() } }
+    val shown = remember(lines, query) {
+        val q = query.trim().lowercase(java.util.Locale.forLanguageTag("tr"))
+        if (q.isEmpty()) lines else lines.filter { it.lowercase(java.util.Locale.forLanguageTag("tr")).contains(q) }
+    }
+    MerkezSheet(onDismiss = onDismiss, title = "Ayar haritası", subtitle = MerkezFormat.count(lines.size, "satır"), scrollable = false) {
+        com.ahmety.uygulama.core.designsystem.MerkezSearchField(
+            query = query,
+            onQueryChange = { query = it },
+            placeholder = "Ayarlarda ara",
+        )
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+            items(shown.size) { i ->
+                Text(
+                    text = shown[i].removePrefix("Ayarlar › "),
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(vertical = MerkezSpacing.xs),
+                )
+            }
+        }
     }
 }
