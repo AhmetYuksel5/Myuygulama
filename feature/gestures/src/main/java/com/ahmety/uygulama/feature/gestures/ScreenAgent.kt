@@ -90,6 +90,7 @@ internal object ScreenAgent {
     private var pillRoot: View? = null
     private var pillParams: WindowManager.LayoutParams? = null
     private var pillStatus: TextView? = null
+    private var statusRoot: View? = null
 
     /** Ajan o an bir görevi yürütüyor mu. */
     val active: Boolean get() = running
@@ -720,61 +721,148 @@ internal object ScreenAgent {
         startRun(service, session, config.copy(provider = effectiveProvider), resumed = true)
     }
 
-    // ---- Üstteki tek dokunuşlu "Durdur" hapı ----
+    // ---- Durum yazısı (dokunulmaz, yarı saydam) + sürüklenir "Durdur" düğmesi ----
+    //
+    // Eskiden üstte tek bir koyu hap vardı; WhatsApp gibi uygulamalarda üst
+    // çubuğu (arama, menü) kapatıyor, altındaki düğmelere basılamıyordu
+    // (kullanıcı 2026-11-30). Şimdi yazı yarı saydam ve dokunuşlar altındaki
+    // uygulamaya geçiyor; durdurmak için yalnız küçük yuvarlak bir düğme
+    // kalıyor, o da kenarda duruyor ve istenen yere sürükleniyor.
 
     private fun showStopPill(service: AccessibilityService, label: String) {
         hideStopPill(service)
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
-        // Hap her zaman koyu: herhangi bir uygulamanın üstünde kısa süre duruyor.
         val p = OverlayStyle.palette(service, hud = true)
-        val height = OverlayStyle.dp(service, OverlayStyle.Size.BUTTON)
+        val height = OverlayStyle.dp(service, 36)
 
         val pill = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = height
             background = OverlayStyle.rippleBackground(service, p, p.surface, height / 2f, p.stroke)
-            elevation = OverlayStyle.dp(service, OverlayStyle.Size.ELEVATION_HUD).toFloat()
-            setPadding(OverlayStyle.dp(service, OverlayStyle.Space.MD), 0, 0, 0)
+            val side = OverlayStyle.dp(service, OverlayStyle.Space.SM)
+            setPadding(side, 0, side, 0)
+            // Arkası görünsün: yazı okunur kalıyor, altındaki sohbet de seçiliyor.
+            alpha = 0.72f
         }
         pill.addView(OverlayStyle.loadingDots(service, p))
-
         val status = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, label, maxLines = 1).apply {
-            maxWidth = OverlayStyle.dp(service, 200)
+            maxWidth = OverlayStyle.dp(service, 220)
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         pill.addView(
             status,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = OverlayStyle.dp(service, OverlayStyle.Space.XS)
-                marginEnd = OverlayStyle.dp(service, OverlayStyle.Space.SM)
             },
         )
-        pill.addView(
-            OverlayStyle.button(service, p, "Durdur", OverlayStyle.Tone.DANGER, DsR.drawable.mz_ic_stop) {
-                stop(service, showCard = true)
-            },
-        )
+        val statusParams = OverlayStyle.layoutParams(service, OverlayStyle.Position.TOP, focusable = false).apply {
+            width = ViewGroup.LayoutParams.WRAP_CONTENT
+            // Dokunuşlar tamamen alttaki uygulamaya gidiyor.
+            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        }
 
-        // Gölge pencerenin kenarında kesilmesin diye saydam dolgulu kök.
+        val size = OverlayStyle.dp(service, 52)
+        val stopButton = ImageView(service).apply {
+            setImageResource(DsR.drawable.mz_ic_stop)
+            imageTintList = android.content.res.ColorStateList.valueOf(OverlayStyle.Fixed.ON_FILL)
+            val pad = OverlayStyle.dp(service, 14)
+            setPadding(pad, pad, pad, pad)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(OverlayStyle.Fixed.DANGER)
+            }
+            elevation = OverlayStyle.dp(service, OverlayStyle.Size.ELEVATION_HUD).toFloat()
+            alpha = 0.85f
+            contentDescription = "Ajanı durdur"
+        }
         val frame = FrameLayout(service).apply {
             clipToPadding = false
             clipChildren = false
             val pad = OverlayStyle.dp(service, OverlayStyle.Size.WINDOW_PAD)
             setPadding(pad, pad, pad, pad)
-            addView(pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(stopButton, FrameLayout.LayoutParams(size, size))
         }
-        // Üstte: ajan çoğu zaman uygulamanın alt çubuğuna dokunuyor.
-        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.TOP, focusable = false).apply {
-            width = ViewGroup.LayoutParams.WRAP_CONTENT
+        val prefs = service.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val screenH = service.resources.displayMetrics.heightPixels
+        val left = prefs.getBoolean(KEY_STOP_LEFT, false)
+        val stopParams = WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or (if (left) Gravity.START else Gravity.END)
+            // Varsayılan yer sağ kenarın ortası: sohbetlerde orada düğme yok.
+            y = prefs.getInt(KEY_STOP_Y, (screenH * 0.42f).toInt()).coerceIn(0, screenH - size)
         }
+        stopButton.setOnTouchListener(StopDrag(service, manager, frame, stopParams, prefs) { stop(service, showCard = true) })
 
         runCatching {
-            manager.addView(frame, params)
+            manager.addView(frame, stopParams)
             pillRoot = frame
-            pillParams = params
+            pillParams = stopParams
+        }
+        runCatching {
+            val statusFrame = FrameLayout(service).apply {
+                clipToPadding = false
+                clipChildren = false
+                val pad = OverlayStyle.dp(service, OverlayStyle.Size.WINDOW_PAD)
+                setPadding(pad, pad, pad, pad)
+                addView(pill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            }
+            manager.addView(statusFrame, statusParams)
+            statusRoot = statusFrame
             pillStatus = status
             OverlayStyle.animateIn(pill, OverlayStyle.Position.TOP)
+        }
+    }
+
+    /** Durdur düğmesi: dokununca durdurur, sürüklenince yer değiştirir ve en yakın kenara yapışır. */
+    private class StopDrag(
+        private val service: AccessibilityService,
+        private val manager: WindowManager,
+        private val root: View,
+        private val params: WindowManager.LayoutParams,
+        private val prefs: android.content.SharedPreferences,
+        private val onTap: () -> Unit,
+    ) : View.OnTouchListener {
+        private var downX = 0f
+        private var downY = 0f
+        private var startY = 0
+        private var moved = false
+
+        @android.annotation.SuppressLint("ClickableViewAccessibility")
+        override fun onTouch(v: View, e: android.view.MotionEvent): Boolean {
+            val slop = OverlayStyle.dp(service, 8)
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; startY = params.y; moved = false
+                    v.alpha = 1f
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (!moved && (kotlin.math.abs(e.rawY - downY) > slop || kotlin.math.abs(e.rawX - downX) > slop)) moved = true
+                    if (moved) {
+                        params.y = (startY + (e.rawY - downY)).toInt().coerceAtLeast(0)
+                        runCatching { manager.updateViewLayout(root, params) }
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    v.alpha = 0.85f
+                    if (!moved) {
+                        if (e.actionMasked == android.view.MotionEvent.ACTION_UP) onTap()
+                    } else {
+                        // Bırakılan yere göre sola ya da sağa yapışıyor; yer hatırlanıyor.
+                        val left = e.rawX < service.resources.displayMetrics.widthPixels / 2f
+                        params.gravity = Gravity.TOP or (if (left) Gravity.START else Gravity.END)
+                        runCatching { manager.updateViewLayout(root, params) }
+                        prefs.edit().putInt(KEY_STOP_Y, params.y).putBoolean(KEY_STOP_LEFT, left).apply()
+                    }
+                }
+            }
+            return true
         }
     }
 
@@ -788,15 +876,18 @@ internal object ScreenAgent {
     private fun hideStopPill(service: AccessibilityService) {
         pillStatus = null
         pillParams = null
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        statusRoot?.let { runCatching { manager?.removeView(it) } }
+        statusRoot = null
         val view = pillRoot ?: return
         pillRoot = null
-        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         runCatching { manager?.removeView(view) }
     }
 
     /**
-     * Ajan ekranın tepesine dokunurken kendi "Durdur" hapına basmasın diye
-     * jest süresince hap dokunmaları altındaki uygulamaya geçiriyor.
+     * Ajan ekrana dokunurken kendi "Durdur" düğmesine basmasın diye jest
+     * süresince düğme dokunmaları altındaki uygulamaya geçiriyor. Düğme
+     * artık sürüklenip her yere konabildiği için her jestte yapılıyor.
      */
     private fun setPillPassThrough(service: AccessibilityService, passThrough: Boolean) {
         val view = pillRoot ?: return
@@ -1942,19 +2033,19 @@ internal object ScreenAgent {
         val okRef = AtomicReference(false)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
         handler.post {
-            if (nearTop) setPillPassThrough(service, true)
+            setPillPassThrough(service, true)
             val started = runCatching {
                 service.dispatchGesture(
                     gesture,
                     object : AccessibilityService.GestureResultCallback() {
                         override fun onCompleted(gestureDescription: GestureDescription?) {
-                            if (nearTop) setPillPassThrough(service, false)
+                            setPillPassThrough(service, false)
                             okRef.set(true)
                             latch.countDown()
                         }
 
                         override fun onCancelled(gestureDescription: GestureDescription?) {
-                            if (nearTop) setPillPassThrough(service, false)
+                            setPillPassThrough(service, false)
                             latch.countDown()
                         }
                     },
@@ -1962,7 +2053,7 @@ internal object ScreenAgent {
                 )
             }.getOrDefault(false)
             if (!started) {
-                if (nearTop) setPillPassThrough(service, false)
+                setPillPassThrough(service, false)
                 latch.countDown()
             }
         }
@@ -2445,6 +2536,8 @@ internal object ScreenAgent {
 
     // AiSettings ile birebir aynı tercih adları.
     private const val PREFS_NAME = "merkez_yapay_zeka"
+    private const val KEY_STOP_Y = "agent_stop_y"
+    private const val KEY_STOP_LEFT = "agent_stop_left"
     private const val KEY_GEMINI_API = "gemini_key"
     private const val KEY_GEMINI_MODEL = "gemini_model"
     private const val KEY_CLAUDE_API = "claude_key"
