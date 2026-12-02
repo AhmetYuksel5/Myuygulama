@@ -511,7 +511,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         // yalnız işarete bakılıyordu; ipucu konuşulanın başına ekleniyordu.
         val raw = node.text?.toString().orEmpty()
         val hint = node.hintText?.toString().orEmpty()
-        val current = if (node.isShowingHintText || (hint.isNotEmpty() && raw == hint)) "" else raw
+        val current = if (node.isShowingHintText || (hint.isNotEmpty() && raw == hint) || looksLikeHint(node, raw)) "" else raw
         var start = node.textSelectionStart
         var end = node.textSelectionEnd
         if (start < 0 || start > current.length) start = current.length
@@ -539,6 +539,22 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         if (!node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
             toast("Kutuya yazılamadı. Panoya kopyalandı.")
         }
+    }
+
+    /**
+     * WhatsApp boş kutuda "Mesaj" yazısını ne ipucu olarak işaretliyor ne de
+     * hintText'te veriyor; kutunun metni gibi geliyor ve "Mesaj Deneme bir
+     * iki" çıkıyordu (kullanıcı 2026-12-02). Bilinen ipucu sözlerinden biriyse
+     * ya da kutunun açıklamasıyla aynıysa ve imleç en baştaysa boş sayılıyor.
+     */
+    private fun looksLikeHint(node: AccessibilityNodeInfo, raw: String): Boolean {
+        val text = raw.trim()
+        if (text.isEmpty() || text.length > 40 || '\n' in text) return false
+        val low = text.lowercase(java.util.Locale.forLanguageTag("tr"))
+        if (low in HINT_WORDS) return true
+        val caretAtStart = node.textSelectionStart <= 0 && node.textSelectionEnd <= 0
+        val description = node.contentDescription?.toString()?.trim().orEmpty()
+        return caretAtStart && description.isNotEmpty() && description == text
     }
 
     private fun copy(text: String) {
@@ -617,6 +633,11 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val DEFAULT_RIGHT_DP = 8f
         private const val DEFAULT_UP_DP = 6f
         private const val DRAG_DP = 10f
+        // Boş kutularda metin gibi gelen ipucu sözleri (WhatsApp, Telegram, SMS, arama kutuları).
+        private val HINT_WORDS = setOf(
+            "mesaj", "mesaj yazın", "mesaj yaz", "bir mesaj yazın", "mesaj yazın…", "metin mesajı",
+            "message", "type a message", "text message", "ara", "ara…", "search", "search…",
+        )
         private const val SETTLE_MS = 150L
         private const val FADE_MS = 180L
         private const val LONG_MS = 600L
