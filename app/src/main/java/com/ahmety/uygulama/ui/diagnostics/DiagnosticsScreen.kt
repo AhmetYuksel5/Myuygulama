@@ -69,6 +69,7 @@ private data class DiagnosticsSnapshot(
     val adbNoTimeout: Boolean,
     val wirelessAdbOn: Boolean,
     val lastCall: String,
+    val lastVoiceField: String,
     val agentLog: String,
     val usage: List<AgentUsageRow>,
     val usageSince: Long,
@@ -82,6 +83,7 @@ private fun readSnapshot(context: Context, viewModel: DiagnosticsViewModel) = Di
     adbNoTimeout = AccessibilityGuard.isAdbTimeoutDisabled(context),
     wirelessAdbOn = AccessibilityGuard.isWirelessAdbOn(context),
     lastCall = CallButtons.lastSeen(context),
+    lastVoiceField = com.ahmety.uygulama.feature.gestures.VoiceTyping.lastField(context),
     agentLog = AgentLog.saved(context),
     usage = viewModel.usage(),
     usageSince = viewModel.usageSince(),
@@ -146,6 +148,7 @@ fun DiagnosticsScreen(
         section("Kapanma geçmişi", snap.exits)
         section("Son çökme raporu", snap.crash)
         section("Son arama bildirimi", snap.lastCall)
+        section("Sesli yazma: son kutu", snap.lastVoiceField)
         section("Ajan günlüğü", snap.agentLog)
         section("Ayrıntılı harcama", usageText(snap.usage, snap.usageSince))
     }.trimEnd()
@@ -272,6 +275,9 @@ fun DiagnosticsScreen(
             LogBlock(title = "Son arama bildirimi", text = snap.lastCall, label = "Arama bildirimi")
         }
 
+        settingsGroup(key = "sesli", title = "Sesli yazma") {
+            LogBlock(title = "Son yazılan kutu", text = snap.lastVoiceField, label = "Sesli yazma kutusu")
+        }
         settingsGroup(key = "ajan", title = "Ekran ajanı") {
             LogBlock(
                 title = "Ajan günlüğü",

@@ -512,6 +512,15 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val raw = node.text?.toString().orEmpty()
         val hint = node.hintText?.toString().orEmpty()
         val current = if (node.isShowingHintText || (hint.isNotEmpty() && raw == hint) || looksLikeHint(node, raw)) "" else raw
+        // Tanı kaydı: kutunun bize ne söylediği (Sorun giderme › Sesli yazma).
+        prefs.edit().putString(
+            KEY_LAST_FIELD,
+            "${java.text.SimpleDateFormat("d MMM HH:mm:ss", java.util.Locale.forLanguageTag("tr")).format(java.util.Date())} · " +
+                "${node.packageName} · ${node.className} · kimlik=${node.viewIdResourceName} · " +
+                "metin=\"$raw\" · ipucu=\"$hint\" · ipucuGösteriliyor=${node.isShowingHintText} · " +
+                "açıklama=\"${node.contentDescription}\" · seçim=${node.textSelectionStart}..${node.textSelectionEnd} · " +
+                "boş sayıldı=${current.isEmpty() && raw.isNotEmpty()}",
+        ).apply()
         var start = node.textSelectionStart
         var end = node.textSelectionEnd
         if (start < 0 || start > current.length) start = current.length
@@ -551,7 +560,10 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val text = raw.trim()
         if (text.isEmpty() || text.length > 40 || '\n' in text) return false
         val low = text.lowercase(java.util.Locale.forLanguageTag("tr"))
-        if (low in HINT_WORDS) return true
+        // Görünmez karakterler (sıfır genişlikli boşluk, yön işaretleri) ve
+        // üç nokta eşleşmeyi bozmasın diye yalnız harf ve boşluk bırakılıyor.
+        val bare = low.filter { it.isLetter() || it == ' ' }.trim()
+        if (low in HINT_WORDS || bare in HINT_WORDS) return true
         val caretAtStart = node.textSelectionStart <= 0 && node.textSelectionEnd <= 0
         val description = node.contentDescription?.toString()?.trim().orEmpty()
         return caretAtStart && description.isNotEmpty() && description == text
@@ -588,6 +600,11 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         }
 
         const val PREFS = "merkez_sesli_yazma"
+        private const val KEY_LAST_FIELD = "son_kutu"
+
+        /** Son yazılan kutunun tanı satırı; Sorun giderme'de gösteriliyor. */
+        fun lastField(context: Context): String =
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LAST_FIELD, "").orEmpty()
         const val KEY_ENABLED = "enabled"
         const val KEY_PREVIEW = "preview"
         const val KEY_COLOR = "color"
