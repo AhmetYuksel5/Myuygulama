@@ -4,24 +4,24 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
     <!--
-      İşaretlenmiş bir satır. Uygulamanın yaptığı iş bu: okurken
-      bilmediğin kelimeyi işaretlemek. Her şey güvenli alanın (54
-      merkezli, 33 yarıçaplı daire) içinde duruyor.
+      Üç yatay çizgi (kullanıcı 2026-12-02: "çok da bir şey ifade etmesin",
+      yatay ve sola yaslı). Anlam yüklemeyen sade bir işaret; renkler
+      uygulamanın paletinden: mercan, çivit, amber. Hepsi güvenli alanın
+      (54 merkezli, 33 yarıçaplı daire) içinde.
     -->
     <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.85"
-        android:pathData="M32.5,34 h43.0 a2.5,2.5 0 0 1 2.5,2.5 v2.0 a2.5,2.5 0 0 1 -2.5,2.5 h-43.0 a2.5,2.5 0 0 1 -2.5,-2.5 v-2.0 a2.5,2.5 0 0 1 2.5,-2.5 z" />
-    <!-- İşaret: kelimenin arkasındaki sarı. -->
+        android:pathData="M37,40 H57"
+        android:strokeColor="#F07167"
+        android:strokeWidth="10"
+        android:strokeLineCap="round" />
     <path
-        android:fillColor="#F2B65C"
-        android:pathData="M34,46 h36 a4,4 0 0 1 4,4 v7 a4,4 0 0 1 -4,4 h-36 a4,4 0 0 1 -4,-4 v-7 a4,4 0 0 1 4,-4 z" />
-    <!-- İşaretin içindeki kelime. -->
+        android:pathData="M37,54 H71"
+        android:strokeColor="#4B3FD6"
+        android:strokeWidth="10"
+        android:strokeLineCap="round" />
     <path
-        android:fillColor="#241C6E"
-        android:pathData="M36.5,50.5 h27.0 a2.5,2.5 0 0 1 2.5,2.5 v2.0 a2.5,2.5 0 0 1 -2.5,2.5 h-27.0 a2.5,2.5 0 0 1 -2.5,-2.5 v-2.0 a2.5,2.5 0 0 1 2.5,-2.5 z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:fillAlpha="0.85"
-        android:pathData="M32.5,66 h31.0 a2.5,2.5 0 0 1 2.5,2.5 v2.0 a2.5,2.5 0 0 1 -2.5,2.5 h-31.0 a2.5,2.5 0 0 1 -2.5,-2.5 v-2.0 a2.5,2.5 0 0 1 2.5,-2.5 z" />
+        android:pathData="M37,68 H63"
+        android:strokeColor="#F2B65C"
+        android:strokeWidth="10"
+        android:strokeLineCap="round" />
 </vector>

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#241C6E</color>
+    <color name="ic_launcher_background">#FBF9F5</color>
 
     <!--
         Takvim bildirimi Compose değil RemoteViews; MerkezTokens'a koddan
