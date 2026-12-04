@@ -158,12 +158,40 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
             title = "Kenar ve imleç (erişilebilirlik)",
             rationale = "Kenardan kaydırma, tek elle imleç ve kısayol çubuğu",
             kind = PermissionKind.SPECIAL,
-            isGranted = { it.isAccessibilityServiceOn(QuickCursorService::class.java.name) },
+            // Ayarda açık olması yetmiyor: hizmet bağlı değilse (temizleyici
+            // kapattıysa) eksik sayılıyor, satır kapatıp açmaya götürüyor.
+            isGranted = { it.isEdgeServiceWorking() },
             settingsIntent = { Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS) },
             group = PermissionGroups.EDGE,
             sort = 0,
         ),
     )
+
+    // Xiaomi'de otomatik başlatma kapalıysa temizleyici süreci öldürdükten
+    // sonra sistem erişilebilirlik hizmetini yeniden başlatmıyor; uygulama
+    // açılıyor ama kenar, imleç, arama düğmeleri çalışmıyor.
+    if (isMiui) {
+        add(
+            PermissionSpec(
+                id = "miui_autostart",
+                title = "Otomatik başlatma (Xiaomi)",
+                rationale = "Telefon temizlenince hizmet yeniden açılsın",
+                kind = PermissionKind.SPECIAL,
+                isGranted = { miuiOp(it, 10008) ?: true },
+                settingsIntent = { context ->
+                    val autostart = Intent().setComponent(
+                        android.content.ComponentName(
+                            "com.miui.securitycenter",
+                            "com.miui.permcenter.autostart.AutoStartManagementActivity",
+                        ),
+                    )
+                    if (context.packageManager.resolveActivity(autostart, 0) != null) autostart else appDetails(context)
+                },
+                group = PermissionGroups.EDGE,
+                sort = 1,
+            ),
+        )
+    }
 
     // Bankalar (Enpara gibi) ekranlarını erişilebilirlikten gizliyor; bu izin
     // olmadan önceki uygulamaya geçiş onları göremiyor.
@@ -386,6 +414,33 @@ fun Context.isAccessibilityServiceOn(serviceClassName: String): Boolean {
     ).orEmpty()
     val target = "$packageName/$serviceClassName"
     return enabled.split(':').any { it.trim().equals(target, ignoreCase = true) }
+}
+
+/** Kenar ve imleç hizmeti ayarda açık ve gerçekten çalışıyor mu. */
+fun Context.isEdgeServiceWorking(): Boolean =
+    isAccessibilityServiceOn(QuickCursorService::class.java.name) && QuickCursorService.isRunning()
+
+/** Ayarda açık görünüyor ama hizmet bağlı değil: kapatıp açmak gerekiyor. */
+fun Context.isEdgeServiceStuck(): Boolean =
+    isAccessibilityServiceOn(QuickCursorService::class.java.name) && !QuickCursorService.isRunning()
+
+/** Xiaomi / Redmi / Poco (MIUI, HyperOS). */
+val isMiui: Boolean
+    get() = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) ||
+        Build.BRAND.lowercase() in setOf("xiaomi", "redmi", "poco")
+
+/**
+ * MIUI kendi izinlerini AppOps'ta tutuyor; gizli yöntemle okunuyor. Okunamazsa
+ * null (bilinmiyor). 10008 otomatik başlatma. My Asistan'daki okuma ile aynı.
+ */
+private fun miuiOp(context: Context, op: Int): Boolean? = try {
+    val ops = context.getSystemService(AppOpsManager::class.java)
+    val m = AppOpsManager::class.java.getMethod(
+        "checkOpNoThrow", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType, String::class.java,
+    )
+    (m.invoke(ops, op, Process.myUid(), context.packageName) as Int) == AppOpsManager.MODE_ALLOWED
+} catch (e: Exception) {
+    null
 }
 
 fun Context.hasPermission(permission: String): Boolean =

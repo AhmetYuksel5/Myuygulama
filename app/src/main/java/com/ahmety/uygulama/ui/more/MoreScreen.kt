@@ -33,6 +33,8 @@ import com.ahmety.uygulama.feature.gestures.QuickCursorService
 import com.ahmety.uygulama.takvim.TakvimBildirimi
 import com.ahmety.uygulama.ui.permissions.hasPermission
 import com.ahmety.uygulama.ui.permissions.isAccessibilityServiceOn
+import com.ahmety.uygulama.ui.permissions.isEdgeServiceStuck
+import com.ahmety.uygulama.ui.permissions.isEdgeServiceWorking
 import com.ahmety.uygulama.ui.permissions.permissionSpecs
 import com.ahmety.uygulama.ui.update.UpdateUiState
 
@@ -46,6 +48,8 @@ import com.ahmety.uygulama.ui.update.UpdateUiState
 data class MoreAttention(
     val missingPermissions: Int,
     val serviceOff: Boolean,
+    /** Ayarda açık ama hizmet çalışmıyor (Xiaomi temizleyicisi kapattı). */
+    val serviceStuck: Boolean = false,
 ) {
     /** Güncelleme bilgisi görünüm modelinden geldiği için burada değil, çağıranda katılıyor. */
     fun needsAttention(updateAvailable: Boolean): Boolean =
@@ -55,7 +59,8 @@ data class MoreAttention(
 /** İzinler ve hizmet sistemden okunuyor; sayfaya her dönüşte tazelemek için ucuz bir okuma. */
 fun readMoreAttention(context: Context): MoreAttention = MoreAttention(
     missingPermissions = permissionSpecs().count { !it.isGranted(context) },
-    serviceOff = !context.isAccessibilityServiceOn(QuickCursorService::class.java.name),
+    serviceOff = !context.isEdgeServiceWorking(),
+    serviceStuck = context.isEdgeServiceStuck(),
 )
 
 /**
@@ -155,7 +160,12 @@ fun MoreScreen(
                     )
                 }
                 if (attention.serviceOff) {
-                    add(StatusLineSpec("Kenar ve imleç hizmeti kapalı", StatusTone.Error, "Aç", ::openAccessibilitySettings))
+                    val text = if (attention.serviceStuck) {
+                        "Kenar ve imleç takıldı: kapatıp yeniden aç"
+                    } else {
+                        "Kenar ve imleç hizmeti kapalı"
+                    }
+                    add(StatusLineSpec(text, StatusTone.Error, "Aç", ::openAccessibilitySettings))
                 }
             }
             when {

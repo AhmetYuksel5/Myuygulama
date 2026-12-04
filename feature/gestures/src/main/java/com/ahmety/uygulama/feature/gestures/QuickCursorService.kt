@@ -571,6 +571,14 @@ class QuickCursorService : EdgeGestureService() {
         /** Bağlı servis; zamanlanmış ajan görevi buna veriliyor. */
         internal fun current(): QuickCursorService? = instance?.get()
 
+        /**
+         * Hizmet bu süreçte gerçekten bağlı mı. Xiaomi'nin temizleyicisi
+         * (OneKeyClean) süreci öldürünce Ayarlar'da anahtar açık kalıyor ama
+         * sistem hizmeti yeniden bağlamıyor; yalnız ayara bakmak "her şey
+         * yolunda" diyordu (kullanıcı 2026-12-04).
+         */
+        fun isRunning(): Boolean = instance?.get() != null
+
         private const val LONG_PRESS_MS = 350L
 
         /** İki dokunuş arasındaki en uzun süre; sistemin varsayılanıyla aynı. */
