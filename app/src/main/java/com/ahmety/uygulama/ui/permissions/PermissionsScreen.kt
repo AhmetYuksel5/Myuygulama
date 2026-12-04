@@ -69,6 +69,7 @@ fun PermissionsScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val snackbar = com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar()
 
     // Özel izinler Ayarlar ekranında verildiği için, uygulamaya dönüldüğünde
     // durumları yeniden hesaplamamız gerekiyor.
@@ -138,6 +139,26 @@ fun PermissionsScreen(
                             MerkezDeepLink.open(context, MerkezDeepLink.Route.TROUBLESHOOT)
                         },
                     )
+                    // Xiaomi bu iki ayarı uygulamanın açmasına izin vermiyor;
+                    // erişilebilirlik hizmeti ekranları açıp düğmelere basıyor.
+                    if (spec.id == "miui_autostart") {
+                        com.ahmety.uygulama.core.designsystem.SettingsButtonRow(
+                            actions = listOf(
+                                com.ahmety.uygulama.core.designsystem.RowAction(
+                                    label = "Xiaomi ayarlarını yap",
+                                    onClick = {
+                                        if (!com.ahmety.uygulama.feature.gestures.MiuiSetup.start(context)) {
+                                            snackbar.show("Önce Kenar ve imleç hizmetini aç")
+                                        }
+                                    },
+                                ),
+                            ),
+                            modifier = Modifier.settingsRow(),
+                        )
+                        com.ahmety.uygulama.core.designsystem.InfoFooter(
+                            "Otomatik başlatmayı açar ve son uygulamalarda kartı kilitler. Bitene kadar telefona dokunma.",
+                        )
+                    }
                     // Bekçi ayarı hizmetin hemen altında: hizmet kapanırsa ne
                     // olacağı, hizmetin kendisiyle aynı yerde okunsun.
                     if (spec.id == "quick_cursor") {
