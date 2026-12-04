@@ -23,6 +23,7 @@ include(":okuyucu")
 include(":ofis")
 // Yeşil Temizlik Panel: panel.yesiltemizlik.com'u adres çubuğu olmadan açan TWA kabuğu.
 include(":panel")
+include(":panelw")
 include(":core:model")
 include(":core:database")
 include(":core:designsystem")

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Açılış: sistem logosu sayfa ilk çizilene kadar ekranda KALIR (installSplashScreen + keepOnScreen),
+         sonra doğrudan panele geçilir — arada boş/titreyen ekran yok. -->
+    <style name="Theme.PanelW.Acilis" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/zemin</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.PanelW</item>
+    </style>
+    <style name="Theme.PanelW" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/zemin</item>
+        <item name="android:statusBarColor">@color/zemin</item>
+        <item name="android:navigationBarColor">@color/zemin</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
