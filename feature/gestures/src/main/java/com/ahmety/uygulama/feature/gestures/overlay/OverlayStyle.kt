@@ -315,6 +315,7 @@ object OverlayStyle {
         dragHandle: Boolean = false,
         leading: View? = null,
         subtitle: String? = null,
+        trailing: View? = null,
     ): LinearLayout {
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -357,6 +358,7 @@ object OverlayStyle {
                 LinearLayout.LayoutParams(dp(context, Size.TOUCH), dp(context, Size.TOUCH)),
             )
         }
+        if (trailing != null) row.addView(trailing)
         if (onClose != null) {
             row.addView(
                 closeButton(context, p, onClose),
@@ -751,34 +753,49 @@ object OverlayStyle {
      * bu yüzden kaldırma miktarı klavye görünür kaldıkça tutulur, yalnız
      * klavye kapanınca sıfırlanır. [root] pencereye eklenmiş kök olmalı.
      */
-    fun liftAboveKeyboard(root: View) {
+    fun liftAboveKeyboard(root: View, owner: android.accessibilityservice.AccessibilityService? = null) {
         // Klavyenin yeri pencere boşluklarından (inset) değil, erişilebilirliğin
         // pencere listesinden okunuyor. Boşluklar kayan klavyenin ara
         // karelerinden geliyordu: önce birikip kartı tepeye fırlatıyor, sonra
         // yarım açık klavyede donup kartı klavyenin altında bırakıyordu
-        // (kullanıcı 2026-12-05). Konum her seferinde baştan hesaplanıyor,
-        // birikme yok; klavye kapanınca kart kullanıcının bıraktığı yere dönüyor.
+        // (kullanıcı 2026-12-05). Konum her seferinde baştan hesaplanıyor.
         val handler = Handler(Looper.getMainLooper())
-        var lastTop: Int? = null
+        var keyboardUp = false
         var baseY = 0
+        var lastApplied = Int.MIN_VALUE
+        var dragged = false
         val check = object : Runnable {
             override fun run() {
                 if (!root.isAttachedToWindow) return
                 val lp = root.layoutParams as? WindowManager.LayoutParams
                 if (lp != null && (lp.gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM) {
-                    val top = keyboardTop()
-                    if (top != lastTop) {
-                        val target = if (top == null) {
-                            baseY
-                        } else {
-                            if (lastTop == null) baseY = lp.y
-                            val screenH = screenSize(root.context).second
-                            max(baseY, screenH - top + dp(root.context, Space.XS))
+                    val context = root.context
+                    val screenH = screenSize(context).second
+                    val top = keyboardTop(root, owner, screenH)
+                    when {
+                        top == null && keyboardUp -> {
+                            // Klavye kapandı: sürüklenmediyse eski yerine dön.
+                            if (!dragged) apply(root, lp, baseY)
+                            keyboardUp = false
+                            dragged = false
                         }
-                        lastTop = top
-                        if (target != lp.y) {
-                            lp.y = target
-                            runCatching { root.context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp) }
+                        top != null -> {
+                            if (!keyboardUp) {
+                                baseY = lp.y
+                                keyboardUp = true
+                                lastApplied = Int.MIN_VALUE
+                            } else if (lastApplied != Int.MIN_VALUE && lp.y != lastApplied) {
+                                // Kullanıcı klavye açıkken kartı sürükledi: artık karışma.
+                                dragged = true
+                            }
+                            if (!dragged) {
+                                // Kart ekranın tepesinden taşmasın (uzun cevap, yüksek klavye).
+                                val ceiling = screenH - root.height - statusBarHeight(context)
+                                val want = max(baseY, screenH - top + dp(context, Space.XS))
+                                val target = max(baseY, min(want, ceiling))
+                                apply(root, lp, target)
+                                lastApplied = target
+                            }
                         }
                     }
                 }
@@ -797,15 +814,37 @@ object OverlayStyle {
         if (root.isAttachedToWindow) handler.post(check)
     }
 
-    /** Klavye penceresinin üst kenarı (ekran koordinatı); klavye kapalıysa null. */
-    private fun keyboardTop(): Int? {
-        val service = com.ahmety.uygulama.feature.gestures.QuickCursorService.current() ?: return null
-        val ime = runCatching { service.windows }.getOrNull()
-            ?.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-            ?: return null
-        val r = android.graphics.Rect()
-        ime.getBoundsInScreen(r)
-        return if (r.height() > 0) r.top else null
+    private fun apply(root: View, lp: WindowManager.LayoutParams, y: Int) {
+        if (lp.y == y) return
+        lp.y = y
+        runCatching { root.context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp) }
+    }
+
+    /**
+     * Klavye penceresinin üst kenarı (ekran koordinatı); kapalıysa null.
+     * Önce pencere listesini okuyabilen imleç hizmeti, sonra kartı açan
+     * hizmet soruluyor; ikisi de okuyamıyorsa pencerenin klavye boşluğuna
+     * düşülüyor (yalnız kenar hareketleri hizmeti açıkken).
+     */
+    private fun keyboardTop(root: View, owner: android.accessibilityservice.AccessibilityService?, screenH: Int): Int? {
+        val services = listOfNotNull(com.ahmety.uygulama.feature.gestures.QuickCursorService.current(), owner)
+        for (service in services) {
+            val windows = runCatching { service.windows }.getOrNull()
+            if (windows.isNullOrEmpty()) continue
+            val ime = windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                ?: return null
+            val r = android.graphics.Rect()
+            ime.getBoundsInScreen(r)
+            // Yüzen ya da tuhaf ölçü bildiren klavyeye göre kart kaldırılmıyor.
+            return if (r.height() > 0 && r.top > screenH / 4 && r.height() < screenH * 0.7f) r.top else null
+        }
+        val insets = ViewCompat.getRootWindowInsets(root) ?: return null
+        if (!insets.isVisible(WindowInsetsCompat.Type.ime())) return null
+        val overlap = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        if (overlap <= 0) return null
+        val loc = IntArray(2)
+        root.getLocationOnScreen(loc)
+        return loc[1] + root.height - overlap
     }
 
     /**
@@ -824,10 +863,22 @@ object OverlayStyle {
             ) {
                 lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
                 runCatching { root.context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp) }
-                v.post {
+                val imm = field.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                // Pencere odağı bir sonraki karede geliyor; klavye o gelince
+                // istenmezse ilk dokunuşta açılmıyordu.
+                val listener = object : android.view.ViewTreeObserver.OnWindowFocusChangeListener {
+                    override fun onWindowFocusChanged(hasFocus: Boolean) {
+                        if (!hasFocus) return
+                        field.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+                        field.requestFocus()
+                        field.post { imm?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) }
+                    }
+                }
+                if (v.hasWindowFocus()) {
                     field.requestFocus()
-                    (field.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
-                        ?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                    field.post { imm?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) }
+                } else {
+                    field.viewTreeObserver.addOnWindowFocusChangeListener(listener)
                 }
             }
             false
@@ -1059,26 +1110,36 @@ object OverlayStyle {
         RoleTextView(context, "android.widget.Button")
 
     /** Gönder: vurgu renginde daire içinde ok; boşken soluk ve kapalı. */
-    private class SendButton(context: Context, p: Palette) : ImageButton(context) {
+    /**
+     * Gönder: boşken sessiz (kutu renginde, ince çizgili, soluk ok), yazı
+     * girilince vurgu renginde dolu daire. Eskiden boşken vurgu rengi %38
+     * saydamdı; koyu temada büyük soluk lila bir daire gibi duruyordu.
+     * Görünen daire 40, dokunma alanı 48: çiplerle aynı boy.
+     */
+    private class SendButton(context: Context, private val p: Palette) : ImageButton(context) {
+        private val inset = dp(context, (Size.TOUCH - Size.CHIP) / 2)
+
         init {
             setImageResource(R.drawable.mz_ic_send)
-            imageTintList = ColorStateList.valueOf(p.onAccent)
             scaleType = ImageView.ScaleType.FIT_CENTER
+            paint(true)
+        }
+
+        private fun paint(enabled: Boolean) {
+            val oval = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(if (enabled) p.accent else p.field)
+                if (!enabled) setStroke(maxOf(1, dp(context, 1)), p.stroke)
+            }
+            background = RippleDrawable(ColorStateList.valueOf(p.ripple), InsetDrawable(oval, inset), null)
+            imageTintList = ColorStateList.valueOf(if (enabled) p.onAccent else p.hint)
             val pad = dp(context, (Size.TOUCH - Size.ICON) / 2)
             setPadding(pad, pad, pad, pad)
-            background = RippleDrawable(
-                ColorStateList.valueOf(p.ripple),
-                GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(p.accent)
-                },
-                null,
-            )
         }
 
         override fun setEnabled(enabled: Boolean) {
             super.setEnabled(enabled)
-            alpha = if (enabled) 1f else DISABLED_ALPHA
+            paint(enabled)
         }
     }
 

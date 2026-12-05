@@ -2468,7 +2468,7 @@ internal object ScreenAgent {
         frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = true)
         if (runCatching { manager.addView(frame, params) }.isFailure) return null
-        OverlayStyle.liftAboveKeyboard(frame)
+        OverlayStyle.liftAboveKeyboard(frame, service)
         header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
         // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
         QuickCursorService.raise()
