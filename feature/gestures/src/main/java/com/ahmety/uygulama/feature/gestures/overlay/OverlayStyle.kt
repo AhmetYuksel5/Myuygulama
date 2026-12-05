@@ -780,6 +780,7 @@ object OverlayStyle {
                             dragged = false
                         }
                         top != null -> {
+                            // (klavye açık)
                             if (!keyboardUp) {
                                 baseY = lp.y
                                 keyboardUp = true
@@ -798,6 +799,16 @@ object OverlayStyle {
                             }
                         }
                     }
+                    // Her durumda: kartın üstü durum çubuğunun altında kalsın,
+                    // başlık (tutamak) hep görünsün. Uzun cevapla kart
+                    // ekranın tepesinden taşıp geri çekilemiyordu (kullanıcı 2026-12-05).
+                    val topEdge = screenH - lp.y - root.height
+                    val minTop = statusBarHeight(context)
+                    if (root.height > 0 && topEdge < minTop) {
+                        val fixed = screenH - root.height - minTop
+                        apply(root, lp, fixed)
+                        if (keyboardUp) lastApplied = fixed
+                    }
                 }
                 handler.postDelayed(this, KEYBOARD_POLL_MS)
             }
@@ -813,6 +824,10 @@ object OverlayStyle {
         )
         if (root.isAttachedToWindow) handler.post(check)
     }
+
+    /** Ekranda (kimin olursa olsun) klavye açık mı. */
+    fun keyboardVisible(root: View, owner: android.accessibilityservice.AccessibilityService? = null): Boolean =
+        keyboardTop(root, owner, screenSize(root.context).second) != null
 
     private fun apply(root: View, lp: WindowManager.LayoutParams, y: Int) {
         if (lp.y == y) return
@@ -833,6 +848,8 @@ object OverlayStyle {
             if (windows.isNullOrEmpty()) continue
             val ime = windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
                 ?: return null
+            // Bazı telefonlarda gizlenen klavyenin penceresi listede kalıyor.
+            if (runCatching { ime.root?.isVisibleToUser }.getOrNull() == false) return null
             val r = android.graphics.Rect()
             ime.getBoundsInScreen(r)
             // Yüzen ya da tuhaf ölçü bildiren klavyeye göre kart kaldırılmıyor.

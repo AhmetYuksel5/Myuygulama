@@ -72,6 +72,13 @@ internal object ScreenAsk {
      */
     private val turns = mutableListOf<Pair<String, String>>()
 
+    /**
+     * Kart kapandığı an. Dışarıya yanlışlıkla dokununca kart kapanıp
+     * konuşma gidiyordu (kullanıcı 2026-12-05); yarım saat içinde yeniden
+     * açılınca son cevap ve önceki sorular yerinde duruyor.
+     */
+    private var closedAt = 0L
+
     fun open(service: AccessibilityService): Boolean {
         UpdatePing.kick(service)
         if (root != null) {
@@ -90,8 +97,10 @@ internal object ScreenAsk {
         }
         screen = mask(screenText(service))
         image = null
-        lastAnswer = ""
-        turns.clear()
+        if (android.os.SystemClock.elapsedRealtime() - closedAt > KEEP_MS) {
+            lastAnswer = ""
+            turns.clear()
+        }
         // Görüntü her zaman alınıyor. Önceden yalnız yazısı az ekranlarda
         // alınıyordu; WhatsApp'ta gönderilmiş bir haber resmi, sohbetin
         // yazısı yeterli sayıldığı için hiç görülmüyordu.
@@ -110,6 +119,7 @@ internal object ScreenAsk {
         // Kök pencerenin dışarı dokunuşu ve ✕ aynı anda gelebiliyor; ikinci çağrı boşa düşsün.
         val view = root ?: return
         val card = cardView
+        closedAt = android.os.SystemClock.elapsedRealtime()
         clearParts()
         handler.removeCallbacksAndMessages(null)
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -242,6 +252,7 @@ internal object ScreenAsk {
         card: LinearLayout,
         header: View,
         field: android.widget.EditText? = null,
+        bottomHandle: View? = null,
     ): Boolean {
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
         frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -258,6 +269,7 @@ internal object ScreenAsk {
         // Başlık aynı zamanda tutamak: kart altındaki yazıyı (çeviride aslını)
         // kapatabiliyor; başlıktan tutup her yöne, ekran dışına doğru da çekiliyor.
         header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
+        bottomHandle?.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
         // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
         QuickCursorService.raise()
         OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
@@ -394,9 +406,12 @@ internal object ScreenAsk {
         error.addView(errorActions, matchWidth(service, OverlayStyle.Space.XXS))
         content.addView(error)
 
-        var maxAnswer = (metrics.heightPixels * 0.40f).toInt()
         val scroll = object : ScrollView(service) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                // Klavye açıkken (bizim ya da WhatsApp'ın) cevap alanı kısa:
+                // yoksa kart klavyenin üstünde ekrana sığmıyordu.
+                val up = root?.let { OverlayStyle.keyboardVisible(it, service) } == true
+                val maxAnswer = (metrics.heightPixels * if (up) 0.18f else 0.35f).toInt()
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxAnswer, MeasureSpec.AT_MOST))
             }
         }.apply {
@@ -438,11 +453,27 @@ internal object ScreenAsk {
         }
         // Klavye açıkken cevap alanı kısalıyor: uzun bir cevap soru kutusunu
         // klavyenin altına itiyordu.
-        input.field.setOnFocusChangeListener { _, focused ->
-            maxAnswer = (metrics.heightPixels * if (focused) 0.18f else 0.40f).toInt()
-            scroll.requestLayout()
-        }
+        input.field.setOnFocusChangeListener { _, _ -> scroll.requestLayout() }
         card.addView(input.root, matchWidth(service, OverlayStyle.Space.SM))
+
+        // Alttan da tutup sürüklensin: kart yukarıda kalınca başlığa
+        // uzanmak zor, aşağı çekecek yer yoktu (kullanıcı 2026-12-05).
+        val grabber = FrameLayout(service).apply {
+            contentDescription = "Kartı taşı"
+            addView(
+                View(service).apply {
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = OverlayStyle.dp(service, 2).toFloat()
+                        setColor(p.stroke)
+                    }
+                },
+                FrameLayout.LayoutParams(OverlayStyle.dp(service, 36), OverlayStyle.dp(service, 4), Gravity.CENTER),
+            )
+        }
+        card.addView(
+            grabber,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, OverlayStyle.dp(service, 20)),
+        )
 
         answerText = answerView
         answerPanel = panel
@@ -456,7 +487,15 @@ internal object ScreenAsk {
         copiedLine = copied
         answer = answerView
 
-        if (!attach(service, p, frame, card, header, input.field)) clearParts()
+        if (!attach(service, p, frame, card, header, input.field, grabber)) {
+            clearParts()
+            return
+        }
+        // Yarım saat içinde yeniden açıldı: son cevap yerinde.
+        if (lastAnswer.isNotBlank()) {
+            panel.visibility = View.VISIBLE
+            showAnswer(lastAnswer)
+        }
     }
 
     /** Tam genişlikte, üstünde [topDp] boşluk bırakan yerleşim. */
@@ -1057,6 +1096,7 @@ location: yalnız "[Mahalle] Mah. [Cadde/Sokak] No:[..] [İlçe]"; site, blok, k
 Bilmediğini uydurma: mahalle, telefon, m², oda, tutar gibi eksik ya da emin olmadığın alanları boş bırak ve "missing" listesine kısa adıyla yaz."""
 
     private const val ASK_MODEL = "claude-sonnet-5-5"
+    private const val KEEP_MS = 30 * 60_000L
     private const val MODEL = "gpt-6-luna"
     private const val OLD_MODEL = "gpt-4o-mini"
     private val ZONE: ZoneId = ZoneId.of("Europe/Istanbul")
