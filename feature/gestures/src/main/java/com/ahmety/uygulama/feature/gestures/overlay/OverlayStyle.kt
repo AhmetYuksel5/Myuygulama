@@ -156,7 +156,10 @@ object OverlayStyle {
     /** Boyutlar, dp. */
     object Size {
         const val TOUCH = 48
-        const val CHIP = 40
+        // Çip ve küçük düğmelerin görünen boyu 32, dokunma alanı 40
+        // (kullanıcı 2026-12-05: yazıların altında ve üstünde boşluk çok fazla).
+        const val CHIP = 32
+        const val CHIP_TOUCH = 40
         const val BUTTON = 48
         const val BIG_BUTTON = 64
         const val ICON = 20
@@ -418,7 +421,7 @@ object OverlayStyle {
         style(this, TextRole.LABEL, p.onSurface, maxLines = 1)
         text = label
         gravity = Gravity.CENTER
-        minHeight = dp(context, Size.TOUCH)
+        minHeight = dp(context, Size.CHIP_TOUCH)
         val side = dp(context, Space.MD)
         setPadding(if (icon != null) dp(context, Space.SM) else side, 0, side, 0)
         compoundDrawablePadding = dp(context, Space.XS)
@@ -436,7 +439,7 @@ object OverlayStyle {
         val fill = if (selected) p.accentContainer else p.field
         val line = if (selected) p.accent else p.stroke
         val color = if (selected) p.onAccentContainer else p.onSurface
-        val inset = dp(context, (Size.TOUCH - Size.CHIP) / 2)
+        val inset = dp(context, (Size.CHIP_TOUCH - Size.CHIP) / 2)
         val pill = shape(context, fill, dp(context, Size.CHIP / 2).toFloat(), line)
         // Arka plan değişince Android dolguyu çizimin dolgusuyla değiştiriyor
         // (InsetDrawable yanlarda 0): yazı hapın kenarına yapışıyordu
@@ -514,7 +517,7 @@ object OverlayStyle {
         sendDescription: String,
         onSubmit: (String) -> Unit,
     ): InputRow {
-        val radius = dp(context, Size.TOUCH / 2).toFloat()
+        val radius = dp(context, Size.CHIP_TOUCH / 2).toFloat()
         val field = EditText(context).apply {
             style(this, TextRole.BODY_LARGE, p.onSurface)
             this.hint = hint
@@ -532,7 +535,7 @@ object OverlayStyle {
             isVerticalScrollBarEnabled = true
             gravity = Gravity.TOP or Gravity.START
             imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
-            minHeight = dp(context, Size.TOUCH)
+            minHeight = dp(context, Size.CHIP_TOUCH)
             // Odakta çizgi vurgu renginde: hangi kutuya yazıldığı belli olsun.
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_focused), shape(context, p.field, radius, p.accent))
@@ -542,7 +545,7 @@ object OverlayStyle {
                 setColor(p.accent)
                 setSize(dp(context, 2), 0)
             }
-            setPadding(dp(context, Space.MD), dp(context, Space.SM), dp(context, Space.MD), dp(context, Space.SM))
+            setPadding(dp(context, Space.MD), dp(context, Space.XS), dp(context, Space.MD), dp(context, Space.XS))
         }
         val send = SendButton(context, p).apply {
             contentDescription = sendDescription
@@ -580,7 +583,7 @@ object OverlayStyle {
             addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(
                 send,
-                LinearLayout.LayoutParams(dp(context, Size.TOUCH), dp(context, Size.TOUCH)).apply {
+                LinearLayout.LayoutParams(dp(context, Size.CHIP_TOUCH), dp(context, Size.CHIP_TOUCH)).apply {
                     marginStart = dp(context, Space.XS)
                 },
             )
@@ -1134,7 +1137,8 @@ object OverlayStyle {
      * Görünen daire 40, dokunma alanı 48: çiplerle aynı boy.
      */
     private class SendButton(context: Context, private val p: Palette) : ImageButton(context) {
-        private val inset = dp(context, (Size.TOUCH - Size.CHIP) / 2)
+        // Tek satırlık kutuyla aynı boy (40): yan yana eşit dursunlar.
+        private val inset = 0
 
         init {
             setImageResource(R.drawable.mz_ic_send)
@@ -1150,7 +1154,7 @@ object OverlayStyle {
             }
             background = RippleDrawable(ColorStateList.valueOf(p.ripple), InsetDrawable(oval, inset), null)
             imageTintList = ColorStateList.valueOf(if (enabled) p.onAccent else p.hint)
-            val pad = dp(context, (Size.TOUCH - Size.ICON) / 2)
+            val pad = dp(context, (Size.CHIP_TOUCH - Size.ICON) / 2)
             setPadding(pad, pad, pad, pad)
         }
 

@@ -338,11 +338,10 @@ internal object ScreenAsk {
         val header = OverlayStyle.header(
             service, p, "Ekrana sor", onClose = { close(service) }, trailing = agentButton,
         )
-        card.addView(
-            header,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = -OverlayStyle.dp(service, OverlayStyle.Space.XS) },
-        )
+        // Eksi üst boşluk Ajan düğmesinin üstünü kesiyordu; başlık satırı
+        // bunun yerine daha alçak.
+        header.minimumHeight = OverlayStyle.dp(service, OverlayStyle.Size.CHIP_TOUCH)
+        card.addView(header)
 
         // Hazır eylemler. Çiplerin görünmez 4 birimlik dokunma payı satır
         // aralığına ekleniyordu; satırlar arası görünür boşluk eşit kalsın.
@@ -1066,7 +1065,7 @@ internal object ScreenAsk {
     private val ACTIONS = listOf(
         "Çevir" to "Ekrandaki yabancı dildeki yazıyı Türkçeye çevir. Yalnız çeviriyi yaz.",
         "Cevap yaz" to "Bu bir yazışmaysa son gelen mesaja kısa, kibar, doğal bir Türkçe cevap taslağı yaz. Yalnız cevabı yaz.",
-        "Takvime ekle" to CALENDAR,
+        // "Takvime ekle" kaldırıldı (kullanıcı 2026-12-05); kod yerinde duruyor.
     )
     // "Ekran ajanı" burada değil: bir soru değil başka karta geçiş, kartta ayrı düğme.
 

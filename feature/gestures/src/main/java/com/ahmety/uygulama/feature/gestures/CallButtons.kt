@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.notification.StatusBarNotification
@@ -246,23 +247,61 @@ object CallButtons {
     private fun phoneLocked(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
 
+    /**
+     * Sıra (kullanıcı 2026-12-05: "Yanıtla'ya basınca görüşme açılmıyor"):
+     * önce sistemin kendi komutu (arama izni varsa en güvenilir yol), sonra
+     * bildirimin düğmesi. Android 14 arka plandan gönderilen bildirim
+     * düğmesini sessizce engelliyordu; gönderim "başarılı" görünüp hiçbir şey
+     * olmuyor, öbür yollar da denenmiyordu. Artık arka plan izniyle
+     * gönderiliyor ve bir saniye sonra telefon hâlâ çalıyorsa ekrandaki
+     * düğmeye basılıyor.
+     */
     private fun answer(service: AccessibilityService) {
-        if (answerIntent?.let { runCatching { it.send() }.isSuccess } == true) return
-        if (clickCallButton(service, ANSWER_WORDS)) return
         if (canControlCalls(service)) {
             @Suppress("DEPRECATION", "MissingPermission")
             runCatching { service.getSystemService(TelecomManager::class.java)?.acceptRingingCall() }
+        } else {
+            answerIntent?.let { sendAllowed(it) }
         }
+        handler.postDelayed({
+            if (stillRinging(service)) {
+                if (!clickCallButton(service, ANSWER_WORDS)) answerIntent?.let { sendAllowed(it) }
+            }
+        }, 1000L)
     }
 
     private fun decline(service: AccessibilityService) {
-        if (declineIntent?.let { runCatching { it.send() }.isSuccess } == true) return
-        if (clickCallButton(service, DECLINE_WORDS)) return
         if (canControlCalls(service)) {
             @Suppress("DEPRECATION", "MissingPermission")
             runCatching { service.getSystemService(TelecomManager::class.java)?.endCall() }
+        } else {
+            declineIntent?.let { sendAllowed(it) }
         }
+        handler.postDelayed({
+            if (stillRinging(service)) {
+                if (!clickCallButton(service, DECLINE_WORDS)) declineIntent?.let { sendAllowed(it) }
+            }
+        }, 1000L)
     }
+
+    /** Bildirim düğmesini arka plandan etkinlik açma izniyle gönderir. */
+    private fun sendAllowed(intent: PendingIntent): Boolean = runCatching {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val options = android.app.ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(
+                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED,
+                )
+                .toBundle()
+            intent.send(null, 0, null, null, null, null, options)
+        } else {
+            intent.send()
+        }
+    }.isSuccess
+
+    /** Zil hâlâ çalıyor mu: ses düzeni zil kipindeyse arama yanıtlanmadı. */
+    private fun stillRinging(service: AccessibilityService): Boolean =
+        service.getSystemService(android.media.AudioManager::class.java)?.mode ==
+            android.media.AudioManager.MODE_RINGTONE
 
     /** Ekrandaki arama penceresinde (ya da bildirimde) yazısı uyan düğmeye basar. */
     private fun clickCallButton(service: AccessibilityService, words: List<String>): Boolean {
