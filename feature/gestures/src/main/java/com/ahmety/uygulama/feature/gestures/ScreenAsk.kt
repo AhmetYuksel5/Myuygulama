@@ -78,7 +78,7 @@ internal object ScreenAsk {
             close(service)
             return true
         }
-        if (apiKey(service).isBlank()) {
+        if (apiKey(service).isBlank() && claudeKey(service).isBlank()) {
             // Yol tarifi yerine kart: ne eksik, ve doğrudan oraya götüren düğme.
             showMissingKey(service)
             return false
@@ -272,7 +272,7 @@ internal object ScreenAsk {
         val header = OverlayStyle.header(service, p, "Ekrana sor", onClose = { close(service) }, dragHandle = true)
         card.addView(header)
         card.addView(
-            OverlayStyle.statusLine(service, p, OverlayStyle.Status.WARNING, "OpenAI anahtarı eklenmemiş."),
+            OverlayStyle.statusLine(service, p, OverlayStyle.Status.WARNING, "Claude ya da OpenAI anahtarı eklenmemiş."),
             matchWidth(service, OverlayStyle.Space.XS),
         )
         val actions = OverlayStyle.wrapRow(service)
@@ -503,15 +503,17 @@ internal object ScreenAsk {
         return when {
             error is java.net.SocketTimeoutException -> "Bağlantı yavaş, cevap gelmedi. Biraz sonra yeniden dene."
             error is java.net.UnknownHostException -> "İnternet bağlantısı yok. Bağlanınca yeniden dene."
+            isKeyError(error) && text.startsWith("Claude") -> "Claude anahtarı geçersiz."
             isKeyError(error) -> "OpenAI anahtarı geçersiz."
-            "429" in text || "quota" in text -> "OpenAI kotası doldu."
+            "Claude: reddetti" in text -> "Yapay zekâ bu isteği cevaplamadı."
+            "429" in text || "quota" in text || "rate_limit" in text -> "Yapay zekâ şu an yoğun. Biraz sonra yeniden dene."
             else -> "Cevap alınamadı."
         }
     }
 
     private fun isKeyError(error: Throwable): Boolean {
         val text = error.message.orEmpty()
-        return "401" in text || "API key" in text
+        return "401" in text || "API key" in text || "x-api-key" in text || "authentication_error" in text
     }
 
     private fun copyAnswer(service: Context) {
@@ -570,11 +572,19 @@ internal object ScreenAsk {
         val id = ++requestId
         showLoading(if (search) "Ekrana bakıyorum, gerekirse internette arıyorum…" else "Ekrana bakıyorum…")
         val key = apiKey(service)
+        val claude = claudeKey(service)
+        val model = askModel(service)
         Thread {
             val result = runCatching {
-                // Arama yolu yeni arayüzden; o reddederse arama olmadan cevap.
-                val searched = if (search) runCatching { searchAnswer(key, prompt) }.getOrNull() else null
-                searched ?: complete(key, system(), userContent(prompt), json = false)
+                if (claude.isNotBlank()) {
+                    // Claude varsa o cevaplıyor (kullanıcı 2026-12-05: "bu model akıllı
+                    // değil, Opus veya Sonnet olsun"). Serbest soruda web araması açık.
+                    claudeAnswer(claude, model, prompt, search, json = false)
+                } else {
+                    // Arama yolu yeni arayüzden; o reddederse arama olmadan cevap.
+                    val searched = if (search) runCatching { searchAnswer(key, prompt) }.getOrNull() else null
+                    searched ?: complete(key, system(), userContent(prompt), json = false)
+                }
             }
             handler.post {
                 if (answer == null || id != requestId) return@post
@@ -600,8 +610,16 @@ internal object ScreenAsk {
         val id = ++requestId
         showLoading("Kayıt hazırlanıyor…")
         val key = apiKey(service)
+        val claude = claudeKey(service)
+        val model = askModel(service)
         Thread {
-            val result = runCatching { JSONObject(complete(key, system(), userContent(CALENDAR_RULES), json = true)) }
+            val result = runCatching {
+                if (claude.isNotBlank()) {
+                    JSONObject(jsonPart(claudeAnswer(claude, model, CALENDAR_RULES, search = false, json = true)))
+                } else {
+                    JSONObject(complete(key, system(), userContent(CALENDAR_RULES), json = true))
+                }
+            }
             handler.post {
                 if (answer == null || id != requestId) return@post
                 val again = { addToCalendar(service) }
@@ -881,6 +899,99 @@ internal object ScreenAsk {
         }
     }
 
+    private fun claudeKey(context: Context): String =
+        context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
+            .getString("claude_key", null).orEmpty().trim()
+
+    /** Anahtarlar ve modeller sayfasından seçilir; varsayılan Sonnet 5.5. */
+    private fun askModel(context: Context): String =
+        context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
+            .getString("ask_model", null)?.takeIf { it.isNotBlank() } ?: ASK_MODEL
+
+    /** Cevabın içinden JSON nesnesi: model bazen başına bir cümle ya da ``` ekliyor. */
+    private fun jsonPart(text: String): String {
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        check(start >= 0 && end > start) { "Boş cevap" }
+        return text.substring(start, end + 1)
+    }
+
+    /**
+     * Claude ile cevap. Ekranın yazısı ve görüntüsü birlikte gidiyor.
+     * [search] açıksa web araması aracı ekleniyor; arama uzun sürünce sunucu
+     * turu 'pause_turn' ile bölüyor, o zaman aynı içerikle devam ediliyor.
+     * Düşünme uyarlanır: basit soruda kısa, zor soruda uzun düşünüyor.
+     */
+    private fun claudeAnswer(key: String, model: String, prompt: String, search: Boolean, json: Boolean): String {
+        val content = JSONArray()
+        image?.let {
+            content.put(
+                JSONObject().put("type", "image").put(
+                    "source",
+                    JSONObject().put("type", "base64").put("media_type", "image/jpeg").put("data", it),
+                ),
+            )
+        }
+        val text = intro(prompt) + if (json) "\n\nYalnız JSON nesnesi yaz, başka hiçbir şey yazma." else ""
+        content.put(JSONObject().put("type", "text").put("text", text))
+        val messages = JSONArray().put(JSONObject().put("role", "user").put("content", content))
+        val answer = StringBuilder()
+        repeat(3) {
+            val payload = JSONObject().apply {
+                put("model", model)
+                put("max_tokens", 16000)
+                // Opus 5.5'te varsayılan 'medium'; ikisinde de açıkça veriliyor ki
+                // cevap hem düşünülmüş hem birkaç saniyede gelsin.
+                put("output_config", JSONObject().put("effort", "medium"))
+                put("system", system())
+                put("messages", messages)
+                // Güvenlik süzgeci reddederse uygun modele kendiliğinden geçsin.
+                put("fallbacks", "default")
+                if (search) {
+                    put(
+                        "tools",
+                        JSONArray().put(
+                            JSONObject().put("type", "web_search_20260318").put("name", "web_search").put("max_uses", 3),
+                        ),
+                    )
+                }
+            }
+            val request = Request.Builder()
+                .url("https://api.anthropic.com/v1/messages")
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01")
+                .header("anthropic-beta", "server-side-fallback-2026-07-01")
+                .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            http.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    val reason = runCatching {
+                        val error = JSONObject(body).getJSONObject("error")
+                        error.optString("type") + ": " + error.optString("message")
+                    }.getOrDefault("HTTP ${response.code}")
+                    throw IllegalStateException("Claude: HTTP ${response.code} $reason")
+                }
+                val reply = JSONObject(body)
+                val stop = reply.optString("stop_reason")
+                if (stop == "refusal") throw IllegalStateException("Claude: reddetti")
+                val blocks = reply.optJSONArray("content") ?: JSONArray()
+                for (i in 0 until blocks.length()) {
+                    val block = blocks.getJSONObject(i)
+                    if (block.optString("type") == "text") answer.append(block.optString("text"))
+                }
+                if (stop != "pause_turn") {
+                    check(answer.isNotBlank()) { "Boş cevap" }
+                    return answer.toString()
+                }
+                // Sunucu aramayı yarıda bıraktı: asistanın içeriğiyle aynen devam.
+                messages.put(JSONObject().put("role", "assistant").put("content", blocks))
+            }
+        }
+        check(answer.isNotBlank()) { "Boş cevap" }
+        return answer.toString()
+    }
+
     private fun apiKey(context: Context): String =
         context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
             .getString("openai_key", null).orEmpty().trim()
@@ -922,6 +1033,7 @@ Adres kuralları: "İstanbul" ve posta kodu yazılmaz; No'dan sonra virgül yok;
 location: yalnız "[Mahalle] Mah. [Cadde/Sokak] No:[..] [İlçe]"; site, blok, kat, daire, firma yazılmaz.
 Bilmediğini uydurma: mahalle, telefon, m², oda, tutar gibi eksik ya da emin olmadığın alanları boş bırak ve "missing" listesine kısa adıyla yaz."""
 
+    private const val ASK_MODEL = "claude-sonnet-5-5"
     private const val MODEL = "gpt-6-luna"
     private const val OLD_MODEL = "gpt-4o-mini"
     private val ZONE: ZoneId = ZoneId.of("Europe/Istanbul")
@@ -948,7 +1060,7 @@ Bilmediğini uydurma: mahalle, telefon, m², oda, tutar gibi eksik ya da emin ol
     private val http: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
             .build()
     }
 }

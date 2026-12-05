@@ -511,8 +511,18 @@ object OverlayStyle {
             this.hint = hint
             setHintTextColor(p.hint)
             highlightColor = p.accentContainer
-            imeOptions = EditorInfo.IME_ACTION_SEND
-            setSingleLine(true)
+            // Uzun soru yazılabilsin: yazdıkça beş satıra kadar büyüyor, sonra
+            // içinde kayıyor (kullanıcı 2026-12-05: "tek satırda yazmak zorunda
+            // kalıyorum"). Enter yeni satır; gönderme sağdaki düğmeyle.
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            isSingleLine = false
+            minLines = 1
+            maxLines = 5
+            isVerticalScrollBarEnabled = true
+            gravity = Gravity.TOP or Gravity.START
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             minHeight = dp(context, Size.TOUCH)
             // Odakta çizgi vurgu renginde: hangi kutuya yazıldığı belli olsun.
             background = StateListDrawable().apply {
@@ -544,9 +554,9 @@ object OverlayStyle {
                 }
             },
         )
-        field.setOnEditorActionListener { _, actionId, event ->
-            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
-            if (actionId == EditorInfo.IME_ACTION_SEND || enter) {
+        field.setOnEditorActionListener { _, actionId, _ ->
+            // Enter artık yeni satır; yalnız klavyenin "gönder" eylemi gönderiyor.
+            if (actionId == EditorInfo.IME_ACTION_SEND) {
                 submit()
                 true
             } else {
@@ -556,7 +566,8 @@ object OverlayStyle {
         send.setOnClickListener { submit() }
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            // Kutu büyüyünce gönder düğmesi en alt satırın yanında kalsın.
+            gravity = Gravity.BOTTOM
             addView(field, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             addView(
                 send,
@@ -734,13 +745,18 @@ object OverlayStyle {
      * klavye kapanınca sıfırlanır. [root] pencereye eklenmiş kök olmalı.
      */
     fun liftAboveKeyboard(root: View) {
+        // Kaldırma bir kez, kart yerindeyken ölçülen klavye payı kadar yapılıyor.
+        // Eskiden her pencere güncellemesinde gelen bindirme yeniden eklendiği
+        // için (erişilebilirlik penceresinde bindirme kart kalktıktan sonra da
+        // aynı geliyor) kart klavyeyle birlikte ekranın tepesine fırlıyordu
+        // (kullanıcı 2026-12-05).
         var lift = 0
         ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
             val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
             val overlap = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             val next = when {
                 !visible -> 0
-                overlap > 0 -> lift + overlap
+                lift == 0 && overlap > 0 -> overlap
                 else -> lift
             }
             val lp = view.layoutParams as? WindowManager.LayoutParams

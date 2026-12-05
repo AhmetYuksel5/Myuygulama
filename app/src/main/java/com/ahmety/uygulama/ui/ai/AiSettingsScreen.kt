@@ -66,6 +66,7 @@ data class AiKeysUiState(
     val claude: ProviderKeyState = ProviderKeyState(),
     val work: BridgeState = BridgeState(),
     val personal: BridgeState = BridgeState(),
+    val askModel: String = AiSettings.DEFAULT_ASK_MODEL,
 )
 
 @HiltViewModel
@@ -90,6 +91,7 @@ class AiSettingsViewModel @Inject constructor(
         openAi = ProviderKeyState(settings.configured, settings.maskedKey(), settings.model),
         gemini = ProviderKeyState(settings.geminiConfigured, settings.maskedGeminiKey(), settings.geminiModel),
         claude = ProviderKeyState(settings.claudeConfigured, settings.maskedClaudeKey(), settings.claudeModel),
+        askModel = settings.askModel,
         work = prev.work.copy(
             url = settings.driveBridgeUrl,
             configured = settings.driveBridgeConfigured,
@@ -125,6 +127,8 @@ class AiSettingsViewModel @Inject constructor(
         settings.claudeModel = value.ifBlank { AiSettings.DEFAULT_CLAUDE_MODEL }
         refresh()
     }
+
+    fun saveAskModel(value: String) { settings.askModel = value; refresh() }
 
     fun saveDriveBridge(url: String, token: String) {
         if (url.isNotBlank()) settings.driveBridgeUrl = url
@@ -208,7 +212,7 @@ fun AiSettingsScreen(
         item(key = "openai") {
             ProviderCard(
                 title = "OpenAI",
-                purpose = "Sözlük, Ekrana sor ve sesli yazma kullanır",
+                purpose = "Sözlük ve sesli yazma kullanır; Claude yoksa Ekrana sor da",
                 fieldLabel = "OpenAI anahtarı",
                 placeholder = "sk-…",
                 key = state.openAi,
@@ -236,7 +240,7 @@ fun AiSettingsScreen(
             Spacer(Modifier.height(MerkezSpacing.sm))
             ProviderCard(
                 title = "Claude",
-                purpose = "Ekran ajanı · daha güçlü",
+                purpose = "Ekrana sor ve ekran ajanı · daha güçlü",
                 fieldLabel = "Claude anahtarı",
                 placeholder = "sk-ant-…",
                 key = state.claude,
@@ -245,6 +249,24 @@ fun AiSettingsScreen(
                 onClearKey = viewModel::clearClaude,
                 onSaveModel = viewModel::saveClaudeModel,
             )
+        }
+
+        // Ekrana sor'un modeli ajanınkinden ayrı: tek soruluk iş, akıllı model.
+        item(key = "ask_model") {
+            Spacer(Modifier.height(MerkezSpacing.sm))
+            com.ahmety.uygulama.core.designsystem.SettingsGroup(
+                footer = if (state.claude.configured) null else "Claude anahtarı yokken Ekrana sor OpenAI ile çalışır.",
+            ) {
+                com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
+                    title = "Ekrana sor modeli",
+                    options = AiSettings.ASK_MODELS,
+                    selected = state.askModel.takeIf { it in AiSettings.ASK_MODELS } ?: AiSettings.DEFAULT_ASK_MODEL,
+                    onSelect = viewModel::saveAskModel,
+                    label = { if (it.contains("opus")) "Opus · en akıllı" else "Sonnet · hızlı" },
+                    summary = "Claude ile cevaplar; Opus daha yavaş ve pahalı",
+                    enabled = state.claude.configured,
+                )
+            }
         }
 
         item(key = "h_bridge") { SectionHeader("Google köprüleri") }

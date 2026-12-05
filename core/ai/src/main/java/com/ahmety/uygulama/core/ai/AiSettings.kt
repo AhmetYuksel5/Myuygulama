@@ -102,6 +102,15 @@ class AiSettings @Inject constructor(
 
     val claudeConfigured: Boolean get() = claudeApiKey.isNotBlank()
 
+    /**
+     * Ekrana sor'un Claude modeli (kullanıcı 2026-12-05: "Opus veya Sonnet
+     * olsun"). Ajan modelinden ayrı: ajan her adımda çağrıldığı için ucuz
+     * model, tek soruluk Ekrana sor için akıllı model.
+     */
+    var askModel: String
+        get() = prefs.getString(KEY_ASK_MODEL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_ASK_MODEL
+        set(value) = prefs.edit().putString(KEY_ASK_MODEL, value.trim()).apply()
+
     fun maskedClaudeKey(): String = mask(claudeApiKey)
 
     fun clearClaude() {
@@ -239,6 +248,9 @@ class AiSettings @Inject constructor(
         const val KEY_GEMINI_MODEL = "gemini_model"
         const val KEY_CLAUDE_API = "claude_key"
         const val KEY_CLAUDE_MODEL = "claude_model"
+        const val KEY_ASK_MODEL = "ask_model"
+        const val DEFAULT_ASK_MODEL = "claude-sonnet-5-5"
+        val ASK_MODELS = listOf("claude-sonnet-5-5", "claude-opus-5-5")
         const val KEY_AGENT_PROVIDER = "agent_provider"
         const val KEY_CLAUDE_ESCALATE = "claude_escalate"
         const val KEY_CLAUDE_PLANNER = "claude_planner"
