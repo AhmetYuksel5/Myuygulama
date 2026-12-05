@@ -200,6 +200,8 @@ object OverlayStyle {
 
     // ---- Ölçü, yazı tipi, hareket ----
 
+    private const val KEYBOARD_POLL_MS = 250L
+
     fun dp(context: Context, value: Number): Int =
         (value.toFloat() * context.resources.displayMetrics.density).roundToInt()
 
@@ -434,7 +436,12 @@ object OverlayStyle {
         val color = if (selected) p.onAccentContainer else p.onSurface
         val inset = dp(context, (Size.TOUCH - Size.CHIP) / 2)
         val pill = shape(context, fill, dp(context, Size.CHIP / 2).toFloat(), line)
+        // Arka plan değişince Android dolguyu çizimin dolgusuyla değiştiriyor
+        // (InsetDrawable yanlarda 0): yazı hapın kenarına yapışıyordu
+        // (kullanıcı 2026-12-05). Dolgu korunuyor.
+        val pad = intArrayOf(chip.paddingStart, chip.paddingTop, chip.paddingEnd, chip.paddingBottom)
         chip.background = RippleDrawable(ColorStateList.valueOf(p.ripple), InsetDrawable(pill, 0, inset, 0, inset), null)
+        chip.setPaddingRelative(pad[0], pad[1], pad[2], pad[3])
         chip.setTextColor(color)
         chip.isSelected = selected
         ViewCompat.setStateDescription(chip, if (selected) "Seçili" else null)
@@ -745,32 +752,86 @@ object OverlayStyle {
      * klavye kapanınca sıfırlanır. [root] pencereye eklenmiş kök olmalı.
      */
     fun liftAboveKeyboard(root: View) {
-        // Kaldırma bir kez, kart yerindeyken ölçülen klavye payı kadar yapılıyor.
-        // Eskiden her pencere güncellemesinde gelen bindirme yeniden eklendiği
-        // için (erişilebilirlik penceresinde bindirme kart kalktıktan sonra da
-        // aynı geliyor) kart klavyeyle birlikte ekranın tepesine fırlıyordu
-        // (kullanıcı 2026-12-05).
-        var lift = 0
-        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
-            val visible = insets.isVisible(WindowInsetsCompat.Type.ime())
-            val overlap = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
-            val next = when {
-                !visible -> 0
-                lift == 0 && overlap > 0 -> overlap
-                else -> lift
+        // Klavyenin yeri pencere boşluklarından (inset) değil, erişilebilirliğin
+        // pencere listesinden okunuyor. Boşluklar kayan klavyenin ara
+        // karelerinden geliyordu: önce birikip kartı tepeye fırlatıyor, sonra
+        // yarım açık klavyede donup kartı klavyenin altında bırakıyordu
+        // (kullanıcı 2026-12-05). Konum her seferinde baştan hesaplanıyor,
+        // birikme yok; klavye kapanınca kart kullanıcının bıraktığı yere dönüyor.
+        val handler = Handler(Looper.getMainLooper())
+        var lastTop: Int? = null
+        var baseY = 0
+        val check = object : Runnable {
+            override fun run() {
+                if (!root.isAttachedToWindow) return
+                val lp = root.layoutParams as? WindowManager.LayoutParams
+                if (lp != null && (lp.gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM) {
+                    val top = keyboardTop()
+                    if (top != lastTop) {
+                        val target = if (top == null) {
+                            baseY
+                        } else {
+                            if (lastTop == null) baseY = lp.y
+                            val screenH = screenSize(root.context).second
+                            max(baseY, screenH - top + dp(root.context, Space.XS))
+                        }
+                        lastTop = top
+                        if (target != lp.y) {
+                            lp.y = target
+                            runCatching { root.context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp) }
+                        }
+                    }
+                }
+                handler.postDelayed(this, KEYBOARD_POLL_MS)
             }
-            val lp = view.layoutParams as? WindowManager.LayoutParams
-            if (next != lift && lp != null && view.isAttachedToWindow) {
-                val delta = next - lift
-                val vertical = lp.gravity and Gravity.VERTICAL_GRAVITY_MASK
-                // BOTTOM'da y alttan ölçülür; ötekilerde yukarı çıkmak y'yi azaltır.
-                lp.y += if (vertical == Gravity.BOTTOM) delta else -delta
-                val wm = view.context.getSystemService(WindowManager::class.java)
-                if (wm != null && runCatching { wm.updateViewLayout(view, lp) }.isSuccess) lift = next
-            }
-            insets
         }
-        if (root.isAttachedToWindow) ViewCompat.requestApplyInsets(root)
+        root.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    handler.removeCallbacks(check)
+                    handler.post(check)
+                }
+                override fun onViewDetachedFromWindow(v: View) = handler.removeCallbacks(check)
+            },
+        )
+        if (root.isAttachedToWindow) handler.post(check)
+    }
+
+    /** Klavye penceresinin üst kenarı (ekran koordinatı); klavye kapalıysa null. */
+    private fun keyboardTop(): Int? {
+        val service = com.ahmety.uygulama.feature.gestures.QuickCursorService.current() ?: return null
+        val ime = runCatching { service.windows }.getOrNull()
+            ?.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ?: return null
+        val r = android.graphics.Rect()
+        ime.getBoundsInScreen(r)
+        return if (r.height() > 0) r.top else null
+    }
+
+    /**
+     * Pencere kutuya dokunulana kadar odak almıyor: kart açılınca alttaki
+     * uygulamanın (WhatsApp) klavyesi kapanıyordu, yazılan yarıda kalıyordu
+     * (kullanıcı 2026-12-05). Kutuya dokununca pencere odaklanabilir olup
+     * klavye açılıyor; geri tuşu da o andan sonra kartı kapatıyor.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    fun focusOnTouch(root: View, field: EditText) {
+        field.isFocusableInTouchMode = true
+        field.setOnTouchListener { v, event ->
+            val lp = root.layoutParams as? WindowManager.LayoutParams
+            if (event.actionMasked == MotionEvent.ACTION_UP && lp != null &&
+                (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0
+            ) {
+                lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                runCatching { root.context.getSystemService(WindowManager::class.java)?.updateViewLayout(root, lp) }
+                v.post {
+                    field.requestFocus()
+                    (field.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)
+                        ?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT)
+                }
+            }
+            false
+        }
     }
 
     /**

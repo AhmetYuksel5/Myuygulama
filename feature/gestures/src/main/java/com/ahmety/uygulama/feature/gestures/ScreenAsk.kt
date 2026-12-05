@@ -241,17 +241,20 @@ internal object ScreenAsk {
         frame: FrameLayout,
         card: LinearLayout,
         header: View,
+        field: android.widget.EditText? = null,
     ): Boolean {
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
         frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // Yazı girilen kart altta, başparmağın yanında; klavye açılınca onun üstüne çıkıyor.
-        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = true)
+        // Kutuya dokunulana kadar odak almıyor; bkz. OverlayStyle.focusOnTouch.
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = field == null)
         val added = runCatching { manager.addView(frame, params) }.isSuccess
         if (!added) return false
         root = frame
         cardView = card
         palette = p
         OverlayStyle.liftAboveKeyboard(frame)
+        field?.let { OverlayStyle.focusOnTouch(frame, it) }
         // Başlık aynı zamanda tutamak: kart altındaki yazıyı (çeviride aslını)
         // kapatabiliyor; başlıktan tutup her yöne, ekran dışına doğru da çekiliyor.
         header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
@@ -434,7 +437,7 @@ internal object ScreenAsk {
         copiedLine = copied
         answer = answerView
 
-        if (!attach(service, p, frame, card, header)) clearParts()
+        if (!attach(service, p, frame, card, header, input.field)) clearParts()
     }
 
     /** Tam genişlikte, üstünde [topDp] boşluk bırakan yerleşim. */
