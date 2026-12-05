@@ -25,8 +25,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
@@ -89,7 +92,21 @@ class MainActivity : ComponentActivity() {
         web = WebView(this)
         web.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         web.setBackgroundColor(ContextCompat.getColor(this, R.color.zemin))
-        setContentView(web)
+        // WebView kendi iç boşluğunu (padding) içeriğe uygulamaz → boşluk sarmalayıcı kaba verilir.
+        val kap = FrameLayout(this)
+        kap.setBackgroundColor(ContextCompat.getColor(this, R.color.zemin))
+        kap.addView(web)
+        setContentView(kap)
+        // ÇENTİK PAYI (kullanıcı 2026-12-05: "en üstte çentik payı bırakmamış, üst üste geliyorlar"): targetSdk 35'te
+        // Android 15 pencereyi kenardan kenara çizer, sayfa saat/pil çubuğunun ve alt gezinme çubuğunun ALTINA girer.
+        // Sistem çubukları + çentik kadar iç boşluk verilir; klavye açıkken alt boşluk klavye yüksekliği olur
+        // (kenardan kenara modda adjustResize çalışmaz, giriş kutusu klavyenin altında kalırdı).
+        ViewCompat.setOnApplyWindowInsetsListener(kap) { v, ins ->
+            val s = ins.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val k = ins.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(s.left, s.top, s.right, maxOf(s.bottom, k.bottom))
+            WindowInsetsCompat.CONSUMED
+        }
 
         with(web.settings) {
             javaScriptEnabled = true
