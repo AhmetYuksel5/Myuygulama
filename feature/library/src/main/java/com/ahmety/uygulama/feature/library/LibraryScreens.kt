@@ -352,12 +352,12 @@ private fun NoteImage(path: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Okuma listesinin iki sayfası; segmentle değişir, başlık sabit kalır. */
+/** Pocket'ın iki sayfası; segmentle değişir, başlık sabit kalır. */
 private enum class PocketPage { Articles, Quotes }
 
 /**
- * Okuma listesi (eski adı 'Pocket'): kaydedilen makaleler, makalelerde
- * işaretlenen alıntılar ve elle seçilmiş öneriler.
+ * Pocket: kaydedilen makaleler, makalelerde işaretlenen alıntılar ve
+ * çevrimiçi akışlardan sürekli yenilenen okuma önerileri (Keşfet).
  */
 @Composable
 fun PocketRoute(
@@ -372,6 +372,22 @@ fun PocketRoute(
     var page by rememberSaveable { mutableStateOf(PocketPage.Articles) }
     val snackbar = rememberMerkezSnackbar()
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    // Keşfet: önce önbellekteki liste hemen çiziliyor, ardından eskiyse
+    // arka planda tazeleniyor.
+    var feed by remember { mutableStateOf(emptyList<FeedItem>()) }
+    var feedLoading by remember { mutableStateOf(false) }
+    fun loadFeed(force: Boolean) {
+        scope.launch {
+            feedLoading = true
+            if (feed.isEmpty()) feed = ReadingFeed.cached(context)
+            feed = ReadingFeed.refresh(context, force)
+            feedLoading = false
+        }
+    }
+    LaunchedEffect(Unit) { loadFeed(force = false) }
 
     // Silme geri alınabilir: kayıt hemen gizlenir, 'Geri al' gelmezse
     // silinir. Kimlik kümede kalıyor, çünkü veritabanı akışı kaydı bir an
@@ -395,9 +411,23 @@ fun PocketRoute(
     val showFab = state.loaded && !(page == PocketPage.Articles && articles.isEmpty())
 
     MerkezScreen(
-        title = "Okuma listesi",
+        title = "Pocket",
         modifier = modifier,
         gutter = false,
+        actions = {
+            if (page == PocketPage.Articles) {
+                if (feedLoading) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.padding(horizontal = MerkezSpacing.sm).size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    IconButton(onClick = { loadFeed(force = true) }) {
+                        Icon(MerkezIcons.Refresh, contentDescription = "Yenile")
+                    }
+                }
+            }
+        },
         floatingActionButton = {
             if (showFab) {
                 ExtendedFloatingActionButton(
@@ -438,7 +468,6 @@ fun PocketRoute(
                     item(key = "quotes-empty") {
                         MerkezEmptyState(
                             title = "Alıntı yok",
-                            description = "Makalede bir yeri işaretleyince burada görünür.",
                             glyph = { MerkezGlyphs.Quote() },
                         )
                     }
@@ -467,7 +496,6 @@ fun PocketRoute(
                     item(key = "articles-empty") {
                         MerkezEmptyState(
                             title = "Kaydedilen makale yok",
-                            description = "Bir sayfanın adresini yapıştırıp kaydet.",
                             glyph = { MerkezGlyphs.Pages() },
                             actionLabel = "Makale kaydet",
                             onAction = onAddArticle,
@@ -489,9 +517,33 @@ fun PocketRoute(
                     )
                 }
 
-                // Pocket'ın keşif akışı kapandı; öneriler elle seçilmiş ve
-                // uygulamanın içinde duruyor. Kaydedilenler listeden düşüyor.
+                // Keşfet: çevrimiçi akışlardan gelen güncel okumalar.
+                // Kaydedilenler listeden düşüyor.
                 val saved = state.articles.mapNotNull { it.source }.toSet()
+                val live = feed.filterNot { it.url in saved }
+                if (live.isNotEmpty()) {
+                    item(key = "feed-header") {
+                        SectionHeader(
+                            text = "Keşfet",
+                            modifier = Modifier.padding(
+                                start = MerkezSpacing.xxs,
+                                end = MerkezSpacing.gutter,
+                            ),
+                        )
+                    }
+                    items(live, key = { "feed:" + it.url }) { item ->
+                        SuggestionRow(
+                            modifier = Modifier.animateItem(),
+                            title = item.title,
+                            note = feedMeta(item),
+                            saving = saving == item.url,
+                            onOpen = { runCatching { uriHandler.openUri(item.url) } },
+                            onSave = { viewModel.saveSuggestion(item.url) },
+                        )
+                    }
+                }
+                // Elle seçilmiş klasikler: akış gelmezse (ilk açılış, internet
+                // yok) sayfa boş kalmasın.
                 val open = ARTICLE_SUGGESTIONS.filterNot { it.url in saved }
                 if (open.isNotEmpty()) {
                     item(key = "suggestions-header") {
@@ -499,7 +551,7 @@ fun PocketRoute(
                         // sayfa kenarsız olduğu için satırların 20'lik
                         // hizasına buradan tamamlanıyor.
                         SectionHeader(
-                            text = "Öneriler",
+                            text = "Klasikler",
                             modifier = Modifier.padding(
                                 start = MerkezSpacing.xxs,
                                 end = MerkezSpacing.gutter,
@@ -509,8 +561,10 @@ fun PocketRoute(
                     items(open, key = { it.url }) { suggestion ->
                         SuggestionRow(
                             modifier = Modifier.animateItem(),
-                            suggestion = suggestion,
+                            title = suggestion.title,
+                            note = suggestion.note,
                             saving = saving == suggestion.url,
+                            onOpen = { runCatching { uriHandler.openUri(suggestion.url) } },
                             onSave = { viewModel.saveSuggestion(suggestion.url) },
                         )
                     }
@@ -658,16 +712,19 @@ private fun RowMenu(onOpenOriginal: (() -> Unit)?, onDelete: () -> Unit) {
 /** Önerilen bir yazı: tek dokunuşla kaydedilip listeye giriyor. */
 @Composable
 private fun SuggestionRow(
-    suggestion: ArticleSuggestion,
+    title: String,
+    note: String,
     saving: Boolean,
+    onOpen: () -> Unit,
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
         MerkezListRow(
-            headline = suggestion.title,
+            headline = title,
             headlineMaxLines = 3,
-            meta = suggestion.note,
+            meta = note,
+            onClick = onOpen,
             contentPadding = PaddingValues(
                 horizontal = MerkezSpacing.gutter,
                 vertical = MerkezSpacing.sm,
@@ -1112,3 +1169,16 @@ private val ARTICLE_SUGGESTIONS = listOf(
         url = "https://www.structuredprocrastination.com/",
     ),
 )
+
+/** "Kaynak · 3 gün önce" — tarih yoksa yalnız kaynak. */
+private fun feedMeta(item: FeedItem): String {
+    if (item.published <= 0L) return item.source
+    val days = ((System.currentTimeMillis() - item.published) / 86_400_000L).coerceAtLeast(0)
+    val age = when {
+        days == 0L -> "bugün"
+        days == 1L -> "dün"
+        days < 30 -> "$days gün önce"
+        else -> "${days / 30} ay önce"
+    }
+    return "${item.source} · $age"
+}

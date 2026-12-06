@@ -43,7 +43,7 @@ import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.model.Habit
 
 /**
- * Alışkanlıklar: Diğer › Alışkanlıklar.
+ * Alışkanlık: alt çubukta kendi sekmesi.
  *
  * Liste, detay ve arşiv aynı rotanın içinde açılıyor. Gezinme grafiğine
  * yeni rota koymadık: alışkanlıklar zaten Diğer'in altında bir alt sayfa
@@ -252,7 +252,6 @@ private fun HabitsListScreen(
             item(key = "bos") {
                 MerkezEmptyState(
                     title = "Henüz alışkanlık yok",
-                    description = "Her gün ya da haftanın bazı günleri yapmak istediğin bir şeyi ekle.",
                     glyph = { MerkezGlyphs.Habit() },
                     actionLabel = "Alışkanlık ekle",
                     onAction = onAdd,
@@ -285,7 +284,7 @@ private fun HabitsListScreen(
 
     if (empty) {
         MerkezScreen(
-            title = "Alışkanlıklar",
+            title = "Alışkanlık",
             onBack = onBack,
             modifier = modifier,
             actions = actions,
@@ -293,7 +292,7 @@ private fun HabitsListScreen(
         )
     } else {
         MerkezScreen(
-            title = "Alışkanlıklar",
+            title = "Alışkanlık",
             onBack = onBack,
             modifier = modifier,
             actions = actions,
@@ -345,7 +344,6 @@ private fun ArchiveScreen(
             item(key = "bos") {
                 MerkezEmptyState(
                     title = "Arşiv boş",
-                    description = "Arşive kaldırdığın alışkanlıklar burada durur, serileri silinmez.",
                     glyph = { MerkezGlyphs.Inbox() },
                 )
             }

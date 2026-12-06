@@ -37,9 +37,19 @@ import com.ahmety.uygulama.ui.permissions.isEdgeServiceStuck
 import com.ahmety.uygulama.ui.permissions.isEdgeServiceWorking
 import com.ahmety.uygulama.ui.permissions.permissionSpecs
 import com.ahmety.uygulama.ui.update.UpdateUiState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 
 /**
- * Diğer sekmesinin dikkat isteyen durumları.
+ * Ayarlar sekmesinin dikkat isteyen durumları.
  *
  * Alt çubuktaki nokta rozeti ile bu sayfanın durum kartı aynı hesabı
  * kullanıyor; ikisi ayrı hesaplasaydı rozet yanarken kart "her şey yolunda"
@@ -64,7 +74,7 @@ fun readMoreAttention(context: Context): MoreAttention = MoreAttention(
 )
 
 /**
- * Diğer sayfası: araçlar, ayarlar ve sorun giderme.
+ * Ayarlar sayfası: araçlar, ayarlar ve sorun giderme.
  *
  * Eskiden gruplanmamış bir listeydi ve güncelleme sağ üstte etiketsiz bir
  * simgeydi. Şimdi önce yalnız dikkat isteyen şeyleri söyleyen bir durum
@@ -141,12 +151,15 @@ fun MoreScreen(
     val available = updateState.available
     val version = updateState.currentVersion
 
-    MerkezScreen(title = "Diğer", modifier = modifier) {
+    // Başlık yok (kullanıcı "Diğer" yazısını istemedi); sürüm ve güncelleme
+    // ayrı bir satır kaplamasın diye sağ üstte küçük bir çip.
+    MerkezScreen(
+        title = "",
+        modifier = modifier,
+        actions = { VersionChip(version = version, hasUpdate = available != null, checking = updateState.checking, onClick = onOpenUpdate) },
+    ) {
         item(key = "durum") {
             val lines = buildList {
-                if (available != null) {
-                    add(StatusLineSpec("Yeni sürüm var: ${available.versionName}", StatusTone.Neutral, "Güncelle", onOpenUpdate))
-                }
                 // Hizmet de izin listesinde sayılıyor; kapalıysa aşağıda kendi
                 // satırı var, burada ikinci kez sayılırsa tek sorun iki konu görünür.
                 val otherMissing = attention.missingPermissions - (if (attention.serviceOff) 1 else 0)
@@ -168,37 +181,28 @@ fun MoreScreen(
                     add(StatusLineSpec(text, StatusTone.Error, "Aç", ::openAccessibilitySettings))
                 }
             }
+            // Sorun yoksa kart hiç görünmüyor; "her şey yolunda" yalnız yer kaplıyordu.
             when {
-                lines.isEmpty() -> StatusCard(
-                    title = "Her şey yolunda",
-                    tone = StatusTone.Ok,
-                    summary = if (version.isNotBlank()) "Sürüm $version" else null,
-                )
+                lines.isEmpty() -> Unit
                 // Tek konu varsa başlık o konunun kendisi, eylemi kartın düğmesi.
                 lines.size == 1 -> {
                     val only = lines.first()
                     StatusCard(
                         title = only.text,
-                        tone = if (only.tone == StatusTone.Neutral) StatusTone.Neutral else StatusTone.Warning,
+                        tone = StatusTone.Warning,
                         actionLabel = only.actionLabel,
                         onAction = only.onAction,
                     )
                 }
                 else -> StatusCard(
                     title = "${lines.size} konu dikkat istiyor",
-                    tone = if (lines.any { it.tone != StatusTone.Neutral }) StatusTone.Warning else StatusTone.Neutral,
+                    tone = StatusTone.Warning,
                     lines = lines,
                 )
             }
         }
 
         settingsGroup(key = "gunluk", title = "Günlük") {
-            SettingsNavRow(
-                title = "Alışkanlıklar",
-                icon = MerkezIcons.Flame,
-                iconTone = IconTone.Daily,
-                onClick = { onNavigate(Route.HABITS) },
-            )
             SettingsSwitchRow(
                 title = "Takvim bildirimi",
                 icon = MerkezIcons.Calendar,
@@ -297,22 +301,6 @@ fun MoreScreen(
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.SYNC) },
             )
-            SettingsNavRow(
-                title = "Güncelleme",
-                // İnternet yokken de "güncel" demiş olmamak için yalnız
-                // denetim sonucu kesinse söylüyoruz; açılış denetimi ağ
-                // hatasını yeni sürüm yokmuş gibi döndürüyor.
-                summary = when {
-                    available != null -> "Yeni sürüm hazır"
-                    updateState.checking -> "Denetleniyor…"
-                    else -> null
-                },
-                icon = MerkezIcons.Download,
-                iconTone = IconTone.Neutral,
-                value = if (version.isNotBlank()) "Sürüm $version" else null,
-                badge = if (available != null) "Yeni" else null,
-                onClick = onOpenUpdate,
-            )
         }
 
         settingsGroup(key = "gelismis", title = "Gelişmiş") {
@@ -322,6 +310,39 @@ fun MoreScreen(
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.TROUBLESHOOT) },
             )
+        }
+    }
+}
+
+/**
+ * Sağ üstteki sürüm çipi: simge ve küçük sürüm numarası. Yeni sürüm varsa
+ * vurgu renginde "Yeni" yazıyor; dokununca güncelleme penceresi açılıyor.
+ */
+@Composable
+private fun VersionChip(version: String, hasUpdate: Boolean, checking: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.extraLarge,
+        color = if (hasUpdate) colors.primaryContainer else colors.surfaceContainerHigh,
+        contentColor = if (hasUpdate) colors.onPrimaryContainer else colors.onSurfaceVariant,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                if (checking) MerkezIcons.Refresh else MerkezIcons.Download,
+                contentDescription = "Güncelleme",
+                modifier = Modifier.size(16.dp),
+            )
+            val label = when {
+                hasUpdate -> "Yeni"
+                version.isNotBlank() -> version
+                else -> null
+            }
+            if (label != null) Text(label, style = MaterialTheme.typography.labelMedium)
         }
     }
 }

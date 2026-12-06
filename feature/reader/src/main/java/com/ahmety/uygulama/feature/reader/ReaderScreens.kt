@@ -203,7 +203,7 @@ fun SaveArticleDialog(
         if (state.saving) {
             viewModel.continueInBackground(
                 onSaved = { id ->
-                    snackbar.show("Okuma listesine kaydedildi", actionLabel = "Aç", onAction = { onSaved(id) })
+                    snackbar.show("Pocket'a kaydedildi", actionLabel = "Aç", onAction = { onSaved(id) })
                 },
                 onFailed = { snackbar.show("Bu sayfa okunamadı") },
             )

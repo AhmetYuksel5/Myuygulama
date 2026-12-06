@@ -32,6 +32,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -197,7 +198,7 @@ fun WordCard(
                                 )
                                 .padding(
                                     horizontal = MerkezSpacing.gutter,
-                                    vertical = MerkezSpacing.md,
+                                    vertical = if (revealed) MerkezSpacing.sm else MerkezSpacing.md,
                                 ),
                         ) {
                             if (revealed) {
@@ -467,89 +468,75 @@ private fun CardActions(
     val moreExamples = onMoreExamples.takeIf { !empty }
     if (main == null && moreExamples == null && onGenerateImage == null) return
 
-    FlowRow(
+    // Tek sıra, yalnız simgeler: yazılı düğmeler iki satıra taşıp açık
+    // kartın okunacak alanını daraltıyordu. Adı uzun basınca çıkıyor.
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = MerkezSpacing.md,
-                end = MerkezSpacing.md,
-                bottom = MerkezSpacing.sm,
-            ),
-        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
-        itemVerticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = MerkezSpacing.xs, vertical = MerkezSpacing.xxs),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (main != null) {
-            // Kartın en çok basılan yeri; renkli bir yazı olarak durunca
-            // basılabilir olduğu belli değildi, o yüzden tonlu düğme.
-            FilledTonalButton(enabled = !enriching, onClick = main) {
-                Text(
-                    when {
-                        enriching -> "Getiriliyor…"
-                        empty -> "Anlamını getir"
-                        else -> "Soru sor"
-                    },
-                )
-            }
+        if (enriching || imaging) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .padding(horizontal = MerkezSpacing.sm)
+                    .size(MerkezSizes.progressInline),
+                strokeWidth = PROGRESS_STROKE,
+            )
         }
         if (moreExamples != null) {
-            // Üç örnek çoğu zaman yetiyor ama yetmediğinde menüyü açmak
-            // gerekiyordu; şimdi kartın kendisinde.
-            ActionTextButton(
-                label = if (enriching) "Getiriliyor…" else "Örnek ekle",
+            CardIconAction(
+                label = "Örnek ekle",
                 icon = MerkezIcons.Add,
                 enabled = !enriching,
                 onClick = moreExamples,
             )
         }
         if (onGenerateImage != null) {
-            if (imaging) {
-                Row(
-                    modifier = Modifier.heightIn(min = MerkezSizes.touch),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(MerkezSizes.progressInline),
-                        strokeWidth = PROGRESS_STROKE,
-                    )
-                    Spacer(Modifier.width(MerkezSpacing.xs))
-                    Text(
-                        text = "Görsel üretiliyor…",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                ActionTextButton(
-                    label = if (hasImage) "Görseli yenile" else "Görsel üret",
-                    icon = MerkezIcons.Image,
-                    enabled = true,
-                    onClick = onGenerateImage,
-                )
-            }
+            CardIconAction(
+                label = if (hasImage) "Görseli yenile" else "Görsel üret",
+                icon = MerkezIcons.Image,
+                enabled = !imaging,
+                onClick = onGenerateImage,
+            )
+        }
+        if (main != null) {
+            CardIconAction(
+                label = if (empty) "Anlamını getir" else "Soru sor",
+                icon = if (empty) MerkezIcons.Sparkle else MerkezIcons.Chat,
+                enabled = !enriching,
+                tonal = true,
+                onClick = main,
+            )
         }
     }
 }
 
+/** Kart eylemi: simge düğmesi; adı uzun basınca ipucu olarak görünüyor. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ActionTextButton(
+private fun CardIconAction(
     label: String,
     icon: ImageVector,
     enabled: Boolean,
     onClick: () -> Unit,
+    tonal: Boolean = false,
 ) {
-    TextButton(
-        enabled = enabled,
-        onClick = onClick,
-        contentPadding = ButtonDefaults.TextButtonWithIconContentPadding,
+    androidx.compose.material3.TooltipBox(
+        positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = { PlainTooltip { Text(label) } },
+        state = androidx.compose.material3.rememberTooltipState(),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(ButtonDefaults.IconSize),
-        )
-        Spacer(Modifier.width(ButtonDefaults.IconSpacing))
-        Text(label)
+        if (tonal) {
+            androidx.compose.material3.FilledTonalIconButton(onClick = onClick, enabled = enabled) {
+                Icon(icon, contentDescription = label, modifier = Modifier.size(MerkezSizes.iconSmall))
+            }
+        } else {
+            androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled) {
+                Icon(icon, contentDescription = label, modifier = Modifier.size(MerkezSizes.iconSmall))
+            }
+        }
     }
 }
 

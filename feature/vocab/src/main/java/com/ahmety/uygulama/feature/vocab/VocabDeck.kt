@@ -29,7 +29,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -92,6 +94,7 @@ internal fun VocabDeck(
     onMenu: (VocabWord) -> Unit,
     onAdd: () -> Unit,
     onOpenAiKeys: () -> Unit,
+    onRevealedChange: (Boolean) -> Unit = {},
 ) {
     val top = state.deck.firstOrNull()
     if (top == null) {
@@ -111,6 +114,9 @@ internal fun VocabDeck(
     // Alttaki düğmeye basınca kart da aynı yöne uçuyor; komut karta bu
     // durumla gidiyor, karar kartın kendi uçuşu bitince veriliyor.
     var command by remember(key) { mutableStateOf<SwipeDirection?>(null) }
+    // Kart açıkken sayaç gizli ve karar çubuğu yalnız simge: açık yüzün
+    // okunacak alanı altta ve üstteki şeritler yüzünden çok daralıyordu.
+    var open by remember(key) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
         Box(
@@ -150,9 +156,13 @@ internal fun VocabDeck(
                     }
                 },
                 onLongPress = { onMenu(top) },
+                onRevealedChange = {
+                    open = it
+                    onRevealedChange(it)
+                },
             )
         }
-        if (state.progressTotal > 0) {
+        if (state.progressTotal > 0 && !open) {
             val current = (state.progressDone + 1).coerceAtMost(state.progressTotal)
             Text(
                 text = "$current/${state.progressTotal}",
@@ -166,6 +176,7 @@ internal fun VocabDeck(
         }
         DecisionBar(
             enabled = command == null,
+            compact = open,
             onDecide = { command = it },
         )
     }
@@ -196,19 +207,19 @@ private fun BackSlab() {
  * aynı sırada. Tek dolu düğme 'Öğrendim': destenin asıl hedefi o.
  */
 @Composable
-private fun DecisionBar(enabled: Boolean, onDecide: (SwipeDirection) -> Unit) {
+private fun DecisionBar(enabled: Boolean, compact: Boolean, onDecide: (SwipeDirection) -> Unit) {
     val decision = MaterialTheme.merkezColors
     Column {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = MerkezSpacing.sm, vertical = MerkezSpacing.xs),
+                .padding(horizontal = MerkezSpacing.sm, vertical = if (compact) MerkezSpacing.xxs else MerkezSpacing.xs),
             horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
         ) {
             val buttonModifier = Modifier
                 .weight(1f)
-                .height(MerkezSizes.rowOneLine)
+                .height(if (compact) 40.dp else MerkezSizes.rowOneLine)
             FilledTonalButton(
                 onClick = { onDecide(SwipeDirection.Left) },
                 enabled = enabled,
@@ -218,14 +229,14 @@ private fun DecisionBar(enabled: Boolean, onDecide: (SwipeDirection) -> Unit) {
                     containerColor = decision.decisionStudied.copy(alpha = 0.14f),
                     contentColor = decision.decisionStudied,
                 ),
-            ) { DecisionLabel(MerkezIcons.ArrowLeft, "Çalıştım") }
+            ) { DecisionLabel(MerkezIcons.ArrowLeft, "Çalıştım", compact) }
             TextButton(
                 onClick = { onDecide(SwipeDirection.Down) },
                 enabled = enabled,
                 modifier = buttonModifier,
                 contentPadding = DecisionPadding,
                 colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionIgnored),
-            ) { DecisionLabel(MerkezIcons.ArrowDown, "Önemsiz") }
+            ) { DecisionLabel(MerkezIcons.ArrowDown, "Önemsiz", compact) }
             Button(
                 onClick = { onDecide(SwipeDirection.Up) },
                 enabled = enabled,
@@ -235,14 +246,14 @@ private fun DecisionBar(enabled: Boolean, onDecide: (SwipeDirection) -> Unit) {
                     containerColor = decision.decisionLearned,
                     contentColor = decision.onFill,
                 ),
-            ) { DecisionLabel(MerkezIcons.ArrowUp, "Öğrendim") }
+            ) { DecisionLabel(MerkezIcons.ArrowUp, "Öğrendim", compact) }
             TextButton(
                 onClick = { onDecide(SwipeDirection.Right) },
                 enabled = enabled,
                 modifier = buttonModifier,
                 contentPadding = DecisionPadding,
                 colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionLater),
-            ) { DecisionLabel(MerkezIcons.ArrowRight, "Sonra") }
+            ) { DecisionLabel(MerkezIcons.ArrowRight, "Sonra", compact) }
         }
     }
 }
@@ -251,10 +262,10 @@ private val DecisionPadding = PaddingValues(horizontal = MerkezSpacing.xxs)
 
 /** Simge üstte, ad altta: dört düğme dar ekrana yan yana sığsın. */
 @Composable
-private fun DecisionLabel(icon: ImageVector, label: String) {
+private fun DecisionLabel(icon: ImageVector, label: String, compact: Boolean) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(MerkezSizes.iconSmall))
-        Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        Icon(icon, contentDescription = if (compact) label else null, modifier = Modifier.size(MerkezSizes.iconSmall))
+        if (!compact) Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
     }
 }
 
@@ -384,6 +395,7 @@ private fun SwipeableCard(
     command: SwipeDirection?,
     onDecide: (SwipeDirection, revealed: Boolean) -> Unit,
     onLongPress: () -> Unit,
+    onRevealedChange: (Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
     val reduced = rememberReducedMotion()
@@ -398,6 +410,10 @@ private fun SwipeableCard(
     // Anlamı açtıysan hatırlayamadın demektir; karar bunu da taşıyor,
     // program kademeyi ilerletmiyor.
     var revealed by remember(key) { mutableStateOf(false) }
+    val latestReveal by rememberUpdatedState(onRevealedChange)
+    LaunchedEffect(revealed) { latestReveal(revealed) }
+    // Deste boşalıp kart ekrandan kalkınca üstteki seçiciler geri gelsin.
+    DisposableEffect(Unit) { onDispose { latestReveal(false) } }
     var offsetX by remember(key) { mutableFloatStateOf(0f) }
     var offsetY by remember(key) { mutableFloatStateOf(0f) }
     var dismissed by remember(key) { mutableStateOf(false) }

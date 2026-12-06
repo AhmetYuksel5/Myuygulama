@@ -69,7 +69,7 @@ internal object RecentAppsPanel {
     private var grid: View? = null
     private var hint: TextView? = null
     private var countLabel: TextView? = null
-    private var settingsButton: TextView? = null
+    private var settingsButton: android.widget.ImageButton? = null
     private var undoStrip: View? = null
     private val cards = mutableListOf<View>()
     private var settingsMode = false
@@ -97,8 +97,11 @@ internal object RecentAppsPanel {
             return true
         }
         // İçinde olunan uygulama da listede: en yeni kart, "Açık" işaretli.
+        // MyUygulama da dahil: kendi paketimiz dışlanınca öndeyken ne "açık"
+        // kart oluyor ne de listede görünüyordu (others ilk kaydı atlıyor);
+        // bazen görünüp bazen görünmemesi buradandı.
         current = AppHistory.appFor(service, runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull())
-            ?.takeIf { it != service.packageName && AppHistory.snapshot(service, 1).firstOrNull() == it }
+            ?.takeIf { AppHistory.snapshot(service, 1).firstOrNull() == it }
         // Kartında güncel görüntüsü olsun: panel görüntü alındıktan sonra açılıyor.
         if (opening) return true
         if (current != null) {
@@ -318,13 +321,8 @@ internal object RecentAppsPanel {
         val p = OverlayStyle.palette(service, hud = true)
         val block = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(d, 4), 0, 0, dp(d, OverlayStyle.Space.MD))
+            setPadding(dp(d, 4), 0, 0, dp(d, OverlayStyle.Space.XS))
         }
-        block.addView(
-            OverlayStyle.text(service, p, OverlayStyle.TextRole.TITLE, "Son uygulamalar").apply {
-                isAccessibilityHeading = true
-            },
-        )
         // Sayı ve "yana kaydır" ipucu kalabalık ediyordu (kullanıcı 2026-12-06);
         // yazı yalnız liste boşalınca görünüyor.
         val count = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, color = p.muted, maxLines = 2).apply {
@@ -338,21 +336,32 @@ internal object RecentAppsPanel {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(d, 2) },
         )
-        // Küçük haplar: büyük düğmeler kartlardan çok göze batıyordu.
-        val buttons = OverlayStyle.wrapRow(service).apply {
-            setPadding(0, dp(d, OverlayStyle.Space.XS), 0, 0)
+        // Başlık yok, düğmeler yazısız simge ve sağa yaslı (kullanıcı
+        // 2026-12-06): kartlara yer kalsın, sağ başparmak da kolay ulaşsın.
+        val buttons = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
         }
-        val settings = OverlayStyle.chip(service, p, "Uygulama bilgisi", icon = R.drawable.mz_ic_info) {
-            toggleSettings(service, d)
-        }
+        val settings = OverlayStyle.iconButton(
+            service, p, R.drawable.mz_ic_info, "Uygulama bilgisi",
+            onClick = { toggleSettings(service, d) },
+            tint = p.onSurface,
+        )
         ViewCompat.setStateDescription(settings, "Kapalı")
         settingsButton = settings
         buttons.addView(settings)
         // Android kapatılan uygulamayı haber vermiyor; liste kendiliğinden boşalmıyor.
         buttons.addView(
-            OverlayStyle.chip(service, p, "Tümünü temizle") { clearAll(service, d) },
+            OverlayStyle.iconButton(
+                service, p, R.drawable.mz_ic_trash, "Tümünü temizle",
+                onClick = { clearAll(service, d) },
+                tint = p.onSurface,
+            ),
         )
-        block.addView(buttons)
+        block.addView(
+            buttons,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
         return block
     }
 
@@ -471,7 +480,13 @@ internal object RecentAppsPanel {
         val p = OverlayStyle.palette(service, hud = true)
         val on = settingsMode
         settingsButton?.let {
-            OverlayStyle.selectChip(it, p, on)
+            // Açıkken vurgu renginde dolu daire; kapalıyken düz simge.
+            it.imageTintList = android.content.res.ColorStateList.valueOf(if (on) p.onAccentContainer else p.onSurface)
+            it.background = android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(p.ripple),
+                if (on) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(p.accentContainer) } else null,
+                GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF000000.toInt()) },
+            )
             ViewCompat.setStateDescription(it, if (on) "Açık" else "Kapalı")
         }
         hint?.visibility = if (on) View.VISIBLE else View.GONE
@@ -493,9 +508,9 @@ internal object RecentAppsPanel {
         // Geniş kart; görüntü üstten hizalı, alt kısmı kırpılıyor. Ekran
         // oranında daraltılmış kart denendi, beğenilmedi.
         val width = cardWidthPx(service)
-        // Daha dikey kart (kullanıcı 2026-12-06): ekranın daha çoğu görünsün.
-        // Küçük ekranda iki sıra ekranın %72'sini geçmesin.
-        val height = (width * 1.9f).toInt().coerceAtMost(((metrics.heightPixels * 0.72f).toInt() - gap) / 2)
+        // Daha uzun kart (kullanıcı 2026-12-06, iki kez): ekranın daha çoğu
+        // görünsün. Başlık kalktığı için yer var; iki sıra ekranın %80'ini geçmesin.
+        val height = (width * 2.05f).toInt().coerceAtMost(((metrics.heightPixels * 0.80f).toInt() - gap) / 2)
 
         fun row(left: String?, right: String?) = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -867,6 +882,13 @@ internal object RecentAppsPanel {
      * geçer). Shizuku yoksa eski yola (killBackgroundProcesses) düşer.
      */
     private fun close(service: AccessibilityService, pkg: String) {
+        // Kendi paketimizi sonlandırmak erişilebilirlik hizmetini de öldürür
+        // (kenar ve imleç kapanır); MyUygulama kartı yalnız listeden düşer,
+        // açıksa ana ekrana geçilir.
+        if (pkg == service.packageName) {
+            if (pkg == current) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            return
+        }
         if (ShizukuCloser.status() == ShizukuCloser.Status.READY) {
             if (pkg == current) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)

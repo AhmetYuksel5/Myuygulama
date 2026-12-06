@@ -389,7 +389,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
             PermissionSpec(
                 id = "write_secure_settings",
                 title = "Güvenli ayarları yazma",
-                rationale = "Bilgisayardan verilir · Diğer › Sorun giderme",
+                rationale = "Bilgisayardan verilir · Ayarlar › Sorun giderme",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { it.hasPermission(Manifest.permission.WRITE_SECURE_SETTINGS) },
                 settingsIntent = null,

@@ -178,7 +178,7 @@ fun PermissionsScreen(
                                 } else {
                                     "Hizmet kapanırsa bir bildirim çıkar; dokununca ayar açılır. Kendiliğinden " +
                                         "yeniden açılması için bilgisayardan bir kez izin vermek gerekir. " +
-                                        "Komut Diğer › Sorun giderme'de."
+                                        "Komut Ayarlar › Sorun giderme'de."
                                 },
                             ),
                             dependent = true,

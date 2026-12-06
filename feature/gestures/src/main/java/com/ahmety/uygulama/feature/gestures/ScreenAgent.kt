@@ -1495,7 +1495,7 @@ internal object ScreenAgent {
         return AgentOutcome(
             kind = OutcomeKind.SENSITIVE,
             message = if (pkg.isNotBlank() && BankAccess.isBankLike(pkg)) {
-                "$name ajana kapalı, güvenlik için durdum. Diğer › '$name için izin ver' ile açarsan kaldığım yerden " +
+                "$name ajana kapalı, güvenlik için durdum. Ayarlar › '$name için izin ver' ile açarsan kaldığım yerden " +
                     "devam ederim; para çıkaran düğmelere yine basmam."
             } else {
                 "Banka ya da ödeme ekranı algılandı, ajan güvenlik için durdu."

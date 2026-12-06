@@ -248,7 +248,7 @@ private fun PageContent(state: TextActionUiState) {
     if (state.saved != null) {
         val articleId = state.savedArticleId
         StatusLine(
-            text = "Okuma listesine eklendi",
+            text = "Pocket'a eklendi",
             tone = StatusTone.Ok,
             actionLabel = articleId?.let { "Aç" },
             // Makale rotası uygulamanın içinde; derin bağlantı uygulamayı
@@ -271,7 +271,7 @@ private fun PageButtons(state: TextActionUiState, viewModel: TextActionViewModel
     Button(
         enabled = !state.savingPage && state.saved == null,
         onClick = viewModel::saveToPocket,
-    ) { Text("Okuma listesine kaydet") }
+    ) { Text("Pocket'a kaydet") }
 }
 
 /** Seçilen metnin kelime olarak işlendiği kutu. */

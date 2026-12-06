@@ -78,8 +78,9 @@ import com.ahmety.uygulama.ui.update.UpdateViewModel
  *
  * Uygulama okuma ve kelime çalışma etrafında toplandı; görevler, notlar ve
  * kendi ana ekranı çıkarıldı (kayıtları veritabanında duruyor). Kaydedilen
- * makaleler 'Okuma listesi' sekmesinde; eski adı 'Pocket' kapanmış bir
- * markanın adıydı ve içeriği anlatmıyordu. Rota kimlikleri değişmedi.
+ * makaleler ve önerilen okumalar 'Pocket' sekmesinde (kullanıcı bu adı
+ * istedi). Alışkanlık her gün dokunulduğu için Ayarlar'ın içinden alt
+ * çubuğa çıktı. Rota kimlikleri değişmedi.
  *
  * Her sekme kendi iç içe grafiği: [graph] sekmenin bütünü, [root] onun
  * başlangıç sayfası. Seçili sekme grafikten bulunduğu için alt sayfalarda
@@ -93,17 +94,18 @@ private enum class TopLevelDestination(
 ) {
     BOOKS("g_books", Route.BOOKS, "Kitaplık", MerkezIcons.Book),
     VOCAB("g_vocab", Route.VOCAB, "Kelimeler", MerkezIcons.Translate),
-    POCKET("g_pocket", Route.POCKET, "Okuma listesi", MerkezIcons.Bookmark),
-    MORE("g_more", Route.MORE, "Diğer", MerkezIcons.MoreHoriz),
+    POCKET("g_pocket", Route.POCKET, "Pocket", MerkezIcons.Bookmark),
+    HABITS("g_habits", Route.HABITS, "Alışkanlık", MerkezIcons.Flame),
+    MORE("g_more", Route.MORE, "Ayarlar", MerkezIcons.Settings),
 }
 
 private const val BOOK_ROUTE = "book"
 private const val PDF_ROUTE = "pdf"
 private const val ARTICLE_ROUTE = "article"
 
-/** Diğer sekmesinin alt sayfaları; derin bağlantı bunlara önce sekmeyi açıp gidiyor. */
+/** Ayarlar sekmesinin alt sayfaları; derin bağlantı bunlara önce sekmeyi açıp gidiyor. */
 private val MORE_ROUTES = setOf(
-    Route.HABITS, Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
+    Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
     Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.APP_SWITCH, Route.VOICE, Route.CLIPBOARD,
     Route.CALLS, Route.FILTER, Route.TROUBLESHOOT,
 )
@@ -141,9 +143,6 @@ fun MerkezApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val context = LocalContext.current
-
-    val badgeViewModel: DeckBadgeViewModel = hiltViewModel()
-    val dueToday by badgeViewModel.dueToday.collectAsStateWithLifecycle()
 
     var showUpdate by remember { mutableStateOf(false) }
     var showSaveArticle by remember { mutableStateOf(false) }
@@ -264,11 +263,8 @@ fun MerkezApp(
                                 }
                             },
                             icon = {
+                                // Kelimeler'deki sayı baloncuğu kullanıcı isteğiyle kalktı.
                                 when {
-                                    // Vadesi gelen kelime sayısı: uygulamanın seni çağırdığı tek yer.
-                                    destination == TopLevelDestination.VOCAB && dueToday > 0 -> BadgedBox(
-                                        badge = { Badge { Text(if (dueToday > 99) "99+" else "$dueToday") } },
-                                    ) { Icon(destination.icon, contentDescription = null) }
                                     destination == TopLevelDestination.MORE && moreDot -> BadgedBox(
                                         badge = {
                                             Badge(Modifier.semantics { contentDescription = "Dikkat isteyen bir şey var" })
@@ -344,6 +340,10 @@ fun MerkezApp(
                     }
                 }
 
+                navigation(route = TopLevelDestination.HABITS.graph, startDestination = Route.HABITS) {
+                    composable(Route.HABITS) { HabitsRoute() }
+                }
+
                 navigation(route = TopLevelDestination.MORE.graph, startDestination = Route.MORE) {
                     composable(Route.MORE) {
                         MoreScreen(
@@ -352,7 +352,6 @@ fun MerkezApp(
                             onNavigate = { navController.navigate(it) },
                         )
                     }
-                    composable(Route.HABITS) { HabitsRoute(onBack = back) }
                     composable(Route.PERMISSIONS) { PermissionsScreen(onBack = back) }
                     composable(Route.SYNC) { SyncScreen(onBack = back) }
                     composable(Route.AI_KEYS) { AiSettingsScreen(onBack = back) }

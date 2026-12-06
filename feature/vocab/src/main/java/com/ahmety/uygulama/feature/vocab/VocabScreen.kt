@@ -105,9 +105,14 @@ fun VocabRoute(
         viewModel.clearAiMessage()
     }
 
+    // Deste kartı açıkken (anlam yüzü) alt başlık ve kip seçicileri
+    // gizleniyor; açık yüz bütün yüksekliği kullanabilsin.
+    var cardOpen by remember { mutableStateOf(false) }
+    val focus = cardOpen && !listView
+
     MerkezScreenColumn(
         title = "Kelimeler",
-        subtitle = vocabSubtitle(state),
+        subtitle = if (focus) null else vocabSubtitle(state),
         onTitleClick = { showFilter = true },
         modifier = modifier,
         scrollable = false,
@@ -127,11 +132,13 @@ fun VocabRoute(
             )
         },
     ) {
-        ModeChips(
-            state = state,
-            onMode = viewModel::setMode,
-            modifier = Modifier.padding(horizontal = MerkezSpacing.gutter),
-        )
+        androidx.compose.animation.AnimatedVisibility(visible = !focus) {
+            ModeChips(
+                state = state,
+                onMode = viewModel::setMode,
+                modifier = Modifier.padding(horizontal = MerkezSpacing.gutter),
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -161,6 +168,7 @@ fun VocabRoute(
                     onMenu = { menuWord = it },
                     onAdd = { showAdd = true },
                     onOpenAiKeys = onOpenAiKeys,
+                    onRevealedChange = { cardOpen = it },
                 )
             }
         }

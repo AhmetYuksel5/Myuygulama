@@ -265,7 +265,7 @@ private fun SettingsColumn(dividerInset: Dp, content: @Composable () -> Unit) {
         val data = measurables.map { it.parentData as? SettingsRowData }
         val autoInset = when {
             dividerInset != Dp.Unspecified -> dividerInset
-            data.firstOrNull()?.hasIcon == true -> 72.dp
+            data.firstOrNull()?.hasIcon == true -> MerkezSpacing.md + RowIconSize + RowGap
             else -> MerkezSpacing.md
         }.roundToPx().toFloat()
         val newLines = ArrayList<Pair<Float, Float>>()
@@ -352,11 +352,18 @@ fun InfoFooter(text: String, modifier: Modifier = Modifier) {
 
 private val RowGap = MerkezSpacing.md
 
+// Ayar satırları sıkı: kullanıcı satırları gereksiz yüksek buldu. Simge
+// dairesi küçüldü, en az yükseklik 48/60dp; dokunma alanı yine 48dp üstü.
+private val RowIconSize = 32.dp
+private val RowMinOneLine = 48.dp
+private val RowMinTwoLine = 60.dp
+private val RowPadV = 6.dp
+
 /** Satırın başındaki simge: tonluysa daire içinde, değilse düz. */
 @Composable
 private fun RowIcon(icon: ImageVector, tone: IconTone?, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
     if (tone != null) {
-        IconCircle(icon, tone = tone)
+        IconCircle(icon, tone = tone, size = RowIconSize)
     } else {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(MerkezSizes.icon))
     }
@@ -385,13 +392,13 @@ private fun SettingsRowScaffold(
         modifier = modifier
             .settingsRow(dependent = dependent, hasIcon = icon != null)
             .fillMaxWidth()
-            .heightIn(min = if (summary != null) MerkezSizes.rowTwoLine else MerkezSizes.rowOneLine)
+            .heightIn(min = if (summary != null) RowMinTwoLine else RowMinOneLine)
             .then(interaction)
             .padding(
                 start = MerkezSpacing.md + if (dependent) MerkezSpacing.md else 0.dp,
                 end = MerkezSpacing.md,
-                top = MerkezSpacing.sm,
-                bottom = MerkezSpacing.sm,
+                top = RowPadV,
+                bottom = RowPadV,
             )
             .let { if (enabled) it else it.alphaDisabled() },
         verticalAlignment = Alignment.CenterVertically,

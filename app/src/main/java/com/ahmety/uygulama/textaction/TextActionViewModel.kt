@@ -170,7 +170,7 @@ class TextActionViewModel @Inject constructor(
                 when (val result = readerRepository.saveFromUrl(url)) {
                     is SaveArticleResult.Saved -> _state.value = _state.value.copy(
                         savingPage = false,
-                        saved = "Okuma listesine eklendi.",
+                        saved = "Pocket'a eklendi.",
                         savedArticleId = result.entryId,
                     )
 
