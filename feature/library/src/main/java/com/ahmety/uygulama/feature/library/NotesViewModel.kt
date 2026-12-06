@@ -55,6 +55,29 @@ class NotesViewModel @Inject constructor(
         }
     }
 
+    /** Öneriyi tarayıcıya çıkmadan indirip doğrudan uygulama içi okuyucuda açar. */
+    fun openSuggestion(
+        url: String,
+        onOpened: (Long) -> Unit,
+        onFailed: (String) -> Unit,
+    ) {
+        val existing = uiState.value.articles.firstOrNull { it.source == url }
+        if (existing != null) {
+            onOpened(existing.id)
+            return
+        }
+        if (_savingSuggestion.value != null) return
+        _savingSuggestion.value = url
+        viewModelScope.launch {
+            val result = reader.saveFromUrl(url)
+            _savingSuggestion.value = null
+            when (result) {
+                is com.ahmety.uygulama.feature.reader.SaveArticleResult.Saved -> onOpened(result.entryId)
+                is com.ahmety.uygulama.feature.reader.SaveArticleResult.Failed -> onFailed(result.reason)
+            }
+        }
+    }
+
     init {
         // İlk açılışta not defteri bomboş açılmasın: nasıl kullanıldığını
         // gösteren iki örnek not (biri işaretlenebilir liste) bir kez eklenir.

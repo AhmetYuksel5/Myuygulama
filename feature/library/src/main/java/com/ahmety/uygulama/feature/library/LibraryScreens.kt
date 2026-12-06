@@ -379,6 +379,8 @@ fun PocketRoute(
     // arka planda tazeleniyor.
     var feed by remember { mutableStateOf(emptyList<FeedItem>()) }
     var feedLoading by remember { mutableStateOf(false) }
+    var feedCategory by rememberSaveable { mutableStateOf(FeedCategory.ALL) }
+    var feedShown by rememberSaveable { mutableStateOf(6) }
     fun loadFeed(force: Boolean) {
         scope.launch {
             feedLoading = true
@@ -518,7 +520,8 @@ fun PocketRoute(
                 }
 
                 // Keşfet: çevrimiçi akışlardan gelen güncel okumalar.
-                // Kaydedilenler listeden düşüyor.
+                // Kaydedilenler listeden düşüyor; dokununca tarayıcıya çıkmadan
+                // doğrudan uygulama içi okuyucuda açılıyor.
                 val saved = state.articles.mapNotNull { it.source }.toSet()
                 val live = feed.filterNot { it.url in saved }
                 if (live.isNotEmpty()) {
@@ -531,15 +534,64 @@ fun PocketRoute(
                             ),
                         )
                     }
-                    items(live, key = { "feed:" + it.url }) { item ->
+                    item(key = "feed-categories") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.xxs),
+                            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+                        ) {
+                            FeedCategory.entries.forEach { cat ->
+                                androidx.compose.material3.FilterChip(
+                                    selected = feedCategory == cat,
+                                    onClick = {
+                                        if (feedCategory != cat) {
+                                            feedCategory = cat
+                                            feedShown = 6
+                                        }
+                                    },
+                                    label = { Text(cat.label) },
+                                )
+                            }
+                        }
+                    }
+                    val filteredLive = if (feedCategory == FeedCategory.ALL) {
+                        live
+                    } else {
+                        live.filter { it.category == feedCategory }
+                    }
+                    val visibleLive = filteredLive.take(feedShown)
+                    items(visibleLive, key = { "feed:" + it.url }) { item ->
                         SuggestionRow(
                             modifier = Modifier.animateItem(),
                             title = item.title,
                             note = feedMeta(item),
+                            imageUrl = item.imageUrl,
                             saving = saving == item.url,
-                            onOpen = { runCatching { uriHandler.openUri(item.url) } },
+                            onOpen = {
+                                viewModel.openSuggestion(
+                                    url = item.url,
+                                    onOpened = onOpenArticle,
+                                    onFailed = { snackbar.show(it) },
+                                )
+                            },
                             onSave = { viewModel.saveSuggestion(item.url) },
                         )
+                    }
+                    if (filteredLive.size > feedShown) {
+                        item(key = "feed-more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = MerkezSpacing.sm),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                OutlinedButton(onClick = { feedShown += 6 }) {
+                                    Text("Daha fazla")
+                                }
+                            }
+                        }
                     }
                 }
                 // Elle seçilmiş klasikler: akış gelmezse (ilk açılış, internet
@@ -547,9 +599,6 @@ fun PocketRoute(
                 val open = ARTICLE_SUGGESTIONS.filterNot { it.url in saved }
                 if (open.isNotEmpty()) {
                     item(key = "suggestions-header") {
-                        // Kit başlığı kendi 16'lık girintisiyle geliyor;
-                        // sayfa kenarsız olduğu için satırların 20'lik
-                        // hizasına buradan tamamlanıyor.
                         SectionHeader(
                             text = "Klasikler",
                             modifier = Modifier.padding(
@@ -563,8 +612,15 @@ fun PocketRoute(
                             modifier = Modifier.animateItem(),
                             title = suggestion.title,
                             note = suggestion.note,
+                            imageUrl = null,
                             saving = saving == suggestion.url,
-                            onOpen = { runCatching { uriHandler.openUri(suggestion.url) } },
+                            onOpen = {
+                                viewModel.openSuggestion(
+                                    url = suggestion.url,
+                                    onOpened = onOpenArticle,
+                                    onFailed = { snackbar.show(it) },
+                                )
+                            },
                             onSave = { viewModel.saveSuggestion(suggestion.url) },
                         )
                     }
@@ -709,11 +765,12 @@ private fun RowMenu(onOpenOriginal: (() -> Unit)?, onDelete: () -> Unit) {
     }
 }
 
-/** Önerilen bir yazı: tek dokunuşla kaydedilip listeye giriyor. */
+/** Önerilen bir yazı: dokununca uygulama içi okuyucuda açılır, sağdaki simgeyle kaydedilir. */
 @Composable
 private fun SuggestionRow(
     title: String,
     note: String,
+    imageUrl: String?,
     saving: Boolean,
     onOpen: () -> Unit,
     onSave: () -> Unit,
@@ -726,20 +783,60 @@ private fun SuggestionRow(
             meta = note,
             onClick = onOpen,
             contentPadding = PaddingValues(
-                horizontal = MerkezSpacing.gutter,
-                vertical = MerkezSpacing.sm,
+                start = MerkezSpacing.gutter,
+                end = MerkezSpacing.xs,
+                top = MerkezSpacing.sm,
+                bottom = MerkezSpacing.sm,
             ),
+            leading = imageUrl?.let { url ->
+                { FeedThumb(url) }
+            },
             trailing = {
-                // Kaydedilirken düğmenin yerinde ilerleme duruyor; satır
-                // genişliği değişip başlık yeniden kırılmasın diye aynı yerde.
                 if (saving) {
-                    InlineProgress("Kaydediliyor…")
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = MerkezSpacing.sm)
+                            .size(20.dp),
+                        strokeWidth = 2.dp,
+                    )
                 } else {
-                    FilledTonalButton(onClick = onSave) { Text("Kaydet") }
+                    IconButton(onClick = onSave) {
+                        Icon(
+                            MerkezIcons.Bookmark,
+                            contentDescription = "Kaydet",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(MerkezSizes.iconSmall),
+                        )
+                    }
                 }
             },
         )
         RowDivider()
+    }
+}
+
+@Composable
+private fun FeedThumb(url: String) {
+    val bmp by produceState(initialValue = FeedImages.cached(url), key1 = url) {
+        if (value == null) value = FeedImages.load(url)
+    }
+    val image = bmp
+    if (image != null) {
+        Image(
+            bitmap = image.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(56.dp)
+                .clip(MaterialTheme.shapes.small),
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .size(56.dp)
+                .clip(MaterialTheme.shapes.small)
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        )
     }
 }
 
