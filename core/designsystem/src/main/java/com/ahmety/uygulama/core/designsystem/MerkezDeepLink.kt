@@ -27,6 +27,8 @@ object MerkezDeepLink {
         const val AI_KEYS = "ai"
         const val AGENT = "ekran_ajani"
         const val AGENT_NOTES = "ajan_notlari"
+        const val SCREEN_ASK = "ekrana_sor"
+        const val APPEARANCE = "gorunum"
         const val GESTURES = "gestures"
         const val CURSOR = "cursor"
         const val SHORTCUTS = "kisayollar"

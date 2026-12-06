@@ -279,6 +279,12 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.AI_KEYS) },
             )
             SettingsNavRow(
+                title = "Ekrana sor",
+                icon = MerkezIcons.Sparkle,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.SCREEN_ASK) },
+            )
+            SettingsNavRow(
                 title = "Ekran ajanı",
                 icon = MerkezIcons.Agent,
                 iconTone = IconTone.Primary,
@@ -287,6 +293,12 @@ fun MoreScreen(
         }
 
         settingsGroup(key = "uygulama", title = "Uygulama") {
+            SettingsNavRow(
+                title = "Görünüm",
+                icon = MerkezIcons.Eye,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.APPEARANCE) },
+            )
             SettingsNavRow(
                 title = "İzinler",
                 icon = MerkezIcons.Shield,

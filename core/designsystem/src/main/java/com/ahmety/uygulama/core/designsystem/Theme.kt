@@ -15,6 +15,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -465,24 +468,41 @@ fun MerkezTheme(
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
+    val context = LocalContext.current
+    androidx.compose.runtime.LaunchedEffect(context) { ThemeStore.load(context) }
+    val config by ThemeStore.config.collectAsState()
+    val effectiveDark = config.tone.isDark(darkTheme)
+
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (effectiveDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-
-        darkTheme -> MerkezDarkColors
-        else -> MerkezLightColors
+        else -> buildColorScheme(config, darkTheme)
     }
-    // Başarı/uyarı renkleri dinamik şemada da bizim: duvar kâğıdından
-    // türeyen bir "yeşil" garanti değil.
-    val extended = if (darkTheme) MerkezDarkExtendedColors else MerkezLightExtendedColors
+    val extended = if (effectiveDark) MerkezDarkExtendedColors else MerkezLightExtendedColors
+    val designStyle = remember(config.movement) { buildDesignStyle(config.movement) }
+    val shapes = remember(config.movement) { buildShapes(config.movement) }
+    val typography = remember(config.movement) { buildTypography(config.movement, MerkezTypography) }
 
-    CompositionLocalProvider(LocalMerkezColors provides extended) {
+    // Durum ve gezinme çubuğu simgeleri seçilen açık/koyu zeminle uyumlu kalsın.
+    val view = androidx.compose.ui.platform.LocalView.current
+    if (!view.isInEditMode) {
+        androidx.compose.runtime.SideEffect {
+            val window = (context as? android.app.Activity)?.window ?: return@SideEffect
+            val insets = androidx.core.view.WindowCompat.getInsetsController(window, view)
+            insets.isAppearanceLightStatusBars = !effectiveDark
+            insets.isAppearanceLightNavigationBars = !effectiveDark
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalMerkezColors provides extended,
+        LocalDesignStyle provides designStyle,
+    ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = MerkezTypography,
-            shapes = MerkezShapes,
+            typography = typography,
+            shapes = shapes,
             content = content,
         )
     }

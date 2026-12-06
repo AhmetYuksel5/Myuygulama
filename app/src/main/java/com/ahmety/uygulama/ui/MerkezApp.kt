@@ -57,6 +57,8 @@ import com.ahmety.uygulama.feature.vocab.VocabRoute
 import com.ahmety.uygulama.ui.ai.AgentNotesScreen
 import com.ahmety.uygulama.ui.ai.AgentSettingsScreen
 import com.ahmety.uygulama.ui.ai.AiSettingsScreen
+import com.ahmety.uygulama.ui.ai.ScreenAskSettingsScreen
+import com.ahmety.uygulama.ui.appearance.AppearanceScreen
 import com.ahmety.uygulama.ui.diagnostics.DiagnosticsScreen
 import com.ahmety.uygulama.ui.gestures.AppSwitchScreen
 import com.ahmety.uygulama.ui.gestures.CallsScreen
@@ -106,6 +108,7 @@ private const val ARTICLE_ROUTE = "article"
 /** Ayarlar sekmesinin alt sayfaları; derin bağlantı bunlara önce sekmeyi açıp gidiyor. */
 private val MORE_ROUTES = setOf(
     Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
+    Route.SCREEN_ASK, Route.APPEARANCE,
     Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.APP_SWITCH, Route.VOICE, Route.CLIPBOARD,
     Route.CALLS, Route.FILTER, Route.TROUBLESHOOT,
 )
@@ -355,6 +358,8 @@ fun MerkezApp(
                     composable(Route.PERMISSIONS) { PermissionsScreen(onBack = back) }
                     composable(Route.SYNC) { SyncScreen(onBack = back) }
                     composable(Route.AI_KEYS) { AiSettingsScreen(onBack = back) }
+                    composable(Route.SCREEN_ASK) { ScreenAskSettingsScreen(onBack = back) }
+                    composable(Route.APPEARANCE) { AppearanceScreen(onBack = back) }
                     composable(Route.AGENT) {
                         AgentSettingsScreen(
                             onBack = back,

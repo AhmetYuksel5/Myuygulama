@@ -313,9 +313,15 @@ fun SettingsGroup(
         } else {
             Spacer(Modifier.heightIn(min = MerkezSpacing.sm))
         }
+        val designStyle = LocalDesignStyle.current
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = groupColor(),
+            border = if (designStyle.borderWidth > 0.dp) {
+                BorderStroke(designStyle.borderWidth, MaterialTheme.colorScheme.outlineVariant)
+            } else {
+                null
+            },
             modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsColumn(dividerInset, content)
@@ -1730,12 +1736,20 @@ fun IconCircle(icon: ImageVector, modifier: Modifier = Modifier, tone: IconTone 
         IconTone.Warning -> m.warningContainer to m.onWarningContainer
         IconTone.Error -> c.errorContainer to c.onErrorContainer
     }
+    val style = LocalDesignStyle.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier
             .size(size)
-            .clip(CircleShape)
-            .background(bg),
+            .clip(style.iconShape)
+            .background(bg)
+            .then(
+                if (style.iconBorderWidth > 0.dp) {
+                    Modifier.border(style.iconBorderWidth, c.outline, style.iconShape)
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(size / 2))
     }
