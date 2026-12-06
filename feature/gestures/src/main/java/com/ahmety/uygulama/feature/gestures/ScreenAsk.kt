@@ -316,8 +316,74 @@ internal object ScreenAsk {
         val card = OverlayStyle.card(service, p)
 
         appContext = service.applicationContext
-        val agentButton = if (ScreenAskSettings.showAgent(service)) {
-            OverlayStyle.button(
+        val historyPanel = OverlayStyle.panel(service, p).apply { visibility = View.GONE }
+        val historyList = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val historyScroll = object : ScrollView(service) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxH = (metrics.heightPixels * 0.28f).toInt()
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = true
+            addView(historyList)
+        }
+        historyPanel.addView(historyScroll)
+
+        fun rebuildHistory() {
+            historyList.removeAllViews()
+            val items = ScreenAskSettings.history(service)
+            if (items.isEmpty()) {
+                historyList.addView(
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Geçmiş boş", color = p.muted),
+                )
+                return
+            }
+            items.take(20).forEachIndexed { idx, entry ->
+                if (idx > 0) {
+                    historyList.addView(
+                        View(service).apply { setBackgroundColor(p.stroke); alpha = 0.5f },
+                        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, OverlayStyle.dp(service, 1))),
+                    )
+                }
+                val row = LinearLayout(service).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = OverlayStyle.ripple(p, OverlayStyle.dp(service, 8).toFloat())
+                    val pad = OverlayStyle.dp(service, 6)
+                    setPadding(pad, pad, pad, pad)
+                    setOnClickListener {
+                        historyPanel.visibility = View.GONE
+                        answerPanel?.visibility = View.VISIBLE
+                        showAnswer(entry.answer)
+                    }
+                }
+                row.addView(
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, entry.question, maxLines = 1),
+                )
+                row.addView(
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, entry.answer, color = p.muted, maxLines = 2),
+                )
+                historyList.addView(row)
+            }
+        }
+
+        val trailingBox = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val historyBtn = OverlayStyle.iconButton(
+            service, p, DsR.drawable.mz_ic_clock, "Geçmiş",
+            onClick = {
+                if (historyPanel.visibility == View.VISIBLE) {
+                    historyPanel.visibility = View.GONE
+                } else {
+                    rebuildHistory()
+                    historyPanel.visibility = View.VISIBLE
+                }
+            },
+        )
+        trailingBox.addView(historyBtn)
+        if (ScreenAskSettings.showAgent(service)) {
+            val agentButton = OverlayStyle.button(
                 service, p, "Ajan", OverlayStyle.Tone.NEUTRAL, DsR.drawable.mz_ic_agent,
                 heightDp = OverlayStyle.Size.CHIP,
             ) {
@@ -333,11 +399,10 @@ internal object ScreenAsk {
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                 ).apply { marginEnd = OverlayStyle.dp(service, OverlayStyle.Space.XXS) }
             }
-        } else {
-            null
+            trailingBox.addView(agentButton)
         }
         val header = OverlayStyle.header(
-            service, p, "Ekrana sor", onClose = { close(service) }, trailing = agentButton,
+            service, p, "Ekrana sor", onClose = { close(service) }, trailing = trailingBox,
         )
         // Eksi üst boşluk Ajan düğmesinin üstünü kesiyordu; başlık satırı
         // bunun yerine daha alçak.
@@ -350,6 +415,7 @@ internal object ScreenAsk {
             val actions = OverlayStyle.wrapRow(service).apply { verticalSpacing = 0 }
             enabledActions.forEachIndexed { index, action ->
                 val chip = OverlayStyle.chip(service, p, action.label) {
+                    historyPanel.visibility = View.GONE
                     selectChip(index)
                     if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) addToCalendar(service) else ask(service, action.prompt)
                 }
@@ -358,6 +424,7 @@ internal object ScreenAsk {
             }
             card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
         }
+        card.addView(historyPanel, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
         // kapalı: boş bir kutu ve "dokun" yazısı yer kaplıyordu.
@@ -653,7 +720,9 @@ internal object ScreenAsk {
             handler.post {
                 if (answer == null || id != requestId) return@post
                 result.onSuccess {
-                    turns += prompt to it.trim()
+                    val reply = it.trim()
+                    turns += prompt to reply
+                    ScreenAskSettings.addHistory(service, prompt, reply)
                     // Uzayan konuşmada en eski turlar düşüyor; istek şişmesin.
                     while (turns.size > MAX_TURNS) turns.removeAt(0)
                     showAnswer(it)

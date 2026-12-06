@@ -107,4 +107,64 @@ object ScreenAskSettings {
     fun resetInstructions(context: Context) {
         prefs(context).edit().remove(KEY_INSTRUCTIONS).apply()
     }
+
+    /** Ekrana sor geçmişinden tek bir soru-cevap kaydı. */
+    data class HistoryEntry(
+        val id: String,
+        val question: String,
+        val answer: String,
+        val timestamp: Long,
+    )
+
+    private const val KEY_HISTORY = "gecmis_json"
+    private const val MAX_HISTORY = 50
+
+    fun history(context: Context): List<HistoryEntry> {
+        val raw = prefs(context).getString(KEY_HISTORY, null).orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                HistoryEntry(
+                    id = o.optString("id"),
+                    question = o.optString("q"),
+                    answer = o.optString("a"),
+                    timestamp = o.optLong("t"),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun addHistory(context: Context, question: String, answer: String) {
+        val q = question.trim()
+        val a = answer.trim()
+        if (q.isEmpty() || a.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val entry = HistoryEntry(id = "$now-${q.hashCode()}", question = q, answer = a, timestamp = now)
+        val next = (listOf(entry) + history(context)).take(MAX_HISTORY)
+        saveHistory(context, next)
+    }
+
+    fun deleteHistory(context: Context, id: String) {
+        saveHistory(context, history(context).filterNot { it.id == id })
+    }
+
+    fun clearHistory(context: Context) {
+        prefs(context).edit().remove(KEY_HISTORY).apply()
+    }
+
+    private fun saveHistory(context: Context, items: List<HistoryEntry>) {
+        val arr = org.json.JSONArray()
+        items.forEach {
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", it.id)
+                    .put("q", it.question)
+                    .put("a", it.answer)
+                    .put("t", it.timestamp),
+            )
+        }
+        prefs(context).edit().putString(KEY_HISTORY, arr.toString()).apply()
+    }
 }

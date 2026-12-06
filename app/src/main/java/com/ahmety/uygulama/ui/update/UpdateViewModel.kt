@@ -40,6 +40,8 @@ data class UpdateUiState(
     val downloadFailed: Boolean = false,
     /** Android kurulumu reddetti ya da kullanıcı onay ekranından vazgeçti. */
     val installFailed: Boolean = false,
+    /** Kurulu sürüm güncel olduğunda gösterilen sürüm notları. */
+    val currentNotes: String = "",
 )
 
 @HiltViewModel
@@ -134,10 +136,11 @@ class UpdateViewModel @Inject constructor(
                     available = result.info,
                 )
 
-                UpdateCheckResult.UpToDate -> _uiState.value.copy(
+                is UpdateCheckResult.UpToDate -> _uiState.value.copy(
                     checking = false,
                     available = null,
                     upToDate = true,
+                    currentNotes = result.notes,
                     message = "En güncel sürümü kullanıyorsun.",
                 )
 

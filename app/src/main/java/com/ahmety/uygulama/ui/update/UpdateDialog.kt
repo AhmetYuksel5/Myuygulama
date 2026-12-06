@@ -96,13 +96,18 @@ fun UpdateDialog(
                         ErrorState("İndirme yarıda kaldı.", inline = true)
                     state.checkFailed ->
                         ErrorState("Denetlenemedi. İnternet bağlantını kontrol et.", inline = true)
-                    available == null && state.upToDate -> StatusLine(
-                        text = buildString {
-                            append("En güncel sürümü kullanıyorsun")
-                            if (state.currentVersion.isNotBlank()) append(" (${state.currentVersion})")
-                        },
-                        tone = StatusTone.Ok,
-                    )
+                    available == null && state.upToDate -> {
+                        StatusLine(
+                            text = buildString {
+                                append("En güncel sürümü kullanıyorsun")
+                                if (state.currentVersion.isNotBlank()) append(" (${state.currentVersion})")
+                            },
+                            tone = StatusTone.Ok,
+                        )
+                        if (state.currentNotes.isNotBlank()) {
+                            ReleaseNotes(state.currentNotes)
+                        }
+                    }
                     // Henüz sonuç yok (açılıştan gelip bilgi kaybolduysa):
                     // yalnız kurulu sürüm.
                     available == null -> Text(

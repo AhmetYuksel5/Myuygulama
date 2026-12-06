@@ -34,7 +34,7 @@ data class UpdateInfo(
 sealed interface UpdateCheckResult {
     data class Available(val info: UpdateInfo) : UpdateCheckResult
 
-    data object UpToDate : UpdateCheckResult
+    data class UpToDate(val notes: String = "") : UpdateCheckResult
 
     /** GitHub'a ulaşılamadı ya da cevap okunamadı (çoğunlukla internet yok). */
     data object Failed : UpdateCheckResult
@@ -71,7 +71,7 @@ class UpdateChecker @Inject constructor(
         val latest = runCatching { checkLatest() }.getOrNull()
         when {
             latest == null -> UpdateCheckResult.Failed
-            latest.update == null -> UpdateCheckResult.UpToDate
+            latest.update == null -> UpdateCheckResult.UpToDate(latest.notes)
             else -> UpdateCheckResult.Available(latest.update)
         }
     }
@@ -81,12 +81,12 @@ class UpdateChecker @Inject constructor(
      * ulaşıldı ama yeni sürüm yok. Önbellek ikisini ayırt etsin diye sarılı:
      * bağlantı yokken "yeni sürüm yok" diye önbelleği silmesin.
      */
-    private class Latest(val update: UpdateInfo?)
+    private class Latest(val update: UpdateInfo?, val notes: String = "")
 
     private fun checkLatest(): Latest? {
         val json = fetch(RELEASES_URL) ?: return null
         val release = runCatching { JSONObject(json) }.getOrNull() ?: return null
-        return Latest(latestFrom(release))
+        return Latest(latestFrom(release), release.optString("body").trim())
     }
 
     private fun latestFrom(release: JSONObject): UpdateInfo? {
