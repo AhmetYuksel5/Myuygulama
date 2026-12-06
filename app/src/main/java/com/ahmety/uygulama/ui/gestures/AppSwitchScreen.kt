@@ -59,7 +59,11 @@ fun AppSwitchScreen(
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        val stopObserving = ShizukuCloser.observe { shizukuStatus = it }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            stopObserving()
+        }
     }
 
     MerkezScreen(title = "Uygulama geçişi", onBack = onBack, modifier = modifier) {

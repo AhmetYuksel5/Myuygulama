@@ -61,6 +61,26 @@ object ShizukuCloser {
         return if (granted) Status.READY else Status.NEED_PERMISSION
     }
 
+    /** Shizuku binder'ı geldiğinde ya da koptuğunda haberdar olmak için dinleyici ekler. */
+    fun observe(onChange: (Status) -> Unit): () -> Unit {
+        val received = Shizuku.OnBinderReceivedListener { onChange(status()) }
+        val dead = Shizuku.OnBinderDeadListener {
+            binder = null
+            binding = false
+            onChange(status())
+        }
+        runCatching {
+            Shizuku.addBinderReceivedListenerSticky(received)
+            Shizuku.addBinderDeadListener(dead)
+        }
+        return {
+            runCatching {
+                Shizuku.removeBinderReceivedListener(received)
+                Shizuku.removeBinderDeadListener(dead)
+            }
+        }
+    }
+
     /** Shizuku çalışıyorsa uygulama içinden tek seferlik izin penceresini açar. */
     fun requestPermission(onResult: ((Boolean) -> Unit)? = null) {
         when (status()) {
