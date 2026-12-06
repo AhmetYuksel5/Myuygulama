@@ -63,6 +63,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private var button: MicButton? = null
     private var params: WindowManager.LayoutParams? = null
+    private var clipButton: ClipButton? = null
+    private var clipParams: WindowManager.LayoutParams? = null
     private val keyboard = Rect()
 
     private var recorder: LiveRecorder? = null
@@ -74,11 +76,13 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private val refresh = Runnable { update() }
 
-    // Renk değişince düğme yeniden kuruluyor; çizim rengi kurulurken alınıyor.
+    // Renk, boyut ya da görünürlük değişince düğmeler yeniden kuruluyor.
     private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == KEY_COLOR && button?.state == MicButton.IDLE) {
-            hide()
-            handler.post(refresh)
+        if (key == KEY_COLOR || key == KEY_SIZE || key == KEY_ENABLED || key == KEY_CLIPBOARD_BUTTON) {
+            if ((button?.state ?: MicButton.IDLE) == MicButton.IDLE) {
+                hide()
+                handler.post(refresh)
+            }
         }
     }
 
@@ -117,23 +121,41 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private fun enabled() = prefs.getBoolean(KEY_ENABLED, true)
 
+    private fun clipboardButtonEnabled() = prefs.getBoolean(KEY_CLIPBOARD_BUTTON, false)
+
+    private fun sizePx() = (buttonSizeDp(prefs) * density).toInt()
+
     private fun hideIfClosing() {
-        if (button == null || button?.state != MicButton.IDLE) return
+        if (button == null && clipButton == null) return
         val shownTop = keyboard.top
-        val present = enabled() && findKeyboard() && speakable()
-        if (!present || keyboard.top > shownTop) hide()
+        val kb = findKeyboard()
+        if (!kb || keyboard.top > shownTop) {
+            if (button?.state == MicButton.IDLE) hideMic()
+            hideClip()
+            return
+        }
+        if (button?.state == MicButton.IDLE && (!enabled() || !speakable())) hideMic()
+        if (!clipboardButtonEnabled() || !clipAllowed()) hideClip()
     }
 
     private fun update() {
         val state = button?.state ?: MicButton.IDLE
-        // Kayıt ya da çeviri sürerken düğme yerinde kalıyor: klavye bir an
+        val kb = findKeyboard()
+        // Kayıt ya da çeviri sürerken mikrofon yerinde kalıyor: klavye bir an
         // kapanıp açılsa da iş yarıda kesilmesin.
-        if (state != MicButton.IDLE) return
-        if (!enabled() || !findKeyboard() || !speakable()) {
-            hide()
-            return
+        if (state == MicButton.IDLE) {
+            if (enabled() && kb && speakable()) show() else hideMic()
         }
-        show()
+        if (clipboardButtonEnabled() && kb && clipAllowed()) showClip() else hideClip()
+    }
+
+    /** Pano düğmesi şifre kutusunda ve hassas uygulamalarda çıkmasın. */
+    private fun clipAllowed(): Boolean {
+        val node = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+        if (node?.isPassword == true) return false
+        val pkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull().orEmpty()
+        if (pkg.isNotEmpty() && runCatching { ScreenAsk.isSensitive(pkg) }.getOrDefault(false)) return false
+        return true
     }
 
     /**
@@ -189,7 +211,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     }
 
     private fun show() {
-        val size = (SIZE_DP * density).toInt()
+        val size = sizePx()
         val right = prefs.getFloat(KEY_RIGHT, DEFAULT_RIGHT_DP) * density
         val up = prefs.getFloat(KEY_UP, DEFAULT_UP_DP) * density
         val x = (keyboard.right - right - size).toInt().coerceAtLeast(0)
@@ -198,9 +220,11 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val shown = button
         val lp = params
         if (shown != null && lp != null) {
-            if (lp.x != x || lp.y != y) {
+            if (lp.x != x || lp.y != y || lp.width != size) {
                 lp.x = x
                 lp.y = y
+                lp.width = size
+                lp.height = size
                 runCatching { windowManager.updateViewLayout(shown, lp) }
             }
             return
@@ -215,19 +239,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 toast("Kayıt iptal edildi")
             }
         }
-        val newParams = WindowManager.LayoutParams(
-            size,
-            size,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            this.x = x
-            this.y = y
-        }
+        val newParams = overlayParams(size, x, y)
         view.setOnTouchListener(Touch(newParams))
         runCatching { windowManager.addView(view, newParams) }.onSuccess {
             button = view
@@ -239,16 +251,74 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         }
     }
 
+    /** Klavyenin üstünde mikrofondan bağımsız süzülen Pano düğmesi. */
+    private fun showClip() {
+        val size = sizePx()
+        val defaultRight = DEFAULT_RIGHT_DP + buttonSizeDp(prefs) + 8f
+        val right = prefs.getFloat(KEY_CLIP_RIGHT, defaultRight) * density
+        val up = prefs.getFloat(KEY_CLIP_UP, DEFAULT_UP_DP) * density
+        val x = (keyboard.right - right - size).toInt().coerceAtLeast(0)
+        val y = (keyboard.top - up - size).toInt().coerceAtLeast(0)
+
+        val shown = clipButton
+        val lp = clipParams
+        if (shown != null && lp != null) {
+            if (lp.x != x || lp.y != y || lp.width != size) {
+                lp.x = x
+                lp.y = y
+                lp.width = size
+                lp.height = size
+                runCatching { windowManager.updateViewLayout(shown, lp) }
+            }
+            return
+        }
+        val view = ClipButton(service, buttonColor(prefs))
+        view.setOnClickListener { ClipboardPanel.open(service) }
+        val newParams = overlayParams(size, x, y)
+        view.setOnTouchListener(ClipTouch(newParams))
+        runCatching { windowManager.addView(view, newParams) }.onSuccess {
+            clipButton = view
+            clipParams = newParams
+            view.alpha = 0f
+            view.animate().alpha(1f).setDuration(FADE_MS).start()
+        }
+    }
+
+    private fun overlayParams(size: Int, x: Int, y: Int) = WindowManager.LayoutParams(
+        size,
+        size,
+        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        this.x = x
+        this.y = y
+    }
+
     private fun hide() {
+        hideMic()
+        hideClip()
+    }
+
+    private fun hideMic() {
         bubble.hide()
         button?.let { view -> runCatching { windowManager.removeView(view) } }
         button = null
         params = null
     }
 
+    private fun hideClip() {
+        clipButton?.let { view -> runCatching { windowManager.removeView(view) } }
+        clipButton = null
+        clipParams = null
+    }
+
     /**
      * Dokunuş: kaydı başlatır ya da bitirir. Sürükleme: düğmeyi taşır.
-     * Kayıt sürerken uzun basma: kaydı çöpe atar.
+     * Uzun basma: boştayken Pano'yu açar, kayıt sürerken kaydı iptal eder.
      */
     private inner class Touch(private val lp: WindowManager.LayoutParams) : View.OnTouchListener {
         private var downX = 0f
@@ -258,11 +328,18 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private var dragging = false
         private var longFired = false
         private val longPress = Runnable {
-            if (button?.state == MicButton.RECORDING) {
-                longFired = true
-                cancelRecording()
-                GestureFeedback.vibrateOnce(service, 30L)
-                toast("Kayıt iptal edildi")
+            when (button?.state) {
+                MicButton.RECORDING -> {
+                    longFired = true
+                    cancelRecording()
+                    GestureFeedback.vibrateOnce(service, 30L)
+                    toast("Kayıt iptal edildi")
+                }
+                MicButton.IDLE -> {
+                    longFired = true
+                    GestureFeedback.vibrateOnce(service, 25L)
+                    ClipboardPanel.open(service)
+                }
             }
         }
 
@@ -297,7 +374,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longPress)
                     if (dragging) {
-                        rememberPlace(lp)
+                        rememberPlace(lp, KEY_RIGHT, KEY_UP)
                     } else if (!longFired) {
                         tap()
                     }
@@ -309,11 +386,53 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         }
     }
 
-    private fun rememberPlace(lp: WindowManager.LayoutParams) {
-        val size = SIZE_DP * density
+    /** Bağımsız Pano düğmesi: dokununca Pano'yu açar, sürükleyince kendi yerini saklar. */
+    private inner class ClipTouch(private val lp: WindowManager.LayoutParams) : View.OnTouchListener {
+        private var downX = 0f
+        private var downY = 0f
+        private var startX = 0
+        private var startY = 0
+        private var dragging = false
+
+        override fun onTouch(v: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    dragging = false
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (!dragging && hypot(dx, dy) > DRAG_DP * density) dragging = true
+                    if (dragging) {
+                        lp.x = (startX + dx).toInt().coerceAtLeast(0)
+                        lp.y = (startY + dy).toInt().coerceAtLeast(0)
+                        runCatching { windowManager.updateViewLayout(v, lp) }
+                    }
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    if (dragging) {
+                        rememberPlace(lp, KEY_CLIP_RIGHT, KEY_CLIP_UP)
+                    } else {
+                        GestureFeedback.tick(service)
+                        ClipboardPanel.open(service)
+                    }
+                }
+            }
+            return true
+        }
+    }
+
+    private fun rememberPlace(lp: WindowManager.LayoutParams, rightKey: String, upKey: String) {
+        val size = buttonSizeDp(prefs) * density
         prefs.edit()
-            .putFloat(KEY_RIGHT, ((keyboard.right - lp.x - size) / density).coerceAtLeast(0f))
-            .putFloat(KEY_UP, ((keyboard.top - lp.y - size) / density))
+            .putFloat(rightKey, ((keyboard.right - lp.x - size) / density).coerceAtLeast(0f))
+            .putFloat(upKey, ((keyboard.top - lp.y - size) / density))
             .apply()
     }
 
@@ -382,7 +501,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     /** Önizleme balonunun dayanacağı yer: mikrofonun sol üst köşesi ve boyu. */
     private fun anchor(): Rect {
         val lp = params ?: return Rect()
-        val size = (SIZE_DP * density).toInt()
+        val size = sizePx()
         return Rect(lp.x, lp.y, lp.x + size, lp.y + size)
     }
 
@@ -608,6 +727,15 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         const val KEY_ENABLED = "enabled"
         const val KEY_PREVIEW = "preview"
         const val KEY_COLOR = "color"
+        const val KEY_SIZE = "size_dp"
+        const val KEY_CLIPBOARD_BUTTON = "clipboard_button"
+
+        const val MIN_SIZE_DP = 30f
+        const val MAX_SIZE_DP = 52f
+        const val DEFAULT_SIZE_DP = 40f
+
+        fun buttonSizeDp(prefs: android.content.SharedPreferences): Float =
+            prefs.getFloat(KEY_SIZE, DEFAULT_SIZE_DP).coerceIn(MIN_SIZE_DP, MAX_SIZE_DP)
 
         /**
          * Düğme renkleri. İlki eski koyu gri; turuncu, sohbet uygulamalarının
@@ -626,6 +754,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             prefs.getInt(KEY_COLOR, COLORS.first())
         private const val KEY_RIGHT = "right_dp"
         private const val KEY_UP = "up_dp"
+        private const val KEY_CLIP_RIGHT = "clip_right_dp"
+        private const val KEY_CLIP_UP = "clip_up_dp"
 
         /** "Uzun basınca iptal olur" ipucunun kaç kez gösterildiği. */
         private const val KEY_CANCEL_TIPS = "iptal_ipucu"
@@ -645,8 +775,6 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val HINT_CHARS = 600
         private const val OLD_MODEL = "gpt-4o-transcribe"
 
-        // 48: en küçük dokunma hedefi (DESIGN §1 ilke 10).
-        private const val SIZE_DP = 48f
         private const val DEFAULT_RIGHT_DP = 8f
         private const val DEFAULT_UP_DP = 6f
         private const val DRAG_DP = 10f
@@ -743,7 +871,11 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
-        val r = width / 2f - 2f * d
+        // Düğme boyutu ayardan küçültülüp büyütülebiliyor; çizim 48dp'ye göre
+        // orantılı ölçekleniyor ki küçük düğmede simge taşmasın.
+        val u = width / 48f
+        val r = width / 2f - 2f * u
+        ink.strokeWidth = 2f * u
         disc.color = when (state) {
             // Kayıt kırmızısı uygulamanın tek "durdur" rengi (DESIGN §5 Fixed.DANGER).
             RECORDING -> OverlayStyle.Fixed.DANGER
@@ -752,7 +884,7 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
         // Kayıtta sesle büyüyen dış halka: konuşmanın duyulduğu görülsün.
         if (state == RECORDING && level > 0f) {
             disc.alpha = 90
-            canvas.drawCircle(cx, cy, r * (0.8f + 0.2f * level) + 2f * d * level, disc)
+            canvas.drawCircle(cx, cy, r * (0.8f + 0.2f * level) + 2f * u * level, disc)
             disc.alpha = 255
         }
         canvas.drawCircle(cx, cy, r * 0.88f, disc)
@@ -767,24 +899,66 @@ internal class MicButton(context: Context, private val idle: Int) : View(context
         }
         if (state == RECORDING) {
             // Durdurmak için kare: "bas, bitsin" diye okunuyor.
-            val s = 5.5f * d
+            val s = 5.5f * u
             arc.set(cx - s, cy - s, cx + s, cy + s)
-            canvas.drawRoundRect(arc, 2f * d, 2f * d, solid)
+            canvas.drawRoundRect(arc, 2f * u, 2f * u, solid)
             return
         }
         // Mikrofon: kapsül, altında kucaklayan yay ve sap.
-        val w = 3.2f * d
-        arc.set(cx - w, cy - 8f * d, cx + w, cy + 2f * d)
+        val w = 3.2f * u
+        arc.set(cx - w, cy - 8f * u, cx + w, cy + 2f * u)
         canvas.drawRoundRect(arc, w, w, solid)
-        arc.set(cx - 6f * d, cy - 5f * d, cx + 6f * d, cy + 5f * d)
+        arc.set(cx - 6f * u, cy - 5f * u, cx + 6f * u, cy + 5f * u)
         canvas.drawArc(arc, 0f, 180f, false, ink)
-        canvas.drawLine(cx, cy + 5f * d, cx, cy + 8.5f * d, ink)
+        canvas.drawLine(cx, cy + 5f * u, cx, cy + 8.5f * u, ink)
     }
 
     companion object {
         const val IDLE = 0
         const val RECORDING = 1
         const val BUSY = 2
+    }
+}
+
+/**
+ * Klavyenin üstünde mikrofondan bağımsız süzülen yuvarlak Pano düğmesi.
+ * Aynı renk ve boyutta, ortasında ölçeklenen pano simgesiyle.
+ */
+internal class ClipButton(context: Context, private val idle: Int) : View(context) {
+
+    private val disc = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = OverlayStyle.Fixed.ON_FILL
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val box = RectF()
+
+    init {
+        contentDescription = "Pano"
+        isClickable = true
+        isFocusable = true
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val u = width / 48f
+        val r = width / 2f - 2f * u
+        disc.color = Color.argb(235, Color.red(idle), Color.green(idle), Color.blue(idle))
+        canvas.drawCircle(cx, cy, r * 0.88f, disc)
+
+        ink.strokeWidth = 1.9f * u
+        // Pano gövdesi
+        box.set(cx - 6.5f * u, cy - 6.5f * u, cx + 6.5f * u, cy + 8.5f * u)
+        canvas.drawRoundRect(box, 2f * u, 2f * u, ink)
+        // Üstteki klips
+        box.set(cx - 3f * u, cy - 9f * u, cx + 3f * u, cy - 5f * u)
+        canvas.drawRoundRect(box, 1.2f * u, 1.2f * u, ink)
+        // İçeride iki kısa satır çizgisi
+        canvas.drawLine(cx - 3.2f * u, cy - 0.5f * u, cx + 3.2f * u, cy - 0.5f * u, ink)
+        canvas.drawLine(cx - 3.2f * u, cy + 3.5f * u, cx + 1.8f * u, cy + 3.5f * u, ink)
     }
 }
 

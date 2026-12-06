@@ -16,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,10 +30,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.ai.AiSettings
 import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
-import com.ahmety.uygulama.core.designsystem.InfoFooter
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -69,7 +70,9 @@ fun VoiceTypingScreen(
     val aiSettings = remember { AiSettings(context.applicationContext) }
 
     var voiceOn by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_ENABLED, true)) }
+    var clipBtnOn by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_CLIPBOARD_BUTTON, false)) }
     var voicePreview by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_PREVIEW, true)) }
+    var voiceSize by remember { mutableFloatStateOf(VoiceTyping.buttonSizeDp(voicePrefs)) }
     var voiceColor by remember { mutableIntStateOf(VoiceTyping.buttonColor(voicePrefs)) }
 
     fun micGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
@@ -134,7 +137,7 @@ fun VoiceTypingScreen(
             }
         }
 
-        settingsGroup(key = "button", title = "Mikrofon düğmesi") {
+        settingsGroup(key = "button", title = "Klavye düğmeleri") {
             SettingsSwitchRow(
                 title = "Klavyenin üstünde mikrofon",
                 checked = voiceOn,
@@ -145,8 +148,21 @@ fun VoiceTypingScreen(
                 info = InfoSpec(
                     title = "Sesli yazma",
                     text = "Klavye açılınca köşede bir mikrofon çıkar. Dokun, konuş, yeniden dokun: " +
-                        "söylediğin OpenAI ile yazıya çevrilip kutuya yazılır. Düğmeyi sürükleyerek " +
-                        "taşıyabilir, kayıt sırasında uzun basarak iptal edebilirsin.",
+                        "söylediğin OpenAI ile yazıya çevrilip kutuya yazılır. Sürükleyerek " +
+                        "taşıyabilir, boştayken uzun basarak Pano'yu açabilir, kayıt sırasında uzun basarak iptal edebilirsin.",
+                ),
+            )
+            SettingsSwitchRow(
+                title = "Klavyenin üstünde Pano düğmesi",
+                checked = clipBtnOn,
+                onCheckedChange = {
+                    clipBtnOn = it
+                    voicePrefs.edit().putBoolean(VoiceTyping.KEY_CLIPBOARD_BUTTON, it).apply()
+                },
+                info = InfoSpec(
+                    title = "Pano düğmesi",
+                    text = "Klavye açılınca mikrofondan bağımsız ayrı bir Pano düğmesi çıkar. " +
+                        "İkisini de sürükleyerek ayrı yerlere koyabilirsin.",
                 ),
             )
             SettingsSwitchRow(
@@ -157,6 +173,19 @@ fun VoiceTypingScreen(
                     voicePrefs.edit().putBoolean(VoiceTyping.KEY_PREVIEW, it).apply()
                 },
             )
+            SettingsSliderRow(
+                title = "Düğme boyutu",
+                value = voiceSize,
+                onValueChange = { voiceSize = it },
+                onValueChangeFinished = {
+                    voicePrefs.edit().putFloat(VoiceTyping.KEY_SIZE, voiceSize).apply()
+                },
+                valueRange = VoiceTyping.MIN_SIZE_DP..VoiceTyping.MAX_SIZE_DP,
+                step = 2f,
+                valueLabel = { "${it.toInt()} dp" },
+                startLabel = "Küçük",
+                endLabel = "Büyük",
+            )
             Column(
                 modifier = Modifier
                     .settingsRow()
@@ -164,7 +193,7 @@ fun VoiceTypingScreen(
                     .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
             ) {
-                Text("Mikrofon rengi") // Varsayılan stil satır başlığıyla aynı
+                Text("Düğme rengi") // Varsayılan stil satır başlığıyla aynı
                 val colors = VoiceTyping.COLORS
                 ColorSwatchRow(
                     swatches = colors.mapIndexed { i, c ->

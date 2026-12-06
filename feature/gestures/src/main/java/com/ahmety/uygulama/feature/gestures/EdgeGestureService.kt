@@ -82,7 +82,6 @@ open class EdgeGestureService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         ClipboardWatcher.onAccessibilityEvent(this, event)
-        PasteChip.onAccessibilityEvent(this, event)
         // Öne gelen uygulama buradan öğreniliyor; "önceki uygulamaya geç"
         // bu sıraya bakıyor. Yalnız pencere değişiminde: sesli yazma için
         // gelen odak ve klavye haberleri uygulama değişimi değil, sayılsa
@@ -154,7 +153,6 @@ open class EdgeGestureService : AccessibilityService() {
             settings.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         }
         ClipboardWatcher.stop(this)
-        PasteChip.hide()
         ClipboardPanel.close(this, animated = false)
         lock.stop()
         mainHandler.removeCallbacksAndMessages(null)
