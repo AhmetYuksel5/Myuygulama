@@ -141,7 +141,6 @@ fun SubtitleRoute(
                 StatusCard(
                     title = "OpenSubtitles hesabı bağlı değil",
                     tone = StatusTone.Neutral,
-                    summary = "Altyazı indirmek için ücretsiz bir anahtar gerekir",
                     actionLabel = "Bağla",
                     onAction = { showSettings = true },
                     modifier = Modifier.padding(bottom = MerkezSpacing.sm),

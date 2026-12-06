@@ -140,7 +140,6 @@ fun ShortcutsScreen(
             item(key = "empty") {
                 MerkezEmptyState(
                     title = "Kısayol yok",
-                    description = "Sık açtığın uygulamaları ve kişileri ekle.",
                     actionLabel = "Kısayol ekle",
                     onAction = { adding = true },
                 )
@@ -172,7 +171,6 @@ fun ShortcutsScreen(
                         SheetAction(
                             "Kişi",
                             MerkezIcons.Phone,
-                            supporting = "Ara ya da WhatsApp'tan yaz",
                             onClick = {
                                 // Sistemin kendi seçicisi: rehber izni istemeden yalnız
                                 // seçilen kişinin numarası okunabiliyor.
@@ -184,7 +182,6 @@ fun ShortcutsScreen(
                         SheetAction(
                             "Telefon işlevi",
                             MerkezIcons.Settings,
-                            supporting = "Ana ekran, kilitle, ekran görüntüsü…",
                             onClick = { pickingSystem = true },
                         ),
                     ),
@@ -345,7 +342,6 @@ private fun systemIcon(key: String): ImageVector = when (key) {
     "last_app" -> MerkezIcons.Swap
     "ask_screen" -> MerkezIcons.Sparkle
     "screen_agent" -> MerkezIcons.Agent
-    "text_shot" -> MerkezIcons.TextSize
     "numbers" -> MerkezIcons.Phone
     "notifications" -> MerkezIcons.Bell
     "quick_settings" -> MerkezIcons.Settings

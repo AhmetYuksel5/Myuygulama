@@ -174,7 +174,7 @@ internal object RecentAppsPanel {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM,
-            ).apply { setMargins(dp(d, 16), 0, dp(d, 16), dp(d, 24) + OverlayStyle.navBarHeight(service)) },
+            ).apply { setMargins(dp(d, SIDE), 0, dp(d, SIDE), bottomMargin(service, d)) },
         )
 
         val shown = runCatching {
@@ -445,6 +445,11 @@ internal object RecentAppsPanel {
         }
         grid = fresh
         stack.addView(fresh, index)
+        // Satır sayısı değişince (ör. iki sıradan bire) taşma da değişiyor.
+        (stack.layoutParams as? FrameLayout.LayoutParams)?.let {
+            it.bottomMargin = bottomMargin(service, d)
+            stack.layoutParams = it
+        }
         if (settingsMode) applySettingsMode(service, d)
         if (animate(service)) {
             fresh.alpha = 0f
@@ -484,7 +489,7 @@ internal object RecentAppsPanel {
     private fun buildGrid(service: AccessibilityService, apps: List<String>, d: Float): View {
         cards.clear()
         val metrics = service.resources.displayMetrics
-        val gap = dp(d, 16)
+        val gap = dp(d, GAP)
         // Geniş kart; görüntü üstten hizalı, alt kısmı kırpılıyor. Ekran
         // oranında daraltılmış kart denendi, beğenilmedi.
         val width = cardWidthPx(service)
@@ -503,9 +508,14 @@ internal object RecentAppsPanel {
         // Okuma sırası: 1 sol üst (açık uygulama), 2 sağ üst, 3 ve 4 altında;
         // aşağı kaydırınca 5, 6…
         val rows = (apps.size + 1) / 2
+        // Alt sıra ekranın altından %25 taşıyor: sol üst kart sağ başparmağa
+        // yaklaşsın (kullanıcı 2026-12-06). Tek sırada taşma yok, o sıra kesilmesin.
+        overflow = if (rows >= 2) (height * OVERFLOW).toInt() else 0
         val list = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            // Sona kaydırınca son sıra gezinme çubuğunun üstüne tam çıkabilsin.
+            if (overflow > 0) setPadding(0, 0, 0, overflow + OverlayStyle.navBarHeight(service) + dp(d, 12))
             for (r in 0 until rows) {
                 if (r > 0) addView(Space(service), LinearLayout.LayoutParams(1, gap))
                 addView(row(apps.getOrNull(r * 2), apps.getOrNull(r * 2 + 1)))
@@ -531,8 +541,14 @@ internal object RecentAppsPanel {
     /** Kart genişliği; küçük görüntü de bu genişlikte saklanıyor ki büyütülmesin. */
     fun cardWidthPx(context: Context): Int {
         val m = context.resources.displayMetrics
-        return (m.widthPixels - dp(m.density, 32) - dp(m.density, 16)) / 2
+        return (m.widthPixels - 2 * dp(m.density, SIDE) - dp(m.density, GAP)) / 2
     }
+
+    /** Son kurulan ızgaranın alt kenardan taşan kısmı (piksel). */
+    private var overflow = 0
+
+    private fun bottomMargin(service: AccessibilityService, d: Float): Int =
+        if (overflow > 0) -overflow else dp(d, 24) + OverlayStyle.navBarHeight(service)
 
     private fun slot(service: AccessibilityService, pkg: String?, d: Float, width: Int, height: Int): View =
         if (pkg == null) Space(service) else card(service, pkg, d, width, height)
@@ -575,7 +591,7 @@ internal object RecentAppsPanel {
                     scaleType = ImageView.ScaleType.MATRIX
                     imageMatrix = Matrix().apply {
                         setScale(scale, scale)
-                        postTranslate(0f, -statusInShot * scale)
+                        postTranslate(0f, -kotlin.math.round(statusInShot * scale))
                     }
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },
@@ -600,7 +616,7 @@ internal object RecentAppsPanel {
             // Ad kartın tepesinde kendi düz şeridinde: hangi uygulama olduğu
             // ilk bakışta, görüntüden bağımsız okunsun.
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(d, 12), 0, dp(d, 12), 0)
+            setPadding(dp(d, 10), 0, dp(d, 10), 0)
             setBackgroundColor(p.surface)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(
@@ -811,9 +827,10 @@ internal object RecentAppsPanel {
     }
 
     /** Uzun basma: kart uçarak çıkıyor, yerine kalanlar diziliyor; panel yeniden açılmıyor. */
-    private fun remove(service: AccessibilityService, pkg: String, card: View, fling: Int = 0) {
+    private fun remove(service: AccessibilityService, pkg: String, card: View, fling: Int = 0, haptic: Boolean = true) {
         val d = service.resources.displayMetrics.density
-        GestureFeedback.tick(service)
+        // Sürüklerken zaten tıkladıysa ikinci kez titremesin.
+        if (haptic) GestureFeedback.tick(service)
         AppHistory.forget(service, pkg)
         AppThumbnails.forget(service, pkg)
         close(service, pkg)
@@ -881,6 +898,7 @@ internal object RecentAppsPanel {
         private var downX = 0f
         private var downY = 0f
         private var swiping = false
+        private var ticked = false
         private var velocity: android.view.VelocityTracker? = null
 
         override fun onTouch(v: View, event: android.view.MotionEvent): Boolean {
@@ -890,6 +908,7 @@ internal object RecentAppsPanel {
                     downX = event.rawX
                     downY = event.rawY
                     swiping = false
+                    ticked = false
                     velocity?.recycle()
                     velocity = android.view.VelocityTracker.obtain().apply { addMovement(event) }
                 }
@@ -910,6 +929,12 @@ internal object RecentAppsPanel {
                         card.translationX = dx
                         card.rotation = dx / card.width * 10f
                         card.alpha = 1f - progress * 0.7f
+                        // Xiaomi gibi: kart biraz kayınca, bırakmadan önce bir kez tık;
+                        // kapansa da yerine dönse de (kullanıcı 2026-12-06).
+                        if (!ticked && progress > HAPTIC_AT) {
+                            ticked = true
+                            GestureFeedback.tick(service)
+                        }
                         return true
                     }
                 }
@@ -932,7 +957,7 @@ internal object RecentAppsPanel {
                         (kotlin.math.abs(dx) > card.width * 0.35f || kotlin.math.abs(speed) > 1200f * d)
                     if (flung) {
                         val direction = if ((if (kotlin.math.abs(speed) > 1200f * d) speed else dx) > 0) 1 else -1
-                        remove(service, pkg, card, direction)
+                        remove(service, pkg, card, direction, haptic = !ticked)
                     } else {
                         // Yerine yaylanarak dönüyor.
                         card.animate().translationX(0f).rotation(0f).alpha(1f)
@@ -966,7 +991,11 @@ internal object RecentAppsPanel {
 
     private const val COUNT = 10
     private const val VISIBLE_ROWS = 2
-    private const val LABEL_STRIP = 40
+    private const val LABEL_STRIP = 30
+    private const val SIDE = 10
+    private const val GAP = 10
+    private const val OVERFLOW = 0.25f
+    private const val HAPTIC_AT = 0.18f
     private const val UNDO_MS = 4000L
     private const val BLUR_DP = 40
     private const val SCRIM_MS = 280L

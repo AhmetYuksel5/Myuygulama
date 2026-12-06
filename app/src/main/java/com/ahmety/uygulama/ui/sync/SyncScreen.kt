@@ -141,7 +141,6 @@ fun SyncScreen(
                 else -> StatusCard(
                     title = "Henüz eşitlenmedi",
                     tone = StatusTone.Neutral,
-                    summary = "Yolu seç, anahtarı kur, sonra 'Şimdi eşitle'.",
                 )
             }
         }
@@ -154,7 +153,6 @@ fun SyncScreen(
                 selected = state.mode,
                 onSelect = viewModel::setMode,
                 label = { modeLabel(it) },
-                summary = modeSummary(state.mode),
             )
         }
 
@@ -254,7 +252,6 @@ fun SyncScreen(
         settingsGroup(
             key = "anahtar",
             title = "Eşitleme anahtarı",
-            footer = "İki telefon aynı anahtarı kullanmalı",
             info = InfoSpec(
                 title = "Eşitleme anahtarı",
                 text = "Dışarı çıkan her şey bu anahtarla şifrelenir. Birinci telefonda oluştur, " +
@@ -275,7 +272,6 @@ fun SyncScreen(
                 SettingsNavRow(
                     title = "Anahtarı göster",
                     onClick = { showKey = true },
-                    summary = "Diğer telefona girmek için",
                 )
             }
             SettingsNavRow(
@@ -343,12 +339,6 @@ private fun modeLabel(mode: SyncMode): String = when (mode) {
     SyncMode.LAN -> "Aynı Wi-Fi"
     SyncMode.FOLDER -> "Klasör"
     SyncMode.GITHUB -> "GitHub"
-}
-
-private fun modeSummary(mode: SyncMode): String = when (mode) {
-    SyncMode.LAN -> "İki telefon aynı ağda ve bu sayfada açıkken"
-    SyncMode.FOLDER -> "Klasörü Syncthing gibi bir araç taşır"
-    SyncMode.GITHUB -> "Özel bir depo üzerinden, mobil veriyle de"
 }
 
 /**

@@ -99,7 +99,6 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     AfterCall.setEnabled(context, it)
                     if (it && !hasPerms) requestAfterCallPerms()
                 },
-                summary = "WhatsApp, WA Business ve SMS düğmeleri",
                 info = InfoSpec(
                     title = "Görüşme sonu mesaj kartı",
                     text = "Görüşme kapanınca küçük bir kart çıkar: WhatsApp'tan yaz, " +
@@ -137,7 +136,6 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     CallButtons.setEnabled(context, it)
                     if (it && !(phoneState && answerCalls)) requestRingPerms()
                 },
-                summary = "Başparmağın yetişeceği yerde",
                 info = InfoSpec(
                     title = "Cevapla ve Reddet",
                     text = "Bir uygulama açıkken arama gelince düğmeler başparmak hizasında da çıkar. " +
@@ -191,7 +189,6 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     }
                     numbersAdded = on
                 },
-                summary = "Kısayol çubuğunda; ekrandaki numaraları bulur",
                 info = InfoSpec(
                     title = "Numaralar kısayolu",
                     text = "Ekrandaki telefon numaralarını listeler: telefondan ara ya da WhatsApp'tan yaz.",

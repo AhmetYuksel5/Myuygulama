@@ -384,7 +384,6 @@ open class EdgeGestureService : AccessibilityService() {
             GestureAction.ASK_SCREEN -> ScreenAsk.open(this)
             GestureAction.SCREEN_AGENT -> ScreenAgent.open(this)
             GestureAction.CLIPBOARD -> ClipboardPanel.open(this)
-            GestureAction.TEXT_SHOT -> TextSnapshot.take(this)
             GestureAction.NONE -> false
         }
         if (ok) {

@@ -121,7 +121,6 @@ fun PermissionsScreen(
                 StatusCard(
                     title = "$missingCount izin eksik",
                     tone = StatusTone.Warning,
-                    summary = "Eksik izinlerin özellikleri çalışmaz.",
                 )
             }
         }
@@ -155,9 +154,6 @@ fun PermissionsScreen(
                             ),
                             modifier = Modifier.settingsRow(),
                         )
-                        com.ahmety.uygulama.core.designsystem.InfoFooter(
-                            "Otomatik başlatmayı açar ve son uygulamalarda kartı kilitler. Bitene kadar telefona dokunma.",
-                        )
                     }
                     // Bekçi ayarı hizmetin hemen altında: hizmet kapanırsa ne
                     // olacağı, hizmetin kendisiyle aynı yerde okunsun.
@@ -170,9 +166,9 @@ fun PermissionsScreen(
                                 AccessibilityGuard.setGuarded(context, it)
                             },
                             summary = if (canRestore) {
-                                "Kendiliğinden yeniden açılır · ${MerkezFormat.count(restoredCount, "kez")}"
+                                "${MerkezFormat.count(restoredCount, "kez")} yeniden açıldı"
                             } else {
-                                "Kapanırsa bildirim çıkar"
+                                null
                             },
                             info = InfoSpec(
                                 title = "Kapanırsa ne olur?",

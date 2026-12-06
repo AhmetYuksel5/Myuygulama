@@ -195,14 +195,12 @@ fun MoreScreen(
         settingsGroup(key = "gunluk", title = "Günlük") {
             SettingsNavRow(
                 title = "Alışkanlıklar",
-                summary = "Günlük işaretle, seriyi koru",
                 icon = MerkezIcons.Flame,
                 iconTone = IconTone.Daily,
                 onClick = { onNavigate(Route.HABITS) },
             )
             SettingsSwitchRow(
                 title = "Takvim bildirimi",
-                summary = "Bildirim çubuğunda ay takvimi",
                 icon = MerkezIcons.Calendar,
                 iconTone = IconTone.Daily,
                 checked = takvimAcik,
@@ -213,14 +211,12 @@ fun MoreScreen(
         settingsGroup(key = "telefon", title = "Telefon") {
             SettingsNavRow(
                 title = "Aramalar",
-                summary = "Görüşme sonu kartı, Cevapla ve Reddet",
                 icon = MerkezIcons.Phone,
                 iconTone = IconTone.Phone,
                 onClick = { onNavigate(Route.CALLS) },
             )
             SettingsNavRow(
                 title = "Bildirim süzgeci",
-                summary = "İstemediğin bildirimleri gizle",
                 icon = MerkezIcons.Bell,
                 iconTone = IconTone.Phone,
                 onClick = { onNavigate(Route.FILTER) },
@@ -232,46 +228,39 @@ fun MoreScreen(
             title = "Kenar ve imleç",
             // Hizmet kapalıyken bu araçların hiçbiri çalışmıyor; sayfalarına
             // girip neden çalışmadığını aramak gerekmesin.
-            footer = if (attention.serviceOff) "Hizmet kapalı; bu araçlar çalışmaz. Durum kartından aç." else null,
         ) {
             SettingsNavRow(
                 title = "Kenar hareketleri",
-                summary = "Ekran kenarından kaydırma kısayolları",
                 icon = MerkezIcons.EdgeSwipe,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.GESTURES) },
             )
             SettingsNavRow(
                 title = "Tek elle imleç",
-                summary = "Dipteki tutamaktan ekranı yönet",
                 icon = MerkezIcons.Cursor,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CURSOR) },
             )
             SettingsNavRow(
                 title = "Kısayol çubuğu",
-                summary = "Tutamağa iki kez dokununca açılır",
                 icon = MerkezIcons.Apps,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.SHORTCUTS) },
             )
             SettingsNavRow(
                 title = "Uygulama geçişi",
-                summary = "Son uygulamalar paneli, önceki uygulama",
                 icon = MerkezIcons.Swap,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.APP_SWITCH) },
             )
             SettingsNavRow(
                 title = "Sesli yazma",
-                summary = "Klavyenin üstünde mikrofon",
                 icon = MerkezIcons.Mic,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.VOICE) },
             )
             SettingsNavRow(
                 title = "Pano",
-                summary = "Geçmiş, sabitlenenler ve hazır metinler",
                 icon = MerkezIcons.Copy,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CLIPBOARD) },
@@ -281,14 +270,12 @@ fun MoreScreen(
         settingsGroup(key = "yapay_zeka", title = "Yapay zekâ") {
             SettingsNavRow(
                 title = "Anahtarlar ve modeller",
-                summary = "Sözlük, ekrana sor, sesli yazma",
                 icon = MerkezIcons.Key,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.AI_KEYS) },
             )
             SettingsNavRow(
                 title = "Ekran ajanı",
-                summary = "Görevler, bankalar, harcama",
                 icon = MerkezIcons.Agent,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.AGENT) },
@@ -298,7 +285,6 @@ fun MoreScreen(
         settingsGroup(key = "uygulama", title = "Uygulama") {
             SettingsNavRow(
                 title = "İzinler",
-                summary = "Hangi izin ne işe yarıyor",
                 icon = MerkezIcons.Shield,
                 iconTone = IconTone.Neutral,
                 value = if (attention.missingPermissions > 0) "${attention.missingPermissions} eksik" else "Tamam",
@@ -307,7 +293,6 @@ fun MoreScreen(
             )
             SettingsNavRow(
                 title = "Eşitleme",
-                summary = "Telefonlar arasında kitap ve kelime",
                 icon = MerkezIcons.Sync,
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.SYNC) },
@@ -320,7 +305,7 @@ fun MoreScreen(
                 summary = when {
                     available != null -> "Yeni sürüm hazır"
                     updateState.checking -> "Denetleniyor…"
-                    else -> "Yeni sürümü denetle"
+                    else -> null
                 },
                 icon = MerkezIcons.Download,
                 iconTone = IconTone.Neutral,
@@ -333,7 +318,6 @@ fun MoreScreen(
         settingsGroup(key = "gelismis", title = "Gelişmiş") {
             SettingsNavRow(
                 title = "Sorun giderme",
-                summary = "Çökme kaydı, kapanma geçmişi, ADB",
                 icon = MerkezIcons.Wrench,
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.TROUBLESHOOT) },

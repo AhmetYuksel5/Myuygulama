@@ -255,7 +255,6 @@ fun AiSettingsScreen(
         item(key = "ask_model") {
             Spacer(Modifier.height(MerkezSpacing.sm))
             com.ahmety.uygulama.core.designsystem.SettingsGroup(
-                footer = if (state.claude.configured) null else "Claude anahtarı yokken Ekrana sor OpenAI ile çalışır.",
             ) {
                 com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
                     title = "Ekrana sor modeli",
@@ -263,7 +262,6 @@ fun AiSettingsScreen(
                     selected = state.askModel.takeIf { it in AiSettings.ASK_MODELS } ?: AiSettings.DEFAULT_ASK_MODEL,
                     onSelect = viewModel::saveAskModel,
                     label = { if (it.contains("opus")) "Opus · en akıllı" else "Sonnet · hızlı" },
-                    summary = "Claude ile cevaplar; Opus daha yavaş ve pahalı",
                     enabled = state.claude.configured,
                 )
             }
@@ -409,7 +407,7 @@ private fun ModelRow(provider: String, current: String, presets: List<String>, o
         if (!known && current.isNotBlank()) {
             add(Choice(value = current, label = "Elle yazılan model", summary = current))
         }
-        add(Choice(value = OTHER_MODEL, label = "Başka model…", summary = "Adını kendin yaz"))
+        add(Choice(value = OTHER_MODEL, label = "Başka model…"))
     }
     SettingsChoiceRow(
         title = "Model",
@@ -438,7 +436,6 @@ private fun ModelRow(provider: String, current: String, presets: List<String>, o
                 value = text,
                 onValueChange = { custom = it },
                 label = "Model adı",
-                supporting = "Sağlayıcının belgesindeki adı yaz",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii, imeAction = ImeAction.Done),
             )
         }

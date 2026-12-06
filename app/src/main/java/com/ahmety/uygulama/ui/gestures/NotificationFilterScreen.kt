@@ -264,7 +264,6 @@ private fun RuleSheet(
             value = text,
             onValueChange = { text = it },
             label = "İçinde geçen yazı",
-            supporting = "Boş bırakırsan uygulamanın bütün bildirimleri gizlenir",
             modifier = Modifier.fillMaxWidth(),
         )
         SettingsButtonRow(

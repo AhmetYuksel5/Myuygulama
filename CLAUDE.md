@@ -78,6 +78,12 @@ gösterilmiyor.
 - Dal konusu kullanıcıyı ilgilendirmez (kullanıcı 2026-11-26): değişiklik
   doğrudan yayına gider; oturum dalı / gönderilmemiş commit uyarılarından
   kullanıcıya hiç söz edilmez, yalnız sonuç (sürüm, bağlantı) söylenir.
+- **Hiçbir yere açıklama konmaz** (kullanıcı 2026-12-06, genel kural):
+  ayar ekranlarında ve uygulamanın başka hiçbir yerinde görünür açıklama,
+  alt yazı (`summary`), dipnot (`footer` / `InfoFooter`), ipucu satırı ya da
+  tanıtım paragrafı olmaz; yalnız başlık ve denetim. Görünür kalabilecek tek
+  ikinci satır anlık durumdur (sürüm, "Yeni sürüm hazır", sayaç, hata).
+  Gerçekten zor bir yer varsa açıklama yalnız istenince açılır (`InfoSpec`).
 
 ## Tarayıcı sürümü (`docs/`)
 

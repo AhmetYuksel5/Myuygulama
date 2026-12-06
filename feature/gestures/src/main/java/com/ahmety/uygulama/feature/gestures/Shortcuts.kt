@@ -77,6 +77,8 @@ class ShortcutStore(context: Context) {
                 val row = array.optJSONObject(i) ?: return@mapNotNull null
                 val kind = runCatching { ShortcutKind.valueOf(row.optString("k")) }.getOrNull()
                     ?: return@mapNotNull null
+                // Kaldırılmış sistem kısayolu (ör. Yazı görüntüsü) çubukta ölü düğme olarak kalmasın.
+                if (kind == ShortcutKind.SYSTEM && row.optString("v") !in SYSTEM) return@mapNotNull null
                 Shortcut(kind, row.optString("v"), row.optString("l"))
             }
         }.getOrDefault(emptyList())
@@ -91,7 +93,6 @@ class ShortcutStore(context: Context) {
             "clipboard" to "Pano",
             "ask_screen" to "Ekrana sor",
             "screen_agent" to "Ekran ajanı",
-            "text_shot" to "Yazı görüntüsü",
             "numbers" to "Numaralar",
             "notifications" to "Bildirimler",
             "quick_settings" to "Hızlı ayarlar",
@@ -157,11 +158,6 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
         // Kısayol paneli kapandıktan sonra açılsın ki odak alttaki uygulamadan alınabilsin.
         android.os.Handler(android.os.Looper.getMainLooper())
             .postDelayed({ ClipboardPanel.open(service) }, 220L)
-        true
-    } else if (item.value == "text_shot") {
-        // Panel kapanmadan okunursa panelin yazıları da resme giriyordu.
-        android.os.Handler(android.os.Looper.getMainLooper())
-            .postDelayed({ TextSnapshot.take(service) }, 250L)
         true
     } else if (item.value == "numbers") {
         // Panel kapandıktan sonra okunuyor; panelin kendi yazıları karışmasın.

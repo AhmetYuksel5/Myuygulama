@@ -201,15 +201,6 @@ fun DiagnosticsScreen(
             )
         },
     ) {
-        item(key = "giris") {
-            Text(
-                text = "Bir sorun bildirirken bu kayıtları kopyalayıp gönder.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
-            )
-        }
-
         settingsGroup(key = "kenar", title = "Kenar ve imleç") {
             LogBlock(title = "Kapanma geçmişi", text = snap.exits, label = "Kapanma geçmişi")
             LogBlock(
@@ -226,13 +217,12 @@ fun DiagnosticsScreen(
                 summary = if (snap.canRestore) {
                     "İzin verildi · ${MerkezFormat.count(snap.restoredCount, "kez")} yeniden açıldı"
                 } else {
-                    "Bilgisayardan bir kez izin gerekiyor"
+                    null
                 },
             ) {
                 if (snap.canRestore) {
                     SettingsSwitchRow(
                         title = "ADB yetkisi süresiz kalsın",
-                        summary = "Kablosuz bağlantı izni bir hafta sonra düşmez",
                         checked = snap.adbNoTimeout,
                         onCheckedChange = { next ->
                             if (AccessibilityGuard.setAdbTimeoutDisabled(context, next)) {
@@ -263,7 +253,6 @@ fun DiagnosticsScreen(
                         StatusCard(
                             title = "Bu ayarlar için bilgisayardan bir kez izin vermek gerekiyor",
                             tone = StatusTone.Neutral,
-                            summary = "Komutu bilgisayarda bir kez çalıştır. Sonra kenar ve imleç kapanırsa kendiliğinden yeniden açılabilir.",
                         )
                         CopyableText(text = AccessibilityGuard.ADB_COMMAND, label = "ADB komutu", maxLines = 3)
                     }

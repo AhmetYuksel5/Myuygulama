@@ -142,7 +142,6 @@ fun VoiceTypingScreen(
                     voiceOn = it
                     voicePrefs.edit().putBoolean(VoiceTyping.KEY_ENABLED, it).apply()
                 },
-                summary = "Klavye açılınca köşede çıkar",
                 info = InfoSpec(
                     title = "Sesli yazma",
                     text = "Klavye açılınca köşede bir mikrofon çıkar. Dokun, konuş, yeniden dokun: " +
@@ -157,7 +156,6 @@ fun VoiceTypingScreen(
                     voicePreview = it
                     voicePrefs.edit().putBoolean(VoiceTyping.KEY_PREVIEW, it).apply()
                 },
-                summary = "Duyulan yazı düğmenin yanında balonda",
             )
             Column(
                 modifier = Modifier
@@ -179,10 +177,6 @@ fun VoiceTypingScreen(
                     },
                 )
             }
-        }
-
-        item(key = "footer") {
-            InfoFooter("Dokun: başlat ya da bitir · Uzun bas: iptal")
         }
     }
 }

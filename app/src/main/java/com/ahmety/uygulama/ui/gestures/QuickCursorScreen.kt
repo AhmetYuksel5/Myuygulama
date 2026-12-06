@@ -121,7 +121,6 @@ fun QuickCursorScreen(
                     enabled = it
                     settings.enabled = it
                 },
-                summary = "Dipteki tutamaktan sürükle",
                 info = InfoSpec(
                     title = "Tek elle imleç",
                     text = "Ekranın dibindeki tutamağa basıp parmağını gezdirince sanal imleç çıkar; " +
@@ -201,7 +200,6 @@ fun QuickCursorScreen(
                 valueLabel = { MerkezFormat.percent(it.roundToInt()) },
                 startLabel = "Görünmez",
                 endLabel = "Belirgin",
-                summary = "Görünmezken de dokunuşu algılar",
             )
         }
 
@@ -240,7 +238,6 @@ fun QuickCursorScreen(
                 valueLabel = { MerkezFormat.multiplier(it.roundToInt()) },
                 startLabel = "Yavaş",
                 endLabel = "Hızlı",
-                summary = "Parmak hareketinin kaç katı yol alır",
             )
         }
 
@@ -252,7 +249,6 @@ fun QuickCursorScreen(
                     edgeActions = it
                     settings.edgeActions = it
                 },
-                summary = "Sol yarı bildirimler, sağ yarı hızlı ayarlar",
                 info = InfoSpec(
                     title = "Üst köşeler",
                     text = "İmleci ekranın tepesinden dışarı it: sol yarıda bildirimler, " +
@@ -266,7 +262,6 @@ fun QuickCursorScreen(
                     edgeOnRelease = it
                     settings.edgeOnRelease = it
                 },
-                summary = if (edgeOnRelease) "Köşede parmağı kaldırınca açılır" else "Köşeye değer değmez açılır",
                 enabled = edgeActions,
                 dependent = true,
             )
@@ -276,19 +271,16 @@ fun QuickCursorScreen(
             SettingsNavRow(
                 title = "Kısayol çubuğu",
                 onClick = onOpenShortcuts,
-                summary = "Tutamağa iki kez dokununca açılır",
                 icon = MerkezIcons.Apps,
             )
             SettingsNavRow(
                 title = "Sesli yazma",
                 onClick = onOpenVoice,
-                summary = "Klavyenin üstünde mikrofon",
                 icon = MerkezIcons.Mic,
             )
             SettingsNavRow(
                 title = "Uygulama geçişi",
                 onClick = onOpenAppSwitch,
-                summary = "Son uygulamalar paneli, önceki uygulama",
                 icon = MerkezIcons.Swap,
             )
         }

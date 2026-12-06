@@ -75,7 +75,6 @@ fun AppSwitchScreen(
                     ownRecents = it
                     gestureSettings.ownRecents = it
                 },
-                summary = "Son uygulamalar hareketi My Uygulama'nın panelini açar",
                 info = InfoSpec(
                     title = "Son uygulamalar paneli",
                     text = "Açıkken son kullandığın 10 uygulama telefonun kendi ekranı yerine " +
@@ -86,7 +85,6 @@ fun AppSwitchScreen(
             SettingsNavRow(
                 title = "Panelde gösterilmeyecekler",
                 onClick = { pickingHidden = true },
-                summary = "Önceki uygulama geçişinde de atlanır",
                 value = if (hidden.isEmpty()) "Yok" else MerkezFormat.count(hidden.size, "uygulama"),
                 // Panel kapalıyken de açık kalıyor: aynı liste önceki uygulama
                 // geçişinde de atlanıyor, devre dışı bırakmak o ayarı erişilmez yapardı.
@@ -116,11 +114,6 @@ fun AppSwitchScreen(
                         }
                     }
                 },
-                summary = when (shizukuStatus) {
-                    ShizukuCloser.Status.READY -> "Yana kaydırılan uygulamalar arka planda tamamen kapatılır"
-                    ShizukuCloser.Status.NEED_PERMISSION -> "Shizuku açık; dokunup kapatma yetkisini ver"
-                    ShizukuCloser.Status.UNAVAILABLE -> "Shizuku çalıştığında uygulamalar tamamen kapatılır"
-                },
                 value = when (shizukuStatus) {
                     ShizukuCloser.Status.READY -> "Etkin"
                     ShizukuCloser.Status.NEED_PERMISSION -> "İzin ver"
@@ -138,7 +131,6 @@ fun AppSwitchScreen(
                     cursorSettings.carouselCount = it
                 },
                 label = { it.toString() },
-                summary = "Şeritte simgeye uzun basınca listeden çıkar",
             )
             SettingsSwitchRow(
                 title = "Sistemin hızlı geçişini kullan",
@@ -147,7 +139,6 @@ fun AppSwitchScreen(
                     quickSwitch = it
                     cursorSettings.systemQuickSwitch = it
                 },
-                summary = "Ekran kararırsa kapat",
                 badge = "Deneysel",
                 info = InfoSpec(
                     title = "Sistemin hızlı geçişi",

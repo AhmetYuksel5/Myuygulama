@@ -247,7 +247,6 @@ fun AgentSettingsScreen(
                 selected = state.provider,
                 onSelect = viewModel::setProvider,
                 label = { providerName(it) },
-                summary = if (claude) "Daha güçlü, daha pahalı" else "Hızlı ve ucuz",
             )
             if (keyMissing) {
                 StatusLine(
@@ -313,7 +312,6 @@ fun AgentSettingsScreen(
         settingsGroup(
             key = "bankalar",
             title = "Bankalar",
-            footer = "Ajan para gönderen düğmelere asla basmaz; IBAN gizlenir.",
         ) {
             val banks = state.banks
             when {
@@ -332,7 +330,6 @@ fun AgentSettingsScreen(
         settingsGroup(
             key = "harita",
             title = "Ayar haritası",
-            footer = "Ajan Ayarlar'da yolunu bu haritadan bulur. Tarama yalnız menüleri açar; anahtarlara ve silme düğmelerine dokunmaz.",
             info = InfoSpec(
                 title = "Ayar haritası",
                 text = "Telefonun Ayarlar menülerini bir kez gezip neyin nerede olduğunu kaydeder. Birkaç dakika sürer, yapay zekâ kullanılmaz. Taramada telefona dokunma; bitince bu sayfaya dönülür. Telefon güncellenip menüler değişirse yeniden tara.",
@@ -375,12 +372,11 @@ fun AgentSettingsScreen(
         }
 
         item(key = "gelismis") {
-            ExpandableSettingsGroup(title = "Gelişmiş", summary = "Plan, güçlü model, ajan notları") {
+            ExpandableSettingsGroup(title = "Gelişmiş") {
                 SettingsSwitchRow(
                     title = "Zor işte önce plan yapılsın",
                     checked = state.planner,
                     onCheckedChange = viewModel::setPlanner,
-                    summary = "Claude seçiliyken · daha pahalı",
                     enabled = claude,
                     info = InfoSpec(
                         title = "Zor işte önce plan yapılsın",
@@ -391,7 +387,6 @@ fun AgentSettingsScreen(
                     title = "Takılırsa güçlü modele geç",
                     checked = state.escalate,
                     onCheckedChange = viewModel::setEscalate,
-                    summary = "Claude seçiliyken · sonra yeniden iner",
                     info = InfoSpec(
                         title = "Takılırsa güçlü modele geç",
                         text = "Hızlı model takılırsa Dengeli model (en az 4 adım), o da takılırsa Güçlü model (en az 3 adım) devralır; sonra birer basamak iner.",
@@ -400,7 +395,6 @@ fun AgentSettingsScreen(
                 SettingsNavRow(
                     title = "Ajan notları",
                     onClick = onOpenNotes,
-                    summary = "Ajanın hatırladıkları · Drive ile eşitlenir",
                 )
             }
         }

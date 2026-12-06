@@ -297,7 +297,7 @@ fun MerkezTopBar(
 @Composable
 fun MerkezEmptyState(
     title: String,
-    description: String,
+    description: String? = null,
     modifier: Modifier = Modifier,
     glyph: @Composable (() -> Unit)? = null,
     actionLabel: String? = null,
@@ -322,12 +322,15 @@ fun MerkezEmptyState(
             style = MaterialTheme.typography.titleLarge,
             textAlign = TextAlign.Center,
         )
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
+        // Açıklama isteğe bağlı: genel kural gereği yeni ekranlarda konmuyor.
+        if (description != null) {
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
         if (actionLabel != null && onAction != null) {
             Button(onClick = onAction, modifier = Modifier.padding(top = MerkezSpacing.xs)) {
                 Text(actionLabel)

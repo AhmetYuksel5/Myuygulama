@@ -190,7 +190,6 @@ fun GestureSettingsScreen(
                     enabled = it
                     settings.enabled = it
                 },
-                summary = if (enabled) "Kenardaki şerit hareketleri alır" else "Kenar hareketleri kapalı",
             )
             SettingsMultiChoiceRow(
                 title = "Hangi kenar",
@@ -249,7 +248,6 @@ fun GestureSettingsScreen(
                 valueLabel = { MerkezFormat.screenShare(it.roundToInt(), screenHeightDp) },
                 startLabel = "Kısa",
                 endLabel = "Uzun",
-                summary = "Ekran yüksekliğinin payı",
                 info = InfoSpec(
                     title = "Şerit boyu",
                     text = "Şerit çok uzunsa sistemin geri hareketiyle çakışabilir.",
@@ -291,7 +289,6 @@ fun GestureSettingsScreen(
                 valueLabel = { MerkezFormat.percent(it.roundToInt()) },
                 startLabel = "Görünmez",
                 endLabel = "Belirgin",
-                summary = "Görünmezken de dokunuşu algılar",
                 info = InfoSpec(
                     title = "Görünürlük",
                     text = "En düşükte şerit görünmez olur ama dokunuşu yine alır. Kilit ekranında şerit çizilmez.",
@@ -459,7 +456,6 @@ fun GestureSettingsScreen(
             SettingsNavRow(
                 title = "Uygulama geçişi",
                 onClick = onOpenAppSwitch,
-                summary = "Son uygulamalar paneli, önceki uygulama",
                 icon = MerkezIcons.Swap,
             )
         }
@@ -503,7 +499,7 @@ private fun gestureChoices(): List<Choice<GestureAction>> {
         c(GestureAction.POWER_DIALOG, system, PowerIcon),
         c(GestureAction.ASK_SCREEN, app, MerkezIcons.Sparkle),
         c(GestureAction.SCREEN_AGENT, app, MerkezIcons.Agent),
-        c(GestureAction.TEXT_SHOT, app, MerkezIcons.TextSize),
+        c(GestureAction.CLIPBOARD, app, MerkezIcons.Paste),
         c(GestureAction.OPEN_APP, other, MerkezIcons.Apps),
         c(GestureAction.NONE, other, MerkezIcons.Close),
     )
@@ -612,10 +608,5 @@ private fun AnglePreview(
             drawLine(accent, Offset.Zero, end, strokeWidth = 4.dp.toPx(), cap = StrokeCap.Round)
             drawCircle(accent, radius = handle, center = end)
         }
-        Text(
-            text = "Altı: içeri · Üstü: yukarı ya da aşağı",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
