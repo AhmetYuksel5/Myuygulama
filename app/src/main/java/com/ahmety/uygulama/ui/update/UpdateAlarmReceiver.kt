@@ -8,7 +8,7 @@ import android.content.Intent
 import java.util.Calendar
 
 /**
- * Güncelleme denetimi: günde bir kez (öğlen civarı) ve My Uygulama'nın bir
+ * Güncelleme denetimi: günde bir kez (öğlen civarı) ve MyUygulama'nın bir
  * özelliği kullanıldığında (feature/gestures modülündeki UpdatePing bu alıcıya
  * sınıf adıyla yayın gönderiyor). Yeni sürüm varsa ya sormadan kuruluyor ya da
  * bildirim düşüyor.
@@ -47,7 +47,7 @@ class UpdateAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * Uygulama güncellendi. Güncellemeyi My Uygulama arka planda kendisi
+ * Uygulama güncellendi. Güncellemeyi MyUygulama arka planda kendisi
  * kurduysa kullanıcı fark etmiyordu; "güncellendi" bildirimi düşüyor. Elle
  * kurulan güncellemede bildirim yok.
  */

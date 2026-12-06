@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">My Uygulama</string>
+    <string name="app_name">MyUygulama</string>
     <!-- Başka uygulamada metin seçince çıkan menüdeki ad: uygulamanın değil eylemin adı. -->
     <string name="text_action_lookup">Anlamına bak</string>
 </resources>

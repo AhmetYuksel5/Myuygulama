@@ -1,4 +1,4 @@
-# My Uygulama — Tasarım Dili ve Bütün Uygulamanın Elden Geçirilmesi (DESIGN.md)
+# MyUygulama — Tasarım Dili ve Bütün Uygulamanın Elden Geçirilmesi (DESIGN.md)
 
 Depo kökü: `/home/user/Myuygulama`. Bu belge depo köküne `DESIGN.md` olarak konur. Bütün paketler buna göre çalışır. UI metinleri bu belgede tek tırnakla ('Kaydet') gösterilir.
 
@@ -38,7 +38,7 @@ Depo kökü: `/home/user/Myuygulama`. Bu belge depo köküne `DESIGN.md` olarak 
 - Hiçbir özellik ya da ayar silinmez. Saklanan değer, aralık, adım ve anahtar (pref key) aynı kalır. Değişen yalnız gösterim, yer, ad ve gruplamadır.
 - Kapsam dışı: `ofis/`, `okuyucu/`, `panel/`, `web/`, `docs/`.
 - `NotesRoute`, `NoteEditorRoute` ve `SearchRoute` hiçbir rotada değil. Yeniden tasarlanmaz, yalnız ortak alıntı-açma hatası düzeltilir. Silinip silinmeyeceği kullanıcıya sorulur.
-- Görünen ad her yerde 'My Uygulama'. Kodda, sınıf ve dosya adlarında 'Merkez' kalır.
+- Görünen ad her yerde 'MyUygulama'. Kodda, sınıf ve dosya adlarında 'Merkez' kalır.
 
 ---
 
@@ -854,7 +854,7 @@ Sabit renkler (iki modda da): CALL 0xFF2E7D32, WHATSAPP 0xFF075E54, SMS 0xFF3C40
 
 ## 6. Bildirimler
 
-Hepsi `MerkezNotifier` üzerinden gönderilir: `mz_stat_*` simge, marka rengi, dokununca ilgili ekran, türe göre sabit kimlik. Başlıkta 'My Uygulama' yazılmaz.
+Hepsi `MerkezNotifier` üzerinden gönderilir: `mz_stat_*` simge, marka rengi, dokununca ilgili ekran, türe göre sabit kimlik. Başlıkta 'MyUygulama' yazılmaz.
 
 | Tür | Başlık | Metin | Dokununca |
 |---|---|---|---|
@@ -976,7 +976,7 @@ Kanal adları: Güncellemeler · Takvim · Kenar ve imleç uyarıları · Zamanl
 - 'Pil kısıtlamasından muaf tut' → 'Arka planda kapanmasın'
 - 'Tam zamanlı alarm' → 'Tam saatinde hatırlatma'
 - 'Kullanım erişimi' → 'Son uygulamaları görme'
-- 'Merkez/' klasörü → 'My Uygulama klasörü'
+- 'Merkez/' klasörü → 'MyUygulama klasörü'
 
 **Servis ve bekçi**
 - 'Servis açık/kapalı' → 'Kenar ve imleç açık/kapalı' ya da 'Bildirim erişimi açık/kapalı'
@@ -986,7 +986,7 @@ Kanal adları: Güncellemeler · Takvim · Kenar ve imleç uyarıları · Zamanl
 - Kanal 'Erişilebilirlik bekçisi' → 'Kenar ve imleç uyarıları'
 
 **Kenar, imleç, uygulama geçişi**
-- 'Son uygulamalar için My Uygulama'nın panelini kullan' → 'Kendi son uygulamalar panelini kullan'
+- 'Son uygulamalar için MyUygulama'nın panelini kullan' → 'Kendi son uygulamalar panelini kullan'
 - 'Gösterilmeyecek uygulamalar' → 'Panelde gösterilmeyecekler'
 - 'Bir öncekine sistemin hızlı geçişiyle dön' → 'Sistemin hızlı geçişini kullan' (rozet 'Deneysel')
 - '⚙  Ayarlar' (panel) → 'Uygulama bilgisi'

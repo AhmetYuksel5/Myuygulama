@@ -78,7 +78,7 @@ fun AppSwitchScreen(
                 info = InfoSpec(
                     title = "Son uygulamalar paneli",
                     text = "Açıkken son kullandığın 10 uygulama telefonun kendi ekranı yerine " +
-                        "My Uygulama'nın panelinde görünür. Panelde bir uygulamaya uzun basınca " +
+                        "MyUygulama'nın panelinde görünür. Panelde bir uygulamaya uzun basınca " +
                         "listeden çıkar. Bazı telefonlarda sistemin ekranı sırayı karıştırdığı için var.",
                 ),
             )

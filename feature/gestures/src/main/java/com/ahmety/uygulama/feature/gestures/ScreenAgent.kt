@@ -2120,7 +2120,7 @@ internal object ScreenAgent {
             if (!written) {
                 val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                 if (cm != null) {
-                    cm.setPrimaryClip(ClipData.newPlainText("My Uygulama", text))
+                    cm.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
                     written = runCatching {
                         target.performAction(AccessibilityNodeInfo.ACTION_PASTE)
                     }.getOrDefault(false)

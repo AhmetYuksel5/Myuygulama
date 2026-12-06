@@ -45,7 +45,7 @@
         <service
             android:name=".NotificationFilterService"
             android:exported="true"
-            android:label="My Uygulama bildirim süzgeci"
+            android:label="MyUygulama bildirim süzgeci"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

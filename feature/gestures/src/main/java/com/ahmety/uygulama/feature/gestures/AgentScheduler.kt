@@ -119,7 +119,7 @@ object AgentScheduler {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         runCatching { context.startActivity(wake) }.onFailure {
             // Bildirime dokununca Ekran ajanı sayfası açılıyor; metindeki öneri böylece gerçek oluyor.
-            notify(context, TITLE_NOT_STARTED, job.task, "My Uygulama'yı açıp yeniden dene")
+            notify(context, TITLE_NOT_STARTED, job.task, "MyUygulama'yı açıp yeniden dene")
         }
     }
 

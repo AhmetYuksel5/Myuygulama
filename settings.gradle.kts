@@ -14,7 +14,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Merkez"
+rootProject.name = "MyUygulama"
 
 include(":app")
 // Tarayıcı sürümünü kendi penceresinde açan ayrı uygulama; Merkez'in

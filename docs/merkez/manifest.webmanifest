@@ -1,6 +1,6 @@
 {
-  "name": "Merkez",
-  "short_name": "Merkez",
+  "name": "MyUygulama",
+  "short_name": "MyUygulama",
   "start_url": "/Myuygulama/merkez/",
   "scope": "/Myuygulama/merkez/",
   "display": "standalone",

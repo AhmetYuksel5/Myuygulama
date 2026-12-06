@@ -1,5 +1,5 @@
 /**
- * Merkez Ekran Ajanı — Google Drive, Gmail ve Takvim Köprüsü (Google Apps Script)
+ * MyUygulama Ekran Ajanı — Google Drive, Gmail ve Takvim Köprüsü (Google Apps Script)
  *
  * Aynı betik hem iş hesabında (yesiltemizlik@gmail.com) hem de kişisel hesapta
  * (ahmetyuksel5@gmail.com) ayrı Web Uygulaması olarak dağıtılabilir; her iki
@@ -10,7 +10,7 @@
  * eklenmemiştir. Tüm istekler MERKEZ_TOKEN komut dosyası özelliği ile korunur.
  *
  * Kurulum (bir kez, 1 dakika):
- * 1. https://script.google.com adresinde "Yeni proje" aç, adını "MerkezAjan" koy.
+ * 1. https://script.google.com adresinde "Yeni proje" aç, adını "MyUygulamaAjan" koy.
  * 2. Bu dosyanın içeriğini Code.gs içine yapıştır ve kaydet.
  * 3. Proje Ayarları (dişli simgesi) → Komut Dosyası Özellikleri → Özellik ekle:
  *      Özellik: MERKEZ_TOKEN
@@ -21,17 +21,24 @@
  *      - Yürütme kimliği: Ben
  *      - Erişimi olanlar: Herkes (istekler MERKEZ_TOKEN ile korunur)
  *    Çıkan Web uygulaması URL'sini (…/exec) kopyala.
- * 6. Telefonda Merkez → Yapay zekâ → Google Drive / Kişisel köprü alanına gir.
+ * 6. Telefonda MyUygulama → Yapay zekâ → Google Drive / Kişisel köprü alanına gir.
  */
 
-var FOLDER_NAME = 'MerkezAjan';
-var LOG_FILE_NAME = 'Merkez_Ajan_Log.md';
-var MEMORY_FILE_NAME = 'Merkez_Ajan_Hafiza.md';
+var FOLDER_NAME = 'MyUygulamaAjan';
+var LOG_FILE_NAME = 'MyUygulama_Ajan_Log.md';
+var MEMORY_FILE_NAME = 'MyUygulama_Ajan_Hafiza.md';
+// Uygulamanın eski adı (Merkez) ile kurulmuş Drive klasörü/dosyaları ilk
+// çağrıda yeni ada taşınıyor; hafıza ve günlük kaybolmasın.
+var LEGACY_NAMES = {
+  'MyUygulamaAjan': 'MerkezAjan',
+  'MyUygulama_Ajan_Log.md': 'Merkez_Ajan_Log.md',
+  'MyUygulama_Ajan_Hafiza.md': 'Merkez_Ajan_Hafiza.md'
+};
 var MAX_LOG_CHARS = 80000;
 var MAX_GMAIL_READ_CHARS = 6000;
 
 var DEFAULT_MEMORY_TEMPLATE = [
-  '# Merkez Ekran Ajanı — Hafıza ve Merdiven Metotları',
+  '# MyUygulama Ekran Ajanı — Hafıza ve Merdiven Metotları',
   '',
   'Bu dosya telefonundaki Ekran Ajanı tarafından her görev başında okunur.',
   'Sık yaptığın işlerin kısa yollarını ve takıldığın engelleri aşma kurallarını buraya madde madde yazabilirsin.',
@@ -47,7 +54,7 @@ var DEFAULT_MEMORY_TEMPLATE = [
 ].join('\n') + '\n';
 
 function doGet() {
-  return jsonOut_({ ok: true, service: 'MerkezAjan' });
+  return jsonOut_({ ok: true, service: 'MyUygulamaAjan' });
 }
 
 function doPost(e) {
@@ -97,7 +104,7 @@ function doPost(e) {
 function handlePing_() {
   var folder = getOrCreateFolder_();
   var mem = getOrCreateTextFile_(folder, MEMORY_FILE_NAME, DEFAULT_MEMORY_TEMPLATE);
-  var log = getOrCreateTextFile_(folder, LOG_FILE_NAME, '# Merkez Ekran Ajanı Günlüğü\n\n');
+  var log = getOrCreateTextFile_(folder, LOG_FILE_NAME, '# MyUygulama Ekran Ajanı Günlüğü\n\n');
   var gmailOk = false;
   try {
     GmailApp.getInboxUnreadCount();
@@ -213,9 +220,9 @@ function handleAppendLog_(entry) {
   var text = String(entry || '').trim();
   if (!text) return { ok: false, error: 'Log içeriği boş.' };
   var folder = getOrCreateFolder_();
-  var file = getOrCreateTextFile_(folder, LOG_FILE_NAME, '# Merkez Ekran Ajanı Günlüğü\n\n');
+  var file = getOrCreateTextFile_(folder, LOG_FILE_NAME, '# MyUygulama Ekran Ajanı Günlüğü\n\n');
   var existing = file.getBlob().getDataAsString('UTF-8');
-  var header = '# Merkez Ekran Ajanı Günlüğü\n\n';
+  var header = '# MyUygulama Ekran Ajanı Günlüğü\n\n';
   var body = existing.indexOf(header) === 0 ? existing.slice(header.length) : existing;
   // En yeni kayıt en üstte durur ki son görev ilk satırda hemen okunsun.
   var combined = header + text + '\n\n---\n\n' + body;
@@ -522,12 +529,25 @@ function formatDateOnlyTr_(d) {
 function getOrCreateFolder_() {
   var it = DriveApp.getFoldersByName(FOLDER_NAME);
   if (it.hasNext()) return it.next();
+  var old = DriveApp.getFoldersByName(LEGACY_NAMES[FOLDER_NAME]);
+  if (old.hasNext()) {
+    var folder = old.next();
+    folder.setName(FOLDER_NAME);
+    return folder;
+  }
   return DriveApp.createFolder(FOLDER_NAME);
 }
 
 function getOrCreateTextFile_(folder, name, initialContent) {
   var it = folder.getFilesByName(name);
   if (it.hasNext()) return it.next();
+  var legacy = LEGACY_NAMES[name];
+  var old = legacy ? folder.getFilesByName(legacy) : null;
+  if (old && old.hasNext()) {
+    var file = old.next();
+    file.setName(name);
+    return file;
+  }
   return folder.createFile(name, initialContent, MimeType.PLAIN_TEXT);
 }
 

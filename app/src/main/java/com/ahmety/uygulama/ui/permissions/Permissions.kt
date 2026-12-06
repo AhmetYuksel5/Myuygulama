@@ -346,7 +346,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
             PermissionSpec(
                 id = "all_files",
                 title = "Tüm dosyalara erişim",
-                rationale = "PDF ve yedekler My Uygulama klasöründe dursun",
+                rationale = "PDF ve yedekler MyUygulama klasöründe dursun",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { Environment.isExternalStorageManager() },
                 settingsIntent = { context ->

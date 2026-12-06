@@ -1,14 +1,17 @@
-# Merkez
+# MyUygulama
 
 Tek kişilik bir Android uygulaması: kitap ve film altyazısı okurken
 bilinmeyen kelimeleri işaretleyip tekrar programıyla çalışmak.
 
-**Görünen ad "My Uygulama"** (kullanıcı 2026-11-28: "Merkez değil My
-Uygulama"). Kullanıcıya görünen her yazıda (uygulama adı, bildirimler,
-ekran yazıları, erişilebilirlik servisi, sürüm başlığı, APK adı
-`my-uygulama-<sürüm>.apk`) bu ad kullanılır. Kodda, sınıf adlarında ve bu
-belgede "Merkez" adı sürüyor; gerçek dosya/klasör adları (`Merkez/`,
-`Merkez_Ajan_Hafiza.md`) eşitleme kopmasın diye değişmedi.
+**Uygulamanın adı "MyUygulama"** (bitişik; kullanıcı 2026-12-06: "hiçbir
+şekilde Merkez geçmesin"). Kullanıcıya görünen hiçbir yerde (uygulama adı,
+bildirimler, ekran yazıları, pano etiketi, erişilebilirlik servisi, sürüm
+başlığı, web sürümü, Drive'daki klasör/dosya adları, Apps Script) "Merkez"
+yazmaz. Kodda sınıf adları (`MerkezIcons`, `MerkezSettings`…) ve telefon
+içindeki gizli kayıt adları (`merkez_*` SharedPreferences, `merkez.db`)
+görünmediği ve değişirse veri silineceği için olduğu gibi kalıyor. Drive
+köprüsü (`scripts/MyUygulamaAjan.gs`) eski `MerkezAjan` klasörünü ve
+`Merkez_Ajan_*.md` dosyalarını ilk çağrıda yeni ada taşıyor.
 
 - Paket: `com.ahmety.uygulama`
 - Geliştirme dalı: `claude/android-personal-management-app-1icryt`

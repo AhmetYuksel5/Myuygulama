@@ -47,7 +47,7 @@ object ScreenAgentStorage {
     }
 
     val DEFAULT_MEMORY: String = """
-        # Merkez Ekran Ajanı — Hafıza ve Merdiven Metotları
+        # MyUygulama Ekran Ajanı — Hafıza ve Merdiven Metotları
 
         ## Genel Kurallar
         - Google Drive dosyası aranıyorsa ekranda Drive uygulamasını açmak yerine önce `drive_search` ve `drive_read` kullan (`account: "work" | "personal"`); gerekirse dönen linki `open_url` ile tek adımda aç.
@@ -69,7 +69,7 @@ object ScreenAgentStorage {
         return url.isNotBlank() && token.isNotBlank()
     }
 
-    // ---- Yerel hafıza (Merkez_Ajan_Hafiza.md önbelleği) ----
+    // ---- Yerel hafıza (MyUygulama_Ajan_Hafiza.md önbelleği) ----
 
     fun readLocalMemory(context: Context): String {
         val file = File(context.applicationContext.filesDir, MEMORY_FILE)
@@ -85,7 +85,7 @@ object ScreenAgentStorage {
 
     /**
      * Yeni bir merdiven metodu / öğrenilen kuralı hem yerel `.md` dosyasına hem de
-     * (köprü kuruluysa) Google Drive'daki `Merkez_Ajan_Hafiza.md` dosyasına ekler.
+     * (köprü kuruluysa) Google Drive'daki `MyUygulama_Ajan_Hafiza.md` dosyasına ekler.
      */
     fun appendMemory(context: Context, note: String, syncDrive: Boolean = true): String {
         val clean = note.trim()
@@ -138,7 +138,7 @@ object ScreenAgentStorage {
         }
     }
 
-    /** Drive'daki `Merkez_Ajan_Hafiza.md` dosyasını çeker (sık çağrılmasın diye 2 dk önbellekli). */
+    /** Drive'daki `MyUygulama_Ajan_Hafiza.md` dosyasını çeker (sık çağrılmasın diye 2 dk önbellekli). */
     fun syncMemoryFromDrive(context: Context, force: Boolean = false): Result<String> {
         if (!isBridgeConfigured(context)) return Result.success(readLocalMemory(context))
         val now = System.currentTimeMillis()
@@ -186,7 +186,7 @@ object ScreenAgentStorage {
         uploadLogChunk(context, clean)
     }
 
-    /** Yeni eklenen günlük satırlarını arka planda Drive'daki Merkez_Ajan_Log.md dosyasına yollar. */
+    /** Yeni eklenen günlük satırlarını arka planda Drive'daki MyUygulama_Ajan_Log.md dosyasına yollar. */
     fun uploadLogChunk(context: Context, chunk: String) {
         val clean = chunk.trim()
         if (clean.isEmpty() || !isBridgeConfigured(context)) return
@@ -566,20 +566,20 @@ object ScreenAgentStorage {
             val (u, t) = personalGmailCreds(context)
             list += ResolvedBridge(u, t, "Kişisel (ahmetyuksel5)")
         }
-        require(list.isNotEmpty()) { "Hiçbir Google Apps Script köprüsü kayıtlı değil: My Uygulama → Yapay zekâ." }
+        require(list.isNotEmpty()) { "Hiçbir Google Apps Script köprüsü kayıtlı değil: MyUygulama → Yapay zekâ." }
         return list
     }
 
     private fun resolveBridge(context: Context, account: String): ResolvedBridge {
         return if (isPersonalAccount(account)) {
             val (url, token) = personalGmailCreds(context)
-            require(url.isNotBlank()) { "Kişisel köprü kayıtlı değil: My Uygulama → Yapay zekâ." }
+            require(url.isNotBlank()) { "Kişisel köprü kayıtlı değil: MyUygulama → Yapay zekâ." }
             require(token.isNotBlank()) { "Kişisel köprü için jeton kayıtlı değil." }
             ResolvedBridge(url, token, "Kişisel (ahmetyuksel5)")
         } else {
             val (url, token) = bridgeCreds(context)
             require(url.isNotBlank() && token.isNotBlank()) {
-                "İş köprüsü (yesiltemizlik) kayıtlı değil: My Uygulama → Yapay zekâ."
+                "İş köprüsü (yesiltemizlik) kayıtlı değil: MyUygulama → Yapay zekâ."
             }
             ResolvedBridge(url, token, "İş (yesiltemizlik)")
         }

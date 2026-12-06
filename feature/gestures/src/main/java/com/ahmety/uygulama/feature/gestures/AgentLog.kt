@@ -49,7 +49,7 @@ object AgentLog {
         val old = if (file.exists()) file.readText() else ""
         val combined = old + chunk + "\n"
         file.writeText(if (combined.length > MAX_FILE_CHARS) combined.takeLast(MAX_FILE_CHARS) else combined)
-        // Drive köprüsü açıksa aynı log parçası arka planda MerkezAjan/Merkez_Ajan_Log.md'ye de gider.
+        // Drive köprüsü açıksa aynı log parçası arka planda MyUygulamaAjan/MyUygulama_Ajan_Log.md'ye de gider.
         ScreenAgentStorage.uploadLogChunk(context, chunk)
     }
 

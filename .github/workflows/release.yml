@@ -145,7 +145,7 @@ jobs:
             echo "Okuyucu kabuğu değişmiş; kendi sürümü çıkacak."
             echo "degisti=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Okuyucu kabuğu değişmemiş; yalnız Merkez sürümü çıkacak."
+            echo "Okuyucu kabuğu değişmemiş; yalnız MyUygulama sürümü çıkacak."
             echo "degisti=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -174,7 +174,7 @@ jobs:
           if echo "$degisen" | grep -qvE '^(ofis/|okuyucu/|panel/|panelw/|docs/|web/|\.github/|\.kotlin/|\.gitignore$|settings\.gradle\.kts$|[^/]*\.md$)'; then
             echo "merkez=true" >> "$GITHUB_OUTPUT"
           else
-            echo "Yalnız Merkez dışı dosyalar değişmiş; Merkez sürümü çıkmayacak."
+            echo "Yalnız MyUygulama dışı dosyalar değişmiş; MyUygulama sürümü çıkmayacak."
             echo "merkez=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -220,7 +220,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.${{ github.run_number }}
-          name: My Uygulama 0.${{ github.run_number }}
+          name: MyUygulama 0.${{ github.run_number }}
           body: |
             ${{ github.event.head_commit.message }}
           files: yayin/my-uygulama-0.${{ github.run_number }}.apk

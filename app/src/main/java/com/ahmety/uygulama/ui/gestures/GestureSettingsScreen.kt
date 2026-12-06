@@ -484,7 +484,7 @@ fun GestureSettingsScreen(
  */
 private fun gestureChoices(): List<Choice<GestureAction>> {
     val system = "Sistem"
-    val app = "My Uygulama"
+    val app = "MyUygulama"
     val other = "Diğer"
     fun c(a: GestureAction, group: String, icon: ImageVector) = Choice(a, a.label, icon = icon, group = group)
     return listOf(

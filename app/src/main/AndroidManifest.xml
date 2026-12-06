@@ -42,7 +42,7 @@
 
     <!--
         Uygulama Play Store'a çıkmadığı için bu izin serbestçe kullanılabiliyor.
-        PDF'ler, kasadaki dosyalar ve yedekler /storage/emulated/0/Merkez/ altında
+        PDF'ler, kasadaki dosyalar ve yedekler /storage/emulated/0/MyUygulama/ altında
         görünür bir klasörde tutuluyor; böylece uygulama silinse bile dosyalar kalıyor.
     -->
     <uses-permission

@@ -19,7 +19,7 @@ import java.util.concurrent.Executors
 object ShizukuCloser {
 
     enum class Status {
-        /** Shizuku çalışıyor ve My Uygulama'ya izin verilmiş. */
+        /** Shizuku çalışıyor ve MyUygulama'ya izin verilmiş. */
         READY,
 
         /** Shizuku çalışıyor ama henüz izin istenmemiş/verilmemiş. */

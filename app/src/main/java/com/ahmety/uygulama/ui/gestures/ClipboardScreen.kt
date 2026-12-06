@@ -76,7 +76,7 @@ fun ClipboardScreen(
 
     fun copyToClipboard(text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        cm?.setPrimaryClip(ClipData.newPlainText("Merkez", text))
+        cm?.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
         Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
     }
 

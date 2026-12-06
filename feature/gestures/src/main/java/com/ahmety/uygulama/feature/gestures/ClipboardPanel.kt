@@ -517,7 +517,7 @@ internal object ClipboardPanel {
     private fun pasteAndClose(service: AccessibilityService, text: String) {
         val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ClipboardWatcher.suppressNext(text)
-        cm?.setPrimaryClip(ClipData.newPlainText("Merkez", text))
+        cm?.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
         close(service, animated = false)
         // Panel kapanıp odak alttaki uygulamaya döndükten hemen sonra yapıştır.
         mainHandler.postDelayed({
@@ -580,7 +580,7 @@ internal object ClipboardPanel {
     private fun copyOnly(service: AccessibilityService, text: String, toast: String) {
         val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ClipboardWatcher.suppressNext(text)
-        cm?.setPrimaryClip(ClipData.newPlainText("Merkez", text))
+        cm?.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
         OverlayStyle.toast(service, toast)
     }
 

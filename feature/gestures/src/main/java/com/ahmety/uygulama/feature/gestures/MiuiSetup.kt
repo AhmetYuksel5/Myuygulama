@@ -51,7 +51,7 @@ object MiuiSetup {
 
     private fun appLabel(service: AccessibilityService): String =
         runCatching { service.packageManager.getApplicationLabel(service.applicationInfo).toString() }
-            .getOrDefault("My Uygulama")
+            .getOrDefault("MyUygulama")
 
     // ---- 1. Otomatik başlatma ----
 
