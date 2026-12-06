@@ -4,7 +4,10 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +57,8 @@ fun ClipboardScreen(
     var query by remember { mutableStateOf("") }
     var editingSnippet by remember { mutableStateOf<ClipboardSnippet?>(null) }
     var addingSnippet by remember { mutableStateOf(false) }
+    var expandedId by remember { mutableStateOf<String?>(null) }
+    var editingItem by remember { mutableStateOf<ClipboardItem?>(null) }
 
     fun refresh() {
         items = ClipboardStore.items(context)
@@ -150,6 +155,9 @@ fun ClipboardScreen(
                     filteredItems.take(80).forEach { item ->
                         HistoryRow(
                             item = item,
+                            expanded = expandedId == item.id,
+                            onToggle = { expandedId = if (expandedId == item.id) null else item.id },
+                            onEdit = { editingItem = item },
                             onCopy = { copyToClipboard(item.text) },
                             onTogglePin = {
                                 ClipboardStore.togglePin(context, item.id)
@@ -157,6 +165,7 @@ fun ClipboardScreen(
                             },
                             onDelete = {
                                 ClipboardStore.deleteItem(context, item.id)
+                                expandedId = null
                                 refresh()
                             },
                         )
@@ -172,6 +181,18 @@ fun ClipboardScreen(
                 }
             }
         }
+    }
+
+    editingItem?.let { editing ->
+        ClipEditDialog(
+            initial = editing.text,
+            onDismiss = { editingItem = null },
+            onSave = {
+                ClipboardStore.updateText(context, editing.id, it)
+                editingItem = null
+                refresh()
+            },
+        )
     }
 
     val activeEdit = editingSnippet
@@ -216,29 +237,57 @@ private fun SnippetRow(
     }
 }
 
+/** Satır sade; dokununca eylemler açılır (kullanıcı 2026-12-06). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryRow(
     item: ClipboardItem,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onEdit: () -> Unit,
     onCopy: () -> Unit,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onToggle)
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Text(
             text = item.text,
             style = MaterialTheme.typography.bodyMedium,
-            maxLines = 3,
+            maxLines = if (expanded) 12 else 3,
             overflow = TextOverflow.Ellipsis,
         )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TextButton(onClick = onCopy) { Text("Kopyala") }
-            TextButton(onClick = onTogglePin) { Text(if (item.pinned) "Sabitli" else "Sabitle") }
-            TextButton(onClick = onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+        if (item.pinned) {
+            Text("Sabitli", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+        }
+        if (expanded) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onCopy) { Text("Kopyala") }
+                TextButton(onClick = onTogglePin) { Text(if (item.pinned) "Sabitlemeyi kaldır" else "Sabitle") }
+                TextButton(onClick = onEdit) { Text("Düzenle") }
+                TextButton(onClick = onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+            }
         }
     }
+}
+
+@Composable
+private fun ClipEditDialog(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Kopyayı düzenle") },
+        text = {
+            OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), maxLines = 8)
+        },
+        confirmButton = { Button(onClick = { onSave(text) }, enabled = text.isNotBlank()) { Text("Kaydet") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+    )
 }
 
 @Composable

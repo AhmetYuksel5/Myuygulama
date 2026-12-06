@@ -45,6 +45,10 @@ internal object ClipboardPanel {
     val showing: Boolean get() = root != null
     private var opening = false
 
+    /** Eylemleri açık satır ve düzenlenen satır; panel her açılışta kapalı başlar. */
+    private var expandedId: String? = null
+    private var editingId: String? = null
+
     fun open(service: AccessibilityService): Boolean {
         if (showing) {
             close(service)
@@ -71,6 +75,8 @@ internal object ClipboardPanel {
     }
 
     private fun show(service: AccessibilityService) {
+        expandedId = null
+        editingId = null
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         val p = OverlayStyle.palette(service)
         fun dp(v: Int) = OverlayStyle.dp(service, v)
@@ -152,6 +158,15 @@ internal object ClipboardPanel {
                         ).apply { setPadding(dp(4), dp(12), dp(4), dp(12)) },
                     )
                 } else {
+                    // Simge yerine dokunuş (kullanıcı 2026-12-06): satır sade kalıyor,
+                    // eylemler dokununca açılıyor. Nasıl yapıştırılacağı belli olsun diye ipucu.
+                    contentHost.addView(
+                        OverlayStyle.text(
+                            service, p, OverlayStyle.TextRole.MICRO,
+                            "Dokun: yapıştır, sabitle, düzenle, sil",
+                            color = p.muted,
+                        ).apply { setPadding(dp(4), 0, dp(4), dp(4)) },
+                    )
                     filtered.take(40).forEachIndexed { idx, item ->
                         if (idx > 0) addDivider(service, p, contentHost)
                         contentHost.addView(buildHistoryRow(service, p, item, onRefresh = { render() }))
@@ -266,19 +281,67 @@ internal object ClipboardPanel {
         onRefresh: () -> Unit,
     ): View {
         fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val expanded = expandedId == item.id
+        val editing = editingId == item.id
         val container = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+
+        if (editing) {
+            val field = EditText(service).apply {
+                setText(item.text)
+                setSelection(item.text.length)
+                setTextColor(p.onSurface)
+                textSize = 14f
+                maxLines = 6
+                background = fieldBg(service, p)
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
+            container.addView(field)
+            val row = OverlayStyle.wrapRow(service, OverlayStyle.Space.XS)
+            row.addView(
+                OverlayStyle.button(service, p, "Kaydet", OverlayStyle.Tone.PRIMARY) {
+                    ClipboardStore.updateText(service, item.id, field.text.toString())
+                    editingId = null
+                    onRefresh()
+                },
+            )
+            row.addView(
+                OverlayStyle.chip(service, p, "Vazgeç") {
+                    editingId = null
+                    onRefresh()
+                },
+            )
+            container.addView(
+                row,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(OverlayStyle.Space.XS)
+                },
+            )
+            field.post {
+                field.requestFocus()
+                service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
+                    ?.showSoftInput(field, 0)
+            }
+            return container
         }
 
         val bodyArea = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            background = OverlayStyle.ripple(p, dp(OverlayStyle.Radius.PANEL).toFloat())
+            background = if (expanded) {
+                OverlayStyle.rippleBackground(service, p, p.field, dp(OverlayStyle.Radius.PANEL).toFloat())
+            } else {
+                OverlayStyle.ripple(p, dp(OverlayStyle.Radius.PANEL).toFloat())
+            }
             setPadding(dp(6), dp(6), dp(6), dp(6))
-            setOnClickListener { pasteAndClose(service, item.text) }
+            setOnClickListener {
+                expandedId = if (expanded) null else item.id
+                onRefresh()
+            }
         }
         bodyArea.addView(
-            OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, item.text, maxLines = 3),
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, item.text, maxLines = if (expanded) 8 else 3),
         )
 
         val meta = buildString {
@@ -292,10 +355,34 @@ internal object ClipboardPanel {
             },
         )
         container.addView(bodyArea)
+        if (!expanded) return container
 
         val actions = OverlayStyle.wrapRow(service, OverlayStyle.Space.XXS)
-        val tags = ClipboardStore.detectTags(item.text)
-        tags.forEach { tag ->
+        actions.addView(
+            OverlayStyle.chip(service, p, "Yapıştır", selected = true, icon = R.drawable.mz_ic_copy) {
+                pasteAndClose(service, item.text)
+            },
+        )
+        actions.addView(
+            OverlayStyle.chip(service, p, if (item.pinned) "Sabitlemeyi kaldır" else "Sabitle") {
+                ClipboardStore.togglePin(service, item.id)
+                onRefresh()
+            },
+        )
+        actions.addView(
+            OverlayStyle.chip(service, p, "Düzenle", icon = R.drawable.mz_ic_edit) {
+                editingId = item.id
+                onRefresh()
+            },
+        )
+        actions.addView(
+            OverlayStyle.chip(service, p, "Sil") {
+                ClipboardStore.deleteItem(service, item.id)
+                expandedId = null
+                onRefresh()
+            },
+        )
+        ClipboardStore.detectTags(item.text).forEach { tag ->
             when (tag) {
                 is ClipboardTag.Phone -> {
                     actions.addView(
@@ -314,55 +401,29 @@ internal object ClipboardPanel {
                         },
                     )
                 }
-
-                is ClipboardTag.Iban -> {
-                    actions.addView(
-                        OverlayStyle.chip(service, p, "IBAN kopyala", icon = R.drawable.mz_ic_copy) {
-                            copyOnly(service, tag.iban, "IBAN kopyalandı")
-                        },
-                    )
-                }
-
-                is ClipboardTag.Url -> {
-                    actions.addView(
-                        OverlayStyle.chip(service, p, "Aç") {
-                            close(service, animated = false)
-                            launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse(tag.url)))
-                        },
-                    )
-                }
-
-                is ClipboardTag.Address -> {
-                    actions.addView(
-                        OverlayStyle.chip(service, p, "Harita") {
-                            close(service, animated = false)
-                            launchIntent(
-                                service,
-                                Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(tag.query)}")),
-                            )
-                        },
-                    )
-                }
+                is ClipboardTag.Iban -> actions.addView(
+                    OverlayStyle.chip(service, p, "IBAN kopyala", icon = R.drawable.mz_ic_copy) {
+                        copyOnly(service, tag.iban, "IBAN kopyalandı")
+                    },
+                )
+                is ClipboardTag.Url -> actions.addView(
+                    OverlayStyle.chip(service, p, "Aç") {
+                        close(service, animated = false)
+                        launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse(tag.url)))
+                    },
+                )
+                is ClipboardTag.Address -> actions.addView(
+                    OverlayStyle.chip(service, p, "Harita") {
+                        close(service, animated = false)
+                        launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(tag.query)}")))
+                    },
+                )
             }
         }
-
-        actions.addView(
-            OverlayStyle.chip(service, p, if (item.pinned) "Sabitli" else "Sabitle", selected = item.pinned) {
-                ClipboardStore.togglePin(service, item.id)
-                onRefresh()
-            },
-        )
-        actions.addView(
-            OverlayStyle.chip(service, p, "Sil") {
-                ClipboardStore.deleteItem(service, item.id)
-                onRefresh()
-            },
-        )
-
         container.addView(
             actions,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(2)
+                topMargin = dp(OverlayStyle.Space.XS)
             },
         )
         return container
@@ -460,18 +521,43 @@ internal object ClipboardPanel {
         close(service, animated = false)
         // Panel kapanıp odak alttaki uygulamaya döndükten hemen sonra yapıştır.
         mainHandler.postDelayed({
-            val pasted = pasteIntoFocusedField(service)
+            val pasted = pasteIntoFocusedField(service, text)
             if (!pasted) {
-                OverlayStyle.toast(service, "Panoya kopyalandı")
+                // Açık yazı kutusu yoksa metin panoda bekliyor; kullanıcı nereye
+                // yapıştıracağını bilsin.
+                OverlayStyle.toast(service, "Kopyalandı. Yazı kutusuna uzun basıp Yapıştır'a dokun.")
             }
         }, 200L)
     }
 
-    private fun pasteIntoFocusedField(service: AccessibilityService): Boolean {
+    /**
+     * Önce sistemin yapıştırması; bazı uygulamalar (WhatsApp'ın bazı sürümleri)
+     * bunu reddediyor, o zaman metin imlecin yerine doğrudan yazılıyor.
+     */
+    private fun pasteIntoFocusedField(service: AccessibilityService, text: String): Boolean {
         val focused = findFocusedEditable(service) ?: return false
-        return runCatching {
-            focused.performAction(AccessibilityNodeInfo.ACTION_PASTE)
-        }.getOrDefault(false)
+        if (runCatching { focused.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)) return true
+        // Boş kutuda "Mesaj" gibi ipucu yazısı metin sanılmasın.
+        val current = if (android.os.Build.VERSION.SDK_INT >= 26 && focused.isShowingHintText) {
+            ""
+        } else {
+            focused.text?.toString().orEmpty()
+        }
+        val start = focused.textSelectionStart.takeIf { it in 0..current.length } ?: current.length
+        val end = focused.textSelectionEnd.takeIf { it in start..current.length } ?: start
+        val merged = current.substring(0, start) + text + current.substring(end)
+        val args = android.os.Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, merged)
+        }
+        val ok = runCatching { focused.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }.getOrDefault(false)
+        if (ok) {
+            val caret = android.os.Bundle().apply {
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start + text.length)
+                putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, start + text.length)
+            }
+            runCatching { focused.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, caret) }
+        }
+        return ok
     }
 
     private fun findFocusedEditable(service: AccessibilityService): AccessibilityNodeInfo? {

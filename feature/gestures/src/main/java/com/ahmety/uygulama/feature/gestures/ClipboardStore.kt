@@ -243,6 +243,14 @@ object ClipboardStore {
         writeState(context, state.copy(items = state.items.filterNot { it.id == id }))
     }
 
+    /** Kopyanın metnini değiştirir; boş metin kaydı silmez, yok sayılır. */
+    fun updateText(context: Context, id: String, newText: String) = synchronized(lock) {
+        val text = newText.trim().take(MAX_TEXT_CHARS)
+        if (text.isEmpty()) return@synchronized
+        val state = readState(context)
+        writeState(context, state.copy(items = state.items.map { if (it.id == id) it.copy(text = text) else it }))
+    }
+
     fun clearUnpinned(context: Context) = synchronized(lock) {
         val state = readState(context)
         writeState(context, state.copy(items = state.items.filter { it.pinned }))
