@@ -60,11 +60,11 @@ internal object ClipboardPanel {
     private var root: View? = null
     private var rootCard: View? = null
     private var windowParams: WindowManager.LayoutParams? = null
+    private var actionPopup: View? = null
 
     val showing: Boolean get() = root != null
 
-    /** Uzun basışla eylemleri açılan satır ve düzenlenen satır. */
-    private var expandedId: String? = null
+    /** Düzenlenen satır. */
     private var editingId: String? = null
 
     fun open(service: AccessibilityService): Boolean {
@@ -80,6 +80,7 @@ internal object ClipboardPanel {
     }
 
     fun close(service: AccessibilityService, animated: Boolean = true) {
+        dismissActionPopup()
         val view = root ?: return
         val card = rootCard
         root = null
@@ -89,8 +90,14 @@ internal object ClipboardPanel {
         if (!animated || card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove)
     }
 
+    private fun dismissActionPopup() {
+        val popup = actionPopup ?: return
+        actionPopup = null
+        runCatching { popup.context.getSystemService(WindowManager::class.java)?.removeView(popup) }
+    }
+
     private fun show(service: AccessibilityService) {
-        expandedId = null
+        dismissActionPopup()
         editingId = null
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         val p = OverlayStyle.palette(service)
@@ -246,18 +253,18 @@ internal object ClipboardPanel {
         }
         historyBtn = toolbarIcon(service, p, R.drawable.mz_ic_clock, "Geçmiş") {
             if (activeTab != Tab.HISTORY) {
+                dismissActionPopup()
                 activeTab = Tab.HISTORY
                 fillingSnippet = null
-                expandedId = null
                 editingId = null
                 render()
             }
         }
         snippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_text, "Hazır metinler") {
             if (activeTab != Tab.SNIPPETS) {
+                dismissActionPopup()
                 activeTab = Tab.SNIPPETS
                 fillingSnippet = null
-                expandedId = null
                 editingId = null
                 render()
             }
@@ -426,7 +433,6 @@ internal object ClipboardPanel {
         onRefresh: () -> Unit,
     ): View {
         fun dp(v: Int) = OverlayStyle.dp(service, v)
-        val expanded = expandedId == item.id
         val editing = editingId == item.id
         val container = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -474,11 +480,7 @@ internal object ClipboardPanel {
 
         // Metin + sağ üst köşede ufacık zaman göstergesi.
         val bodyArea = FrameLayout(service).apply {
-            background = if (expanded) {
-                OverlayStyle.rippleBackground(service, p, p.field, dp(10).toFloat())
-            } else {
-                OverlayStyle.ripple(p, dp(10).toFloat())
-            }
+            background = OverlayStyle.ripple(p, dp(10).toFloat())
             setPadding(dp(8), dp(7), dp(8), dp(7))
         }
 
@@ -490,7 +492,7 @@ internal object ClipboardPanel {
             text = item.text
             setTextColor(p.onSurface)
             textSize = 13.5f
-            maxLines = if (expanded) 6 else 2
+            maxLines = 2
             ellipsize = TextUtils.TruncateAt.END
             setPadding(0, 0, dp(42), 0)
         }
@@ -511,118 +513,195 @@ internal object ClipboardPanel {
         )
 
         // Tek tık: direkt yapıştır ve kapat.
-        // ~1 saniye basılı tutma: sabitle, düzenle, sil eylemlerini aç.
+        // ~1 saniye basılı tutunca hafif titreşim; bırakınca küçük açılır kutucuk.
         attachTapAndLongPress(
             view = bodyArea,
             onTap = {
                 GestureFeedback.tick(service)
                 pasteAndClose(service, item.text)
             },
-            onLongPress = {
+            onLongReady = {
                 GestureFeedback.vibrateOnce(service, 25L)
-                expandedId = if (expanded) null else item.id
-                onRefresh()
+            },
+            onLongRelease = {
+                showActionPopup(service, p, bodyArea, item, onRefresh)
             },
         )
 
         container.addView(bodyArea)
-        if (!expanded) return container
-
-        // Uzun basışta açılan eylemler: kompakt simge + gerekirse akıllı eylem çipleri.
-        val actions = OverlayStyle.wrapRow(service, OverlayStyle.Space.XXS)
-        actions.addView(
-            actionIcon(service, p, R.drawable.mz_ic_pin, if (item.pinned) "Sabitlemeyi kaldır" else "Sabitle", item.pinned) {
-                ClipboardStore.togglePin(service, item.id)
-                onRefresh()
-            },
-        )
-        actions.addView(
-            actionIcon(service, p, R.drawable.mz_ic_edit, "Düzenle") {
-                editingId = item.id
-                onRefresh()
-            },
-        )
-        actions.addView(
-            actionIcon(service, p, R.drawable.mz_ic_trash, "Sil") {
-                ClipboardStore.deleteItem(service, item.id)
-                expandedId = null
-                onRefresh()
-            },
-        )
-        ClipboardStore.detectTags(item.text).forEach { tag ->
-            when (tag) {
-                is ClipboardTag.Phone -> {
-                    actions.addView(
-                        actionIcon(service, p, R.drawable.mz_ic_phone, "Ara") {
-                            close(service, animated = false)
-                            launchIntent(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:${tag.normalized}")))
-                        },
-                    )
-                    actions.addView(
-                        actionIcon(service, p, R.drawable.mz_ic_chat, "WhatsApp") {
-                            close(service, animated = false)
-                            launchIntent(
-                                service,
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${ScreenNumbers.forWhatsApp(tag.normalized)}")),
-                            )
-                        },
-                    )
-                }
-                is ClipboardTag.Iban -> actions.addView(
-                    OverlayStyle.chip(service, p, "IBAN", icon = R.drawable.mz_ic_copy) {
-                        copyOnly(service, tag.iban, "IBAN kopyalandı")
-                    },
-                )
-                is ClipboardTag.Url -> actions.addView(
-                    OverlayStyle.chip(service, p, "Aç") {
-                        close(service, animated = false)
-                        launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse(tag.url)))
-                    },
-                )
-                is ClipboardTag.Address -> actions.addView(
-                    OverlayStyle.chip(service, p, "Harita") {
-                        close(service, animated = false)
-                        launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(tag.query)}")))
-                    },
-                )
-            }
-        }
-        container.addView(
-            actions,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(2)
-                bottomMargin = dp(2)
-            },
-        )
         return container
     }
 
-    private fun actionIcon(
-        service: Context,
+    /**
+     * Satırın üzerinde/yanında açılan küçük eylem kutucuğu: Sabitle, Düzenle, Sil
+     * ve varsa akıllı eylemler. Listeyi kaydırmaz; dışına dokununca kapanır.
+     */
+    private fun showActionPopup(
+        service: AccessibilityService,
         p: OverlayStyle.Palette,
-        @DrawableRes icon: Int,
-        description: String,
-        active: Boolean = false,
-        onClick: () -> Unit,
-    ): ImageButton = toolbarIcon(service, p, icon, description, onClick).also {
-        styleToolbarIcon(it, p, selected = active)
+        anchor: View,
+        item: ClipboardItem,
+        onRefresh: () -> Unit,
+    ) {
+        dismissActionPopup()
+        val manager = service.getSystemService(WindowManager::class.java) ?: return
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+
+        val menu = object : LinearLayout(service) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    dismissActionPopup()
+                    return true
+                }
+                return super.onTouchEvent(event)
+            }
+        }.apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(p.surface)
+                setStroke(maxOf(1, dp(1)), p.stroke)
+            }
+            elevation = dp(12).toFloat()
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            minimumWidth = dp(148)
+        }
+
+        fun addItem(@DrawableRes icon: Int, label: String, danger: Boolean = false, onClick: () -> Unit) {
+            val row = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = OverlayStyle.ripple(p, dp(10).toFloat())
+                setPadding(dp(10), dp(8), dp(14), dp(8))
+                setOnClickListener {
+                    dismissActionPopup()
+                    onClick()
+                }
+            }
+            val tint = if (danger) p.danger else p.onSurface
+            row.addView(
+                ImageView(service).apply {
+                    setImageResource(icon)
+                    imageTintList = ColorStateList.valueOf(tint)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                },
+                LinearLayout.LayoutParams(dp(18), dp(18)).apply { marginEnd = dp(10) },
+            )
+            row.addView(
+                TextView(service).apply {
+                    text = label
+                    setTextColor(tint)
+                    textSize = 13.5f
+                    maxLines = 1
+                },
+            )
+            menu.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+
+        addItem(R.drawable.mz_ic_pin, if (item.pinned) "Sabitlemeyi kaldır" else "Sabitle") {
+            ClipboardStore.togglePin(service, item.id)
+            onRefresh()
+        }
+        addItem(R.drawable.mz_ic_edit, "Düzenle") {
+            editingId = item.id
+            onRefresh()
+        }
+        addItem(R.drawable.mz_ic_trash, "Sil", danger = true) {
+            ClipboardStore.deleteItem(service, item.id)
+            onRefresh()
+        }
+
+        ClipboardStore.detectTags(item.text).forEach { tag ->
+            when (tag) {
+                is ClipboardTag.Phone -> {
+                    addItem(R.drawable.mz_ic_phone, "Ara") {
+                        close(service, animated = false)
+                        launchIntent(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:${tag.normalized}")))
+                    }
+                    addItem(R.drawable.mz_ic_chat, "WhatsApp") {
+                        close(service, animated = false)
+                        launchIntent(
+                            service,
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${ScreenNumbers.forWhatsApp(tag.normalized)}")),
+                        )
+                    }
+                }
+                is ClipboardTag.Iban -> addItem(R.drawable.mz_ic_copy, "IBAN kopyala") {
+                    copyOnly(service, tag.iban, "IBAN kopyalandı")
+                }
+                is ClipboardTag.Url -> addItem(R.drawable.mz_ic_text, "Bağlantıyı aç") {
+                    close(service, animated = false)
+                    launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse(tag.url)))
+                }
+                is ClipboardTag.Address -> addItem(R.drawable.mz_ic_search, "Haritada aç") {
+                    close(service, animated = false)
+                    launchIntent(service, Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(tag.query)}")))
+                }
+            }
+        }
+
+        menu.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        val metrics = service.resources.displayMetrics
+        val popupW = menu.measuredWidth
+        val popupH = menu.measuredHeight
+        val margin = dp(12)
+        val x = (loc[0] + anchor.width - popupW).coerceIn(margin, (metrics.widthPixels - popupW - margin).coerceAtLeast(margin))
+        val above = loc[1] - popupH - dp(4)
+        val y = if (above > dp(24)) above else (loc[1] + anchor.height + dp(4)).coerceAtMost((metrics.heightPixels - popupH - margin).coerceAtLeast(margin))
+
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+        }
+
+        menu.alpha = 0f
+        menu.scaleX = 0.92f
+        menu.scaleY = 0.92f
+        val added = runCatching { manager.addView(menu, lp) }.isSuccess
+        if (!added) return
+        actionPopup = menu
+        menu.animate()
+            .alpha(1f)
+            .scaleX(1f)
+            .scaleY(1f)
+            .setDuration(130L)
+            .setInterpolator(DecelerateInterpolator())
+            .start()
     }
 
     /**
      * Özel ~1 saniyelik uzun basış dinleyicisi: kaydırma (scroll) sırasında
-     * tetiklenmez; parmak hareket etmeden 900ms durunca [onLongPress], kısa
-     * bırakılınca [onTap] çalışır.
+     * tetiklenmez; parmak hareket etmeden 900ms durunca [onLongReady] titreşim
+     * verir, parmağı bırakınca [onLongRelease] açılır kutucuğu gösterir.
      */
-    private fun attachTapAndLongPress(view: View, onTap: () -> Unit, onLongPress: () -> Unit) {
+    private fun attachTapAndLongPress(
+        view: View,
+        onTap: () -> Unit,
+        onLongReady: () -> Unit,
+        onLongRelease: () -> Unit,
+    ) {
         val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
         var downX = 0f
         var downY = 0f
         var moved = false
-        var longFired = false
+        var longReady = false
         val runnable = Runnable {
-            longFired = true
-            view.isPressed = false
-            onLongPress()
+            longReady = true
+            onLongReady()
         }
         view.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
@@ -630,7 +709,7 @@ internal object ClipboardPanel {
                     downX = ev.rawX
                     downY = ev.rawY
                     moved = false
-                    longFired = false
+                    longReady = false
                     v.isPressed = true
                     mainHandler.postDelayed(runnable, LONG_PRESS_MS)
                     true
@@ -646,7 +725,9 @@ internal object ClipboardPanel {
                 MotionEvent.ACTION_UP -> {
                     mainHandler.removeCallbacks(runnable)
                     v.isPressed = false
-                    if (!moved && !longFired) onTap()
+                    if (!moved) {
+                        if (longReady) onLongRelease() else onTap()
+                    }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
