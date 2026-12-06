@@ -97,10 +97,9 @@ internal object ScreenAsk {
         }
         screen = mask(screenText(service))
         image = null
-        if (android.os.SystemClock.elapsedRealtime() - closedAt > KEEP_MS) {
-            lastAnswer = ""
-            turns.clear()
-        }
+        // Her açılışta taze ekran: eski konuşmalar geçmiş düğmesinde saklanıyor.
+        lastAnswer = ""
+        turns.clear()
         // Görüntü her zaman alınıyor. Önceden yalnız yazısı az ekranlarda
         // alınıyordu; WhatsApp'ta gönderilmiş bir haber resmi, sohbetin
         // yazısı yeterli sayıldığı için hiç görülmüyordu.
