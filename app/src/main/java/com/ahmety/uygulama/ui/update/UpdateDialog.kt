@@ -180,7 +180,7 @@ private fun versionLine(current: String, info: UpdateInfo): String = buildString
 }
 
 /** Notun en fazla yüksekliği; uzun not pencereyi ekrandan taşırmasın, kendi içinde kaysın. */
-private val NotesMaxHeight = 240.dp
+private val NotesMaxHeight = 340.dp
 
 /**
  * Sürüm notu: maddeli, kaydırılabilir.

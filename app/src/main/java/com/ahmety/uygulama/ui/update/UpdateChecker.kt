@@ -86,7 +86,27 @@ class UpdateChecker @Inject constructor(
     private fun checkLatest(): Latest? {
         val json = fetch(RELEASES_URL) ?: return null
         val release = runCatching { JSONObject(json) }.getOrNull() ?: return null
-        return Latest(latestFrom(release), release.optString("body").trim())
+        val history = fetchHistoryNotes().ifBlank { release.optString("body").trim() }
+        val update = latestFrom(release)?.copy(notes = history)
+        return Latest(update, history)
+    }
+
+    /** Son sürümden geriye doğru MyUygulama sürüm notlarını birleştirir. */
+    private fun fetchHistoryNotes(): String {
+        val raw = fetch(RELEASES_LIST_URL) ?: return ""
+        val arr = runCatching { org.json.JSONArray(raw) }.getOrNull() ?: return ""
+        val sb = StringBuilder()
+        for (i in 0 until arr.length()) {
+            val r = arr.optJSONObject(i) ?: continue
+            val tag = r.optString("tag_name")
+            // Yalnız ana uygulamanın sürümleri (ofis-v... gibi yan paketler hariç).
+            if (!tag.startsWith("v0.")) continue
+            val body = r.optString("body").trim()
+            if (body.isEmpty()) continue
+            if (sb.isNotEmpty()) sb.append("\n\n")
+            sb.append(tag.removePrefix("v")).append('\n').append(body)
+        }
+        return sb.toString()
     }
 
     private fun latestFrom(release: JSONObject): UpdateInfo? {
@@ -324,5 +344,7 @@ class UpdateChecker @Inject constructor(
         const val NOTIFY_EVERY_MS = 6 * 3_600_000L
         const val RELEASES_URL =
             "https://api.github.com/repos/AhmetYuksel5/Myuygulama/releases/latest"
+        const val RELEASES_LIST_URL =
+            "https://api.github.com/repos/AhmetYuksel5/Myuygulama/releases?per_page=30"
     }
 }

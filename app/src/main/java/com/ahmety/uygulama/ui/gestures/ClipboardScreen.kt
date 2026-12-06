@@ -4,19 +4,24 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,8 +33,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -220,25 +229,38 @@ private fun SnippetRow(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(snippet.title, style = MaterialTheme.typography.titleSmall)
-        Text(
-            snippet.body,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            TextButton(onClick = onCopy) { Text("Kopyala") }
-            TextButton(onClick = onEdit) { Text("Düzenle") }
-            TextButton(onClick = onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+    var menuOpen by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { menuOpen = true }
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(snippet.title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                snippet.body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (menuOpen) {
+            FloatingActionBarPopup(
+                actions = listOf(
+                    PopupBarAction("Kopyala") { menuOpen = false; onCopy() },
+                    PopupBarAction("Düzenle") { menuOpen = false; onEdit() },
+                    PopupBarAction("Sil", danger = true) { menuOpen = false; onDelete() },
+                ),
+                onDismiss = { menuOpen = false },
+            )
         }
     }
 }
 
-/** Satır sade; dokununca eylemler açılır (kullanıcı 2026-12-06). */
-@OptIn(ExperimentalLayoutApi::class)
+/** Metne dokununca tıpkı metin seçme çubuğu gibi üzerinde yatay eylem kutucuğu çıkar. */
 @Composable
 private fun HistoryRow(
     item: ClipboardItem,
@@ -249,28 +271,88 @@ private fun HistoryRow(
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onToggle)
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-    ) {
-        Text(
-            text = item.text,
-            style = MaterialTheme.typography.bodyMedium,
-            maxLines = if (expanded) 12 else 3,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (item.pinned) {
-            Text("Sabitli", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+    androidx.compose.foundation.layout.Box(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggle)
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = item.text,
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.pinned) {
+                Text("Sabitli", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+            }
         }
         if (expanded) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onCopy) { Text("Kopyala") }
-                TextButton(onClick = onTogglePin) { Text(if (item.pinned) "Sabitlemeyi kaldır" else "Sabitle") }
-                TextButton(onClick = onEdit) { Text("Düzenle") }
-                TextButton(onClick = onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+            FloatingActionBarPopup(
+                actions = listOf(
+                    PopupBarAction("Kopyala") { onToggle(); onCopy() },
+                    PopupBarAction(if (item.pinned) "Kaldır" else "Sabitle") { onToggle(); onTogglePin() },
+                    PopupBarAction("Düzenle") { onToggle(); onEdit() },
+                    PopupBarAction("Sil", danger = true) { onToggle(); onDelete() },
+                ),
+                onDismiss = onToggle,
+            )
+        }
+    }
+}
+
+private data class PopupBarAction(
+    val label: String,
+    val danger: Boolean = false,
+    val onClick: () -> Unit,
+)
+
+/** Metin seçince çıkan "Kopyala | Yapıştır" araç çubuğu gibi yüzen yatay kutucuk. */
+@Composable
+private fun FloatingActionBarPopup(
+    actions: List<PopupBarAction>,
+    onDismiss: () -> Unit,
+) {
+    val density = LocalDensity.current
+    val yOffset = with(density) { (-44).dp.roundToPx() }
+    Popup(
+        alignment = Alignment.TopCenter,
+        offset = IntOffset(0, yOffset),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHighest,
+            tonalElevation = 6.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            ) {
+                actions.forEachIndexed { idx, action ->
+                    if (idx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .padding(vertical = 8.dp)
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant),
+                        )
+                    }
+                    Text(
+                        text = action.label,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (action.danger) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .clickable(onClick = action.onClick)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
     }

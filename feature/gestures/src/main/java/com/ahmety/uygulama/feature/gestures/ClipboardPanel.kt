@@ -64,7 +64,7 @@ internal object ClipboardPanel {
 
     private enum class Tab { HISTORY, SNIPPETS, IMAGES }
 
-    private const val LONG_PRESS_MS = 900L
+    private const val LONG_PRESS_MS = 550L
     private const val REOPEN_GUARD_MS = 320L
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -138,11 +138,18 @@ internal object ClipboardPanel {
             }
         }
 
+        // Yarı saydam buzlu cam zemin: alttaki klavye buğulu şekilde arkadan seçilsin.
+        val frostedBg = android.graphics.Color.argb(
+            208,
+            android.graphics.Color.red(p.surface),
+            android.graphics.Color.green(p.surface),
+            android.graphics.Color.blue(p.surface),
+        )
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 cornerRadius = dp(16).toFloat()
-                setColor(p.surface)
+                setColor(frostedBg)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
             elevation = dp(OverlayStyle.Size.ELEVATION_CARD).toFloat()
@@ -383,46 +390,47 @@ internal object ClipboardPanel {
             },
         )
 
-        // Ekranın alt ~%35'ini (klavye alanını) kaplayan kompakt yükseklik.
+        // Klavyenin birebir üstüne (katman gibi) oturacak yükseklik:
+        // klavye açıksa klavyenin yüksekliği kadar, kapalıysa ekranın %35'i.
         val metrics = service.resources.displayMetrics
-        val panelHeight = (metrics.heightPixels * 0.35f).toInt()
-        val maxScrollH = (panelHeight - dp(38)).coerceAtLeast(dp(120))
-        val scroll = object : ScrollView(service) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val capped = MeasureSpec.makeMeasureSpec(maxScrollH, MeasureSpec.AT_MOST)
-                super.onMeasure(widthMeasureSpec, capped)
-            }
-        }.apply {
+        val navBar = OverlayStyle.navBarHeight(service)
+        val kbHeight = keyboardAreaHeight(service, metrics.heightPixels, navBar)
+        val panelHeight = if (kbHeight > 0) kbHeight else (metrics.heightPixels * 0.35f).toInt()
+        val scroll = ScrollView(service).apply {
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(contentHost)
         }
         card.addView(
             scroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        val sidePad = dp(8)
+        val sidePad = dp(6)
         frame.addView(
             card,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, panelHeight).apply {
                 setMargins(sidePad, 0, sidePad, 0)
             },
         )
 
-        // Klavyenin bulunduğu alt alana yerleş: metin kutusunu kapatmaz.
-        val bottomY = OverlayStyle.navBarHeight(service) + dp(4)
+        val bottomY = navBar + dp(2)
+        val blurOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.isCrossWindowBlurEnabled
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                (if (blurOn) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0),
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = bottomY
+            if (blurOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                blurBehindRadius = dp(20)
+            }
         }
         windowParams = params
 
@@ -529,10 +537,10 @@ internal object ClipboardPanel {
             return container
         }
 
-        // Sıkı, kibar satır: çizgilerin altı ve üstü gereksiz boşluksuz.
+        // Sıkı, kibar satır: çizgilerin altı ve üstü minimum boşluk.
         val bodyArea = FrameLayout(service).apply {
-            background = OverlayStyle.ripple(p, dp(8).toFloat())
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            background = OverlayStyle.ripple(p, dp(6).toFloat())
+            setPadding(dp(6), dp(2), dp(6), dp(2))
         }
 
         val timeStr = buildString {
@@ -544,13 +552,15 @@ internal object ClipboardPanel {
             setTextColor(p.onSurface)
             textSize = 13f
             maxLines = 2
+            includeFontPadding = false
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, dp(40), 0)
+            setPadding(0, 0, dp(38), 0)
         }
         val timeView = TextView(service).apply {
             text = timeStr
             setTextColor(if (item.pinned) p.accent else p.muted)
             textSize = 9f
+            includeFontPadding = false
             alpha = if (item.pinned) 0.9f else 0.6f
             maxLines = 1
         }
@@ -569,8 +579,10 @@ internal object ClipboardPanel {
                 GestureFeedback.tick(service)
                 pasteAndClose(service, item.text)
             },
-            onLongReady = { GestureFeedback.vibrateOnce(service, 25L) },
-            onLongRelease = { showHistoryActionPopup(service, p, bodyArea, item, onRefresh) },
+            onLongPress = {
+                GestureFeedback.vibrateOnce(service, 25L)
+                showHistoryActionPopup(service, p, bodyArea, item, onRefresh)
+            },
         )
 
         container.addView(bodyArea)
@@ -594,14 +606,15 @@ internal object ClipboardPanel {
         val placeholders = ClipboardStore.extractPlaceholders(snippet.body)
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            background = OverlayStyle.ripple(p, dp(8).toFloat())
-            setPadding(dp(6), dp(4), dp(6), dp(4))
+            background = OverlayStyle.ripple(p, dp(6).toFloat())
+            setPadding(dp(6), dp(2), dp(6), dp(2))
         }
         row.addView(
             TextView(service).apply {
                 text = snippet.title
                 setTextColor(p.onSurface)
                 textSize = 13f
+                includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             },
@@ -611,6 +624,7 @@ internal object ClipboardPanel {
                 text = snippet.body
                 setTextColor(p.muted)
                 textSize = 11f
+                includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
             },
@@ -621,8 +635,10 @@ internal object ClipboardPanel {
                 GestureFeedback.tick(service)
                 if (placeholders.isEmpty()) pasteAndClose(service, snippet.body) else onFill()
             },
-            onLongReady = { GestureFeedback.vibrateOnce(service, 25L) },
-            onLongRelease = { showSnippetActionPopup(service, p, row, snippet, onRefresh) },
+            onLongPress = {
+                GestureFeedback.vibrateOnce(service, 25L)
+                showSnippetActionPopup(service, p, row, snippet, onRefresh)
+            },
         )
         return row
     }
@@ -913,6 +929,17 @@ internal object ClipboardPanel {
         val onClick: () -> Unit,
     )
 
+    /** Klavye açıksa klavyenin gezinme çubuğu üstündeki yüksekliği. */
+    private fun keyboardAreaHeight(service: AccessibilityService, screenH: Int, navBar: Int): Int {
+        val ime = runCatching { service.windows }.getOrNull()
+            ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+            ?: return 0
+        val rect = android.graphics.Rect()
+        ime.getBoundsInScreen(rect)
+        if (rect.height() <= 0 || rect.top <= 0) return 0
+        return (screenH - rect.top - navBar).coerceIn((screenH * 0.28f).toInt(), (screenH * 0.44f).toInt())
+    }
+
     private fun showPopupMenu(
         service: AccessibilityService,
         p: OverlayStyle.Palette,
@@ -923,6 +950,7 @@ internal object ClipboardPanel {
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         fun dp(v: Int) = OverlayStyle.dp(service, v)
 
+        // Metin seçince çıkan "Kopyala | Yapıştır" araç çubuğu gibi yatay kutucuk.
         val menu = object : LinearLayout(service) {
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
@@ -932,46 +960,38 @@ internal object ClipboardPanel {
                 return super.onTouchEvent(event)
             }
         }.apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(12).toFloat()
                 setColor(p.surface)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
             elevation = dp(12).toFloat()
-            setPadding(dp(5), dp(5), dp(5), dp(5))
-            minimumWidth = dp(140)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
         }
 
-        actions.forEach { act ->
-            val row = LinearLayout(service).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                background = OverlayStyle.ripple(p, dp(10).toFloat())
-                setPadding(dp(10), dp(7), dp(14), dp(7))
+        actions.forEachIndexed { idx, act ->
+            if (idx > 0) {
+                menu.addView(
+                    View(service).apply { setBackgroundColor(p.stroke) },
+                    LinearLayout.LayoutParams(maxOf(1, dp(1)), dp(16)),
+                )
+            }
+            val tint = if (act.danger) p.danger else p.onSurface
+            val item = TextView(service).apply {
+                text = act.label
+                setTextColor(tint)
+                textSize = 12.5f
+                maxLines = 1
+                background = OverlayStyle.ripple(p, dp(8).toFloat())
+                setPadding(dp(10), dp(7), dp(10), dp(7))
                 setOnClickListener {
                     dismissActionPopup()
                     act.onClick()
                 }
             }
-            val tint = if (act.danger) p.danger else p.onSurface
-            row.addView(
-                ImageView(service).apply {
-                    setImageResource(act.icon)
-                    imageTintList = ColorStateList.valueOf(tint)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                },
-                LinearLayout.LayoutParams(dp(16), dp(16)).apply { marginEnd = dp(10) },
-            )
-            row.addView(
-                TextView(service).apply {
-                    text = act.label
-                    setTextColor(tint)
-                    textSize = 13f
-                    maxLines = 1
-                },
-            )
-            menu.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            menu.addView(item)
         }
 
         menu.measure(
@@ -984,7 +1004,7 @@ internal object ClipboardPanel {
         val popupW = menu.measuredWidth
         val popupH = menu.measuredHeight
         val margin = dp(10)
-        val x = (loc[0] + anchor.width - popupW).coerceIn(margin, (metrics.widthPixels - popupW - margin).coerceAtLeast(margin))
+        val x = (loc[0] + (anchor.width - popupW) / 2).coerceIn(margin, (metrics.widthPixels - popupW - margin).coerceAtLeast(margin))
         val above = loc[1] - popupH - dp(4)
         val y = if (above > dp(24)) above else (loc[1] + anchor.height + dp(4)).coerceAtMost((metrics.heightPixels - popupH - margin).coerceAtLeast(margin))
 
@@ -1020,17 +1040,17 @@ internal object ClipboardPanel {
     private fun attachTapAndLongPress(
         view: View,
         onTap: () -> Unit,
-        onLongReady: () -> Unit,
-        onLongRelease: () -> Unit,
+        onLongPress: () -> Unit,
     ) {
         val slop = ViewConfiguration.get(view.context).scaledTouchSlop.toFloat()
         var downX = 0f
         var downY = 0f
         var moved = false
-        var longReady = false
+        var longFired = false
         val runnable = Runnable {
-            longReady = true
-            onLongReady()
+            longFired = true
+            view.isPressed = false
+            onLongPress()
         }
         view.setOnTouchListener { v, ev ->
             when (ev.actionMasked) {
@@ -1038,7 +1058,7 @@ internal object ClipboardPanel {
                     downX = ev.rawX
                     downY = ev.rawY
                     moved = false
-                    longReady = false
+                    longFired = false
                     v.isPressed = true
                     mainHandler.postDelayed(runnable, LONG_PRESS_MS)
                     true
@@ -1054,9 +1074,7 @@ internal object ClipboardPanel {
                 MotionEvent.ACTION_UP -> {
                     mainHandler.removeCallbacks(runnable)
                     v.isPressed = false
-                    if (!moved) {
-                        if (longReady) onLongRelease() else onTap()
-                    }
+                    if (!moved && !longFired) onTap()
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
