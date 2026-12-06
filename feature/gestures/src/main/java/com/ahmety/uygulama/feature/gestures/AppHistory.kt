@@ -295,7 +295,9 @@ internal object AppHistory {
     @Synchronized
     fun appFor(context: Context, pkg: String?): String? {
         load(context)
+        syncUsage(context)
         val first = recent.firstOrNull()
+        if (pkg != null && pkg.startsWith("org.chromium.webapk.")) return pkg
         return if (pkg != null && isChrome(pkg) && first != null && first.startsWith("org.chromium.webapk.")) first else pkg
     }
 

@@ -73,19 +73,20 @@ internal object AppThumbnails {
      * (sınır, güvenli pencere, eski sürüm) elde ne varsa onunla.
      */
     fun capture(service: AccessibilityService, onDone: ((Bitmap?) -> Unit)? = null) {
-        val pkg = AppHistory.appFor(
-            service,
-            runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull(),
-        )
+        val top = AppHistory.snapshot(service, 1).firstOrNull()
+        val rawPkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        // WebAPK (Yeşil Temizlik vb.) pencerelerinde rootInActiveWindow bazen
+        // Chrome'u ya da null dönebiliyor; listenin başı WebAPK ise onu koru.
+        val pkg = AppHistory.appFor(service, rawPkg)
+            ?: top?.takeIf { it.startsWith("org.chromium.webapk.") }
         val fallback: () -> Unit = { onDone?.invoke(pkg?.let { get(service, it) }) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || pkg == null) return fallback()
+        // Kendi overlay panellerimiz açıkken onların görüntüsünü çekmeyelim.
+        if (RecentAppsPanel.showing || ClipboardPanel.showing) return fallback()
         // Sistem erişilebilirlik görüntüsünü saniyede bir ile sınırlıyor.
         val now = SystemClock.uptimeMillis()
         if (now - lastShot < MIN_GAP_MS) return fallback()
-        // Merkez'in kendi pencereleri ve listede olmayan (klavye, ana ekran)
-        // uygulamalar çekilmiyor.
-        if (pkg == service.packageName) return fallback()
-        if (AppHistory.snapshot(service, 1).firstOrNull() != pkg) return fallback()
+        if (top != pkg) return fallback()
         lastShot = now
         runCatching {
             service.takeScreenshot(
