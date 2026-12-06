@@ -85,6 +85,23 @@ object GestureFeedback {
         runCatching { vibrator.vibrate(effect) }
     }
 
+    /**
+     * Çok hafif "tık": uygulama kapatılınca (kullanıcı 2026-12-06). Hazır
+     * sistem etkisi motorun en yumuşak vuruşunu veriyor; yoksa kısa ve
+     * düşük genlikli tek vuruş.
+     */
+    fun tick(context: Context) {
+        val vibrator = resolveVibrator(context) ?: return
+        val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        } else if (vibrator.hasAmplitudeControl()) {
+            VibrationEffect.createOneShot(12L, 60)
+        } else {
+            VibrationEffect.createOneShot(10L, VibrationEffect.DEFAULT_AMPLITUDE)
+        }
+        runCatching { vibrator.vibrate(effect) }
+    }
+
     private fun resolveVibrator(context: Context): Vibrator? =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)

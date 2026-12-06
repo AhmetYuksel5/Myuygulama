@@ -39,7 +39,19 @@ internal object ClipboardWatcher {
     @Volatile
     private var lastSuppressedText: String = ""
 
-    private val COPY_LABELS = setOf("kopyala", "copy", "tümünü kopyala", "copy all", "bağlantıyı kopyala", "copy link")
+    private val COPY_LABELS = setOf(
+        "kopyala", "copy", "tümünü kopyala", "copy all", "bağlantıyı kopyala", "copy link",
+        "metni kopyala", "copy text", "panoya kopyala", "copy to clipboard",
+    )
+    private val COPIED_WORDS = listOf("kopyalandı", "panoya", "copied", "clipboard")
+
+    @Volatile
+    private var lastGrabMs: Long = 0L
+    private const val GRAB_GAP_MS = 600L
+
+    @Volatile
+    private var lastReadDoneMs: Long = 0L
+    private const val AFTER_READ_QUIET_MS = 2_500L
 
     fun start(context: Context) {
         val ctx = context.applicationContext
@@ -82,15 +94,98 @@ internal object ClipboardWatcher {
         ) {
             lastFocusedPassword = event.isPassword || (runCatching { event.source?.isPassword }.getOrDefault(false) == true)
         }
+        val tr = Locale.forLanguageTag("tr")
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             val clicked = buildString {
                 event.text?.forEach { append(it).append(' ') }
                 event.contentDescription?.let { append(it) }
-            }.trim().lowercase(Locale.forLanguageTag("tr"))
-            if (clicked.isNotEmpty() && COPY_LABELS.any { clicked == it || clicked.contains(it) }) {
-                handler.postDelayed({ captureNow(context.applicationContext) }, 220L)
+            }.trim().lowercase(tr)
+            if (clicked.isNotEmpty() && COPY_LABELS.any { clicked == it || clicked.startsWith(it) }) {
+                scheduleRead(context, 250L)
             }
         }
+        // Birçok uygulama (WhatsApp, Chrome, Telegram) kopyalayınca
+        // "Kopyalandı" bildirimi gösteriyor; düğmenin adı tanınmasa bile buradan
+        // yakalanıyor.
+        if (event.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED &&
+            event.parcelableData !is android.app.Notification
+        ) {
+            val said = event.text?.joinToString(" ").orEmpty().lowercase(tr)
+            // Bizim okumamızdan sonra Android "…panonuzdan yapıştırdı" diyor;
+            // onu kopya sanmak sonsuz döngü olurdu.
+            val ours = said.contains("yapıştır") || said.contains("paste")
+            if (!ours && COPIED_WORDS.any { said.contains(it) }) scheduleRead(context, 100L)
+        }
+        // Android 13+ kopyalayınca sol altta kendi pano balonunu açıyor.
+        if ((event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) &&
+            pkg == "com.android.systemui" &&
+            event.className?.toString()?.contains("clipboard", ignoreCase = true) == true
+        ) {
+            scheduleRead(context, 100L)
+        }
+    }
+
+    /**
+     * Android 10'dan beri arka plandaki uygulama panoyu okuyamıyor: okuma boş
+     * dönüyor, değişiklik haberi de gelmiyor. Okuyabilen yalnız odaktaki
+     * pencerenin sahibi. Bu yüzden kopya anında görünmez, 1 piksellik bir
+     * pencere bir anlığına odak alıyor, panoyu okuyup kapanıyor.
+     * FLAG_ALT_FOCUSABLE_IM: açık klavye kapanmasın, yazı kutusu yerinde kalsın.
+     */
+    private fun scheduleRead(context: Context, delayMs: Long) {
+        val now = System.currentTimeMillis()
+        if (now - lastGrabMs < GRAB_GAP_MS || now - lastReadDoneMs < AFTER_READ_QUIET_MS) return
+        lastGrabMs = now
+        handler.postDelayed({ readWithFocus(context) }, delayMs)
+    }
+
+    fun readWithFocus(context: Context, then: (() -> Unit)? = null) {
+        val app = context.applicationContext
+        if (!ClipboardStore.isEnabled(app)) { then?.invoke(); return }
+        val service = context as? android.accessibilityservice.AccessibilityService
+            ?: QuickCursorService.current()
+        val wm = service?.getSystemService(android.view.WindowManager::class.java)
+        if (service == null || wm == null) {
+            captureNow(app)
+            then?.invoke()
+            return
+        }
+        val view = android.view.View(service)
+        var done = false
+        fun finish() {
+            if (done) return
+            done = true
+            captureNow(app)
+            lastReadDoneMs = System.currentTimeMillis()
+            runCatching { wm.removeView(view) }
+            then?.invoke()
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+            // Odak geldiği an pano okunabilir; biraz bekleyince sistem de
+            // odağı kaydetmiş oluyor.
+            if (focused) handler.postDelayed({ finish() }, 40L)
+        }
+        val params = android.view.WindowManager.LayoutParams(
+            1, 1,
+            android.view.WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            android.view.WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            x = 0; y = 0
+            alpha = 0f
+        }
+        if (runCatching { wm.addView(view, params) }.isFailure) {
+            captureNow(app)
+            then?.invoke()
+            return
+        }
+        // Odak gelmezse (kilit ekranı, tam ekran oyun) pencere asılı kalmasın.
+        handler.postDelayed({ finish() }, 700L)
     }
 
     fun captureNow(context: Context) {

@@ -12,8 +12,13 @@
     "Ekrana sor"u açıp bir düğmeye dokunduğunda OpenAI'ye gidiyor; banka
     uygulamalarında hiç okunmuyor.
 -->
+<!--
+    typeViewClicked ve typeNotificationStateChanged pano için: "Kopyala"ya
+    basıldığını ve "Kopyalandı" bildirimini duymak. Bunlar olmadan Pano hiçbir
+    kopyayı yakalayamıyordu (kullanıcı 2026-12-06).
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
-    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeViewFocused"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeViewFocused|typeViewClicked|typeNotificationStateChanged"
     android:accessibilityFlags="flagRetrieveInteractiveWindows"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canPerformGestures="true"

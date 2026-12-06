@@ -43,15 +43,21 @@ internal object ClipboardPanel {
     private var rootCard: View? = null
 
     val showing: Boolean get() = root != null
+    private var opening = false
 
     fun open(service: AccessibilityService): Boolean {
         if (showing) {
             close(service)
             return true
         }
+        if (opening) return true
+        opening = true
         // Açılırken mevcut panoyu bir kez daha oku ki kaçan kopya kalmasın.
-        ClipboardWatcher.captureNow(service.applicationContext)
-        show(service)
+        // Arka planda okuma boş döndüğü için odak alarak okunuyor.
+        ClipboardWatcher.readWithFocus(service) {
+            opening = false
+            if (!showing) show(service)
+        }
         return true
     }
 

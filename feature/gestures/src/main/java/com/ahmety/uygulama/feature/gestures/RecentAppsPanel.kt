@@ -401,6 +401,7 @@ internal object RecentAppsPanel {
     /** Listeyi görünüşte boşaltır; kayıttan silme 4 sn sonra ya da panel kapanınca. */
     private fun clearAll(service: AccessibilityService, d: Float) {
         if (launching != null || pendingClear != null) return
+        GestureFeedback.tick(service)
         val keep = listOfNotNull(current)
         val run = Runnable {
             commitClear()
@@ -802,7 +803,7 @@ internal object RecentAppsPanel {
     /** Uzun basma: kart uçarak çıkıyor, yerine kalanlar diziliyor; panel yeniden açılmıyor. */
     private fun remove(service: AccessibilityService, pkg: String, card: View, fling: Int = 0) {
         val d = service.resources.displayMetrics.density
-        GestureFeedback.vibrateOnce(service, 25L)
+        GestureFeedback.tick(service)
         AppHistory.forget(service, pkg)
         AppThumbnails.forget(service, pkg)
         close(service, pkg)
