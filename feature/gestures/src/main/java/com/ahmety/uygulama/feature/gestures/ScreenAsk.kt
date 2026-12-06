@@ -475,12 +475,13 @@ internal object ScreenAsk {
         error.addView(errorActions, matchWidth(service, OverlayStyle.Space.XXS))
         content.addView(error)
 
+        var inputFocused = false
         val scroll = object : ScrollView(service) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                // Klavye açıkken (bizim ya da WhatsApp'ın) cevap alanı kısa:
-                // yoksa kart klavyenin üstünde ekrana sığmıyordu.
-                val up = root?.let { OverlayStyle.keyboardVisible(it, service) } == true
-                val maxAnswer = (metrics.heightPixels * if (up) 0.18f else 0.35f).toInt()
+                // Klavye açıkken ya da yazı kutusu odaktayken cevap alanı sabit
+                // kısa yükseklikte kalır; böylece yazı kutusu klavyenin altında kalmaz.
+                val up = inputFocused || root?.let { OverlayStyle.keyboardVisible(it, service) } == true
+                val maxAnswer = (metrics.heightPixels * if (up) 0.14f else 0.24f).toInt()
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxAnswer, MeasureSpec.AT_MOST))
             }
         }.apply {
@@ -522,7 +523,11 @@ internal object ScreenAsk {
         }
         // Klavye açıkken cevap alanı kısalıyor: uzun bir cevap soru kutusunu
         // klavyenin altına itiyordu.
-        input.field.setOnFocusChangeListener { _, _ -> scroll.requestLayout() }
+        input.field.setOnFocusChangeListener { _, hasFocus ->
+            inputFocused = hasFocus
+            scroll.requestLayout()
+            handler.postDelayed({ scroll.requestLayout() }, 200L)
+        }
         card.addView(input.root, matchWidth(service, OverlayStyle.Space.SM))
 
         // Alttan da tutup sürüklensin: kart yukarıda kalınca başlığa

@@ -978,6 +978,7 @@ internal class PreviewBubble(private val service: AccessibilityService) {
     private val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = service.resources.displayMetrics.density
     private var view: android.widget.LinearLayout? = null
+    private var scroll: android.widget.ScrollView? = null
     private var label: android.widget.TextView? = null
     private var tipLabel: android.widget.TextView? = null
     private var params: WindowManager.LayoutParams? = null
@@ -989,10 +990,16 @@ internal class PreviewBubble(private val service: AccessibilityService) {
     fun show(text: String, at: Rect) {
         anchor = at
         val shown = view ?: create() ?: return
-        label?.text = text.ifBlank { "Dinliyor…" }.takeLast(MAX_CHARS)
+        label?.text = text.ifBlank { "Dinliyor…" }
         label?.alpha = if (text.isBlank()) 0.7f else 1f
         tipLabel?.visibility = if (tip) View.VISIBLE else View.GONE
         place(shown)
+        // Konuştukça metin film şeridi gibi yukarı kaysın; en son söylenen hep altta görünsün.
+        scroll?.post {
+            val s = scroll ?: return@post
+            val l = label ?: return@post
+            s.scrollTo(0, (l.height - s.height).coerceAtLeast(0))
+        }
     }
 
     fun busy() {
@@ -1008,6 +1015,7 @@ internal class PreviewBubble(private val service: AccessibilityService) {
     fun hide() {
         view?.let { runCatching { windowManager.removeView(it) } }
         view = null
+        scroll = null
         label = null
         tipLabel = null
         params = null
@@ -1016,9 +1024,19 @@ internal class PreviewBubble(private val service: AccessibilityService) {
     private fun create(): android.widget.LinearLayout? {
         // HUD: her temada koyu, altındaki uygulamanın üstünde okunur kalsın.
         val p = OverlayStyle.palette(service, hud = true)
-        val text = OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, maxLines = 5).apply {
-            ellipsize = android.text.TextUtils.TruncateAt.START
+        val text = OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, maxLines = Int.MAX_VALUE).apply {
+            ellipsize = null
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        val maxH = (MAX_TEXT_HEIGHT_DP * density).toInt()
+        val scroller = object : android.widget.ScrollView(service) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(text)
         }
         val hint = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Uzun basınca iptal olur", color = p.muted).apply {
             visibility = View.GONE
@@ -1033,7 +1051,7 @@ internal class PreviewBubble(private val service: AccessibilityService) {
                 setColor(p.surface)
                 setStroke(maxOf(1, OverlayStyle.dp(service, 1)), p.stroke)
             }
-            addView(text)
+            addView(scroller)
             addView(
                 hint,
                 android.widget.LinearLayout.LayoutParams(
@@ -1055,6 +1073,7 @@ internal class PreviewBubble(private val service: AccessibilityService) {
         return runCatching {
             windowManager.addView(box, lp)
             view = box
+            scroll = scroller
             label = text
             tipLabel = hint
             box
@@ -1077,6 +1096,6 @@ internal class PreviewBubble(private val service: AccessibilityService) {
 
     private companion object {
         const val WIDTH_DP = 280f
-        const val MAX_CHARS = 400
+        const val MAX_TEXT_HEIGHT_DP = 104f
     }
 }
