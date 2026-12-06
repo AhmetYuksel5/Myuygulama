@@ -556,6 +556,10 @@ internal object RecentAppsPanel {
             // Dokunuş görünsün: görüntünün üstünde dalga (DESIGN §5, her dokunulur dalga taşır).
             foreground = OverlayStyle.ripple(p, radius)
             contentDescription = if (pkg == current) "$name, açık" else name
+            // Şerit ve görüntü çerçevenin üstünü örtmesin; "Uygulama bilgisi"
+            // kipinin renkli çerçevesi görünsün.
+            val edge = dp(d, 2)
+            setPadding(edge, edge, edge, edge)
         }
         val strip = dp(d, LABEL_STRIP)
         if (shot != null) {
@@ -714,6 +718,10 @@ internal object RecentAppsPanel {
         val end = RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat())
         val now = RectF(start)
         var radius = 24f * d
+        // Kartta görüntü ad şeridinin altından, durum çubuğu kesilmiş başlıyor;
+        // hayalet de oradan başlamazsa ilk karede yukarı zıplıyordu.
+        val startOff = dp(d, LABEL_STRIP) - OverlayStyle.statusBarHeight(service) *
+            card.width.toFloat() / service.resources.displayMetrics.widthPixels
         val ghost = ImageView(service).apply {
             if (shot != null) {
                 setImageBitmap(shot)
@@ -741,7 +749,7 @@ internal object RecentAppsPanel {
                 val scale = now.width() / shot.width
                 ghost.imageMatrix = Matrix().apply {
                     setScale(scale, scale)
-                    postTranslate(now.left, now.top)
+                    postTranslate(now.left, now.top + startOff * (1 - t))
                 }
             }
             ghost.invalidateOutline()

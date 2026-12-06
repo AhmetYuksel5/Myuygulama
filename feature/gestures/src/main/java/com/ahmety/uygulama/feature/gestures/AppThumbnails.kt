@@ -35,7 +35,11 @@ internal object AppThumbnails {
         ?: runCatching {
             val file = fileFor(context, pkg)
             if (!file.exists()) null else android.graphics.BitmapFactory.decodeFile(file.path)
-        }.getOrNull()?.also { cache.put(pkg, it) }
+        }.getOrNull()
+            // Eski sürümün küçük (360 px) görüntüsü büyütülünce tırtıklı; uygulama
+            // bir dahaki açılışta yeniden çekilene dek simge gösteriliyor.
+            ?.takeIf { it.width >= RecentAppsPanel.cardWidthPx(context) * 9 / 10 }
+            ?.also { cache.put(pkg, it) }
 
     fun forget(context: android.content.Context, pkg: String) {
         cache.remove(pkg)
