@@ -834,12 +834,20 @@ internal object RecentAppsPanel {
     }
 
     /**
-     * Uygulamayı kapatır: arka plandaysa sistemden işlemini sonlandırmasını
-     * istiyor. Android başka bir uygulamayı tamamen öldürmeye izin vermiyor;
-     * bu, sistemin son uygulamalar ekranında kaydırıp atmakla aynı etki:
-     * arka planda tuttuğu bellek boşalıyor. Öndeki uygulama sonlandırılamıyor.
+     * Uygulamayı kapatır: Shizuku yetkiliyse `am force-stop` ile arka planda
+     * sessizce tamamen sonlandırır (o an açık uygulamaysa önce ana ekrana
+     * geçer). Shizuku yoksa eski yola (killBackgroundProcesses) düşer.
      */
-    private fun close(service: Context, pkg: String) {
+    private fun close(service: AccessibilityService, pkg: String) {
+        if (ShizukuCloser.status() == ShizukuCloser.Status.READY) {
+            if (pkg == current) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                handler.postDelayed({ ShizukuCloser.forceStop(service, pkg) }, 120L)
+            } else {
+                ShizukuCloser.forceStop(service, pkg)
+            }
+            return
+        }
         if (pkg == current) return
         runCatching {
             (service.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)

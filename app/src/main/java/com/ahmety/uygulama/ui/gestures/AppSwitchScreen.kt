@@ -1,6 +1,8 @@
 package com.ahmety.uygulama.ui.gestures
 
+import android.content.Intent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +11,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
@@ -19,6 +24,7 @@ import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.feature.gestures.GestureSettings
 import com.ahmety.uygulama.feature.gestures.HiddenApps
 import com.ahmety.uygulama.feature.gestures.QuickCursorSettings
+import com.ahmety.uygulama.feature.gestures.ShizukuCloser
 
 /**
  * Uygulama geçişi: son uygulamalar paneli ve önceki uygulamaya dönüş.
@@ -44,6 +50,17 @@ fun AppSwitchScreen(
     var carousel by remember { mutableIntStateOf(cursorSettings.carouselCount) }
     var quickSwitch by remember { mutableStateOf(cursorSettings.systemQuickSwitch) }
     var pickingHidden by rememberSaveable { mutableStateOf(false) }
+    var shizukuStatus by remember { mutableStateOf(ShizukuCloser.status()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                shizukuStatus = ShizukuCloser.status()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     MerkezScreen(title = "Uygulama geçişi", onBack = onBack, modifier = modifier) {
         settingsGroup(key = "recents", title = "Son uygulamalar") {
@@ -69,6 +86,42 @@ fun AppSwitchScreen(
                 value = if (hidden.isEmpty()) "Yok" else MerkezFormat.count(hidden.size, "uygulama"),
                 // Panel kapalıyken de açık kalıyor: aynı liste önceki uygulama
                 // geçişinde de atlanıyor, devre dışı bırakmak o ayarı erişilmez yapardı.
+            )
+            SettingsNavRow(
+                title = "Uygulamaları tamamen kapat (Shizuku)",
+                onClick = {
+                    when (ShizukuCloser.status()) {
+                        ShizukuCloser.Status.NEED_PERMISSION -> {
+                            ShizukuCloser.requestPermission {
+                                shizukuStatus = ShizukuCloser.status()
+                            }
+                        }
+
+                        ShizukuCloser.Status.UNAVAILABLE -> {
+                            runCatching {
+                                context.packageManager
+                                    .getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    ?.let { context.startActivity(it) }
+                            }
+                            shizukuStatus = ShizukuCloser.status()
+                        }
+
+                        ShizukuCloser.Status.READY -> {
+                            shizukuStatus = ShizukuCloser.status()
+                        }
+                    }
+                },
+                summary = when (shizukuStatus) {
+                    ShizukuCloser.Status.READY -> "Yana kaydırılan uygulamalar arka planda tamamen kapatılır"
+                    ShizukuCloser.Status.NEED_PERMISSION -> "Shizuku açık; dokunup kapatma yetkisini ver"
+                    ShizukuCloser.Status.UNAVAILABLE -> "Shizuku çalıştığında uygulamalar tamamen kapatılır"
+                },
+                value = when (shizukuStatus) {
+                    ShizukuCloser.Status.READY -> "Etkin"
+                    ShizukuCloser.Status.NEED_PERMISSION -> "İzin ver"
+                    ShizukuCloser.Status.UNAVAILABLE -> "Kapalı"
+                },
             )
         }
         settingsGroup(key = "previous", title = "Önceki uygulama") {

@@ -43,3 +43,6 @@
 
 # Compose ve Hilt kendi kurallarını kütüphaneleriyle birlikte getiriyor;
 # burada tekrar etmeye gerek yok.
+
+# Shizuku UserService: Shizuku sunucusu bu sınıfı adıyla yansıma üzerinden oluşturuyor.
+-keep class com.ahmety.uygulama.feature.gestures.ShizukuCloserService { *; }

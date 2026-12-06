@@ -28,5 +28,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     // Sesli yazma: kaydı OpenAI'ye göndermek için.
     implementation(libs.okhttp)
+    // Son uygulamalar panelinde yana kaydırılan uygulamaları gerçekten kapatmak (force-stop).
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
     testImplementation(libs.junit)
 }
