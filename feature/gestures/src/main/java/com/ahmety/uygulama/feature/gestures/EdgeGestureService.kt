@@ -67,6 +67,7 @@ open class EdgeGestureService : AccessibilityService() {
         super.onServiceConnected()
         settings = GestureSettings(this)
         settings.prefs.registerOnSharedPreferenceChangeListener(prefsListener)
+        ClipboardWatcher.start(this)
         lock.start()
         rebuild()
     }
@@ -80,6 +81,7 @@ open class EdgeGestureService : AccessibilityService() {
      * geliyor. Kurulması gerekmiyorsa [rebuild] zaten hemen çıkıyor.
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        ClipboardWatcher.onAccessibilityEvent(this, event)
         // Öne gelen uygulama buradan öğreniliyor; "önceki uygulamaya geç"
         // bu sıraya bakıyor. Yalnız pencere değişiminde: sesli yazma için
         // gelen odak ve klavye haberleri uygulama değişimi değil, sayılsa
@@ -150,6 +152,8 @@ open class EdgeGestureService : AccessibilityService() {
         if (::settings.isInitialized) {
             settings.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         }
+        ClipboardWatcher.stop(this)
+        ClipboardPanel.close(this, animated = false)
         lock.stop()
         mainHandler.removeCallbacksAndMessages(null)
         GestureFeedback.releaseTone()
@@ -360,7 +364,10 @@ open class EdgeGestureService : AccessibilityService() {
         val ok = when (action) {
             GestureAction.OPEN_APP -> openApp(gestureKey)
             // Panel açıksa geri onu kapatıyor; arkadaki uygulamaya gitmesin.
-            GestureAction.BACK -> if (RecentAppsPanel.showing) {
+            GestureAction.BACK -> if (ClipboardPanel.showing) {
+                ClipboardPanel.close(this)
+                true
+            } else if (RecentAppsPanel.showing) {
                 RecentAppsPanel.hide(this)
                 true
             } else {
@@ -376,6 +383,7 @@ open class EdgeGestureService : AccessibilityService() {
             GestureAction.POWER_DIALOG -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
             GestureAction.ASK_SCREEN -> ScreenAsk.open(this)
             GestureAction.SCREEN_AGENT -> ScreenAgent.open(this)
+            GestureAction.CLIPBOARD -> ClipboardPanel.open(this)
             GestureAction.TEXT_SHOT -> TextSnapshot.take(this)
             GestureAction.NONE -> false
         }

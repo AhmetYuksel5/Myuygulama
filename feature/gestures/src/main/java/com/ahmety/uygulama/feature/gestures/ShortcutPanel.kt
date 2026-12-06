@@ -281,6 +281,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             "power" -> R.drawable.mz_ic_power
             "ask_screen" -> R.drawable.mz_ic_sparkle
             "screen_agent" -> R.drawable.mz_ic_agent
+            "clipboard" -> R.drawable.mz_ic_copy
             "text_shot" -> R.drawable.mz_ic_text
             "numbers" -> R.drawable.mz_ic_phone
             else -> R.drawable.mz_ic_apps

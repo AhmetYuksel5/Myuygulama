@@ -64,6 +64,7 @@ import com.ahmety.uygulama.ui.gestures.GestureSettingsScreen
 import com.ahmety.uygulama.ui.gestures.NotificationFilterScreen
 import com.ahmety.uygulama.ui.gestures.QuickCursorScreen
 import com.ahmety.uygulama.ui.gestures.ShortcutsScreen
+import com.ahmety.uygulama.ui.gestures.ClipboardScreen
 import com.ahmety.uygulama.ui.gestures.VoiceTypingScreen
 import com.ahmety.uygulama.ui.more.MoreScreen
 import com.ahmety.uygulama.ui.more.readMoreAttention
@@ -103,7 +104,7 @@ private const val ARTICLE_ROUTE = "article"
 /** Diğer sekmesinin alt sayfaları; derin bağlantı bunlara önce sekmeyi açıp gidiyor. */
 private val MORE_ROUTES = setOf(
     Route.HABITS, Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
-    Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.APP_SWITCH, Route.VOICE,
+    Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.APP_SWITCH, Route.VOICE, Route.CLIPBOARD,
     Route.CALLS, Route.FILTER, Route.TROUBLESHOOT,
 )
 
@@ -385,6 +386,7 @@ fun MerkezApp(
                             onOpenAiKeys = { navController.navigate(Route.AI_KEYS) },
                         )
                     }
+                    composable(Route.CLIPBOARD) { ClipboardScreen(onBack = back) }
                     composable(Route.CALLS) { CallsScreen(onBack = back) }
                     composable(Route.FILTER) { NotificationFilterScreen(onBack = back) }
                     composable(Route.TROUBLESHOOT) { DiagnosticsScreen(onBack = back) }

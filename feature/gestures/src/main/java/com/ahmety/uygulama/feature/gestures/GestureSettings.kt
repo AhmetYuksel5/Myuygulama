@@ -19,6 +19,7 @@ enum class GestureAction(val label: String) {
     POWER_DIALOG("Güç menüsü"),
     ASK_SCREEN("Ekrana sor"),
     SCREEN_AGENT("Ekran ajanı"),
+    CLIPBOARD("Pano"),
     TEXT_SHOT("Yazı görüntüsü"),
     OPEN_APP("Uygulama aç"),
 }

@@ -269,6 +269,13 @@ fun MoreScreen(
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.VOICE) },
             )
+            SettingsNavRow(
+                title = "Pano",
+                summary = "Geçmiş, sabitlenenler ve hazır metinler",
+                icon = MerkezIcons.Copy,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.CLIPBOARD) },
+            )
         }
 
         settingsGroup(key = "yapay_zeka", title = "Yapay zekâ") {

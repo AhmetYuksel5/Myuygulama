@@ -1,0 +1,285 @@
+package com.ahmety.uygulama.ui.gestures
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
+import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.feature.gestures.ClipboardItem
+import com.ahmety.uygulama.feature.gestures.ClipboardSnippet
+import com.ahmety.uygulama.feature.gestures.ClipboardStore
+import java.util.Locale
+
+/**
+ * Pano geçmişi, sabitlenenler ve hazır metin kalıplarının yönetim ekranı.
+ */
+@Composable
+fun ClipboardScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(ClipboardStore.isEnabled(context)) }
+    var items by remember { mutableStateOf(ClipboardStore.items(context)) }
+    var snippets by remember { mutableStateOf(ClipboardStore.snippets(context)) }
+    var query by remember { mutableStateOf("") }
+    var editingSnippet by remember { mutableStateOf<ClipboardSnippet?>(null) }
+    var addingSnippet by remember { mutableStateOf(false) }
+
+    fun refresh() {
+        items = ClipboardStore.items(context)
+        snippets = ClipboardStore.snippets(context)
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refresh()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun copyToClipboard(text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        cm?.setPrimaryClip(ClipData.newPlainText("Merkez", text))
+        Toast.makeText(context, "Kopyalandı", Toast.LENGTH_SHORT).show()
+    }
+
+    val normQ = query.trim().lowercase(Locale.forLanguageTag("tr"))
+    val filteredItems = if (normQ.isEmpty()) {
+        items
+    } else {
+        items.filter { it.text.lowercase(Locale.forLanguageTag("tr")).contains(normQ) }
+    }
+
+    MerkezScreen(title = "Pano", onBack = onBack, modifier = modifier) {
+        settingsGroup(key = "genel") {
+            SettingsSwitchRow(
+                title = "Pano geçmişini kaydet",
+                checked = enabled,
+                onCheckedChange = {
+                    enabled = it
+                    ClipboardStore.setEnabled(context, it)
+                },
+            )
+        }
+
+        settingsGroup(key = "hazir_metinler", title = "Hazır metinler") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(MerkezSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (snippets.isEmpty()) {
+                    Text(
+                        text = "Hazır metin yok.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    snippets.forEach { snip ->
+                        SnippetRow(
+                            snippet = snip,
+                            onCopy = { copyToClipboard(snip.body) },
+                            onEdit = { editingSnippet = snip },
+                            onDelete = {
+                                ClipboardStore.deleteSnippet(context, snip.id)
+                                refresh()
+                            },
+                        )
+                    }
+                }
+                OutlinedButton(onClick = { addingSnippet = true }) {
+                    Text("Hazır metin ekle")
+                }
+            }
+        }
+
+        settingsGroup(key = "gecmis", title = "Geçmiş") {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(MerkezSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    label = { Text("Ara") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (filteredItems.isEmpty()) {
+                    Text(
+                        text = if (items.isEmpty()) "Pano boş." else "Eşleşme yok.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    filteredItems.take(80).forEach { item ->
+                        HistoryRow(
+                            item = item,
+                            onCopy = { copyToClipboard(item.text) },
+                            onTogglePin = {
+                                ClipboardStore.togglePin(context, item.id)
+                                refresh()
+                            },
+                            onDelete = {
+                                ClipboardStore.deleteItem(context, item.id)
+                                refresh()
+                            },
+                        )
+                    }
+                }
+                if (items.any { !it.pinned }) {
+                    TextButton(onClick = {
+                        ClipboardStore.clearUnpinned(context)
+                        refresh()
+                    }) {
+                        Text("Sabitlenmeyenleri temizle", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        }
+    }
+
+    val activeEdit = editingSnippet
+    if (addingSnippet || activeEdit != null) {
+        SnippetEditorDialog(
+            initial = activeEdit,
+            onDismiss = {
+                addingSnippet = false
+                editingSnippet = null
+            },
+            onSave = { title, body ->
+                ClipboardStore.saveSnippet(context, title, body, activeEdit?.id)
+                addingSnippet = false
+                editingSnippet = null
+                refresh()
+            },
+        )
+    }
+}
+
+@Composable
+private fun SnippetRow(
+    snippet: ClipboardSnippet,
+    onCopy: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(snippet.title, style = MaterialTheme.typography.titleSmall)
+        Text(
+            snippet.body,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TextButton(onClick = onCopy) { Text("Kopyala") }
+            TextButton(onClick = onEdit) { Text("Düzenle") }
+            TextButton(onClick = onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+@Composable
+private fun HistoryRow(
+    item: ClipboardItem,
+    onCopy: () -> Unit,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = item.text,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            TextButton(onClick = onCopy) { Text("Kopyala") }
+            TextButton(onClick = onTogglePin) { Text(if (item.pinned) "Sabitli" else "Sabitle") }
+            TextButton(onClick = onDelete) { Text("Sil", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+@Composable
+private fun SnippetEditorDialog(
+    initial: ClipboardSnippet?,
+    onDismiss: () -> Unit,
+    onSave: (String, String) -> Unit,
+) {
+    var title by remember(initial) { mutableStateOf(initial?.title.orEmpty()) }
+    var body by remember(initial) { mutableStateOf(initial?.body.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Hazır metin ekle" else "Hazır metni düzenle") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Başlık (ör. IBAN, Teklif)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = body,
+                    onValueChange = { body = it },
+                    label = { Text("Metin (boşluk için {Alan})") },
+                    minLines = 3,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = title.isNotBlank() && body.isNotBlank(),
+                onClick = { onSave(title, body) },
+            ) { Text("Kaydet") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Vazgeç") }
+        },
+    )
+}

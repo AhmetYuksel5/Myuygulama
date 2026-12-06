@@ -88,6 +88,7 @@ class ShortcutStore(context: Context) {
         /** Sistem kısayolları: saklanan ad → ekranda görünen ad. */
         val SYSTEM: Map<String, String> = linkedMapOf(
             "last_app" to "Önceki uygulama",
+            "clipboard" to "Pano",
             "ask_screen" to "Ekrana sor",
             "screen_agent" to "Ekran ajanı",
             "text_shot" to "Yazı görüntüsü",
@@ -152,6 +153,11 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
         switchToLastApp(service)
     } else if (item.value == "recents") {
         openRecents(service)
+    } else if (item.value == "clipboard") {
+        // Kısayol paneli kapandıktan sonra açılsın ki odak alttaki uygulamadan alınabilsin.
+        android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed({ ClipboardPanel.open(service) }, 220L)
+        true
     } else if (item.value == "text_shot") {
         // Panel kapanmadan okunursa panelin yazıları da resme giriyordu.
         android.os.Handler(android.os.Looper.getMainLooper())
