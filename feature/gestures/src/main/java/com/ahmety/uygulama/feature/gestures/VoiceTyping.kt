@@ -438,8 +438,14 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private fun tap() {
         when (button?.state) {
-            MicButton.IDLE -> startRecording()
-            MicButton.RECORDING -> stopAndTranscribe()
+            MicButton.IDLE -> {
+                GestureFeedback.tick(service)
+                startRecording()
+            }
+            MicButton.RECORDING -> {
+                GestureFeedback.tick(service)
+                stopAndTranscribe()
+            }
             else -> Unit // çeviri sürüyor
         }
     }
