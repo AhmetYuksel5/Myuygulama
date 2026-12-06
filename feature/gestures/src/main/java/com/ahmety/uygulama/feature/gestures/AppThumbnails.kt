@@ -48,7 +48,7 @@ internal object AppThumbnails {
     private fun save(context: android.content.Context, pkg: String, bitmap: Bitmap) {
         Thread {
             runCatching {
-                fileFor(context, pkg).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 80, it) }
+                fileFor(context, pkg).outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it) }
             }
         }.start()
     }
@@ -93,7 +93,9 @@ internal object AppThumbnails {
                         val small = runCatching {
                             val full = Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
                                 ?.copy(Bitmap.Config.ARGB_8888, false) ?: return@runCatching null
-                            val width = THUMB_WIDTH.coerceAtMost(full.width)
+                            // Kartın gerçek genişliği: daha küçük saklanıp büyütülünce
+                            // yazılar tırtıklı görünüyordu (kullanıcı 2026-12-06).
+                            val width = RecentAppsPanel.cardWidthPx(service).coerceIn(THUMB_MIN_WIDTH, full.width)
                             val height = full.height * width / full.width
                             Bitmap.createScaledBitmap(full, width, height, true).also {
                                 if (it !== full) full.recycle()
@@ -114,7 +116,7 @@ internal object AppThumbnails {
     }
 
     private const val MAX_ITEMS = 12
-    private const val THUMB_WIDTH = 360
+    private const val THUMB_MIN_WIDTH = 360
     private const val SETTLE_MS = 900L
     private const val MIN_GAP_MS = 1_200L
 }

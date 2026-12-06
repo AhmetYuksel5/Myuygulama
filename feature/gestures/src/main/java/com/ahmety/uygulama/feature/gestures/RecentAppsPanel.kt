@@ -325,9 +325,11 @@ internal object RecentAppsPanel {
                 isAccessibilityHeading = true
             },
         )
-        // Kaç uygulama olduğu ve kaldırmanın yolu: kaydırma hareketi görünmüyor,
-        // bilinmezse liste hiç boşaltılamıyordu.
-        val count = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, color = p.muted, maxLines = 2)
+        // Sayı ve "yana kaydır" ipucu kalabalık ediyordu (kullanıcı 2026-12-06);
+        // yazı yalnız liste boşalınca görünüyor.
+        val count = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, color = p.muted, maxLines = 2).apply {
+            visibility = View.GONE
+        }
         countLabel = count
         block.addView(
             count,
@@ -336,25 +338,19 @@ internal object RecentAppsPanel {
                 ViewGroup.LayoutParams.WRAP_CONTENT,
             ).apply { topMargin = dp(d, 2) },
         )
-        // Haplar sarar: dar ekranda ya da büyük yazıda yan yana sığmayınca alta geçsin.
+        // Küçük haplar: büyük düğmeler kartlardan çok göze batıyordu.
         val buttons = OverlayStyle.wrapRow(service).apply {
-            setPadding(0, dp(d, OverlayStyle.Space.SM), 0, 0)
+            setPadding(0, dp(d, OverlayStyle.Space.XS), 0, 0)
         }
-        val settings = OverlayStyle.button(
-            service,
-            p,
-            "Uygulama bilgisi",
-            OverlayStyle.Tone.NEUTRAL,
-            icon = R.drawable.mz_ic_info,
-        ) { toggleSettings(service, d) }
+        val settings = OverlayStyle.chip(service, p, "Uygulama bilgisi", icon = R.drawable.mz_ic_info) {
+            toggleSettings(service, d)
+        }
         ViewCompat.setStateDescription(settings, "Kapalı")
         settingsButton = settings
         buttons.addView(settings)
         // Android kapatılan uygulamayı haber vermiyor; liste kendiliğinden boşalmıyor.
         buttons.addView(
-            OverlayStyle.button(service, p, "Tümünü temizle", OverlayStyle.Tone.NEUTRAL) {
-                clearAll(service, d)
-            },
+            OverlayStyle.chip(service, p, "Tümünü temizle") { clearAll(service, d) },
         )
         block.addView(buttons)
         return block
@@ -441,6 +437,7 @@ internal object RecentAppsPanel {
         stack.removeView(old)
         val fresh = if (apps.isEmpty()) {
             countLabel?.text = "Liste boş"
+            countLabel?.visibility = View.VISIBLE
             cards.clear()
             Space(service)
         } else {
@@ -468,19 +465,9 @@ internal object RecentAppsPanel {
     private fun applySettingsMode(service: Context, d: Float) {
         val p = OverlayStyle.palette(service, hud = true)
         val on = settingsMode
-        settingsButton?.apply {
-            val radius = dp(d, OverlayStyle.Size.BUTTON / 2).toFloat()
-            background = OverlayStyle.rippleBackground(
-                service,
-                p,
-                if (on) p.accent else p.field,
-                radius,
-                if (on) null else p.stroke,
-            )
-            val color = if (on) p.onAccent else p.onSurface
-            setTextColor(color)
-            compoundDrawablesRelative.firstOrNull()?.setTint(color)
-            ViewCompat.setStateDescription(this, if (on) "Açık" else "Kapalı")
+        settingsButton?.let {
+            OverlayStyle.selectChip(it, p, on)
+            ViewCompat.setStateDescription(it, if (on) "Açık" else "Kapalı")
         }
         hint?.visibility = if (on) View.VISIBLE else View.GONE
         cards.forEach { card ->
@@ -500,9 +487,10 @@ internal object RecentAppsPanel {
         val gap = dp(d, 16)
         // Geniş kart; görüntü üstten hizalı, alt kısmı kırpılıyor. Ekran
         // oranında daraltılmış kart denendi, beğenilmedi.
-        val width = (metrics.widthPixels - dp(d, 32) - gap) / 2
-        // Küçük ekranda iki sıra ekranın %62'sini geçmesin.
-        val height = (width * 1.55f).toInt().coerceAtMost(((metrics.heightPixels * 0.62f).toInt() - gap) / 2)
+        val width = cardWidthPx(service)
+        // Daha dikey kart (kullanıcı 2026-12-06): ekranın daha çoğu görünsün.
+        // Küçük ekranda iki sıra ekranın %72'sini geçmesin.
+        val height = (width * 1.9f).toInt().coerceAtMost(((metrics.heightPixels * 0.72f).toInt() - gap) / 2)
 
         fun row(left: String?, right: String?) = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -531,16 +519,19 @@ internal object RecentAppsPanel {
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(viewport, MeasureSpec.EXACTLY))
             }
         }
-        countLabel?.text = when {
-            apps.size > VISIBLE_ROWS * 2 -> "${apps.size} uygulama · aşağı kaydır, kaldırmak için yana kaydır"
-            else -> "${apps.size} uygulama · kaldırmak için yana kaydır"
-        }
+        countLabel?.visibility = View.GONE
         return scroll.apply {
             isVerticalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
             addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
+    }
+
+    /** Kart genişliği; küçük görüntü de bu genişlikte saklanıyor ki büyütülmesin. */
+    fun cardWidthPx(context: Context): Int {
+        val m = context.resources.displayMetrics
+        return (m.widthPixels - dp(m.density, 32) - dp(m.density, 16)) / 2
     }
 
     private fun slot(service: AccessibilityService, pkg: String?, d: Float, width: Int, height: Int): View =
@@ -566,17 +557,27 @@ internal object RecentAppsPanel {
             foreground = OverlayStyle.ripple(p, radius)
             contentDescription = if (pkg == current) "$name, açık" else name
         }
+        val strip = dp(d, LABEL_STRIP)
         if (shot != null) {
+            // Görüntünün durum çubuğu kesiliyor, yerine ad şeridi geliyor: ad
+            // uygulamanın kendi başlığının üstüne binip okunmaz oluyordu
+            // (kullanıcı 2026-12-06).
+            val scale = width.toFloat() / shot.width
+            val statusInShot = OverlayStyle.statusBarHeight(service) * shot.width.toFloat() /
+                service.resources.displayMetrics.widthPixels
             card.addView(
                 ImageView(service).apply {
                     setImageBitmap(shot)
-                    // Üstten hizalı: ekranın baş tarafı en çok bilgiyi taşıyor.
                     scaleType = ImageView.ScaleType.MATRIX
-                    val scale = width.toFloat() / shot.width
-                    imageMatrix = Matrix().apply { setScale(scale, scale) }
+                    imageMatrix = Matrix().apply {
+                        setScale(scale, scale)
+                        postTranslate(0f, -statusInShot * scale)
+                    }
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },
-                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
+                FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                    topMargin = strip
+                },
             )
         } else {
             // Görüntü yok (henüz çekilmedi ya da banka gibi izin vermiyor).
@@ -592,11 +593,11 @@ internal object RecentAppsPanel {
         }
         val label = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
-            // Ad kartın tepesinde: hangi uygulama olduğu ilk bakışta görülsün.
-            gravity = Gravity.CENTER_VERTICAL or Gravity.TOP
-            setPadding(dp(d, 12), dp(d, 12), dp(d, 12), 0)
-            // Görüntü açık renkli olsa da ad okunsun diye üstten koyulaşan şerit.
-            background = gradient(p.scrim, 0x00000000)
+            // Ad kartın tepesinde kendi düz şeridinde: hangi uygulama olduğu
+            // ilk bakışta, görüntüden bağımsız okunsun.
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(d, 12), 0, dp(d, 12), 0)
+            setBackgroundColor(p.surface)
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             addView(
                 ImageView(service).apply { setImageDrawable(AppIcons.get(service, pkg)) },
@@ -605,10 +606,11 @@ internal object RecentAppsPanel {
             addView(
                 OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, name, maxLines = 1).apply {
                     setPadding(dp(d, OverlayStyle.Space.XS), 0, 0, 0)
+                    ellipsize = android.text.TextUtils.TruncateAt.END
                 },
             )
         }
-        card.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(d, 64), Gravity.TOP))
+        card.addView(label, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, strip, Gravity.TOP))
         if (pkg == current) {
             card.addView(
                 OverlayStyle.text(service, p, OverlayStyle.TextRole.MICRO, "Açık", color = p.onAccentContainer).apply {
@@ -956,6 +958,7 @@ internal object RecentAppsPanel {
 
     private const val COUNT = 10
     private const val VISIBLE_ROWS = 2
+    private const val LABEL_STRIP = 40
     private const val UNDO_MS = 4000L
     private const val BLUR_DP = 40
     private const val SCRIM_MS = 280L
