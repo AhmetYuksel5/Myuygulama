@@ -14,6 +14,12 @@ object ScreenAskSettings {
     const val PREFS = "merkez_ekrana_sor"
     private const val KEY_INSTRUCTIONS = "talimat"
     private const val KEY_SHOW_AGENT = "ajan_goster"
+    private const val KEY_BACK = "geri_tusu"
+
+    /** Kart açıkken geri tuşu: kartı kapatır ya da arkadaki uygulamada geri gider. */
+    const val BACK_CLOSE = "kapat"
+    const val BACK_PASS = "uygulama"
+    val BACK_OPTIONS = listOf(BACK_CLOSE, BACK_PASS)
     private const val KEY_ACTION_PREFIX = "buton_"
 
     const val DEFAULT_INSTRUCTIONS =
@@ -32,12 +38,6 @@ object ScreenAskSettings {
             id = "cevir",
             label = "Çevir",
             prompt = "Ekrandaki yabancı dildeki yazıyı Türkçeye çevir. Yalnız çeviriyi yaz.",
-            defaultOn = true,
-        ),
-        REPLY(
-            id = "cevap",
-            label = "Cevap yaz",
-            prompt = "Bu bir yazışmaysa son gelen mesaja kısa, kibar, doğal bir Türkçe cevap taslağı yaz. Yalnız cevabı yaz.",
             defaultOn = true,
         ),
         SUMMARIZE(
@@ -80,6 +80,13 @@ object ScreenAskSettings {
 
     fun enabledActions(context: Context): List<Action> =
         Action.entries.filter { isActionEnabled(context, it) }
+
+    fun backAction(context: Context): String =
+        prefs(context).getString(KEY_BACK, BACK_CLOSE)?.takeIf { it in BACK_OPTIONS } ?: BACK_CLOSE
+
+    fun setBackAction(context: Context, value: String) {
+        prefs(context).edit().putString(KEY_BACK, value).apply()
+    }
 
     fun showAgent(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_AGENT, true)

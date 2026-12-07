@@ -164,6 +164,8 @@ object OverlayStyle {
         const val BIG_BUTTON = 64
         const val ICON = 20
         const val ICON_LARGE = 24
+        const val COMPACT_TOUCH = 36
+        const val COMPACT_ICON = 18
         const val CARD_MAX_WIDTH = 560
         const val CARD_SIDE_MARGIN = 12
         const val ELEVATION_CARD = 12
@@ -319,11 +321,15 @@ object OverlayStyle {
         leading: View? = null,
         subtitle: String? = null,
         trailing: View? = null,
+        compact: Boolean = false,
     ): LinearLayout {
+        // Sıkı başlık: simgeler küçük, satır alçak (kullanıcı 2026-12-07:
+        // "yukarıdaki alanlar ve simgeler çok fazla yer kaplıyor").
+        val touch = if (compact) Size.COMPACT_TOUCH else Size.TOUCH
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(context, Size.TOUCH)
+            minimumHeight = dp(context, touch)
         }
         if (leading != null) {
             val lp = (leading.layoutParams as? ViewGroup.MarginLayoutParams)
@@ -364,8 +370,8 @@ object OverlayStyle {
         if (trailing != null) row.addView(trailing)
         if (onClose != null) {
             row.addView(
-                closeButton(context, p, onClose),
-                LinearLayout.LayoutParams(dp(context, Size.TOUCH), dp(context, Size.TOUCH)).apply {
+                closeButton(context, p, onClose).also { if (compact) compactIcon(it) },
+                LinearLayout.LayoutParams(dp(context, touch), dp(context, touch)).apply {
                     // Dokunma alanı 48 ama simge 20: kartın dolgusuna biraz
                     // taşırıyoruz ki ✕ sağ kenarla hizalı görünsün.
                     marginEnd = -dp(context, Space.XS)
@@ -373,6 +379,13 @@ object OverlayStyle {
             )
         }
         return row
+    }
+
+    /** Simge düğmesini sıkı başlığa uydurur: 36 birim dokunma, 18 birim simge. */
+    fun compactIcon(button: ImageButton): ImageButton = button.apply {
+        val pad = dp(context, (Size.COMPACT_TOUCH - Size.COMPACT_ICON) / 2)
+        setPadding(pad, pad, pad, pad)
+        layoutParams = ViewGroup.MarginLayoutParams(dp(context, Size.COMPACT_TOUCH), dp(context, Size.COMPACT_TOUCH))
     }
 
     fun closeButton(context: Context, p: Palette, onClick: () -> Unit): ImageButton =

@@ -119,6 +119,12 @@ open class EdgeGestureService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
+    /** Ekrana sor açıkken geri tuşu ayara göre karta ya da uygulamaya gidiyor. */
+    override fun onKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK && ScreenAsk.onBackKey(this, event)) return true
+        return super.onKeyEvent(event)
+    }
+
     private fun activeTitle(): String = runCatching {
         windows.firstOrNull { it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
             ?.title?.toString()

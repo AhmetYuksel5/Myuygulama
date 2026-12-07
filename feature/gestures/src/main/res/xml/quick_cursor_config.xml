@@ -16,11 +16,16 @@
     typeViewClicked ve typeNotificationStateChanged pano için: "Kopyala"ya
     basıldığını ve "Kopyalandı" bildirimini duymak. Bunlar olmadan Pano hiçbir
 -->
+<!--
+    flagRequestFilterKeyEvents: Ekrana sor açıkken geri tuşunu görmek. Kart
+    dokunulana kadar odak almadığı için geri tuşu ona hiç ulaşmıyordu.
+-->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeViewFocused|typeViewClicked|typeNotificationStateChanged"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagRequestFilterKeyEvents"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canPerformGestures="true"
+    android:canRequestFilterKeyEvents="true"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
     android:description="@string/quick_cursor_description"

@@ -114,6 +114,44 @@ internal object ScreenAsk {
         return true
     }
 
+    /**
+     * Erişilebilirliğin tuş süzgecinden gelen geri tuşu; true dönerse tüketildi.
+     * Kart dokunulana kadar odak almıyor, bu yüzden geri tuşu ona hiç
+     * ulaşmıyordu; ne olacağı ayardan seçiliyor (kullanıcı 2026-12-07).
+     */
+    fun onBackKey(service: AccessibilityService, event: android.view.KeyEvent): Boolean {
+        val view = root ?: return false
+        if (passingBack) return false
+        if (ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) {
+            if (event.action == android.view.KeyEvent.ACTION_UP) close(service)
+            return true
+        }
+        // Arkadaki uygulamada geri: kart odakta değilse tuş zaten oraya gidiyor.
+        if (!view.hasWindowFocus()) return false
+        if (event.action == android.view.KeyEvent.ACTION_UP) {
+            releaseFocus(view)
+            // Odak uygulamaya geçtikten sonra geri; o tuşa bir daha karışılmıyor.
+            backHandler.postDelayed({
+                passingBack = true
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                backHandler.postDelayed({ passingBack = false }, 600L)
+            }, 120L)
+        }
+        return true
+    }
+
+    @Volatile private var passingBack = false
+    private val backHandler = Handler(Looper.getMainLooper())
+
+    /** Kartın odağını bırakır: klavye kapanır, odak arkadaki uygulamaya döner. */
+    private fun releaseFocus(view: View) {
+        (view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+            ?.hideSoftInputFromWindow(view.windowToken, 0)
+        val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
+        lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        runCatching { (view.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.updateViewLayout(view, lp) }
+    }
+
     private fun close(service: AccessibilityService) {
         // Kök pencerenin dışarı dokunuşu ve ✕ aynı anda gelebiliyor; ikinci çağrı boşa düşsün.
         val view = root ?: return
@@ -237,6 +275,7 @@ internal object ScreenAsk {
     private var copyRow: View? = null
     private var copyButton: ImageButton? = null
     private var copiedLine: View? = null
+    private var detailChip: View? = null
     private val chipViews = mutableListOf<TextView>()
     private var retry: (() -> Unit)? = null
 
@@ -380,49 +419,49 @@ internal object ScreenAsk {
                 }
             },
         )
-        trailingBox.addView(historyBtn)
+        // Kopyala üstte küçük simge: cevabın altındaki koca satır yer
+        // kaplıyordu (kullanıcı 2026-12-07). Cevap yokken gizli.
+        val copy = OverlayStyle.compactIcon(
+            OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_copy, "Kopyala", { copyAnswer(service) }),
+        ).apply { visibility = View.GONE }
+        trailingBox.addView(copy)
+        trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
         if (ScreenAskSettings.showAgent(service)) {
-            val agentButton = OverlayStyle.button(
-                service, p, "Ajan", OverlayStyle.Tone.NEUTRAL, DsR.drawable.mz_ic_agent,
-                heightDp = OverlayStyle.Size.CHIP,
-            ) {
-                close(service)
-                // Kartın kapanış hareketinden sonra ajan penceresini açıyoruz.
-                handler.postDelayed({ ScreenAgent.open(service) }, 180L)
-            }.apply {
-                contentDescription = "Ekran ajanını aç"
-                val side = OverlayStyle.dp(service, OverlayStyle.Space.SM)
-                setPaddingRelative(side, paddingTop, side, paddingBottom)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { marginEnd = OverlayStyle.dp(service, OverlayStyle.Space.XXS) }
-            }
+            // Yazılı hap yerine sade simge; başlık satırı kısalıyor.
+            val agentButton = OverlayStyle.compactIcon(
+                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_agent, "Ekran ajanını aç", {
+                    close(service)
+                    // Kartın kapanış hareketinden sonra ajan penceresini açıyoruz.
+                    handler.postDelayed({ ScreenAgent.open(service) }, 180L)
+                }),
+            )
             trailingBox.addView(agentButton)
         }
         val header = OverlayStyle.header(
-            service, p, "Ekrana sor", onClose = { close(service) }, trailing = trailingBox,
+            service, p, "Ekrana sor", onClose = { close(service) }, trailing = trailingBox, compact = true,
         )
-        // Eksi üst boşluk Ajan düğmesinin üstünü kesiyordu; başlık satırı
-        // bunun yerine daha alçak.
-        header.minimumHeight = OverlayStyle.dp(service, OverlayStyle.Size.CHIP_TOUCH)
         card.addView(header)
 
         // Hazır eylemler: ayardan seçilenler gösteriliyor.
         val enabledActions = ScreenAskSettings.enabledActions(service)
-        if (enabledActions.isNotEmpty()) {
-            val actions = OverlayStyle.wrapRow(service).apply { verticalSpacing = 0 }
-            enabledActions.forEachIndexed { index, action ->
-                val chip = OverlayStyle.chip(service, p, action.label) {
-                    historyPanel.visibility = View.GONE
-                    selectChip(index)
-                    if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) addToCalendar(service) else ask(service, action.prompt)
-                }
-                chipViews += chip
-                actions.addView(chip)
+        val actions = OverlayStyle.wrapRow(service).apply { verticalSpacing = 0 }
+        enabledActions.forEachIndexed { index, action ->
+            val chip = OverlayStyle.chip(service, p, action.label) {
+                historyPanel.visibility = View.GONE
+                selectChip(index)
+                if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) addToCalendar(service) else ask(service, action.prompt)
             }
-            card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
+            chipViews += chip
+            actions.addView(chip)
         }
+        // Cevap kısa geliyor; ayrıntı istenirse bir dokunuş (kullanıcı 2026-12-07).
+        val detail = OverlayStyle.chip(service, p, "Detaylandır") {
+            historyPanel.visibility = View.GONE
+            selectChip(-1)
+            ask(service, DETAIL_PROMPT, search = true)
+        }.apply { visibility = View.GONE }
+        actions.addView(detail)
+        card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(historyPanel, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
@@ -448,7 +487,11 @@ internal object ScreenAsk {
         content.addView(loading)
 
         // Cevap her durumda aynı boyda: önceden boşken 14, dolunca 15'e zıplıyordu.
-        val answerView = OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY_LARGE).apply {
+        // Bir tık küçük yazı, biraz açık satır arası (kullanıcı 2026-12-07).
+        val answerView = OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY).apply {
+            lineHeight = android.util.TypedValue.applyDimension(
+                android.util.TypedValue.COMPLEX_UNIT_SP, OverlayStyle.TextRole.BODY.sp * 1.5f, metrics,
+            ).toInt()
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
             visibility = View.GONE
             // Bu pencerelerde uzun basıp seçmek çalışmıyor; kopyalamak için ayrı düğme var.
@@ -489,27 +532,6 @@ internal object ScreenAsk {
         }
         panel.addView(scroll)
 
-        // Kopyala satırı cevabın altında: önceden sağ üst köşede cevabın
-        // ilk satırının üstüne biniyordu.
-        val copyArea = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL or Gravity.END
-            visibility = View.GONE
-        }
-        val copied = OverlayStyle.statusLine(service, p, OverlayStyle.Status.OK, "Kopyalandı").apply {
-            visibility = View.INVISIBLE
-        }
-        copyArea.addView(copied, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val copy = OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_copy, "Kopyala", { copyAnswer(service) })
-        copyArea.addView(
-            copy,
-            LinearLayout.LayoutParams(OverlayStyle.dp(service, OverlayStyle.Size.TOUCH), OverlayStyle.dp(service, OverlayStyle.Size.TOUCH)).apply {
-                // Dokunma alanı 48, simge 20: panel dolgusuna taşırıyoruz ki simge kenarla hizalı dursun.
-                marginEnd = -OverlayStyle.dp(service, OverlayStyle.Space.SM)
-                bottomMargin = -OverlayStyle.dp(service, OverlayStyle.Space.XS)
-            },
-        )
-        panel.addView(copyArea, matchWidth(service, 0))
         card.addView(panel, matchWidth(service, OverlayStyle.Space.XS))
 
         // Soru kutusu ve gönder düğmesi
@@ -555,9 +577,10 @@ internal object ScreenAsk {
         errorRow = error
         errorLine = errorStatus
         errorSettings = openKeys
-        copyRow = copyArea
+        copyRow = copy
         copyButton = copy
-        copiedLine = copied
+        copiedLine = null
+        detailChip = detail
         answer = answerView
 
         if (!attach(service, p, frame, card, header, input.field, grabber)) {
@@ -598,6 +621,7 @@ internal object ScreenAsk {
         }
         errorRow?.visibility = View.GONE
         copyRow?.visibility = View.GONE
+        detailChip?.visibility = View.GONE
         answerText?.visibility = View.GONE
         loadingLabel?.text = label
         answerPanel?.visibility = View.VISIBLE
@@ -619,6 +643,7 @@ internal object ScreenAsk {
         }
         resetCopy()
         copyRow?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
+        detailChip?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
     }
 
     private fun showError(message: String, keyProblem: Boolean = false, again: () -> Unit) {
@@ -695,6 +720,7 @@ internal object ScreenAsk {
         copyRow = null
         copyButton = null
         copiedLine = null
+        detailChip = null
         chipViews.clear()
         retry = null
     }
@@ -966,7 +992,9 @@ internal object ScreenAsk {
         val now = LocalDateTime.now(ZONE)
         val day = now.format(DateTimeFormatter.ofPattern("yyyy-MM-dd EEEE HH:mm", Locale.forLanguageTag("tr")))
         val base = appContext?.let { ScreenAskSettings.instructions(it) } ?: ScreenAskSettings.DEFAULT_INSTRUCTIONS
-        return "$base Şu an: $day (Türkiye saati)."
+        // Model ayrıntıya boğuyordu (kullanıcı 2026-12-07: "gereksiz cevaplar
+        // veriyor"); önce kısa açıklama, ayrıntı Detaylandır'la.
+        return "$base $BRIEF Şu an: $day (Türkiye saati)."
     }
 
     private var selectedText = ""
@@ -1175,6 +1203,14 @@ internal object ScreenAsk {
 
     /** Sonraki soruya eklenen en fazla soru-cevap sayısı. */
     private const val MAX_TURNS = 6
+    private const val BRIEF =
+        "Cevabın kısa olsun: ekranda gördüğünü ya da sorulanı en çok 2-3 sade cümleyle açıkla; " +
+            "istenmeyen ayrıntı, öneri, uyarı ya da ek bilgi ekleme. Çeviri ve düzeltme gibi isteklerde " +
+            "metnin tamamını ver. Kullanıcı ayrıntı isterse o zaman ayrıntılı anlat."
+
+    private const val DETAIL_PROMPT =
+        "Son cevabını detaylandır: aynı konuyu daha ayrıntılı ve açıklayıcı anlat."
+
     private val ACTIONS = listOf(
         "Çevir" to "Ekrandaki yabancı dildeki yazıyı Türkçeye çevir. Yalnız çeviriyi yaz.",
         "Cevap yaz" to "Bu bir yazışmaysa son gelen mesaja kısa, kibar, doğal bir Türkçe cevap taslağı yaz. Yalnız cevabı yaz.",
