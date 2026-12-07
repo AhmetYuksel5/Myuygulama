@@ -563,6 +563,8 @@ object OverlayStyle {
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: Editable?) {
                     send.isEnabled = !s.isNullOrBlank()
+                    // Yazmaya başlayınca kutucuk kapansın, sistemin menüsü gibi.
+                    dismissEditPopup()
                 }
             },
         )
@@ -588,33 +590,38 @@ object OverlayStyle {
                 },
             )
         }
-        val editBar = editBar(context, p, field)
         val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            addView(editBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
-        // Android üst pencerelerde kendi seçim menüsünü (Kopyala, Yapıştır)
-        // gösteremiyor; uzun basış yerine bizim satırımızı açıyor
-        // (kullanıcı 2026-12-07).
+        // Android üst pencerelerde kendi seçim menüsünü gösteremiyor; uzun
+        // basınca onun gibi imlecin üstünde yüzen bir kutucuk açılıyor. Kartın
+        // içinde açılan satır kartı büyütüyordu (kullanıcı 2026-12-07).
         field.setOnLongClickListener {
-            editBar.visibility = if (editBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            showEditPopup(p, field)
             true
         }
         return InputRow(root, field, send)
     }
 
-    /** Kutunun üstündeki Tümünü seç · Kes · Kopyala · Yapıştır satırı; başta gizli. */
-    private fun editBar(context: Context, p: Palette, field: EditText): View {
-        val bar = wrapRow(context, Space.XXS).apply {
-            visibility = View.GONE
-            setPadding(0, 0, 0, dp(context, Space.XS))
-        }
+    private var editPopup: View? = null
+
+    private fun dismissEditPopup() {
+        val v = editPopup ?: return
+        editPopup = null
+        runCatching { v.context.getSystemService(WindowManager::class.java)?.removeView(v) }
+    }
+
+    /** Seçim araç çubuğu gibi yatay, yüzen Tümünü seç | Kes | Kopyala | Yapıştır kutucuğu. */
+    private fun showEditPopup(p: Palette, field: EditText) {
+        dismissEditPopup()
+        val context = field.context
+        val wm = context.getSystemService(WindowManager::class.java) ?: return
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
         fun range(): Pair<Int, Int> {
-            val a = field.selectionStart.coerceAtLeast(0)
-            val b = field.selectionEnd.coerceAtLeast(0)
             val text = field.text ?: return 0 to 0
+            val a = field.selectionStart.coerceIn(0, text.length)
+            val b = field.selectionEnd.coerceIn(0, text.length)
             // Seçim yoksa bütün yazı: tek dokunuşla hepsi kopyalanabilsin.
             return if (a == b) 0 to text.length else min(a, b) to max(a, b)
         }
@@ -622,41 +629,131 @@ object OverlayStyle {
             val (a, b) = range()
             val piece = field.text?.subSequence(a, b)?.toString().orEmpty()
             if (piece.isEmpty()) return false
-            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Merkez", piece))
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("MyUygulama", piece))
             return true
         }
-        bar.addView(chip(context, p, "Tümünü seç") {
-            field.requestFocus()
-            field.selectAll()
-        })
-        bar.addView(chip(context, p, "Kes") {
-            if (copy()) {
-                val (a, b) = range()
-                field.text?.delete(a, b)
+        val actions = buildList<Pair<String, () -> Unit>> {
+            if (!field.text.isNullOrEmpty()) {
+                add("Tümünü seç" to {
+                    field.requestFocus()
+                    field.selectAll()
+                    // Seçince menü yeniden açılsın: sıradaki adım Kopyala ya da Kes.
+                    field.post { showEditPopup(p, field) }
+                })
+                add("Kes" to {
+                    if (copy()) {
+                        val (a, b) = range()
+                        field.text?.delete(a, b)
+                    }
+                })
+                add("Kopyala" to { copy() })
             }
-            bar.visibility = View.GONE
-        })
-        bar.addView(chip(context, p, "Kopyala") {
-            if (copy()) toast(context, "Kopyalandı")
-            bar.visibility = View.GONE
-        })
-        bar.addView(chip(context, p, "Yapıştır") {
-            // Pencere odaktayken pano okunabiliyor; okunamazsa Pano geçmişindeki son kopya.
-            val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
-                ?.takeIf { it.isNotEmpty() }
-                ?: com.ahmety.uygulama.feature.gestures.ClipboardStore.items(context).firstOrNull()?.text
-            if (!clip.isNullOrEmpty()) {
+            add("Yapıştır" to {
+                // Pencere odaktayken pano okunabiliyor; okunamazsa Pano geçmişindeki son kopya.
+                val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: com.ahmety.uygulama.feature.gestures.ClipboardStore.items(context).firstOrNull()?.text
                 val text = field.text
-                if (text != null) {
+                if (!clip.isNullOrEmpty() && text != null) {
                     val a = min(field.selectionStart, field.selectionEnd).coerceIn(0, text.length)
                     val b = max(field.selectionStart, field.selectionEnd).coerceIn(a, text.length)
                     text.replace(a, b, clip)
                     field.setSelection((a + clip.length).coerceAtMost(field.length()))
                 }
+            })
+        }
+        val menu = object : LinearLayout(context) {
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    dismissEditPopup()
+                    return true
+                }
+                return super.onTouchEvent(event)
             }
-            bar.visibility = View.GONE
-        })
-        return bar
+        }.apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(context, 12).toFloat()
+                setColor(p.surface)
+                setStroke(max(1, dp(context, 1)), p.stroke)
+            }
+            elevation = dp(context, 12).toFloat()
+            setPadding(dp(context, 4), dp(context, 2), dp(context, 4), dp(context, 2))
+        }
+        actions.forEachIndexed { i, (label, run) ->
+            if (i > 0) {
+                menu.addView(
+                    View(context).apply { setBackgroundColor(p.stroke) },
+                    LinearLayout.LayoutParams(max(1, dp(context, 1)), dp(context, 16)),
+                )
+            }
+            menu.addView(
+                TextView(context).apply {
+                    text = label
+                    setTextColor(p.onSurface)
+                    textSize = 13f
+                    maxLines = 1
+                    background = ripple(p, dp(context, 8).toFloat())
+                    setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+                    setOnClickListener {
+                        dismissEditPopup()
+                        run()
+                    }
+                },
+            )
+        }
+        menu.measure(
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        // İmlecin olduğu yerin hemen üstü; yazının başındaysa kutunun ortası.
+        val loc = IntArray(2)
+        field.getLocationOnScreen(loc)
+        val layout = field.layout
+        val offset = field.selectionStart.coerceAtLeast(0)
+        val cursorX = layout?.let { loc[0] + field.totalPaddingLeft + it.getPrimaryHorizontal(offset).toInt() - field.scrollX }
+            ?: (loc[0] + field.width / 2)
+        val lineTop = layout?.let { loc[1] + field.totalPaddingTop + it.getLineTop(it.getLineForOffset(offset)) - field.scrollY }
+            ?: loc[1]
+        val screenW = context.resources.displayMetrics.widthPixels
+        val margin = dp(context, 8)
+        val x = (cursorX - menu.measuredWidth / 2).coerceIn(margin, max(margin, screenW - menu.measuredWidth - margin))
+        val y = max(dp(context, 24), min(lineTop, loc[1]) - menu.measuredHeight - dp(context, 6))
+        val type = if (context is android.accessibilityservice.AccessibilityService) {
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+        } else {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = x
+            this.y = y
+        }
+        if (runCatching { wm.addView(menu, lp) }.isFailure) return
+        editPopup = menu
+        // Kart kapanırsa kutucuk ortada kalmasın.
+        field.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) {
+                    field.removeOnAttachStateChangeListener(this)
+                    if (editPopup === menu) dismissEditPopup()
+                }
+            },
+        )
+        menu.alpha = 0f
+        menu.scaleX = 0.92f
+        menu.scaleY = 0.92f
+        menu.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(120L).start()
     }
 
     /** [inputRow]'un parçaları; kart düzenine [root] eklenir. */
