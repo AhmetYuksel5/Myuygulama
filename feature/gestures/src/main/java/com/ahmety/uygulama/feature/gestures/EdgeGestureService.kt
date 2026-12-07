@@ -119,11 +119,6 @@ open class EdgeGestureService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    /** Ekrana sor açıkken geri tuşu ayara göre karta ya da uygulamaya gidiyor. */
-    override fun onKeyEvent(event: android.view.KeyEvent): Boolean {
-        if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK && ScreenAsk.onBackKey(this, event)) return true
-        return super.onKeyEvent(event)
-    }
 
     private fun activeTitle(): String = runCatching {
         windows.firstOrNull { it.isActive && it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -370,7 +365,10 @@ open class EdgeGestureService : AccessibilityService() {
         val ok = when (action) {
             GestureAction.OPEN_APP -> openApp(gestureKey)
             // Panel açıksa geri onu kapatıyor; arkadaki uygulamaya gitmesin.
-            GestureAction.BACK -> if (ClipboardPanel.showing) {
+            // Ekrana sor açıksa geri, ayarda seçilen şeyi yapıyor.
+            GestureAction.BACK -> if (ScreenAsk.handleBack(this)) {
+                true
+            } else if (ClipboardPanel.showing) {
                 ClipboardPanel.close(this)
                 true
             } else if (RecentAppsPanel.showing) {

@@ -115,33 +115,54 @@ internal object ScreenAsk {
     }
 
     /**
-     * Erişilebilirliğin tuş süzgecinden gelen geri tuşu; true dönerse tüketildi.
-     * Kart dokunulana kadar odak almıyor, bu yüzden geri tuşu ona hiç
-     * ulaşmıyordu; ne olacağı ayardan seçiliyor (kullanıcı 2026-12-07).
+     * Ekrana sor açıkken geri: ne olacağı ayardan seçiliyor (kullanıcı
+     * 2026-12-07). Kenar hareketinin geri eylemi buradan geçiyor; sistemin
+     * geri tuşu ise kart odaktayken [onCardBack]'e geliyor. true: iş görüldü.
      */
-    fun onBackKey(service: AccessibilityService, event: android.view.KeyEvent): Boolean {
+    fun handleBack(service: AccessibilityService): Boolean {
         val view = root ?: return false
-        if (passingBack) return false
         if (ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) {
-            if (event.action == android.view.KeyEvent.ACTION_UP) close(service)
+            close(service)
             return true
         }
-        // Arkadaki uygulamada geri: kart odakta değilse tuş zaten oraya gidiyor.
+        // Arkadaki uygulamada geri: kart odakta değilse geri zaten oraya gidiyor.
         if (!view.hasWindowFocus()) return false
-        if (event.action == android.view.KeyEvent.ACTION_UP) {
-            releaseFocus(view)
-            // Odak uygulamaya geçtikten sonra geri; o tuşa bir daha karışılmıyor.
-            backHandler.postDelayed({
-                passingBack = true
-                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                backHandler.postDelayed({ passingBack = false }, 600L)
-            }, 120L)
-        }
+        passBack(service, view)
         return true
     }
 
-    @Volatile private var passingBack = false
+    private fun onCardBack(service: AccessibilityService) {
+        val view = root ?: return
+        if (ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) close(service) else passBack(service, view)
+    }
+
+    /** Odağı uygulamaya bırakıp geri tuşunu ona gönderir; kart açık kalır. */
+    private fun passBack(service: AccessibilityService, view: View) {
+        releaseFocus(view)
+        backHandler.postDelayed({ service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) }, 120L)
+    }
+
     private val backHandler = Handler(Looper.getMainLooper())
+
+    /**
+     * Kart dokunulana kadar odak almıyordu (açılınca WhatsApp'ın klavyesi
+     * kapanmasın diye); bu yüzden sistemin geri tuşu karta hiç gelmiyordu.
+     * "Kartı kapat" seçiliyken, ekranda klavye yoksa kart odak alıyor: geri
+     * tuşu karta geliyor. Klavye açıksa geri önce onu kapatıyor, ardından
+     * kart odak alıyor.
+     */
+    private fun watchFocus(service: AccessibilityService) {
+        val view = root ?: return
+        val lp = view.layoutParams as? WindowManager.LayoutParams
+        if (lp != null && (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0 &&
+            ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE &&
+            !OverlayStyle.keyboardVisible(view, service)
+        ) {
+            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+            runCatching { (service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.updateViewLayout(view, lp) }
+        }
+        handler.postDelayed({ watchFocus(service) }, FOCUS_WATCH_MS)
+    }
 
     /** Kartın odağını bırakır: klavye kapanır, odak arkadaki uygulamaya döner. */
     private fun releaseFocus(view: View) {
@@ -350,7 +371,7 @@ internal object ScreenAsk {
 
         // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
         // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
-        val frame = OverlayStyle.dismissibleWindow(service, { close(service) })
+        val frame = OverlayStyle.dismissibleWindow(service, { close(service) }, onBack = { onCardBack(service) })
         val card = OverlayStyle.card(service, p)
 
         appContext = service.applicationContext
@@ -587,6 +608,7 @@ internal object ScreenAsk {
             clearParts()
             return
         }
+        watchFocus(service)
         // Yarım saat içinde yeniden açıldı: son cevap yerinde.
         if (lastAnswer.isNotBlank()) {
             panel.visibility = View.VISIBLE
@@ -1203,6 +1225,8 @@ internal object ScreenAsk {
 
     /** Sonraki soruya eklenen en fazla soru-cevap sayısı. */
     private const val MAX_TURNS = 6
+    private const val FOCUS_WATCH_MS = 400L
+
     private const val BRIEF =
         "Cevabın kısa olsun: ekranda gördüğünü ya da sorulanı en çok 2-3 sade cümleyle açıkla; " +
             "istenmeyen ayrıntı, öneri, uyarı ya da ek bilgi ekleme. Çeviri ve düzeltme gibi isteklerde " +

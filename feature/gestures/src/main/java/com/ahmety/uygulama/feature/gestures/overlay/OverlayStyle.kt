@@ -710,8 +710,13 @@ object OverlayStyle {
      * şeridi) dokununca yer gelir; o zaman kart açık kalır ki imleçle de
      * kullanılabilsin.
      */
-    fun dismissibleWindow(context: Context, onDismiss: () -> Unit, closeOnOutside: Boolean = true): FrameLayout =
-        DismissFrame(context, onDismiss, closeOnOutside).apply {
+    fun dismissibleWindow(
+        context: Context,
+        onDismiss: () -> Unit,
+        closeOnOutside: Boolean = true,
+        onBack: (() -> Unit)? = null,
+    ): FrameLayout =
+        DismissFrame(context, onDismiss, closeOnOutside, onBack).apply {
             clipToPadding = false
             clipChildren = false
             val pad = dp(context, Size.WINDOW_PAD)
@@ -1241,11 +1246,12 @@ object OverlayStyle {
         context: Context,
         private val onDismiss: () -> Unit,
         private val closeOnOutside: Boolean,
+        private val onBack: (() -> Unit)? = null,
     ) : FrameLayout(context) {
 
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
-                if (event.action == KeyEvent.ACTION_UP) onDismiss()
+                if (event.action == KeyEvent.ACTION_UP) (onBack ?: onDismiss)()
                 return true
             }
             return super.dispatchKeyEvent(event)
