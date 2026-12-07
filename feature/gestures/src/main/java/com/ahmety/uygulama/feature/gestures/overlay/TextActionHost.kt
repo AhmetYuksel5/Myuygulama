@@ -45,6 +45,15 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
         return mode
     }
 
+    /**
+     * Kart ilk dokunuşta odak alıyor; odak gelmeden açılan menüde Yapıştır
+     * yoktu (odaksız pencere panoyu göremiyor). Odak gelince menü yenileniyor.
+     */
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (hasWindowFocus) current?.invalidate()
+    }
+
     override fun onDetachedFromWindow() {
         current?.finish()
         super.onDetachedFromWindow()
@@ -58,11 +67,14 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
         private val handler = Handler(Looper.getMainLooper())
         private val wm = context.getSystemService(WindowManager::class.java)
         private var bar: LinearLayout? = null
+        private var holder: android.widget.HorizontalScrollView? = null
+        // Kart klavyeyle yukarı kayınca ya da sürüklenince kutucuk da gelsin.
+        private val follow = android.view.ViewTreeObserver.OnPreDrawListener { place(); true }
         private var finished = false
         private var title: CharSequence? = null
         private var subtitle: CharSequence? = null
         private var custom: View? = null
-        private val showAgain = Runnable { bar?.visibility = View.VISIBLE; place() }
+        private val showAgain = Runnable { holder?.visibility = View.VISIBLE; place() }
 
         init {
             type = TYPE_FLOATING
@@ -91,7 +103,7 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
 
         /** Tutamak sürüklenirken kutucuk aradan çekiliyor; bırakınca geri geliyor. */
         override fun hide(duration: Long) {
-            val b = bar ?: return
+            val b = holder ?: return
             handler.removeCallbacks(showAgain)
             if (duration == 0L) {
                 showAgain.run()
@@ -103,7 +115,7 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
         }
 
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-            bar?.visibility = if (hasWindowFocus) View.VISIBLE else View.INVISIBLE
+            holder?.visibility = if (hasWindowFocus) View.VISIBLE else View.INVISIBLE
         }
 
         override fun finish() {
@@ -116,9 +128,11 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
         }
 
         private fun removeBar() {
-            val b = bar ?: return
+            val h = holder ?: return
+            holder = null
             bar = null
-            runCatching { wm?.removeView(b) }
+            runCatching { origin.viewTreeObserver.removeOnPreDrawListener(follow) }
+            runCatching { wm?.removeView(h) }
         }
 
         private fun rebuild() {
@@ -132,12 +146,6 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
             val b = bar ?: LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                background = GradientDrawable().apply {
-                    cornerRadius = OverlayStyle.dp(context, 12).toFloat()
-                    setColor(p.surface)
-                    setStroke(max(1, OverlayStyle.dp(context, 1)), p.stroke)
-                }
-                elevation = OverlayStyle.dp(context, 12).toFloat()
                 val pad = OverlayStyle.dp(context, 4)
                 setPadding(pad, OverlayStyle.dp(context, 2), pad, OverlayStyle.dp(context, 2))
             }
@@ -164,24 +172,50 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
                     },
                 )
             }
-            if (bar == null) {
-                bar = b
+            if (holder == null) {
+                // Düğmeler ekrana sığmazsa (otomatik doldur, düz metin yapıştır…)
+                // kutucuk yana kayıyor; hiçbiri ekran dışında kalmasın.
+                val margin = OverlayStyle.dp(context, 8)
+                val maxW = context.resources.displayMetrics.widthPixels - 2 * margin
+                val h = object : android.widget.HorizontalScrollView(context) {
+                    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                        super.onMeasure(MeasureSpec.makeMeasureSpec(maxW, MeasureSpec.AT_MOST), heightMeasureSpec)
+                    }
+                }.apply {
+                    isHorizontalScrollBarEnabled = false
+                    overScrollMode = View.OVER_SCROLL_NEVER
+                    background = GradientDrawable().apply {
+                        cornerRadius = OverlayStyle.dp(context, 12).toFloat()
+                        setColor(p.surface)
+                        setStroke(max(1, OverlayStyle.dp(context, 1)), p.stroke)
+                    }
+                    clipToOutline = true
+                    elevation = OverlayStyle.dp(context, 12).toFloat()
+                    addView(b)
+                    // Düğmeler değişince yeni genişlikle yeniden yerleşsin.
+                    addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> place() }
+                }
                 val lp = WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     WindowManager.LayoutParams.WRAP_CONTENT,
                     windowType(),
-                    // Odak almıyor: klavye ve yazı kutusu yerinde kalsın.
+                    // Odak almıyor: klavye ve yazı kutusu yerinde kalsın. Ekrana
+                    // kartla aynı kurallarla yerleşiyor (gezinme çubuğu itmesin).
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                         WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                     PixelFormat.TRANSLUCENT,
-                ).apply { gravity = Gravity.TOP or Gravity.START }
-                if (runCatching { wm?.addView(b, lp) }.isFailure) {
-                    bar = null
-                    return
+                ).apply {
+                    gravity = Gravity.TOP or Gravity.START
+                    if (android.os.Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
                 }
+                if (runCatching { wm?.addView(h, lp) }.isFailure) return
+                holder = h
+                bar = b
+                origin.viewTreeObserver.addOnPreDrawListener(follow)
             }
-            b.post { place() }
+            holder?.post { place() }
         }
 
         private fun click(item: MenuItem) {
@@ -198,7 +232,7 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
 
         /** Kutucuk seçimin hemen üstünde; yer yoksa altında, tutamakların altına. */
         private fun place() {
-            val b = bar ?: return
+            val b = holder ?: return
             if (!origin.isAttachedToWindow) return
             val rect = Rect()
             val cb = callback as? Callback2
@@ -213,12 +247,9 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
             val gap = OverlayStyle.dp(context, 8)
             val x = (rect.centerX() - w / 2).coerceIn(margin, max(margin, screenW - w - margin))
             val topRoom = rect.top - h - gap
-            val y = if (topRoom > OverlayStyle.statusBarHeight(context)) {
-                topRoom
-            } else {
-                // Tutamaklar seçimin altında duruyor; kutucuk onlara binmesin.
-                rect.bottom + gap + OverlayStyle.dp(context, 28)
-            }
+            // Android'in verdiği alan tutamakları zaten içeriyor; altına konunca
+            // ayrıca pay bırakılmıyor.
+            val y = if (topRoom > OverlayStyle.statusBarHeight(context)) topRoom else rect.bottom + gap
             val lp = b.layoutParams as? WindowManager.LayoutParams ?: return
             if (lp.x == x && lp.y == y) return
             lp.x = x
