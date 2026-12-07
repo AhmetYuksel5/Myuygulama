@@ -625,8 +625,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
      * yazı panoda kalıyor, kaybolmuyor.
      */
     private fun insert(spoken: String) {
-        val node = runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
-        if (node == null || !node.isEditable) {
+        val node = findEditableFocus()
+        if (node == null) {
             copy(spoken)
             toast("Yazı kutusu bulunamadı. Panoya kopyalandı.")
             return
@@ -637,11 +637,12 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val raw = node.text?.toString().orEmpty()
         val hint = node.hintText?.toString().orEmpty()
         val current = if (node.isShowingHintText || (hint.isNotEmpty() && raw == hint) || looksLikeHint(node, raw)) "" else raw
+        val pkg = node.packageName?.toString().orEmpty()
         // Tanı kaydı: kutunun bize ne söylediği (Sorun giderme › Sesli yazma).
         prefs.edit().putString(
             KEY_LAST_FIELD,
             "${java.text.SimpleDateFormat("d MMM HH:mm:ss", java.util.Locale.forLanguageTag("tr")).format(java.util.Date())} · " +
-                "${node.packageName} · ${node.className} · kimlik=${node.viewIdResourceName} · " +
+                "$pkg · ${node.className} · kimlik=${node.viewIdResourceName} · " +
                 "metin=\"$raw\" · ipucu=\"$hint\" · ipucuGösteriliyor=${node.isShowingHintText} · " +
                 "açıklama=\"${node.contentDescription}\" · seçim=${node.textSelectionStart}..${node.textSelectionEnd} · " +
                 "boş sayıldı=${current.isEmpty() && raw.isNotEmpty()}",
@@ -654,6 +655,20 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val glue = if (before.isNotEmpty() && !before.last().isWhitespace()) " " else ""
         val piece = glue + spoken
         val next = before + piece + current.substring(end)
+
+        // Chrome / WebAPK (Antigravity vb.) içindeki web editörlerinde
+        // ACTION_SET_TEXT true dönse bile React/contenteditable metni almıyor;
+        // doğrudan yapıştırma olayı (ACTION_PASTE) güvenilir çalışıyor.
+        val isWebBrowser = pkg == "com.android.chrome" ||
+            pkg.startsWith("com.chrome.") ||
+            pkg.startsWith("org.chromium.")
+        if (isWebBrowser) {
+            ClipboardWatcher.suppressNext(piece)
+            copy(piece)
+            if (runCatching { node.performAction(AccessibilityNodeInfo.ACTION_PASTE) }.getOrDefault(false)) {
+                return
+            }
+        }
 
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next)
@@ -669,10 +684,27 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             )
             return
         }
+        ClipboardWatcher.suppressNext(piece)
         copy(piece)
         if (!node.performAction(AccessibilityNodeInfo.ACTION_PASTE)) {
             toast("Kutuya yazılamadı. Panoya kopyalandı.")
         }
+    }
+
+    /** Odaktaki düzenlenebilir kutuyu bulur; web pencerelerinde tüm uygulama pencerelerine de bakar. */
+    private fun findEditableFocus(): AccessibilityNodeInfo? {
+        runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
+            .getOrNull()
+            ?.takeIf { it.isEditable }
+            ?.let { return it }
+        val roots = runCatching { service.windows }.getOrNull().orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+        for (r in roots) {
+            val f = runCatching { r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+            if (f != null && f.isEditable) return f
+        }
+        return null
     }
 
     /**

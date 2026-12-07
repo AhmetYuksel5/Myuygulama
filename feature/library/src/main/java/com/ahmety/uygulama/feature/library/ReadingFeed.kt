@@ -75,8 +75,21 @@ internal object ReadingFeed {
     private const val MAX_ITEMS = 96
     private const val TTL_MS = 6 * 60 * 60 * 1000L
     private const val CACHE_FILE = "reading_feed_v2.json"
+    private const val DISMISS_PREFS = "merkez_pocket_gizli"
+    private const val KEY_DISMISSED = "gizli_urller"
 
     private val IMG_REGEX = Regex("""<img[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+
+    fun dismissed(context: Context): Set<String> =
+        context.applicationContext.getSharedPreferences(DISMISS_PREFS, Context.MODE_PRIVATE)
+            .getStringSet(KEY_DISMISSED, emptySet()).orEmpty()
+
+    fun dismiss(context: Context, url: String): Set<String> {
+        val next = dismissed(context) + url
+        context.applicationContext.getSharedPreferences(DISMISS_PREFS, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_DISMISSED, next).apply()
+        return next
+    }
 
     /** Önbellekteki liste; yoksa boş. Ağ beklemeden ilk çizim için. */
     suspend fun cached(context: Context): List<FeedItem> = withContext(Dispatchers.IO) {

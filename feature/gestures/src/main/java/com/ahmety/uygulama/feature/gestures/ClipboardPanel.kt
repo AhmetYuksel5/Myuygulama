@@ -138,9 +138,9 @@ internal object ClipboardPanel {
             }
         }
 
-        // Yarı saydam buzlu cam zemin: alttaki klavye buğulu şekilde arkadan seçilsin.
+        // Tok, yarı saydam buzlu cam zemin: arkası çok gözükmesin, pencere gibi dursun.
         val frostedBg = android.graphics.Color.argb(
-            208,
+            238,
             android.graphics.Color.red(p.surface),
             android.graphics.Color.green(p.surface),
             android.graphics.Color.blue(p.surface),
@@ -148,12 +148,12 @@ internal object ClipboardPanel {
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(16).toFloat()
+                cornerRadius = dp(18).toFloat()
                 setColor(frostedBg)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
             elevation = dp(OverlayStyle.Size.ELEVATION_CARD).toFloat()
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(dp(10), dp(5), dp(10), dp(6))
         }
 
         var activeTab = Tab.HISTORY
@@ -406,7 +406,7 @@ internal object ClipboardPanel {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        val sidePad = dp(6)
+        val sidePad = dp(14)
         frame.addView(
             card,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, panelHeight).apply {
@@ -414,7 +414,7 @@ internal object ClipboardPanel {
             },
         )
 
-        val bottomY = navBar + dp(2)
+        val bottomY = navBar + dp(10)
         val blurOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.isCrossWindowBlurEnabled
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -550,16 +550,16 @@ internal object ClipboardPanel {
         val textView = TextView(service).apply {
             text = item.text
             setTextColor(p.onSurface)
-            textSize = 13f
+            textSize = 16f
             maxLines = 2
             includeFontPadding = false
             ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, dp(38), 0)
+            setPadding(0, 0, dp(46), 0)
         }
         val timeView = TextView(service).apply {
             text = timeStr
             setTextColor(if (item.pinned) p.accent else p.muted)
-            textSize = 9f
+            textSize = 11f
             includeFontPadding = false
             alpha = if (item.pinned) 0.9f else 0.6f
             maxLines = 1
@@ -607,13 +607,13 @@ internal object ClipboardPanel {
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = OverlayStyle.ripple(p, dp(6).toFloat())
-            setPadding(dp(6), dp(2), dp(6), dp(2))
+            setPadding(dp(6), dp(3), dp(6), dp(3))
         }
         row.addView(
             TextView(service).apply {
                 text = snippet.title
                 setTextColor(p.onSurface)
-                textSize = 13f
+                textSize = 16f
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
@@ -623,7 +623,7 @@ internal object ClipboardPanel {
             TextView(service).apply {
                 text = snippet.body
                 setTextColor(p.muted)
-                textSize = 11f
+                textSize = 13.5f
                 includeFontPadding = false
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END

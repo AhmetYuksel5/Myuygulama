@@ -95,16 +95,16 @@ internal object ScreenAsk {
             OverlayStyle.toast(service, "Banka ve ödeme uygulamalarında ekrana sor kapalı.")
             return false
         }
+        selectedText = mask(extractSelectedText(service))
         screen = mask(screenText(service))
         image = null
         // Her açılışta taze ekran: eski konuşmalar geçmiş düğmesinde saklanıyor.
         lastAnswer = ""
         turns.clear()
-        // Görüntü her zaman alınıyor. Önceden yalnız yazısı az ekranlarda
-        // alınıyordu; WhatsApp'ta gönderilmiş bir haber resmi, sohbetin
-        // yazısı yeterli sayıldığı için hiç görülmüyordu.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            show(service, "ekrandaki yazı")
+        // Seçili metin varsa yalnız o kısım gönderiliyor; ekran görüntüsü
+        // eklenirse model ekranın geri kalanından da bahsedebiliyordu.
+        if (selectedText.isNotBlank() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            show(service, if (selectedText.isNotBlank()) "seçili metin" else "ekrandaki yazı")
         } else {
             capture(service) { encoded ->
                 image = encoded
@@ -705,7 +705,7 @@ internal object ScreenAsk {
     private fun ask(service: AccessibilityService, prompt: String, search: Boolean = false) {
         if (answer == null) return
         val id = ++requestId
-        showLoading(if (search) "Ekrana bakıyorum, gerekirse internette arıyorum…" else "Ekrana bakıyorum…")
+        showLoading("Ekrana bakıyorum…")
         val key = apiKey(service)
         val claude = claudeKey(service)
         val model = askModel(service)
@@ -969,7 +969,38 @@ internal object ScreenAsk {
         return "$base Şu an: $day (Türkiye saati)."
     }
 
-    /** İsteğin yazısı: önceki konuşma, yeni istek ve ekrandaki yazı. */
+    private var selectedText = ""
+
+    /** Ekranda kullanıcının seçtiği bir metin parçası varsa onu çıkarır. */
+    private fun extractSelectedText(service: AccessibilityService): String {
+        fun fromNode(node: AccessibilityNodeInfo?, depth: Int): String? {
+            if (node == null || depth > 40) return null
+            val text = node.text?.toString().orEmpty()
+            val s = node.textSelectionStart
+            val e = node.textSelectionEnd
+            if (text.isNotEmpty() && s >= 0 && e > s && e <= text.length) {
+                val part = text.substring(s, e).trim()
+                if (part.isNotEmpty()) return part
+            }
+            for (i in 0 until node.childCount) {
+                fromNode(runCatching { node.getChild(i) }.getOrNull(), depth + 1)?.let { return it }
+            }
+            return null
+        }
+        runCatching { service.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.let { f ->
+            fromNode(f, 0)?.let { return it }
+        }
+        val roots = runCatching { service.windows }.getOrNull().orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+            .filter { it.packageName?.toString() != service.packageName }
+        for (r in roots) {
+            fromNode(r, 0)?.let { return it }
+        }
+        return ""
+    }
+
+    /** İsteğin yazısı: önceki konuşma, yeni istek ve seçili metin (yoksa tüm ekran). */
     private fun intro(prompt: String): String = buildString {
         if (turns.isNotEmpty()) {
             append("Bu kartta daha önce konuşulanlar (yeni istek bunların devamı olabilir):\n")
@@ -979,7 +1010,12 @@ internal object ScreenAsk {
             }
         }
         append("İstek: ").append(prompt).append("\n\n")
-        if (screen.isNotBlank()) append("Ekrandaki yazı:\n").append(screen)
+        if (selectedText.isNotBlank()) {
+            append("Kullanıcı özellikle şu seçili metni soruyor; başka hiçbir bilgi eklemeden yalnız bu seçili kısım hakkında cevap ver:\n")
+            append(selectedText)
+        } else if (screen.isNotBlank()) {
+            append("Ekrandaki yazı:\n").append(screen)
+        }
     }
 
     private fun userContent(prompt: String): Any {

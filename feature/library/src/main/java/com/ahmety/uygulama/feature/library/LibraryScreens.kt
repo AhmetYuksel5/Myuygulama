@@ -381,6 +381,7 @@ fun PocketRoute(
     var feedLoading by remember { mutableStateOf(false) }
     var feedCategory by rememberSaveable { mutableStateOf(FeedCategory.ALL) }
     var feedShown by rememberSaveable { mutableStateOf(6) }
+    var dismissedUrls by remember { mutableStateOf(ReadingFeed.dismissed(context)) }
     fun loadFeed(force: Boolean) {
         scope.launch {
             feedLoading = true
@@ -523,7 +524,7 @@ fun PocketRoute(
                 // Kaydedilenler listeden düşüyor; dokununca tarayıcıya çıkmadan
                 // doğrudan uygulama içi okuyucuda açılıyor.
                 val saved = state.articles.mapNotNull { it.source }.toSet()
-                val live = feed.filterNot { it.url in saved }
+                val live = feed.filterNot { it.url in saved || it.url in dismissedUrls }
                 if (live.isNotEmpty()) {
                     item(key = "feed-header") {
                         SectionHeader(
@@ -577,6 +578,7 @@ fun PocketRoute(
                                 )
                             },
                             onSave = { viewModel.saveSuggestion(item.url) },
+                            onDismiss = { dismissedUrls = ReadingFeed.dismiss(context, item.url) },
                         )
                     }
                     if (filteredLive.size > feedShown) {
@@ -596,7 +598,7 @@ fun PocketRoute(
                 }
                 // Elle seçilmiş klasikler: akış gelmezse (ilk açılış, internet
                 // yok) sayfa boş kalmasın.
-                val open = ARTICLE_SUGGESTIONS.filterNot { it.url in saved }
+                val open = ARTICLE_SUGGESTIONS.filterNot { it.url in saved || it.url in dismissedUrls }
                 if (open.isNotEmpty()) {
                     item(key = "suggestions-header") {
                         SectionHeader(
@@ -622,6 +624,7 @@ fun PocketRoute(
                                 )
                             },
                             onSave = { viewModel.saveSuggestion(suggestion.url) },
+                            onDismiss = { dismissedUrls = ReadingFeed.dismiss(context, suggestion.url) },
                         )
                     }
                 }
@@ -765,7 +768,7 @@ private fun RowMenu(onOpenOriginal: (() -> Unit)?, onDelete: () -> Unit) {
     }
 }
 
-/** Önerilen bir yazı: dokununca uygulama içi okuyucuda açılır, sağdaki simgeyle kaydedilir. */
+/** Önerilen bir yazı: dokununca uygulama içi okuyucuda açılır, uzun basınca gizlenir. */
 @Composable
 private fun SuggestionRow(
     title: String,
@@ -774,44 +777,59 @@ private fun SuggestionRow(
     saving: Boolean,
     onOpen: () -> Unit,
     onSave: () -> Unit,
+    onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(modifier) {
-        MerkezListRow(
-            headline = title,
-            headlineMaxLines = 3,
-            meta = note,
-            onClick = onOpen,
-            contentPadding = PaddingValues(
-                start = MerkezSpacing.gutter,
-                end = MerkezSpacing.xs,
-                top = MerkezSpacing.sm,
-                bottom = MerkezSpacing.sm,
-            ),
-            leading = imageUrl?.let { url ->
-                { FeedThumb(url) }
-            },
-            trailing = {
-                if (saving) {
-                    androidx.compose.material3.CircularProgressIndicator(
-                        modifier = Modifier
-                            .padding(horizontal = MerkezSpacing.sm)
-                            .size(20.dp),
-                        strokeWidth = 2.dp,
-                    )
-                } else {
-                    IconButton(onClick = onSave) {
-                        Icon(
-                            MerkezIcons.Bookmark,
-                            contentDescription = "Kaydet",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(MerkezSizes.iconSmall),
+    var menuOpen by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Column {
+            MerkezListRow(
+                headline = title,
+                headlineMaxLines = 3,
+                meta = note,
+                onClick = onOpen,
+                onLongClick = { menuOpen = true },
+                contentPadding = PaddingValues(
+                    start = MerkezSpacing.gutter,
+                    end = MerkezSpacing.xs,
+                    top = MerkezSpacing.sm,
+                    bottom = MerkezSpacing.sm,
+                ),
+                leading = imageUrl?.let { url ->
+                    { FeedThumb(url) }
+                },
+                trailing = {
+                    if (saving) {
+                        androidx.compose.material3.CircularProgressIndicator(
+                            modifier = Modifier
+                                .padding(horizontal = MerkezSpacing.sm)
+                                .size(20.dp),
+                            strokeWidth = 2.dp,
                         )
+                    } else {
+                        IconButton(onClick = onSave) {
+                            Icon(
+                                MerkezIcons.Bookmark,
+                                contentDescription = "Kaydet",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(MerkezSizes.iconSmall),
+                            )
+                        }
                     }
-                }
-            },
-        )
-        RowDivider()
+                },
+            )
+            RowDivider()
+        }
+        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenuItem(
+                text = { Text("Bir daha gösterme") },
+                leadingIcon = { Icon(MerkezIcons.EyeOff, contentDescription = null) },
+                onClick = {
+                    menuOpen = false
+                    onDismiss()
+                },
+            )
+        }
     }
 }
 

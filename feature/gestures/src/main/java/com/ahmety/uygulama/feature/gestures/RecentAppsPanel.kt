@@ -543,10 +543,17 @@ internal object RecentAppsPanel {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(viewport, MeasureSpec.EXACTLY))
             }
+
+            // Altta taşma var, sadece yukarı kaydırırken üst kenar yumuşakça erisin.
+            override fun getBottomFadingEdgeStrength(): Float = 0f
         }
         countLabel?.visibility = View.GONE
         return scroll.apply {
             isVerticalScrollBarEnabled = false
+            isVerticalFadingEdgeEnabled = true
+            setFadingEdgeLength(dp(d, 52))
+            // Saydam pencerede üst kenarın gerçek alfa fade-out ile kaybolması için.
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
             addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
