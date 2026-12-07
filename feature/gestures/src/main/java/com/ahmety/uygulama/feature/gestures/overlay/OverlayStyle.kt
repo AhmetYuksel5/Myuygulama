@@ -576,7 +576,7 @@ object OverlayStyle {
             }
         }
         send.setOnClickListener { submit() }
-        val root = LinearLayout(context).apply {
+        val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             // Kutu büyüyünce gönder düğmesi en alt satırın yanında kalsın.
             gravity = Gravity.BOTTOM
@@ -588,7 +588,75 @@ object OverlayStyle {
                 },
             )
         }
+        val editBar = editBar(context, p, field)
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(editBar, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        // Android üst pencerelerde kendi seçim menüsünü (Kopyala, Yapıştır)
+        // gösteremiyor; uzun basış yerine bizim satırımızı açıyor
+        // (kullanıcı 2026-12-07).
+        field.setOnLongClickListener {
+            editBar.visibility = if (editBar.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            true
+        }
         return InputRow(root, field, send)
+    }
+
+    /** Kutunun üstündeki Tümünü seç · Kes · Kopyala · Yapıştır satırı; başta gizli. */
+    private fun editBar(context: Context, p: Palette, field: EditText): View {
+        val bar = wrapRow(context, Space.XXS).apply {
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(context, Space.XS))
+        }
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+        fun range(): Pair<Int, Int> {
+            val a = field.selectionStart.coerceAtLeast(0)
+            val b = field.selectionEnd.coerceAtLeast(0)
+            val text = field.text ?: return 0 to 0
+            // Seçim yoksa bütün yazı: tek dokunuşla hepsi kopyalanabilsin.
+            return if (a == b) 0 to text.length else min(a, b) to max(a, b)
+        }
+        fun copy(): Boolean {
+            val (a, b) = range()
+            val piece = field.text?.subSequence(a, b)?.toString().orEmpty()
+            if (piece.isEmpty()) return false
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Merkez", piece))
+            return true
+        }
+        bar.addView(chip(context, p, "Tümünü seç") {
+            field.requestFocus()
+            field.selectAll()
+        })
+        bar.addView(chip(context, p, "Kes") {
+            if (copy()) {
+                val (a, b) = range()
+                field.text?.delete(a, b)
+            }
+            bar.visibility = View.GONE
+        })
+        bar.addView(chip(context, p, "Kopyala") {
+            if (copy()) toast(context, "Kopyalandı")
+            bar.visibility = View.GONE
+        })
+        bar.addView(chip(context, p, "Yapıştır") {
+            // Pencere odaktayken pano okunabiliyor; okunamazsa Pano geçmişindeki son kopya.
+            val clip = runCatching { cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() }.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+                ?: com.ahmety.uygulama.feature.gestures.ClipboardStore.items(context).firstOrNull()?.text
+            if (!clip.isNullOrEmpty()) {
+                val text = field.text
+                if (text != null) {
+                    val a = min(field.selectionStart, field.selectionEnd).coerceIn(0, text.length)
+                    val b = max(field.selectionStart, field.selectionEnd).coerceIn(a, text.length)
+                    text.replace(a, b, clip)
+                    field.setSelection((a + clip.length).coerceAtMost(field.length()))
+                }
+            }
+            bar.visibility = View.GONE
+        })
+        return bar
     }
 
     /** [inputRow]'un parçaları; kart düzenine [root] eklenir. */
@@ -767,53 +835,72 @@ object OverlayStyle {
         var baseY = 0
         var lastApplied = Int.MIN_VALUE
         var dragged = false
-        val check = object : Runnable {
-            override fun run() {
-                if (!root.isAttachedToWindow) return
-                val lp = root.layoutParams as? WindowManager.LayoutParams
-                if (lp != null && (lp.gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM) {
-                    val context = root.context
-                    val screenH = screenSize(context).second
-                    val top = keyboardTop(root, owner, screenH)
-                    when {
-                        top == null && keyboardUp -> {
-                            // Klavye kapandı: sürüklenmediyse eski yerine dön.
-                            if (!dragged) apply(root, lp, baseY)
-                            keyboardUp = false
-                            dragged = false
-                        }
-                        top != null -> {
-                            // (klavye açık)
-                            if (!keyboardUp) {
-                                baseY = lp.y
-                                keyboardUp = true
-                                lastApplied = Int.MIN_VALUE
-                            } else if (lastApplied != Int.MIN_VALUE && lp.y != lastApplied) {
-                                // Kullanıcı klavye açıkken kartı sürükledi: artık karışma.
-                                dragged = true
-                            }
-                            if (!dragged) {
-                                // Kart ekranın tepesinden taşmasın (uzun cevap, yüksek klavye).
-                                val ceiling = screenH - root.height - statusBarHeight(context)
-                                val want = max(baseY, screenH - top + dp(context, Space.XS))
-                                val target = max(baseY, min(want, ceiling))
-                                apply(root, lp, target)
-                                lastApplied = target
-                            }
-                        }
+        lateinit var check: Runnable
+        fun applyTop(top: Int?) {
+            if (!root.isAttachedToWindow) return
+            val before = knownKeyboard[root]
+            knownKeyboard[root] = top != null
+            // Klavye açılıp kapanınca kartın içi (cevap alanı) yeniden ölçülsün.
+            if (before != (top != null)) root.requestLayout()
+            val lp = root.layoutParams as? WindowManager.LayoutParams
+            if (lp != null && (lp.gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM) {
+                val context = root.context
+                val screenH = screenSize(context).second
+                when {
+                    top == null && keyboardUp -> {
+                        // Klavye kapandı: sürüklenmediyse eski yerine dön.
+                        if (!dragged) apply(root, lp, baseY)
+                        keyboardUp = false
+                        dragged = false
                     }
-                    // Her durumda: kartın üstü durum çubuğunun altında kalsın,
-                    // başlık (tutamak) hep görünsün. Uzun cevapla kart
-                    // ekranın tepesinden taşıp geri çekilemiyordu (kullanıcı 2026-12-05).
-                    val topEdge = screenH - lp.y - root.height
-                    val minTop = statusBarHeight(context)
-                    if (root.height > 0 && topEdge < minTop) {
-                        val fixed = screenH - root.height - minTop
-                        apply(root, lp, fixed)
-                        if (keyboardUp) lastApplied = fixed
+                    top != null -> {
+                        if (!keyboardUp) {
+                            baseY = lp.y
+                            keyboardUp = true
+                            lastApplied = Int.MIN_VALUE
+                        } else if (lastApplied != Int.MIN_VALUE && lp.y != lastApplied) {
+                            // Kullanıcı klavye açıkken kartı sürükledi: artık karışma.
+                            dragged = true
+                        }
+                        if (!dragged) {
+                            // Kart ekranın tepesinden taşmasın (uzun cevap, yüksek klavye).
+                            val ceiling = screenH - root.height - statusBarHeight(context)
+                            val want = max(baseY, screenH - top + dp(context, Space.XS))
+                            val target = max(baseY, min(want, ceiling))
+                            apply(root, lp, target)
+                            lastApplied = target
+                        }
                     }
                 }
-                handler.postDelayed(this, KEYBOARD_POLL_MS)
+                // Her durumda: kartın üstü durum çubuğunun altında kalsın,
+                // başlık (tutamak) hep görünsün. Uzun cevapla kart
+                // ekranın tepesinden taşıp geri çekilemiyordu (kullanıcı 2026-12-05).
+                val topEdge = screenH - lp.y - root.height
+                val minTop = statusBarHeight(context)
+                if (root.height > 0 && topEdge < minTop) {
+                    val fixed = screenH - root.height - minTop
+                    apply(root, lp, fixed)
+                    if (keyboardUp) lastApplied = fixed
+                }
+            }
+            handler.postDelayed(check, KEYBOARD_POLL_MS)
+        }
+        check = Runnable {
+            if (!root.isAttachedToWindow) return@Runnable
+            val screenH = screenSize(root.context).second
+            // Klavye penceresini sormak klavye uygulamasına giden, onu bekleyen
+            // bir çağrı. Ana iş parçacığında yapılınca klavye tuşlarla meşgulken
+            // yazı kutusu donuyordu (kullanıcı 2026-12-07); arka planda soruluyor.
+            pollHandler.post {
+                val fromServices = runCatching { imeTopFromServices(owner, screenH) }.getOrDefault(IME_UNKNOWN)
+                handler.post {
+                    val top = when (fromServices) {
+                        IME_UNKNOWN -> imeTopFromInsets(root)
+                        IME_CLOSED -> null
+                        else -> fromServices
+                    }
+                    applyTop(top)
+                }
             }
         }
         root.addOnAttachStateChangeListener(
@@ -822,15 +909,37 @@ object OverlayStyle {
                     handler.removeCallbacks(check)
                     handler.post(check)
                 }
-                override fun onViewDetachedFromWindow(v: View) = handler.removeCallbacks(check)
+                override fun onViewDetachedFromWindow(v: View) {
+                    handler.removeCallbacks(check)
+                    knownKeyboard.remove(root)
+                }
             },
         )
         if (root.isAttachedToWindow) handler.post(check)
     }
 
-    /** Ekranda (kimin olursa olsun) klavye açık mı. */
-    fun keyboardVisible(root: View, owner: android.accessibilityservice.AccessibilityService? = null): Boolean =
-        keyboardTop(root, owner, screenSize(root.context).second) != null
+    /** Yoklamanın son bulduğu klavye durumu; ölçüm sırasında yavaş çağrı yapılmasın diye. */
+    private val knownKeyboard = java.util.WeakHashMap<View, Boolean>()
+    private val pollHandler: Handler by lazy {
+        Handler(android.os.HandlerThread("klavye-yoklama").apply { start() }.looper)
+    }
+    private const val IME_UNKNOWN = -2
+    private const val IME_CLOSED = -1
+
+    /**
+     * Ekranda (kimin olursa olsun) klavye açık mı. Kart yoklanıyorsa son
+     * bilinen durum döner: ölçüm her harfte çağrılıyor, her seferinde klavyeye
+     * sormak yazarken donma yapıyordu.
+     */
+    fun keyboardVisible(root: View, owner: android.accessibilityservice.AccessibilityService? = null): Boolean {
+        knownKeyboard[root]?.let { return it }
+        val screenH = screenSize(root.context).second
+        return when (val t = runCatching { imeTopFromServices(owner, screenH) }.getOrDefault(IME_UNKNOWN)) {
+            IME_UNKNOWN -> imeTopFromInsets(root) != null
+            IME_CLOSED -> false
+            else -> t >= 0
+        }
+    }
 
     private fun apply(root: View, lp: WindowManager.LayoutParams, y: Int) {
         if (lp.y == y) return
@@ -844,20 +953,25 @@ object OverlayStyle {
      * hizmet soruluyor; ikisi de okuyamıyorsa pencerenin klavye boşluğuna
      * düşülüyor (yalnız kenar hareketleri hizmeti açıkken).
      */
-    private fun keyboardTop(root: View, owner: android.accessibilityservice.AccessibilityService?, screenH: Int): Int? {
-        val services = listOfNotNull(com.ahmety.uygulama.feature.gestures.QuickCursorService.current(), owner)
+    private fun imeTopFromServices(owner: android.accessibilityservice.AccessibilityService?, screenH: Int): Int {
+        val services = listOfNotNull(com.ahmety.uygulama.feature.gestures.QuickCursorService.current(), owner).distinct()
         for (service in services) {
             val windows = runCatching { service.windows }.getOrNull()
             if (windows.isNullOrEmpty()) continue
             val ime = windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                ?: return null
+                ?: return IME_CLOSED
             // Bazı telefonlarda gizlenen klavyenin penceresi listede kalıyor.
-            if (runCatching { ime.root?.isVisibleToUser }.getOrNull() == false) return null
+            if (runCatching { ime.root?.isVisibleToUser }.getOrNull() == false) return IME_CLOSED
             val r = android.graphics.Rect()
             ime.getBoundsInScreen(r)
             // Yüzen ya da tuhaf ölçü bildiren klavyeye göre kart kaldırılmıyor.
-            return if (r.height() > 0 && r.top > screenH / 4 && r.height() < screenH * 0.7f) r.top else null
+            return if (r.height() > 0 && r.top > screenH / 4 && r.height() < screenH * 0.7f) r.top else IME_CLOSED
         }
+        return IME_UNKNOWN
+    }
+
+    /** Pencere listesi okunamazsa pencerenin klavye boşluğu; ana iş parçacığında. */
+    private fun imeTopFromInsets(root: View): Int? {
         val insets = ViewCompat.getRootWindowInsets(root) ?: return null
         if (!insets.isVisible(WindowInsetsCompat.Type.ime())) return null
         val overlap = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
