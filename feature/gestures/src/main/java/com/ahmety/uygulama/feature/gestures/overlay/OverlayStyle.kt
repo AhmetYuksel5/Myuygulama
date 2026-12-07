@@ -546,6 +546,12 @@ object OverlayStyle {
                 setSize(dp(context, 2), 0)
             }
             setPadding(dp(context, Space.MD), dp(context, Space.XS), dp(context, Space.MD), dp(context, Space.XS))
+            // Akıllı seçim (adres, telefon tanıma) her basılı tutuşta metni
+            // sınıflandırıcıya gönderip cevabını bekliyor; menü bir an gecikiyordu.
+            // Soru kutusunda gereksiz: seçim anında olsun.
+            if (android.os.Build.VERSION.SDK_INT >= 26) {
+                setTextClassifier(android.view.textclassifier.TextClassifier.NO_OP)
+            }
         }
         val send = SendButton(context, p).apply {
             contentDescription = sendDescription

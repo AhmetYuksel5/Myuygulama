@@ -94,6 +94,11 @@ internal object ClipboardWatcher {
         ) {
             lastFocusedPassword = event.isPassword || (runCatching { event.source?.isPassword }.getOrDefault(false) == true)
         }
+        // Kendi kartlarımızdaki "Kopyala" düğmesi kopya yakalatmasın: odak
+        // alan görünmez pencere kartın odağını çalıp yazı kutusunu bir anlığına
+        // takıyordu (kullanıcı 2026-12-07). Kendi kopyamız zaten pano
+        // dinleyicisinden geliyor, çünkü o an odak bizde.
+        if (pkg == context.packageName) return
         val tr = Locale.forLanguageTag("tr")
         if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             val clicked = buildString {
@@ -207,13 +212,23 @@ internal object ClipboardWatcher {
         val now = System.currentTimeMillis()
         if (now <= suppressUntilMs && text == lastSuppressedText) return
 
-        ClipboardStore.addCopy(
-            context = context,
-            rawText = text,
-            sourcePkg = lastForegroundPkg,
-            isPasswordField = lastFocusedPassword,
-            isSensitiveExtra = sensitiveExtra,
-            nowMs = now,
-        )
+        val source = lastForegroundPkg
+        val password = lastFocusedPassword
+        // Geçmiş dosyası okunup yazılıyor; ana iş parçacığında yapılınca
+        // kopyalama / kesme anında yazı kutusu takılıyordu.
+        writer.execute {
+            runCatching {
+                ClipboardStore.addCopy(
+                    context = context,
+                    rawText = text,
+                    sourcePkg = source,
+                    isPasswordField = password,
+                    isSensitiveExtra = sensitiveExtra,
+                    nowMs = now,
+                )
+            }
+        }
     }
+
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
 }

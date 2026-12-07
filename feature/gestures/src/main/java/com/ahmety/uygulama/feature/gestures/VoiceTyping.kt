@@ -177,8 +177,23 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         // Web sayfaları, banka ve doğrulama kodu kutuları türünü çoğu zaman
         // söylemiyor; klavye yine de yalnız rakam açıyor. O zaman klavyenin
         // kendisine bakılıyor: rakam tuşu var ama harf tuşu yoksa sayı klavyesi.
-        return !numericKeyboard()
+        //
+        // Klavyenin bütün tuşlarını taramak pahalı ve her pencere değişiminde
+        // (seçim kutucuğu açılıp kapanınca bile) yapılıyordu; yazı kutusu bir
+        // an takılıyordu (kullanıcı 2026-12-07). Aynı kutu ve aynı klavye için
+        // sonuç kısa süre hatırlanıyor.
+        val key = "${node?.windowId}|${node?.hashCode()}|${keyboard.flattenToString()}"
+        val now = android.os.SystemClock.uptimeMillis()
+        if (key == numericKey && now - numericAt < NUMERIC_CACHE_MS) return !numericCached
+        numericCached = numericKeyboard()
+        numericKey = key
+        numericAt = now
+        return !numericCached
     }
+
+    private var numericKey: String? = null
+    private var numericAt = 0L
+    private var numericCached = false
 
     private fun numericKeyboard(): Boolean {
         val ime = runCatching { service.windows }.getOrNull()
@@ -821,6 +836,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             "mesaj", "mesaj yazın", "mesaj yaz", "bir mesaj yazın", "mesaj yazın…", "metin mesajı",
             "message", "type a message", "text message", "ara", "ara…", "search", "search…",
         )
+        private const val NUMERIC_CACHE_MS = 4_000L
         private const val SETTLE_MS = 150L
         private const val FADE_MS = 180L
         private const val LONG_MS = 600L
