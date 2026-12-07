@@ -1,0 +1,241 @@
+package com.ahmety.uygulama.feature.gestures.overlay
+
+import android.content.Context
+import android.graphics.PixelFormat
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.ActionMode
+import android.view.Gravity
+import android.view.Menu
+import android.view.MenuInflater
+import android.view.MenuItem
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import android.widget.PopupMenu
+import android.widget.TextView
+import kotlin.math.max
+
+/**
+ * Yazı kutusunun bulunduğu kap. Android'in kendi metin seçimi (basılı tutunca
+ * kelimeyi seçmek, tutamaklarla genişletmek, Kes / Kopyala / Yapıştır /
+ * Tümünü seç) bir "eylem kipi"ne dayanıyor. Uygulama ekranlarında bu kipi
+ * pencerenin süsü (DecorView) açıyor; bizim kartlar gibi WindowManager'a
+ * doğrudan eklenen pencerelerde süs yok, kip açılmıyor ve seçim yarıda
+ * kalıyordu: menü çıkmıyor, kelime seçilmiyor, kutu takılıyordu (kullanıcı
+ * 2026-12-07). Kipi burada biz açıyoruz; seçimi, tutamakları ve düğmelerin
+ * işini yine Android yapıyor, biz yalnız düğmeleri yüzen kutucukta gösteriyoruz.
+ */
+class TextActionHost(context: Context, private val palette: OverlayStyle.Palette) : LinearLayout(context) {
+
+    private var current: FloatingMode? = null
+
+    override fun startActionModeForChild(originalView: View, callback: ActionMode.Callback, type: Int): ActionMode? {
+        if (type != ActionMode.TYPE_FLOATING) return super.startActionModeForChild(originalView, callback, type)
+        current?.finish()
+        val mode = FloatingMode(originalView, callback)
+        // Menü nesnesini Android'in kendi menü sınıfından alıyoruz; seçim
+        // kodunun eklediği düğmeler (Kes, Kopyala, Yapıştır, Tümünü seç…)
+        // olduğu gibi içine düşüyor.
+        if (!callback.onCreateActionMode(mode, mode.menu)) return null
+        current = mode
+        mode.invalidate()
+        return mode
+    }
+
+    override fun onDetachedFromWindow() {
+        current?.finish()
+        super.onDetachedFromWindow()
+    }
+
+    private inner class FloatingMode(
+        private val origin: View,
+        private val callback: ActionMode.Callback,
+    ) : ActionMode() {
+        private val menuHolder = PopupMenu(context, origin)
+        private val handler = Handler(Looper.getMainLooper())
+        private val wm = context.getSystemService(WindowManager::class.java)
+        private var bar: LinearLayout? = null
+        private var finished = false
+        private var title: CharSequence? = null
+        private var subtitle: CharSequence? = null
+        private var custom: View? = null
+        private val showAgain = Runnable { bar?.visibility = View.VISIBLE; place() }
+
+        init {
+            type = TYPE_FLOATING
+        }
+
+        override fun setTitle(title: CharSequence?) { this.title = title }
+        override fun setTitle(resId: Int) { title = if (resId != 0) context.getText(resId) else null }
+        override fun setSubtitle(subtitle: CharSequence?) { this.subtitle = subtitle }
+        override fun setSubtitle(resId: Int) { subtitle = if (resId != 0) context.getText(resId) else null }
+        override fun setCustomView(view: View?) { custom = view }
+        override fun getTitle(): CharSequence? = title
+        override fun getSubtitle(): CharSequence? = subtitle
+        override fun getCustomView(): View? = custom
+        override fun getMenu(): Menu = menuHolder.menu
+        override fun getMenuInflater(): MenuInflater = MenuInflater(context)
+
+        override fun invalidate() {
+            if (finished) return
+            callback.onPrepareActionMode(this, menu)
+            rebuild()
+        }
+
+        override fun invalidateContentRect() {
+            place()
+        }
+
+        /** Tutamak sürüklenirken kutucuk aradan çekiliyor; bırakınca geri geliyor. */
+        override fun hide(duration: Long) {
+            val b = bar ?: return
+            handler.removeCallbacks(showAgain)
+            if (duration == 0L) {
+                showAgain.run()
+                return
+            }
+            b.visibility = View.INVISIBLE
+            val wait = if (duration < 0) DEFAULT_HIDE_MS else duration.coerceAtMost(MAX_HIDE_MS)
+            handler.postDelayed(showAgain, wait)
+        }
+
+        override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+            bar?.visibility = if (hasWindowFocus) View.VISIBLE else View.INVISIBLE
+        }
+
+        override fun finish() {
+            if (finished) return
+            finished = true
+            handler.removeCallbacks(showAgain)
+            removeBar()
+            if (current === this) current = null
+            callback.onDestroyActionMode(this)
+        }
+
+        private fun removeBar() {
+            val b = bar ?: return
+            bar = null
+            runCatching { wm?.removeView(b) }
+        }
+
+        private fun rebuild() {
+            val p = palette
+            val items = (0 until menu.size()).map { menu.getItem(it) }
+                .filter { it.isVisible && !it.title.isNullOrBlank() }
+            if (items.isEmpty()) {
+                removeBar()
+                return
+            }
+            val b = bar ?: LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = GradientDrawable().apply {
+                    cornerRadius = OverlayStyle.dp(context, 12).toFloat()
+                    setColor(p.surface)
+                    setStroke(max(1, OverlayStyle.dp(context, 1)), p.stroke)
+                }
+                elevation = OverlayStyle.dp(context, 12).toFloat()
+                val pad = OverlayStyle.dp(context, 4)
+                setPadding(pad, OverlayStyle.dp(context, 2), pad, OverlayStyle.dp(context, 2))
+            }
+            b.removeAllViews()
+            items.forEachIndexed { i, item ->
+                if (i > 0) {
+                    b.addView(
+                        View(context).apply { setBackgroundColor(p.stroke) },
+                        LayoutParams(max(1, OverlayStyle.dp(context, 1)), OverlayStyle.dp(context, 16)),
+                    )
+                }
+                b.addView(
+                    TextView(context).apply {
+                        text = item.title
+                        setTextColor(if (item.isEnabled) p.onSurface else p.muted)
+                        isEnabled = item.isEnabled
+                        textSize = 13f
+                        maxLines = 1
+                        background = OverlayStyle.ripple(p, OverlayStyle.dp(context, 8).toFloat())
+                        val h = OverlayStyle.dp(context, 10)
+                        val v = OverlayStyle.dp(context, 8)
+                        setPadding(h, v, h, v)
+                        setOnClickListener { click(item) }
+                    },
+                )
+            }
+            if (bar == null) {
+                bar = b
+                val lp = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    windowType(),
+                    // Odak almıyor: klavye ve yazı kutusu yerinde kalsın.
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT,
+                ).apply { gravity = Gravity.TOP or Gravity.START }
+                if (runCatching { wm?.addView(b, lp) }.isFailure) {
+                    bar = null
+                    return
+                }
+            }
+            b.post { place() }
+        }
+
+        private fun click(item: MenuItem) {
+            // Kes / Kopyala / Yapıştır / Tümünü seç'in işini Android'in seçim
+            // kodu yapıyor; seçim neyse ona uygulanıyor.
+            val handled = runCatching { callback.onActionItemClicked(this, item) }.getOrDefault(false)
+            if (!handled) {
+                item.intent?.let { intent ->
+                    runCatching { context.startActivity(intent.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }
+                finish()
+            }
+        }
+
+        /** Kutucuk seçimin hemen üstünde; yer yoksa altında, tutamakların altına. */
+        private fun place() {
+            val b = bar ?: return
+            if (!origin.isAttachedToWindow) return
+            val rect = Rect()
+            val cb = callback as? Callback2
+            if (cb != null) cb.onGetContentRect(this, origin, rect) else rect.set(0, 0, origin.width, origin.height)
+            val loc = IntArray(2)
+            origin.getLocationOnScreen(loc)
+            rect.offset(loc[0], loc[1])
+            val w = if (b.width > 0) b.width else b.measuredWidth
+            val h = if (b.height > 0) b.height else b.measuredHeight
+            val screenW = context.resources.displayMetrics.widthPixels
+            val margin = OverlayStyle.dp(context, 8)
+            val gap = OverlayStyle.dp(context, 8)
+            val x = (rect.centerX() - w / 2).coerceIn(margin, max(margin, screenW - w - margin))
+            val topRoom = rect.top - h - gap
+            val y = if (topRoom > OverlayStyle.statusBarHeight(context)) {
+                topRoom
+            } else {
+                // Tutamaklar seçimin altında duruyor; kutucuk onlara binmesin.
+                rect.bottom + gap + OverlayStyle.dp(context, 28)
+            }
+            val lp = b.layoutParams as? WindowManager.LayoutParams ?: return
+            if (lp.x == x && lp.y == y) return
+            lp.x = x
+            lp.y = y
+            runCatching { wm?.updateViewLayout(b, lp) }
+        }
+
+        private fun windowType(): Int =
+            if (context is android.accessibilityservice.AccessibilityService) {
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
+            } else {
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            }
+    }
+
+    private companion object {
+        const val DEFAULT_HIDE_MS = 2_000L
+        const val MAX_HIDE_MS = 3_000L
+    }
+}
