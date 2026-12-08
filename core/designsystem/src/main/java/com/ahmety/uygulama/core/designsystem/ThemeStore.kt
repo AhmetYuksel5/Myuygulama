@@ -64,8 +64,9 @@ enum class DesignMovement(
     ART_DECO("art_deco", "Art Deco", Color(0xFFC59B27), Color(0xFF1B6B5C), Color(0xFF3E4C7A)),
     SWISS("swiss", "İsviçre", Color(0xFFE10600), Color(0xFF111111), Color(0xFF555555)),
     WABI_SABI("zen", "Zen", Color(0xFF556B4E), Color(0xFF9C7A54), Color(0xFF6F7D85)),
-    // Toprak tonları: kiremit, hardal, adaçayı (kullanıcı 2026-12-08: "bohemian style ekle").
-    BOHEMIAN("bohemian", "Bohem", Color(0xFFA2472F), Color(0xFFC8962E), Color(0xFF52694A)),
+    // Toprak tonları: kiremit, aşı boyası, adaçayı (kullanıcı 2026-12-08: "bohemian style ekle").
+    // İkincil renk alt çubukta yazı rengi oluyor; açık hardal okunmuyordu, koyu tonu seçildi.
+    BOHEMIAN("bohemian", "Bohem", Color(0xFFA2472F), Color(0xFF8E5F16), Color(0xFF52694A)),
     RETRO_NEON("retro", "Retro / Y2K", Color(0xFF9D4EDD), Color(0xFF00B4D8), Color(0xFFFF4D8D)),
     SOFT_GLASS("glass", "Soft Glass", Color(0xFF5B8DEF), Color(0xFF7B61FF), Color(0xFF38B2AC)),
     ;
