@@ -46,7 +46,7 @@ enum class SurfaceTone(val id: String, val label: String) {
 }
 
 /**
- * 10 tasarım akımı: şekiller, kenarlıklar, simge kutusu, tipografi ve
+ * 11 tasarım akımı: şekiller, kenarlıklar, simge kutusu, tipografi ve
  * imza renkleriyle bütün uygulamanın karakterini değiştirir.
  */
 enum class DesignMovement(
@@ -64,6 +64,8 @@ enum class DesignMovement(
     ART_DECO("art_deco", "Art Deco", Color(0xFFC59B27), Color(0xFF1B6B5C), Color(0xFF3E4C7A)),
     SWISS("swiss", "İsviçre", Color(0xFFE10600), Color(0xFF111111), Color(0xFF555555)),
     WABI_SABI("zen", "Zen", Color(0xFF556B4E), Color(0xFF9C7A54), Color(0xFF6F7D85)),
+    // Toprak tonları: kiremit, hardal, adaçayı (kullanıcı 2026-12-08: "bohemian style ekle").
+    BOHEMIAN("bohemian", "Bohem", Color(0xFFB5543C), Color(0xFFC8962E), Color(0xFF5F7A55)),
     RETRO_NEON("retro", "Retro / Y2K", Color(0xFF9D4EDD), Color(0xFF00B4D8), Color(0xFFFF4D8D)),
     SOFT_GLASS("glass", "Soft Glass", Color(0xFF5B8DEF), Color(0xFF7B61FF), Color(0xFF38B2AC)),
     ;
@@ -193,12 +195,14 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
             DesignMovement.RETRO_NEON -> Color(0xFF120D1D)
             DesignMovement.SOFT_GLASS -> Color(0xFF101622)
             DesignMovement.WABI_SABI -> Color(0xFF171614)
+            DesignMovement.BOHEMIAN -> Color(0xFF1B1511)
             DesignMovement.BRUTALISM, DesignMovement.SWISS -> Color(0xFF0D0D0D)
             else -> Color(0xFF141517)
         }
         config.tone == SurfaceTone.PAPER -> Color(0xFFF3ECE0)
         else -> when (mv) {
             DesignMovement.WABI_SABI -> Color(0xFFF5F1E8)
+            DesignMovement.BOHEMIAN -> Color(0xFFF5ECDF)
             DesignMovement.CUBISM -> Color(0xFFF6F1E9)
             DesignMovement.ART_DECO -> Color(0xFFF7F4EC)
             DesignMovement.SOFT_GLASS -> Color(0xFFF2F6FC)
@@ -219,6 +223,8 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
         config.tone == SurfaceTone.OLED -> Color(0xFF111214)
         dark -> lerp(bg, Color.White, 0.06f)
         mv == DesignMovement.BRUTALISM || mv == DesignMovement.SWISS -> Color(0xFFF7F7F7)
+        // Bohem kartlar kum rengi zemin üstünde sıcak krem; beyaz soğuk duruyordu.
+        mv == DesignMovement.BOHEMIAN -> lerp(Color(0xFFFFF8EE), primary, tint * 0.5f)
         else -> lerp(Color.White, primary, tint * 0.5f)
     }
     val surfaceHigh = if (dark) lerp(cardBase, Color.White, 0.06f) else lerp(cardBase, primary, tint + 0.03f)
@@ -234,6 +240,7 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
     val outlineVar = when (mv) {
         DesignMovement.BRUTALISM -> if (dark) Color(0xFFD0D4DC) else Color(0xFF181818)
         DesignMovement.CUBISM, DesignMovement.ART_DECO -> lerp(outline, primary, 0.35f)
+        DesignMovement.BOHEMIAN -> lerp(outline, primary, 0.28f)
         else -> if (dark) Color(0xFF282C33) else Color(0xFFE3E5EA)
     }
 
@@ -379,6 +386,14 @@ internal fun buildShapes(movement: DesignMovement): Shapes = when (movement) {
         large = RoundedCornerShape(22.dp),
         extraLarge = RoundedCornerShape(30.dp),
     )
+    // Organik, el yapımı: karşılıklı köşeler farklı; en büyük yüzeyler kemer biçiminde.
+    DesignMovement.BOHEMIAN -> Shapes(
+        extraSmall = RoundedCornerShape(6.dp),
+        small = RoundedCornerShape(topStart = 14.dp, topEnd = 6.dp, bottomEnd = 14.dp, bottomStart = 6.dp),
+        medium = RoundedCornerShape(topStart = 20.dp, topEnd = 8.dp, bottomEnd = 20.dp, bottomStart = 8.dp),
+        large = RoundedCornerShape(topStart = 26.dp, topEnd = 10.dp, bottomEnd = 26.dp, bottomStart = 10.dp),
+        extraLarge = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp, bottomEnd = 14.dp, bottomStart = 14.dp),
+    )
     DesignMovement.RETRO_NEON -> Shapes(
         extraSmall = RoundedCornerShape(10.dp),
         small = RoundedCornerShape(16.dp),
@@ -427,6 +442,13 @@ internal fun buildDesignStyle(movement: DesignMovement): DesignStyle = when (mov
         iconShape = RoundedCornerShape(4.dp),
         iconBorderWidth = 0.dp,
     )
+    // Simge kutusu bohem dekorun kemer motifi: üstü yuvarlak, altı az kıvrık.
+    DesignMovement.BOHEMIAN -> DesignStyle(
+        movement = movement,
+        borderWidth = 1.dp,
+        iconShape = RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 18, bottomStartPercent = 18),
+        iconBorderWidth = 1.dp,
+    )
     DesignMovement.RETRO_NEON -> DesignStyle(
         movement = movement,
         borderWidth = 1.dp,
@@ -451,18 +473,20 @@ internal fun buildDesignStyle(movement: DesignMovement): DesignStyle = when (mov
 internal fun buildTypography(movement: DesignMovement, base: Typography): Typography {
     val headingFamily: FontFamily? = when (movement) {
         DesignMovement.BRUTALISM -> FontFamily.Monospace
-        DesignMovement.ART_DECO, DesignMovement.WABI_SABI -> FontFamily.Serif
+        DesignMovement.ART_DECO, DesignMovement.WABI_SABI, DesignMovement.BOHEMIAN -> FontFamily.Serif
         else -> null
     }
     val headingWeight: FontWeight? = when (movement) {
         DesignMovement.BRUTALISM, DesignMovement.SWISS, DesignMovement.BAUHAUS -> FontWeight.ExtraBold
         DesignMovement.WABI_SABI -> FontWeight.Medium
+        DesignMovement.BOHEMIAN -> FontWeight.SemiBold
         else -> null
     }
     val trackingDelta: Float = when (movement) {
         DesignMovement.ART_DECO -> 0.8f
         DesignMovement.SWISS -> -0.3f
         DesignMovement.BRUTALISM -> 0.4f
+        DesignMovement.BOHEMIAN -> 0.2f
         else -> 0f
     }
     if (headingFamily == null && headingWeight == null && trackingDelta == 0f) return base
