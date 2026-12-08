@@ -152,11 +152,14 @@ internal object RecentAppsPanel {
             // uygulamalar düğmelerini örtüp dokunuşlarını yutuyordu (kullanıcı
             // 2026-12-08: "alttaki tuşlar gözükmüyor"). Taşan alt sıra çubuğun
             // üst kenarında kesiliyor.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                fitInsetsTypes = android.view.WindowInsets.Type.navigationBars()
-            } else {
-                gravity = Gravity.TOP
-                height = service.resources.displayMetrics.heightPixels
+            // Erişilebilirlik penceresi çubuğun da üstünde durduğu için Android
+            // ona çubuğun yerini bildirmiyor; boy elle, çubuğun gerçek
+            // yüksekliğine göre (düğmeli gezinmede kalın, harekette ince).
+            val nav = navInset(manager, service)
+            if (nav > 0) {
+                gravity = Gravity.BOTTOM
+                y = nav
+                height = screenHeight(manager, service) - nav - OverlayStyle.statusBarHeight(service)
             }
         }
         windowManager = manager
@@ -251,17 +254,11 @@ internal object RecentAppsPanel {
         params: WindowManager.LayoutParams,
     ) {
         blurTarget = 0
-        val blurred = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.isCrossWindowBlurEnabled
-        if (blurred) {
-            // Bulanıklık sıfırdan başlıyor; açılışta yavaşça artıyor. Sistem
-            // çizdiği için panelin solmasına uymuyor, ayrıca canlandırılıyor.
-            params.flags = params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
-            params.blurBehindRadius = 0
-            blurTarget = (BLUR_DP * service.resources.displayMetrics.density).toInt()
-            frame.background = gradient(0x59101418, 0xB30B0D10.toInt())
-            return
-        }
-        // Bulanıklık yoksa o anki ekranın bulanık kopyası. Görüntü gelene kadar
+        // Sistemin pencere arkası bulanıklığı kullanılmıyor: bütün ekranı,
+        // gezinme ve durum çubuğunu da bulanıklaştırıp düğmeleri görünmez
+        // yapıyordu (kullanıcı 2026-12-08). Ekran görüntüsü panelin içinde
+        // bulanıklaştırılıyor; çubuklar net kalıyor.
+        // O anki ekranın bulanık kopyası. Görüntü gelene kadar
         // koyu düz zemin; elde kalan eski bir görüntü gösterilmiyor.
         frame.setBackgroundColor(0xE6121418.toInt())
         AppThumbnails.capture(service) { shot ->
@@ -294,6 +291,22 @@ internal object RecentAppsPanel {
             shade.animate().alpha(1f).setDuration(150).start()
         }
     }
+
+    /** Gezinme çubuğunun alttaki gerçek yüksekliği (gizliyse 0). */
+    private fun navInset(manager: WindowManager, context: Context): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            manager.currentWindowMetrics.windowInsets
+                .getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+        } else {
+            OverlayStyle.navBarHeight(context)
+        }
+
+    private fun screenHeight(manager: WindowManager, context: Context): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            manager.currentWindowMetrics.bounds.height()
+        } else {
+            context.resources.displayMetrics.heightPixels + OverlayStyle.navBarHeight(context)
+        }
 
     private var windowManager: WindowManager? = null
     private var windowParams: WindowManager.LayoutParams? = null
