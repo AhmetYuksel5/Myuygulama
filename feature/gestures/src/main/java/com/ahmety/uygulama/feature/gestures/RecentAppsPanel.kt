@@ -147,7 +147,18 @@ internal object RecentAppsPanel {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
-        )
+        ).apply {
+            // Panel gezinme çubuğunun üstünde bitiyor: geri / ana ekran / son
+            // uygulamalar düğmelerini örtüp dokunuşlarını yutuyordu (kullanıcı
+            // 2026-12-08: "alttaki tuşlar gözükmüyor"). Taşan alt sıra çubuğun
+            // üst kenarında kesiliyor.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                fitInsetsTypes = android.view.WindowInsets.Type.navigationBars()
+            } else {
+                gravity = Gravity.TOP
+                height = service.resources.displayMetrics.heightPixels
+            }
+        }
         windowManager = manager
         windowParams = params
         background(service, manager, frame, params)
@@ -530,7 +541,7 @@ internal object RecentAppsPanel {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             // Sona kaydırınca son sıra gezinme çubuğunun üstüne tam çıkabilsin.
-            if (overflow > 0) setPadding(0, 0, 0, overflow + OverlayStyle.navBarHeight(service) + dp(d, 12))
+            if (overflow > 0) setPadding(0, 0, 0, overflow + dp(d, 12))
             for (r in 0 until rows) {
                 if (r > 0) addView(Space(service), LinearLayout.LayoutParams(1, gap))
                 addView(row(apps.getOrNull(r * 2), apps.getOrNull(r * 2 + 1)))
@@ -570,7 +581,8 @@ internal object RecentAppsPanel {
     private var overflow = 0
 
     private fun bottomMargin(service: AccessibilityService, d: Float): Int =
-        if (overflow > 0) -overflow else dp(d, 24) + OverlayStyle.navBarHeight(service)
+        // Pencere zaten gezinme çubuğunun üstünde bitiyor; ayrıca pay gerekmiyor.
+        if (overflow > 0) -overflow else dp(d, 24)
 
     private fun slot(service: AccessibilityService, pkg: String?, d: Float, width: Int, height: Int): View =
         if (pkg == null) Space(service) else card(service, pkg, d, width, height)
