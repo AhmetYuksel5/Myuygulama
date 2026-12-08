@@ -65,7 +65,7 @@ enum class DesignMovement(
     SWISS("swiss", "İsviçre", Color(0xFFE10600), Color(0xFF111111), Color(0xFF555555)),
     WABI_SABI("zen", "Zen", Color(0xFF556B4E), Color(0xFF9C7A54), Color(0xFF6F7D85)),
     // Toprak tonları: kiremit, hardal, adaçayı (kullanıcı 2026-12-08: "bohemian style ekle").
-    BOHEMIAN("bohemian", "Bohem", Color(0xFFB5543C), Color(0xFFC8962E), Color(0xFF5F7A55)),
+    BOHEMIAN("bohemian", "Bohem", Color(0xFFA2472F), Color(0xFFC8962E), Color(0xFF52694A)),
     RETRO_NEON("retro", "Retro / Y2K", Color(0xFF9D4EDD), Color(0xFF00B4D8), Color(0xFFFF4D8D)),
     SOFT_GLASS("glass", "Soft Glass", Color(0xFF5B8DEF), Color(0xFF7B61FF), Color(0xFF38B2AC)),
     ;
@@ -244,17 +244,22 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
         else -> if (dark) Color(0xFF282C33) else Color(0xFFE3E5EA)
     }
 
+    // Dolu renkli zeminde yazı: beyaz ile koyu, ikisinin karşıtlığının eşitlendiği
+    // parlaklıkta (~0.18) ayrılıyor. Eski 0.45 eşiği hardal ve açılmış kiremitte
+    // okunmaz beyaz yazı veriyordu; diğer akımların alışılmış görünümü değişmesin
+    // diye yalnız Bohem'de.
+    val onThreshold = if (mv == DesignMovement.BOHEMIAN) 0.18f else 0.45f
     val cTint = config.weight.containerTint
     val primaryContainer = if (dark) lerp(cardBase, primary, cTint + 0.08f) else lerp(Color.White, primary, cTint)
-    val onPrimary = if (primary.luminance() > 0.45f) Color(0xFF111111) else Color(0xFFFFFFFF)
+    val onPrimary = if (primary.luminance() > onThreshold) Color(0xFF111111) else Color(0xFFFFFFFF)
     val onPrimaryContainer = if (dark) lerp(primary, Color.White, 0.65f) else lerp(primary, Color.Black, 0.48f)
 
     val secondaryContainer = if (dark) lerp(cardBase, secondary, cTint + 0.05f) else lerp(Color.White, secondary, cTint)
-    val onSecondary = if (secondary.luminance() > 0.45f) Color(0xFF111111) else Color(0xFFFFFFFF)
+    val onSecondary = if (secondary.luminance() > onThreshold) Color(0xFF111111) else Color(0xFFFFFFFF)
     val onSecondaryContainer = if (dark) lerp(secondary, Color.White, 0.65f) else lerp(secondary, Color.Black, 0.48f)
 
     val tertiaryContainer = if (dark) lerp(cardBase, tertiary, cTint + 0.05f) else lerp(Color.White, tertiary, cTint)
-    val onTertiary = if (tertiary.luminance() > 0.45f) Color(0xFF111111) else Color(0xFFFFFFFF)
+    val onTertiary = if (tertiary.luminance() > onThreshold) Color(0xFF111111) else Color(0xFFFFFFFF)
     val onTertiaryContainer = if (dark) lerp(tertiary, Color.White, 0.65f) else lerp(tertiary, Color.Black, 0.48f)
 
     val error = if (dark) Color(0xFFF87171) else Color(0xFFC62828)
