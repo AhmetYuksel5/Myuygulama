@@ -87,6 +87,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     private var appearPending = false
     private var lastTop = Int.MIN_VALUE
     private var stableCount = 0
+    private var checks = 0
     private val appear = object : Runnable {
         override fun run() {
             if (!findKeyboard()) {
@@ -95,7 +96,9 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             }
             if (keyboard.top == lastTop) stableCount++ else stableCount = 0
             lastTop = keyboard.top
-            if (stableCount >= STABLE_CHECKS) {
+            checks++
+            // Hiç durulmayan klavyede (hareketli tema) düğmeler kaybolmasın: en geç ~1,5 sn.
+            if (stableCount >= STABLE_CHECKS || checks >= MAX_CHECKS) {
                 appearPending = false
                 appearReady = true
                 update()
@@ -112,6 +115,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             appearPending = true
             lastTop = Int.MIN_VALUE
             stableCount = 0
+            checks = 0
             handler.postDelayed(appear, SETTLE_CHECK_MS)
         }
         return false
@@ -887,6 +891,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val SETTLE_MS = 150L
         private const val SETTLE_CHECK_MS = 120L
         private const val STABLE_CHECKS = 2
+        private const val MAX_CHECKS = 12
         private const val APPEAR_FADE_MS = 1_000L
         private const val LONG_MS = 600L
         private const val MIN_MS = 500L
