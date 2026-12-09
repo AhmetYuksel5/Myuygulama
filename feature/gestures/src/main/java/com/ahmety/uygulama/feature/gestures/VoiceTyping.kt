@@ -76,6 +76,53 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private val refresh = Runnable { update() }
 
+    /**
+     * Klavye açılınca düğmeler hemen çizilmiyor: klavye kayarken önce en
+     * altta görünüp sonra yukarı fırlıyorlardı (kullanıcı 2026-12-09: "çok
+     * amatörce duruyor"). Klavyenin üst kenarı art arda iki yoklamada
+     * kıpırdamayınca, yani yerine oturur oturmaz, 1 sn'de beliriyorlar
+     * (sabit 2 sn bekleme geç kalıyordu). Klavye açık kaldıkça bir daha beklenmiyor.
+     */
+    private var appearReady = false
+    private var appearPending = false
+    private var lastTop = Int.MIN_VALUE
+    private var stableCount = 0
+    private val appear = object : Runnable {
+        override fun run() {
+            if (!findKeyboard()) {
+                resetAppear()
+                return
+            }
+            if (keyboard.top == lastTop) stableCount++ else stableCount = 0
+            lastTop = keyboard.top
+            if (stableCount >= STABLE_CHECKS) {
+                appearPending = false
+                appearReady = true
+                update()
+            } else {
+                handler.postDelayed(this, SETTLE_CHECK_MS)
+            }
+        }
+    }
+
+    /** Düğme ilk kez çizilecekse klavye yerine oturdu mu; oturmadıysa bekletir. */
+    private fun mayAppear(): Boolean {
+        if (appearReady) return true
+        if (!appearPending) {
+            appearPending = true
+            lastTop = Int.MIN_VALUE
+            stableCount = 0
+            handler.postDelayed(appear, SETTLE_CHECK_MS)
+        }
+        return false
+    }
+
+    private fun resetAppear() {
+        appearReady = false
+        appearPending = false
+        handler.removeCallbacks(appear)
+    }
+
     // Renk, boyut ya da görünürlük değişince düğmeler yeniden kuruluyor.
     private val prefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == KEY_COLOR || key == KEY_SIZE || key == KEY_ENABLED || key == KEY_CLIPBOARD_BUTTON) {
@@ -132,6 +179,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         if (!kb || keyboard.top > shownTop) {
             if (button?.state == MicButton.IDLE) hideMic()
             hideClip()
+            if (!kb) resetAppear()
             return
         }
         if (button?.state == MicButton.IDLE && (!enabled() || !speakable())) hideMic()
@@ -141,6 +189,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     private fun update() {
         val state = button?.state ?: MicButton.IDLE
         val kb = findKeyboard()
+        if (!kb) resetAppear()
         // Kayıt ya da çeviri sürerken mikrofon yerinde kalıyor: klavye bir an
         // kapanıp açılsa da iş yarıda kesilmesin.
         if (state == MicButton.IDLE) {
@@ -244,6 +293,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             }
             return
         }
+        if (!mayAppear()) return
         val view = MicButton(service, buttonColor(prefs))
         // TalkBack'te çift dokunuş tıklama olarak gelir; dokunma dinleyicisi
         // parmağı kendisi işlediği için bu yalnız erişilebilirlikten çalışır.
@@ -259,10 +309,9 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         runCatching { windowManager.addView(view, newParams) }.onSuccess {
             button = view
             params = newParams
-            // Klavye aşağıdan kayarak geliyor; mikrofon da yumuşakça
-            // belirsin, klavyeden önce sert bir şekilde ortaya çıkmasın.
+            // Yerleşmiş klavyenin üstünde yavaşça belirsin.
             view.alpha = 0f
-            view.animate().alpha(1f).setDuration(FADE_MS).start()
+            view.animate().alpha(1f).setDuration(APPEAR_FADE_MS).start()
         }
     }
 
@@ -287,6 +336,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             }
             return
         }
+        if (!mayAppear()) return
         val view = ClipButton(service, buttonColor(prefs))
         view.setOnClickListener { ClipboardPanel.open(service) }
         val newParams = overlayParams(size, x, y)
@@ -295,7 +345,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             clipButton = view
             clipParams = newParams
             view.alpha = 0f
-            view.animate().alpha(1f).setDuration(FADE_MS).start()
+            view.animate().alpha(1f).setDuration(APPEAR_FADE_MS).start()
         }
     }
 
@@ -835,7 +885,9 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         )
         private const val NUMERIC_CACHE_MS = 4_000L
         private const val SETTLE_MS = 150L
-        private const val FADE_MS = 180L
+        private const val SETTLE_CHECK_MS = 120L
+        private const val STABLE_CHECKS = 2
+        private const val APPEAR_FADE_MS = 1_000L
         private const val LONG_MS = 600L
         private const val MIN_MS = 500L
 
