@@ -221,7 +221,27 @@ internal object RecentAppsPanel {
         }
     }
 
+    private var covered = false
+
+    /**
+     * Sistem panelleri (bildirim çubuğu, kontrol merkezi, ekran görüntüsü
+     * önizlemesi) bizim panelin altında kalıyordu: erişilebilirlik penceresi
+     * onlardan üstte. Onlar açıkken panel görünmez olup dokunuşu bırakıyor,
+     * kapanınca yerine dönüyor.
+     */
+    fun setCovered(value: Boolean) {
+        val view = root ?: return
+        val params = windowParams ?: return
+        if (value == covered) return
+        covered = value
+        val hidden = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        params.flags = if (value) params.flags or hidden else params.flags and hidden.inv()
+        params.alpha = if (value) 0f else 1f
+        runCatching { windowManager?.updateViewLayout(view, params) }
+    }
+
     fun hide(service: AccessibilityService) {
+        covered = false
         val view = root ?: return
         if (launching != null) return
         // Geri al süresi dolmadan kapandı: temizlik artık kesin.

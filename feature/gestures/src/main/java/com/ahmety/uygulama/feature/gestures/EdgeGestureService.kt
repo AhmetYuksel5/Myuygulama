@@ -103,6 +103,10 @@ open class EdgeGestureService : AccessibilityService() {
                 SystemUi.covering = covering
                 onSystemUiChanged(covering)
             }
+            // Son uygulamalar açıkken bildirim çubuğu, kontrol merkezi ya da ekran
+            // görüntüsü önizlemesi açılırsa panel kenara çekiliyor; onlar panelin
+            // altında kalıyordu (kullanıcı 2026-12-09).
+            if (RecentAppsPanel.showing) RecentAppsPanel.setCovered(covering || systemPanelOpen())
         }
         // Son uygulamalar panelinde içerik görünsün: öne gelen ekranın görüntüsü.
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
@@ -134,6 +138,23 @@ open class EdgeGestureService : AccessibilityService() {
      * kullanılamıyordu. Önizleme penceresi adından tanınıyor; adı
      * bildirilmeyen telefonda hiçbir şey çekilmiyor.
      */
+    /**
+     * Bildirim çubuğu, kontrol merkezi ya da ekran görüntüsü önizlemesi açık mı.
+     * Kapalıyken bu pencereler listede yok ya da ince bir şerit; açılınca
+     * ekranın belirgin bir kısmını kaplayan bir sistem penceresi beliriyor.
+     */
+    private fun systemPanelOpen(): Boolean = runCatching {
+        val screenH = resources.displayMetrics.heightPixels
+        val r = Rect()
+        windows.any { window ->
+            if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+            window.getBoundsInScreen(r)
+            // Durum ve gezinme çubuğu ekranın ~%6'sı; ekran görüntüsü önizlemesi
+            // başlıksız ve ~%25, bildirim çubuğu ile kontrol merkezi daha büyük.
+            r.height() > screenH * 0.15f
+        }
+    }.getOrDefault(false)
+
     private fun systemUiCovering(): Boolean = runCatching {
         windows.any { window ->
             window.type == AccessibilityWindowInfo.TYPE_SYSTEM &&
