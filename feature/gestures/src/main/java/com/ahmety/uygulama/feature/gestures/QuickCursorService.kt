@@ -66,6 +66,9 @@ class QuickCursorService : EdgeGestureService() {
     private var lastY = 0f
     private var cursorX = 0f
     private var cursorY = 0f
+    private var lastCursorX = 0f
+    private var lastCursorY = 0f
+    private var hasLastCursor = false
     private var moving = false
     private var draggingHandle = false
     // İmlecin o an hangi üst köşe bölgesinde olduğu; 0 = hiçbiri.
@@ -264,9 +267,23 @@ class QuickCursorService : EdgeGestureService() {
                 longPressFired = false
                 consumed = false
                 handler.postDelayed(longPress, LONG_PRESS_MS)
-                // İmleci topun biraz ÜSTÜNDE başlat; başparmağın altında kalmasın.
-                cursorX = event.rawX.coerceIn(0f, screenW.toFloat())
-                cursorY = (event.rawY - SPAWN_ABOVE_DP * density).coerceIn(0f, screenH.toFloat())
+                // Başlangıç yeri ayardan (kullanıcı 2026-12-09): son bırakılan yer,
+                // ekranın ortasında seçilen yükseklik ya da (varsayılan) topun
+                // biraz ÜSTÜ, başparmağın altında kalmasın diye.
+                when {
+                    settings.resumeLast && hasLastCursor -> {
+                        cursorX = lastCursorX.coerceIn(0f, screenW.toFloat())
+                        cursorY = lastCursorY.coerceIn(0f, screenH.toFloat())
+                    }
+                    settings.fixedStart -> {
+                        cursorX = screenW / 2f
+                        cursorY = screenH * settings.startHeightPercent / 100f
+                    }
+                    else -> {
+                        cursorX = event.rawX.coerceIn(0f, screenW.toFloat())
+                        cursorY = (event.rawY - SPAWN_ABOVE_DP * density).coerceIn(0f, screenH.toFloat())
+                    }
+                }
                 showCursor()
                 return true
             }
@@ -333,7 +350,13 @@ class QuickCursorService : EdgeGestureService() {
                 when {
                     leaving == CursorView.ZONE_LEFT -> shade(GLOBAL_ACTION_NOTIFICATIONS)
                     leaving == CursorView.ZONE_RIGHT -> shade(GLOBAL_ACTION_QUICK_SETTINGS)
-                    moving -> tapAt(cursorX, cursorY)
+                    moving -> {
+                        // Sonraki kullanım buradan devam edebilsin.
+                        lastCursorX = cursorX
+                        lastCursorY = cursorY.coerceAtLeast(0f)
+                        hasLastCursor = true
+                        tapAt(cursorX, cursorY)
+                    }
                     else -> countTap(event.eventTime)
                 }
                 moving = false

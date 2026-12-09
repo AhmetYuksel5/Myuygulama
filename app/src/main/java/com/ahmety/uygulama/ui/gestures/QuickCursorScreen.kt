@@ -93,6 +93,9 @@ fun QuickCursorScreen(
     var marker by remember { mutableIntStateOf(settings.marker) }
     var edgeActions by remember { mutableStateOf(settings.edgeActions) }
     var edgeOnRelease by remember { mutableStateOf(settings.edgeOnRelease) }
+    var resumeLast by remember { mutableStateOf(settings.resumeLast) }
+    var fixedStart by remember { mutableStateOf(settings.fixedStart) }
+    var startHeight by remember { mutableIntStateOf(settings.startHeightPercent) }
 
     // Hizmet sistem ayarlarından açılıp dönülünce durum satırı tazelensin.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -238,6 +241,39 @@ fun QuickCursorScreen(
                 valueLabel = { MerkezFormat.multiplier(it.roundToInt()) },
                 startLabel = "Yavaş",
                 endLabel = "Hızlı",
+            )
+        }
+
+        // İmlecin nereden başlayacağı (kullanıcı 2026-12-09).
+        settingsGroup(key = "start", title = "Başlangıç yeri") {
+            SettingsSwitchRow(
+                title = "Son bıraktığı yerden devam etsin",
+                checked = resumeLast,
+                onCheckedChange = {
+                    resumeLast = it
+                    settings.resumeLast = it
+                },
+            )
+            SettingsSwitchRow(
+                title = "Sabit yükseklikten başlasın",
+                checked = fixedStart,
+                onCheckedChange = {
+                    fixedStart = it
+                    settings.fixedStart = it
+                },
+            )
+            SettingsSliderRow(
+                title = "Başlangıç yüksekliği",
+                value = startHeight.toFloat(),
+                onValueChange = { startHeight = it.roundToInt() },
+                onValueChangeFinished = { settings.startHeightPercent = startHeight },
+                valueRange = 10f..90f,
+                step = 5f,
+                valueLabel = { "%${it.roundToInt()}" },
+                startLabel = "Üst",
+                endLabel = "Alt",
+                enabled = fixedStart,
+                dependent = true,
             )
         }
 
