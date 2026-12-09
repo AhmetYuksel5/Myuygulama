@@ -513,3 +513,66 @@ internal fun buildTypography(movement: DesignMovement, base: Typography): Typogr
         labelLarge = base.labelLarge.tune(movement == DesignMovement.BRUTALISM),
     )
 }
+
+/**
+ * Üstte açılan View tabanlı kartların (Ekrana sor, Pano, son uygulamalar…)
+ * tema renkleri, ARGB. Kartlar kendi sabit paletini kullanıyordu; seçilen
+ * akım, ton ve vurgu onlara yansımıyordu (kullanıcı 2026-12-09: "kartlar da
+ * temaya uysun"). Değerler uygulamanın renk şemasından türetiliyor.
+ */
+@Immutable
+data class OverlayThemeColors(
+    val dark: Boolean,
+    val surface: Int,
+    val surfaceInner: Int,
+    val field: Int,
+    val stroke: Int,
+    val onSurface: Int,
+    val muted: Int,
+    val hint: Int,
+    val accent: Int,
+    val onAccent: Int,
+    val accentContainer: Int,
+    val onAccentContainer: Int,
+    /** Kartın köşe yarıçapı (dp); akımın karakterine göre. */
+    val cardRadiusDp: Int,
+)
+
+/**
+ * [forceDark]: her zaman koyu duran paneller (son uygulamalar, durdurma hapı)
+ * temanın koyu hâlini alır; Gece tonu seçiliyse o korunur.
+ */
+fun overlayThemeColors(context: Context, systemDark: Boolean, forceDark: Boolean = false): OverlayThemeColors {
+    val base = ThemeStore.load(context)
+    val config = if (forceDark && !base.tone.isDark(systemDark)) base.copy(tone = SurfaceTone.DARK) else base
+    val dark = config.tone.isDark(systemDark)
+    val s = buildColorScheme(config, systemDark)
+    fun Color.argb(): Int = android.graphics.Color.argb(
+        (alpha * 255).toInt(), (red * 255).toInt(), (green * 255).toInt(), (blue * 255).toInt(),
+    )
+    val radius = when (config.movement) {
+        DesignMovement.BRUTALISM -> 0
+        DesignMovement.SWISS -> 6
+        DesignMovement.BAUHAUS, DesignMovement.ART_DECO -> 10
+        DesignMovement.CUBISM -> 12
+        DesignMovement.BOHEMIAN -> 26
+        DesignMovement.MATERIAL_YOU, DesignMovement.RETRO_NEON -> 28
+        DesignMovement.SOFT_GLASS -> 30
+        else -> 24
+    }
+    return OverlayThemeColors(
+        dark = dark,
+        surface = s.surfaceContainerLow.argb(),
+        surfaceInner = s.surfaceContainerHigh.argb(),
+        field = s.surfaceContainerHighest.argb(),
+        stroke = s.outlineVariant.argb(),
+        onSurface = s.onSurface.argb(),
+        muted = s.onSurfaceVariant.argb(),
+        hint = lerp(s.onSurfaceVariant, s.surfaceContainerLow, 0.25f).argb(),
+        accent = s.primary.argb(),
+        onAccent = s.onPrimary.argb(),
+        accentContainer = s.primaryContainer.argb(),
+        onAccentContainer = s.onPrimaryContainer.argb(),
+        cardRadiusDp = radius,
+    )
+}

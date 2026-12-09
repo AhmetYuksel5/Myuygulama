@@ -93,6 +93,8 @@ object OverlayStyle {
         val danger: Int,
         val scrim: Int,
         val ripple: Int,
+        /** Kart köşesi (dp); temanın akımına göre. */
+        val cardRadius: Int = Radius.CARD,
     )
 
     private val DARK by lazy {
@@ -120,10 +122,42 @@ object OverlayStyle {
      * kutu altındaki ekranla karışıyordu.
      */
     fun palette(context: Context, hud: Boolean = false): Palette {
-        if (hud) return DARK
         val night = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-        return if (night == Configuration.UI_MODE_NIGHT_YES) DARK else LIGHT
+        val systemDark = night == Configuration.UI_MODE_NIGHT_YES
+        val key = Triple(com.ahmety.uygulama.core.designsystem.ThemeStore.load(context), systemDark, hud)
+        cachedPalette?.let { (k, v) -> if (k == key) return v }
+        // Kartlar uygulamanın seçili temasına uyuyor (kullanıcı 2026-12-09):
+        // zemin, çizgi, yazı ve vurgu temadan; anlamı sabit renkler (başarı,
+        // uyarı, tehlike) ve karartma ise eski tokenlardan.
+        val built = runCatching {
+            val t = com.ahmety.uygulama.core.designsystem.overlayThemeColors(context, systemDark, forceDark = hud)
+            val base = if (t.dark) DARK else LIGHT
+            Palette(
+                surface = t.surface,
+                surfaceInner = t.surfaceInner,
+                field = t.field,
+                stroke = t.stroke,
+                onSurface = t.onSurface,
+                muted = t.muted,
+                hint = t.hint,
+                accent = t.accent,
+                onAccent = t.onAccent,
+                accentContainer = t.accentContainer,
+                onAccentContainer = t.onAccentContainer,
+                success = base.success,
+                warning = base.warning,
+                danger = base.danger,
+                scrim = base.scrim,
+                ripple = (t.onSurface and 0x00FFFFFF) or 0x1F000000,
+                cardRadius = t.cardRadiusDp,
+            )
+        }.getOrElse { if (hud || systemDark) DARK else LIGHT }
+        cachedPalette = key to built
+        return built
     }
+
+    @Volatile
+    private var cachedPalette: Pair<Triple<com.ahmety.uygulama.core.designsystem.ThemeConfig, Boolean, Boolean>, Palette>? = null
 
     /** Anlamı temadan bağımsız renkler: iki modda da aynı kalır ki kas hafızası bozulmasın. */
     object Fixed {
@@ -283,7 +317,7 @@ object OverlayStyle {
      * koyularda kartı altındaki uygulamadan ayırıyor; karartma yok, çünkü
      * kart açıkken arkadaki yazı okunabilmeli (Ekrana sor ona bakıyor).
      */
-    fun card(context: Context, p: Palette, radiusDp: Int = Radius.CARD): LinearLayout =
+    fun card(context: Context, p: Palette, radiusDp: Int = p.cardRadius): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             background = shape(context, p.surface, dp(context, radiusDp).toFloat(), p.stroke)

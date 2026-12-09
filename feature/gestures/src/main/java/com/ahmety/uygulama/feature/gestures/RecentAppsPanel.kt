@@ -267,14 +267,15 @@ internal object RecentAppsPanel {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     setImageBitmap(shot)
-                    setRenderEffect(RenderEffect.createBlurEffect(25f, 25f, Shader.TileMode.CLAMP))
+                    // Daha bulanık (kullanıcı 2026-12-09: "yeteri kadar bulanık değil").
+                    setRenderEffect(RenderEffect.createBlurEffect(BG_BLUR, BG_BLUR, Shader.TileMode.CLAMP))
                 } else {
                     // Ucuz bulanıklık: çok küçük görüntü, büyütürken süzülüyor.
                     setImageBitmap(
                         Bitmap.createScaledBitmap(
                             shot,
-                            (shot.width / 24).coerceAtLeast(1),
-                            (shot.height / 24).coerceAtLeast(1),
+                            (shot.width / 48).coerceAtLeast(1),
+                            (shot.height / 48).coerceAtLeast(1),
                             true,
                         ),
                     )
@@ -603,7 +604,7 @@ internal object RecentAppsPanel {
     /** Kart: uygulamanın son ekranı, üstte karartılmış şeritte simge ve ad. */
     private fun card(service: AccessibilityService, pkg: String, d: Float, width: Int, height: Int): View {
         val p = OverlayStyle.palette(service, hud = true)
-        val radius = dp(d, OverlayStyle.Radius.CARD).toFloat()
+        val radius = dp(d, p.cardRadius).toFloat()
         val shape = GradientDrawable().apply {
             cornerRadius = radius
             setColor(p.surface)
@@ -1052,6 +1053,7 @@ internal object RecentAppsPanel {
     private const val HAPTIC_AT = 0.18f
     private const val UNDO_MS = 4000L
     private const val BLUR_DP = 40
+    private const val BG_BLUR = 75f
     private const val SCRIM_MS = 280L
     private const val CARD_MS = 380L
     private const val STAGGER_MS = 30L
