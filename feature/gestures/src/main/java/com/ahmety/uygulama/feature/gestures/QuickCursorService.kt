@@ -272,8 +272,11 @@ class QuickCursorService : EdgeGestureService() {
                 // biraz ÜSTÜ, başparmağın altında kalmasın diye.
                 when {
                     settings.resumeLast && hasLastCursor -> {
+                        // Son yerin biraz altı (ekranın onda ikisi): parmak yukarı
+                        // sürülürken imleç zaten son yere varıyor (kullanıcı 2026-12-09:
+                        // "9'a tıkladıysam 7'den başlasın").
                         cursorX = lastCursorX.coerceIn(0f, screenW.toFloat())
-                        cursorY = lastCursorY.coerceIn(0f, screenH.toFloat())
+                        cursorY = (lastCursorY + screenH * RESUME_BELOW).coerceIn(0f, screenH.toFloat())
                     }
                     settings.fixedStart -> {
                         cursorX = screenW / 2f
@@ -610,6 +613,7 @@ class QuickCursorService : EdgeGestureService() {
         private const val TAP_DURATION_MS = 55L
         private const val TAP_DELAY_MS = 60L
         private const val SPAWN_ABOVE_DP = 130f
+        private const val RESUME_BELOW = 0.2f
 
         /** Perdenin açılması için imlecin tepeden ne kadar dışarı itilmesi gerekiyor. */
         private const val OVERSHOOT_DP = 24f

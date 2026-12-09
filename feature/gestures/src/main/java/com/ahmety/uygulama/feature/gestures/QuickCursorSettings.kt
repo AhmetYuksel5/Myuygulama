@@ -131,7 +131,7 @@ class QuickCursorSettings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_QUICK_SWITCH, value).apply()
 
     /** İmleç hassasiyeti: parmak hareketinin kaç katı imleç hareketi. */
-    /** İmleç bir önceki kullanımda bırakıldığı yerden başlasın (kullanıcı 2026-12-09). */
+    /** İmleç bir önceki kullanımda bırakıldığı yerin biraz altından başlasın (kullanıcı 2026-12-09). */
     var resumeLast: Boolean
         get() = prefs.getBoolean(KEY_RESUME_LAST, false)
         set(value) = prefs.edit().putBoolean(KEY_RESUME_LAST, value).apply()

@@ -247,7 +247,7 @@ fun QuickCursorScreen(
         // İmlecin nereden başlayacağı (kullanıcı 2026-12-09).
         settingsGroup(key = "start", title = "Başlangıç yeri") {
             SettingsSwitchRow(
-                title = "Son bıraktığı yerden devam etsin",
+                title = "Son bıraktığı yerin biraz altından başlasın",
                 checked = resumeLast,
                 onCheckedChange = {
                     resumeLast = it
