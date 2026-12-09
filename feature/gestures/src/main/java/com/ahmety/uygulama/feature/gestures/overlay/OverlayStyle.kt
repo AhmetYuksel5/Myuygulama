@@ -826,7 +826,11 @@ object OverlayStyle {
      * bu yüzden kaldırma miktarı klavye görünür kaldıkça tutulur, yalnız
      * klavye kapanınca sıfırlanır. [root] pencereye eklenmiş kök olmalı.
      */
-    fun liftAboveKeyboard(root: View, owner: android.accessibilityservice.AccessibilityService? = null) {
+    fun liftAboveKeyboard(
+        root: View,
+        owner: android.accessibilityservice.AccessibilityService? = null,
+        onlyWhenFocused: Boolean = false,
+    ) {
         // Klavyenin yeri pencere boşluklarından (inset) değil, erişilebilirliğin
         // pencere listesinden okunuyor. Boşluklar kayan klavyenin ara
         // karelerinden geliyordu: önce birikip kartı tepeye fırlatıyor, sonra
@@ -838,8 +842,11 @@ object OverlayStyle {
         var lastApplied = Int.MIN_VALUE
         var dragged = false
         lateinit var check: Runnable
-        fun applyTop(top: Int?) {
+        fun applyTop(found: Int?) {
             if (!root.isAttachedToWindow) return
+            // [onlyWhenFocused]: yalnız kartın kendi klavyesi (kart odaktayken)
+            // kaldırıyor; başka uygulamanın klavyesinin üstünde katman gibi kalıyor.
+            val top = if (onlyWhenFocused && !root.hasWindowFocus()) null else found
             val before = knownKeyboard[root]
             knownKeyboard[root] = top != null
             // Klavye açılıp kapanınca kartın içi (cevap alanı) yeniden ölçülsün.

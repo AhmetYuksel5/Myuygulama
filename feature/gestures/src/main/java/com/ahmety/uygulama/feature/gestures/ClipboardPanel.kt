@@ -131,6 +131,9 @@ internal object ClipboardPanel {
 
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                    // Yazı girilirken klavyeye dokunmak da "dışarı" sayılıyor;
+                    // panel kapanıp yazılan gidiyordu (kullanıcı 2026-12-09).
+                    if (hasWindowFocus()) return true
                     close(service)
                     return true
                 }
@@ -445,6 +448,10 @@ internal object ClipboardPanel {
         }
         root = frame
         rootCard = card
+        // Panel klavyenin yerine oturuyor; hazır metin yazarken kendi klavyemiz
+        // açılınca ikisi üst üste biniyordu, yazılan ve Kaydet görünmüyordu
+        // (kullanıcı 2026-12-09). Yalnız panel odaktayken klavyenin üstüne çıkıyor.
+        OverlayStyle.liftAboveKeyboard(frame, service, onlyWhenFocused = true)
         card.animate()
             .alpha(1f)
             .translationY(0f)
@@ -662,11 +669,16 @@ internal object ClipboardPanel {
             setTextColor(p.onSurface)
             textSize = 13f
             isSingleLine = true
+            // Klavyenin "İleri" tuşu Metin kutusuna geçsin.
+            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
             background = fieldBg(service, p)
             setPadding(dp(10), dp(5), dp(10), dp(5))
         }
         val bodyField = EditText(service).apply {
             hint = "Metin"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setText(existing?.body.orEmpty())
             setHintTextColor(p.hint)
             setTextColor(p.onSurface)
