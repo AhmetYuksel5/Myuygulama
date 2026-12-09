@@ -93,9 +93,9 @@ fun QuickCursorScreen(
     var marker by remember { mutableIntStateOf(settings.marker) }
     var edgeActions by remember { mutableStateOf(settings.edgeActions) }
     var edgeOnRelease by remember { mutableStateOf(settings.edgeOnRelease) }
-    var resumeLast by remember { mutableStateOf(settings.resumeLast) }
     var fixedStart by remember { mutableStateOf(settings.fixedStart) }
     var startHeight by remember { mutableIntStateOf(settings.startHeightPercent) }
+    var startX by remember { mutableIntStateOf(settings.startXPercent) }
 
     // Hizmet sistem ayarlarından açılıp dönülünce durum satırı tazelensin.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -247,15 +247,7 @@ fun QuickCursorScreen(
         // İmlecin nereden başlayacağı (kullanıcı 2026-12-09).
         settingsGroup(key = "start", title = "Başlangıç yeri") {
             SettingsSwitchRow(
-                title = "Son bıraktığı yerin biraz altından başlasın",
-                checked = resumeLast,
-                onCheckedChange = {
-                    resumeLast = it
-                    settings.resumeLast = it
-                },
-            )
-            SettingsSwitchRow(
-                title = "Sabit yükseklikten başlasın",
+                title = "Sabit yerden başlasın",
                 checked = fixedStart,
                 onCheckedChange = {
                     fixedStart = it
@@ -272,6 +264,19 @@ fun QuickCursorScreen(
                 valueLabel = { "%${it.roundToInt()}" },
                 startLabel = "Üst",
                 endLabel = "Alt",
+                enabled = fixedStart,
+                dependent = true,
+            )
+            SettingsSliderRow(
+                title = "Yatay başlangıç",
+                value = startX.toFloat(),
+                onValueChange = { startX = it.roundToInt() },
+                onValueChangeFinished = { settings.startXPercent = startX },
+                valueRange = 5f..95f,
+                step = 5f,
+                valueLabel = { "%${it.roundToInt()}" },
+                startLabel = "Sol",
+                endLabel = "Sağ",
                 enabled = fixedStart,
                 dependent = true,
             )

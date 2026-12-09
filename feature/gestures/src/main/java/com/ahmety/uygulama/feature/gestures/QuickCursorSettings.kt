@@ -131,12 +131,7 @@ class QuickCursorSettings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_QUICK_SWITCH, value).apply()
 
     /** İmleç hassasiyeti: parmak hareketinin kaç katı imleç hareketi. */
-    /** İmleç bir önceki kullanımda bırakıldığı yerin biraz altından başlasın (kullanıcı 2026-12-09). */
-    var resumeLast: Boolean
-        get() = prefs.getBoolean(KEY_RESUME_LAST, false)
-        set(value) = prefs.edit().putBoolean(KEY_RESUME_LAST, value).apply()
-
-    /** İmleç başparmağın üstü yerine ekranın ortasından, seçilen yükseklikten başlasın. */
+    /** İmleç başparmağın üstü yerine seçilen yükseklik ve yataydaki yerden başlasın. */
     var fixedStart: Boolean
         get() = prefs.getBoolean(KEY_FIXED_START, false)
         set(value) = prefs.edit().putBoolean(KEY_FIXED_START, value).apply()
@@ -145,6 +140,11 @@ class QuickCursorSettings(context: Context) {
     var startHeightPercent: Int
         get() = prefs.getInt(KEY_START_HEIGHT, 50).coerceIn(10, 90)
         set(value) = prefs.edit().putInt(KEY_START_HEIGHT, value.coerceIn(10, 90)).apply()
+
+    /** Sabit başlangıcın yatay yeri: soldan yüzde (0 sol kenar, 100 sağ kenar). */
+    var startXPercent: Int
+        get() = prefs.getInt(KEY_START_X, 50).coerceIn(5, 95)
+        set(value) = prefs.edit().putInt(KEY_START_X, value.coerceIn(5, 95)).apply()
 
     var sensitivity: Float
         get() = prefs.getFloat(KEY_SENSITIVITY, 2.2f)
@@ -168,9 +168,9 @@ class QuickCursorSettings(context: Context) {
         private const val KEY_EDGE_ON_RELEASE = "edge_on_release"
         private const val KEY_CAROUSEL = "carousel_count"
         private const val KEY_QUICK_SWITCH = "quick_switch_v2"
-        private const val KEY_RESUME_LAST = "resume_last"
         private const val KEY_FIXED_START = "fixed_start"
         private const val KEY_START_HEIGHT = "start_height"
+        private const val KEY_START_X = "start_x"
 
         /**
          * Seçilebilen iz renkleri.

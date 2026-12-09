@@ -115,6 +115,7 @@ import com.ahmety.uygulama.core.designsystem.ReaderBottomBar
 import com.ahmety.uygulama.core.designsystem.ReaderChrome
 import com.ahmety.uygulama.core.designsystem.ReaderDisplayDialog
 import com.ahmety.uygulama.core.designsystem.ReaderPrefs
+import com.ahmety.uygulama.core.designsystem.ReaderScrollIndicator
 import com.ahmety.uygulama.core.designsystem.ReaderThemeProvider
 import com.ahmety.uygulama.core.designsystem.ReaderTopBar
 import com.ahmety.uygulama.core.designsystem.SelectionPreview
@@ -1166,6 +1167,21 @@ fun BookReaderRoute(
                             }
                         }
 
+                        // Çubuklar gizliyken de kaçıncı sayfada olunduğu görünsün
+                        // (kullanıcı 2026-12-09). Kitapta sayfa yok; basılı kitap
+                        // gibi her 1500 harf bir sayfa sayılıyor, yazı boyutu
+                        // değişince numara oynamasın diye.
+                        val pageInfo by remember(state, listState) {
+                            derivedStateOf { readingPage(state, listState) }
+                        }
+                        ReaderScrollIndicator(
+                            listState = listState,
+                            pageLabel = "Sayfa ${pageInfo.first} / ${pageInfo.second}",
+                            showLabel = !chromeVisible,
+                            topPadding = MerkezSizes.rowOneLine,
+                            bottomPadding = navBottom,
+                        )
+
                         preview?.let { text ->
                             SelectionPreview(
                                 text = text,
@@ -1294,6 +1310,25 @@ private fun bookCover(bookId: Long, version: Int, hasCover: Boolean, cover: (Lon
  * hesaba katılıyor: uzun paragraflı bölümlerde yüzde sayfa çevirdikçe
  * yerinde sayıp sonra sıçrıyordu.
  */
+/** Tahmini sayfa: kaçıncı sayfa ve toplam; her [CHARS_PER_PAGE] harf bir sayfa. */
+private fun readingPage(state: ReaderUiState, listState: LazyListState): Pair<Int, Int> {
+    val info = listState.layoutInfo
+    val total = info.totalItemsCount.coerceAtLeast(1)
+    val first = info.visibleItemsInfo.firstOrNull()
+    val partial = if (first != null && first.size > 0) {
+        ((-first.offset).toFloat() / first.size).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val within = ((listState.firstVisibleItemIndex + partial) / total).coerceIn(0f, 1f)
+    val chars = state.charsBefore + state.chapterChars * within
+    val pages = ((state.totalChars + CHARS_PER_PAGE - 1) / CHARS_PER_PAGE).coerceAtLeast(1)
+    val page = (chars / CHARS_PER_PAGE).toInt() + 1
+    return page.coerceIn(1, pages) to pages
+}
+
+private const val CHARS_PER_PAGE = 1500
+
 private fun readingPercent(state: ReaderUiState, listState: LazyListState): Int {
     val info = listState.layoutInfo
     val total = info.totalItemsCount.coerceAtLeast(1)

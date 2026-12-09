@@ -1208,8 +1208,9 @@ internal object ClipboardPanel {
     private fun addDivider(service: AccessibilityService, p: OverlayStyle.Palette, parent: LinearLayout) {
         parent.addView(
             View(service).apply {
-                setBackgroundColor(p.stroke)
-                alpha = 0.45f
+                // Çok açık gri, silik (kullanıcı 2026-12-09: "çok siyah olmuş"):
+                // tema çizgisi yerine yazı renginin %8'i.
+                setBackgroundColor((p.onSurface and 0x00FFFFFF) or 0x14000000)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, OverlayStyle.dp(service, 1))),

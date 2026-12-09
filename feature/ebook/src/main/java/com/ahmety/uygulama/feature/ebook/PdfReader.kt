@@ -78,6 +78,7 @@ import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.core.model.PdfSpot
 import com.ahmety.uygulama.core.designsystem.ReaderPrefs
+import com.ahmety.uygulama.core.designsystem.ReaderScrollIndicator
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -534,6 +535,20 @@ fun PdfReaderRoute(
                                 serial = selectionSerial,
                             )
                         },
+                    )
+                }
+
+                // Çubuklar gizliyken de kaçıncı sayfada olunduğu görünsün;
+                // sağ kenardaki tutamakla hızlı gezinilebilsin (kullanıcı 2026-12-09).
+                if (ready) {
+                    val page by remember(listState) {
+                        derivedStateOf { listState.firstVisibleItemIndex + 1 }
+                    }
+                    ReaderScrollIndicator(
+                        listState = listState,
+                        pageLabel = "Sayfa $page / ${state.sizes.size}",
+                        showLabel = !chromeVisible,
+                        bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
                     )
                 }
 

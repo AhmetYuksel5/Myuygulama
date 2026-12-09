@@ -66,9 +66,6 @@ class QuickCursorService : EdgeGestureService() {
     private var lastY = 0f
     private var cursorX = 0f
     private var cursorY = 0f
-    private var lastCursorX = 0f
-    private var lastCursorY = 0f
-    private var hasLastCursor = false
     private var moving = false
     private var draggingHandle = false
     // İmlecin o an hangi üst köşe bölgesinde olduğu; 0 = hiçbiri.
@@ -267,25 +264,15 @@ class QuickCursorService : EdgeGestureService() {
                 longPressFired = false
                 consumed = false
                 handler.postDelayed(longPress, LONG_PRESS_MS)
-                // Başlangıç yeri ayardan (kullanıcı 2026-12-09): son bırakılan yer,
-                // ekranın ortasında seçilen yükseklik ya da (varsayılan) topun
-                // biraz ÜSTÜ, başparmağın altında kalmasın diye.
-                when {
-                    settings.resumeLast && hasLastCursor -> {
-                        // Son yerin biraz altı (ekranın onda ikisi): parmak yukarı
-                        // sürülürken imleç zaten son yere varıyor (kullanıcı 2026-12-09:
-                        // "9'a tıkladıysam 7'den başlasın").
-                        cursorX = lastCursorX.coerceIn(0f, screenW.toFloat())
-                        cursorY = (lastCursorY + screenH * RESUME_BELOW).coerceIn(0f, screenH.toFloat())
-                    }
-                    settings.fixedStart -> {
-                        cursorX = screenW / 2f
-                        cursorY = screenH * settings.startHeightPercent / 100f
-                    }
-                    else -> {
-                        cursorX = event.rawX.coerceIn(0f, screenW.toFloat())
-                        cursorY = (event.rawY - SPAWN_ABOVE_DP * density).coerceIn(0f, screenH.toFloat())
-                    }
+                // Başlangıç yeri ayardan (kullanıcı 2026-12-09): seçilen yükseklik
+                // ve yataydaki yer (sağ elle kullanan sağdan başlatabiliyor) ya da
+                // (varsayılan) topun biraz ÜSTÜ, başparmağın altında kalmasın diye.
+                if (settings.fixedStart) {
+                    cursorX = screenW * settings.startXPercent / 100f
+                    cursorY = screenH * settings.startHeightPercent / 100f
+                } else {
+                    cursorX = event.rawX.coerceIn(0f, screenW.toFloat())
+                    cursorY = (event.rawY - SPAWN_ABOVE_DP * density).coerceIn(0f, screenH.toFloat())
                 }
                 showCursor()
                 return true
@@ -353,13 +340,7 @@ class QuickCursorService : EdgeGestureService() {
                 when {
                     leaving == CursorView.ZONE_LEFT -> shade(GLOBAL_ACTION_NOTIFICATIONS)
                     leaving == CursorView.ZONE_RIGHT -> shade(GLOBAL_ACTION_QUICK_SETTINGS)
-                    moving -> {
-                        // Sonraki kullanım buradan devam edebilsin.
-                        lastCursorX = cursorX
-                        lastCursorY = cursorY.coerceAtLeast(0f)
-                        hasLastCursor = true
-                        tapAt(cursorX, cursorY)
-                    }
+                    moving -> tapAt(cursorX, cursorY)
                     else -> countTap(event.eventTime)
                 }
                 moving = false
@@ -613,7 +594,6 @@ class QuickCursorService : EdgeGestureService() {
         private const val TAP_DURATION_MS = 55L
         private const val TAP_DELAY_MS = 60L
         private const val SPAWN_ABOVE_DP = 130f
-        private const val RESUME_BELOW = 0.2f
 
         /** Perdenin açılması için imlecin tepeden ne kadar dışarı itilmesi gerekiyor. */
         private const val OVERSHOOT_DP = 24f
