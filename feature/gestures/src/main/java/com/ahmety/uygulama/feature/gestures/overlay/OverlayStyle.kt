@@ -991,6 +991,33 @@ object OverlayStyle {
     }
 
     /**
+     * Kutuya odaklanıp klavyeyi açar; pencere odağı henüz gelmediyse gelince.
+     * Pencere odak alabilir hâle getirildiği karede istenen klavye düşüyordu
+     * (Pano'da hazır metin eklerken klavye hiç açılmıyordu, kullanıcı 2026-12-09).
+     */
+    fun showKeyboardWhenFocused(field: EditText) {
+        val imm = field.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        fun show() {
+            field.requestFocus()
+            field.post { imm?.showSoftInput(field, InputMethodManager.SHOW_IMPLICIT) }
+        }
+        field.post {
+            if (field.hasWindowFocus()) {
+                show()
+                return@post
+            }
+            val listener = object : android.view.ViewTreeObserver.OnWindowFocusChangeListener {
+                override fun onWindowFocusChanged(hasFocus: Boolean) {
+                    if (!hasFocus) return
+                    field.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+                    show()
+                }
+            }
+            field.viewTreeObserver.addOnWindowFocusChangeListener(listener)
+        }
+    }
+
+    /**
      * Pencere kutuya dokunulana kadar odak almıyor: kart açılınca alttaki
      * uygulamanın (WhatsApp) klavyesi kapanıyordu, yazılan yarıda kalıyordu
      * (kullanıcı 2026-12-05). Kutuya dokununca pencere odaklanabilir olup

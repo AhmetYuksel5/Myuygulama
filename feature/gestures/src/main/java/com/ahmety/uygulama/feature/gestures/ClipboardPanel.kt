@@ -344,11 +344,7 @@ internal object ClipboardPanel {
             }
             render()
             if (searchOpen) {
-                searchBox.post {
-                    searchBox.requestFocus()
-                    service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                        ?.showSoftInput(searchBox, 0)
-                }
+                OverlayStyle.showKeyboardWhenFocused(searchBox)
             }
         }
         addSnippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_add, "Yeni ifade") {
@@ -536,11 +532,7 @@ internal object ClipboardPanel {
                     bottomMargin = dp(3)
                 },
             )
-            field.post {
-                field.requestFocus()
-                service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                    ?.showSoftInput(field, 0)
-            }
+            OverlayStyle.showKeyboardWhenFocused(field)
             return container
         }
 
@@ -714,11 +706,7 @@ internal object ClipboardPanel {
             },
         )
         box.addView(actions)
-        titleField.post {
-            titleField.requestFocus()
-            service.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
-                ?.showSoftInput(titleField, 0)
-        }
+        OverlayStyle.showKeyboardWhenFocused(titleField)
         return box
     }
 
