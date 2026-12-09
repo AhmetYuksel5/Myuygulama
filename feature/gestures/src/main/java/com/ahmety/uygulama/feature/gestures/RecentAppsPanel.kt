@@ -261,36 +261,41 @@ internal object RecentAppsPanel {
         // O anki ekranın bulanık kopyası. Görüntü gelene kadar
         // koyu düz zemin; elde kalan eski bir görüntü gösterilmiyor.
         frame.setBackgroundColor(0xE6121418.toInt())
-        AppThumbnails.capture(service) { shot ->
-            if (shot == null || root !== frame) return@capture
-            val image = ImageView(service).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    setImageBitmap(shot)
-                    // Daha bulanık (kullanıcı 2026-12-09: "yeteri kadar bulanık değil").
-                    setRenderEffect(RenderEffect.createBlurEffect(BG_BLUR, BG_BLUR, Shader.TileMode.CLAMP))
-                } else {
-                    // Ucuz bulanıklık: çok küçük görüntü, büyütürken süzülüyor.
-                    setImageBitmap(
-                        Bitmap.createScaledBitmap(
-                            shot,
-                            (shot.width / 48).coerceAtLeast(1),
-                            (shot.height / 48).coerceAtLeast(1),
-                            true,
-                        ),
-                    )
-                }
-                alpha = 0f
+        // Yedek görüntü (kayıtlı küçük resim) hemen, panel daha eklenmeden
+        // geliyordu; "panel kapandı" sanılıp atılıyor, arka plan bulanık
+        // olmuyordu (kullanıcı 2026-12-09). Panel yerleşince işleniyor.
+        AppThumbnails.capture(service) { result -> frame.post { applyBackdrop(service, frame, result) } }
+    }
+
+    private fun applyBackdrop(service: AccessibilityService, frame: FrameLayout, shot: Bitmap?) {
+        if (shot == null || root !== frame) return
+        val image = ImageView(service).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                setImageBitmap(shot)
+                // Daha bulanık (kullanıcı 2026-12-09: "yeteri kadar bulanık değil").
+                setRenderEffect(RenderEffect.createBlurEffect(BG_BLUR, BG_BLUR, Shader.TileMode.CLAMP))
+            } else {
+                // Ucuz bulanıklık: çok küçük görüntü, büyütürken süzülüyor.
+                setImageBitmap(
+                    Bitmap.createScaledBitmap(
+                        shot,
+                        (shot.width / 48).coerceAtLeast(1),
+                        (shot.height / 48).coerceAtLeast(1),
+                        true,
+                    ),
+                )
             }
-            val shade = View(service).apply {
-                background = gradient(0xB3101318.toInt(), 0xE60B0D10.toInt())
-                alpha = 0f
-            }
-            frame.addView(image, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            frame.addView(shade, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            image.animate().alpha(1f).setDuration(150).start()
-            shade.animate().alpha(1f).setDuration(150).start()
+            alpha = 0f
         }
+        val shade = View(service).apply {
+            background = gradient(0xB3101318.toInt(), 0xE60B0D10.toInt())
+            alpha = 0f
+        }
+        frame.addView(image, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        frame.addView(shade, 1, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        image.animate().alpha(1f).setDuration(150).start()
+        shade.animate().alpha(1f).setDuration(150).start()
     }
 
     /** Gezinme çubuğunun alttaki gerçek yüksekliği (gizliyse 0). */

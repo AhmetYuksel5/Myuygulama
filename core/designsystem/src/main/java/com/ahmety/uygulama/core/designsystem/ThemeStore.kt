@@ -536,6 +536,8 @@ data class OverlayThemeColors(
     val onAccentContainer: Int,
     /** Kartın köşe yarıçapı (dp); akımın karakterine göre. */
     val cardRadiusDp: Int,
+    /** Başlıklar serif mi (Bohem, Art Deco, Zen); uygulamanın başlıklarıyla aynı. */
+    val serifTitles: Boolean,
 )
 
 /**
@@ -574,5 +576,7 @@ fun overlayThemeColors(context: Context, systemDark: Boolean, forceDark: Boolean
         accentContainer = s.primaryContainer.argb(),
         onAccentContainer = s.onPrimaryContainer.argb(),
         cardRadiusDp = radius,
+        serifTitles = config.movement == DesignMovement.BOHEMIAN ||
+            config.movement == DesignMovement.ART_DECO || config.movement == DesignMovement.WABI_SABI,
     )
 }

@@ -95,6 +95,8 @@ object OverlayStyle {
         val ripple: Int,
         /** Kart köşesi (dp); temanın akımına göre. */
         val cardRadius: Int = Radius.CARD,
+        /** Kart başlığı serif mi; temanın başlıklarıyla aynı. */
+        val serifTitle: Boolean = false,
     )
 
     private val DARK by lazy {
@@ -150,6 +152,7 @@ object OverlayStyle {
                 scrim = base.scrim,
                 ripple = (t.onSurface and 0x00FFFFFF) or 0x1F000000,
                 cardRadius = t.cardRadiusDp,
+                serifTitle = t.serifTitles,
             )
         }.getOrElse { if (hud || systemDark) DARK else LIGHT }
         cachedPalette = key to built
@@ -375,7 +378,10 @@ object OverlayStyle {
         val titles = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(
-                text(context, p, TextRole.TITLE, title, maxLines = 2).apply { isAccessibilityHeading = true },
+                text(context, p, TextRole.TITLE, title, maxLines = 2).apply {
+                    isAccessibilityHeading = true
+                    if (p.serifTitle) typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
+                },
             )
             if (!subtitle.isNullOrBlank()) {
                 addView(
