@@ -350,11 +350,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                     GestureFeedback.vibrateOnce(service, 30L)
                     toast("Kayıt iptal edildi")
                 }
-                MicButton.IDLE -> {
-                    longFired = true
-                    GestureFeedback.vibrateOnce(service, 25L)
-                    ClipboardPanel.open(service)
-                }
+                // Boşta uzun basış artık Pano açmıyor (kullanıcı 2026-12-09);
+                // Pano'nun kendi düğmesi ve kenar hareketi var.
             }
         }
 

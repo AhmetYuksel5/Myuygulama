@@ -414,22 +414,20 @@ internal object ClipboardPanel {
         )
 
         val bottomY = navBar + dp(10)
-        val blurOn = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && manager.isCrossWindowBlurEnabled
+        // Arka plan bulanıklığı yok (kullanıcı 2026-12-09: "bulanıklaşmasının
+        // hiçbir anlamı yok, kaldır"): bütün ekranı, gezinme düğmelerini de
+        // bir süre sonra bulanıklaştırıyordu.
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                (if (blurOn) WindowManager.LayoutParams.FLAG_BLUR_BEHIND else 0),
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
             y = bottomY
-            if (blurOn && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                blurBehindRadius = dp(20)
-            }
         }
         windowParams = params
 

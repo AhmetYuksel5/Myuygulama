@@ -202,6 +202,9 @@ object AfterCall {
             root = window
             rootCard = card
             OverlayStyle.animateIn(card, OverlayStyle.Position.TOP)
+            // Fare imleci kartın altında kalıyordu (kullanıcı 2026-12-09); kart
+            // sonra eklendiği için imleç yeniden en üste alınıyor.
+            QuickCursorService.raise()
         }
     }
 
