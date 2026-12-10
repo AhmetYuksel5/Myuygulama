@@ -8,20 +8,11 @@ data class SubtitleWord(
     val context: String,
 )
 
-/**
- * Listeye önerilen bir şey: ya bir kelime ya da anlaşılması zor bir cümle.
- *
- * İkisi tek listede duruyor çünkü kullanıcı ikisini birlikte gözden geçirip
- * istemediğini çıkarıyor. Kaydedilirken kelime maviye, cümle kırmızıya
- * gidiyor — kitapta da ayrım bu.
- */
+/** Listeye önerilen bir kelime; kaydedilince maviye gidiyor. */
 data class SubtitlePick(
     val text: String,
     val context: String,
     val count: Int,
-    /** 0-100. Kullanıcının verdiği eşiğin üstünde olanlar seçiliyor. */
-    val difficulty: Int,
-    val sentence: Boolean,
 )
 
 /**
@@ -194,33 +185,6 @@ object SubtitleText {
     }
 
     /**
-     * Altyazıyı cümlelere böler.
-     *
-     * Altyazı satırı cümle değil: bir cümle iki üç repliğe bölünüyor,
-     * bazen tek replikte iki cümle oluyor. Nokta/soru/ünlem görene kadar
-     * satırları birleştiriyoruz ki zorluk ölçüsü gerçek bir cümleye baksın.
-     */
-    fun sentences(srt: String): List<String> {
-        val out = mutableListOf<String>()
-        val current = StringBuilder()
-        lines(srt).forEach { line ->
-            if (current.isNotEmpty()) current.append(' ')
-            current.append(line)
-            if (line.endsWith('.') || line.endsWith('?') || line.endsWith('!')) {
-                out += current.toString().trim()
-                current.clear()
-            }
-            // Cümle bitmeden çok uzarsa (nokta düşmüş altyazılar) kesiyoruz.
-            if (current.length > MAX_SENTENCE_CHARS) {
-                out += current.toString().trim()
-                current.clear()
-            }
-        }
-        if (current.isNotBlank()) out += current.toString().trim()
-        return out.filter { it.isNotBlank() }
-    }
-
-    /**
      * Altyazının okunabilir hâli: her replik ayrı bir paragraf.
      *
      * Okuma ekranı için cümle birleştirme yanlış birim: Arapça altyazılarda
@@ -304,25 +268,24 @@ object SubtitleText {
             .toSet()
     }
 
-    /** Noktası düşmüş altyazılarda cümlenin sonsuza uzamasını engelliyor. */
-    private const val MAX_SENTENCE_CHARS = 220
-
     /**
-     * Zorluk eşiğini geçen kelimeler.
+     * Listeye girecek kelimeler.
      *
-     * Üç elek var. Özel adlar çıkıyor (film karakterinin adını öğrenmek
-     * kelime öğrenmek değil). Çekimler köke iniyor, yani "lions" bilinen
-     * "lion" sayılıyor. Kalanlar zorluk puanına göre eleniyor.
+     * Zorluk eşiği yok: bir kelimenin sıklık listesindeki yeri onu senin
+     * için bilinmeyen yapmıyordu, eşik hem bildiğin kelimeleri sokuyor hem
+     * bilmediklerini atıyordu. Elenen yalnız kelime olmayanlar: özel adlar
+     * (film karakterinin adını öğrenmek kelime öğrenmek değil) ve zaten
+     * kaydettiklerin. Sıra filmde kaç kez geçtiğine göre — en çok duyacağın
+     * önce; eşitlerde filmdeki ilk geçiş sırası kalıyor.
      *
-     * Sıralama sıklığa değil zorluğa göre: bir kelimenin filmde dört kez
-     * geçmesi onu zor yapmıyor, yalnızca sık yapıyor. Eşit zorlukta olanlar
-     * arasında çok geçen öne alınıyor — onu duyma ihtimalin yüksek.
+     * [ranks] yalnız Arapça için: orada özel adı büyük harften ayırt
+     * edemiyoruz, yerine sıklık listesinde hiç geçmeyen yazımı ad (ya da
+     * yazım hatası) sayıyoruz.
      */
     fun selectWords(
         words: List<SubtitleWord>,
         ranks: Map<String, Int>,
         properNouns: Set<String>,
-        minDifficulty: Int,
         alreadySeen: Set<String>,
         limit: Int,
     ): List<SubtitlePick> = words
@@ -330,62 +293,9 @@ object SubtitleText {
         .filter { it.word !in properNouns }
         .filter { it.word !in alreadySeen }
         .filter { it.word.length >= 3 }
-        // Arapçada özel adı büyük harften ayırt edemiyoruz — öyle bir şey yok.
-        // Yerine şu kural: on beş binlik listede hiç geçmeyen bir yazım büyük
-        // ihtimalle bir addır ya da yazım hatasıdır, gerçek ama nadir bir
-        // kelime değil. İngilizcede tersi geçerli, orada listede olmamak
-        // kelimeyi zor yapan şeyin ta kendisi.
-        .filter { !ArabicText.isArabic(it.word) || SubtitleDifficulty.rankOf(it.word, ranks) != null }
-        .map { it to SubtitleDifficulty.ofRank(SubtitleDifficulty.rankOf(it.word, ranks), ranks.size) }
-        .filter { (_, difficulty) -> difficulty >= minDifficulty }
-        .sortedWith(
-            compareByDescending<Pair<SubtitleWord, Int>> { it.second }
-                .thenByDescending { it.first.count },
-        )
+        .filter { !ArabicText.isArabic(it.word) || WordRank.rankOf(it.word, ranks) != null }
+        .sortedByDescending { it.count }
         .take(limit)
-        .map { (word, difficulty) ->
-            SubtitlePick(
-                text = word.word,
-                context = word.context,
-                count = word.count,
-                difficulty = difficulty,
-                sentence = false,
-            )
-        }
+        .map { SubtitlePick(text = it.word, context = it.context, count = it.count) }
         .toList()
-
-    /**
-     * Zorluk eşiğini geçen cümleler.
-     *
-     * Kalıp listesi yerine bu var: filmde seni durduran şey çoğu zaman tek
-     * bir kelime değil, kelimeleri bildiğin hâlde çözemediğin bir cümle.
-     */
-    fun selectSentences(
-        srt: String,
-        ranks: Map<String, Int>,
-        minDifficulty: Int,
-        alreadySeen: Set<String>,
-        limit: Int,
-    ): List<SubtitlePick> = sentences(srt)
-        .asSequence()
-        .filter { it.length in MIN_SENTENCE_CHARS..MAX_SENTENCE_CHARS }
-        .distinctBy { it.lowercase() }
-        .filter { it.lowercase() !in alreadySeen }
-        .map { it to SubtitleDifficulty.ofSentence(it, ranks, ranks.size) }
-        .filter { (_, difficulty) -> difficulty >= minDifficulty }
-        .sortedByDescending { it.second }
-        .take(limit)
-        .map { (sentence, difficulty) ->
-            SubtitlePick(
-                text = sentence,
-                context = sentence,
-                count = 1,
-                difficulty = difficulty,
-                sentence = true,
-            )
-        }
-        .toList()
-
-    /** Bundan kısa bir "cümle" zaten bir cümle değil. */
-    private const val MIN_SENTENCE_CHARS = 25
 }

@@ -4,6 +4,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,7 +39,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +107,10 @@ fun WordCard(
      * durum satırı yine görünür, yalnız düğmesiz kalır.
      */
     onOpenAiSettings: (() -> Unit)? = null,
+    /** Sol üstte küçük seviye ("3/10"); dil bilinmiyorsa null. */
+    levelLabel: String? = null,
+    /** Örnek cümlelerin Türkçesi ve içindeki kelimenin anlamı. */
+    exampleHelp: ExampleHelpers? = null,
 ) {
 
     // Cümle işaretlerinde bağlam çoğu zaman cümlenin kendisi oluyor;
@@ -202,9 +210,20 @@ fun WordCard(
                                 ),
                         ) {
                             if (revealed) {
-                                OpenFace(word = word, context = context, image = image)
+                                OpenFace(
+                                    word = word,
+                                    context = context,
+                                    image = image,
+                                    levelLabel = levelLabel,
+                                    exampleHelp = exampleHelp,
+                                )
                             } else {
-                                ClosedFace(word = word, context = context, interactive = interactive)
+                                ClosedFace(
+                                    word = word,
+                                    context = context,
+                                    interactive = interactive,
+                                    levelLabel = levelLabel,
+                                )
                             }
                         }
                     }
@@ -247,8 +266,9 @@ private fun ColumnScope.ClosedFace(
     word: VocabWord,
     context: String,
     interactive: Boolean,
+    levelLabel: String?,
 ) {
-    SourceLine(word)
+    SourceLine(word, levelLabel)
 
     Spacer(Modifier.weight(1f))
 
@@ -285,7 +305,7 @@ private fun ColumnScope.ClosedFace(
 
 /** Kalem rengi nokta + 'Kelime'/'İfade' + kaynak (kitap ya da film adı). */
 @Composable
-private fun SourceLine(word: VocabWord) {
+private fun SourceLine(word: VocabWord, levelLabel: String? = null) {
     val pen = if (word.isPassage) {
         MaterialTheme.merkezColors.penPhrase
     } else {
@@ -294,6 +314,10 @@ private fun SourceLine(word: VocabWord) {
     val kind = if (word.isPassage) "İfade" else "Kelime"
     val source = word.sourceName.ifBlank { word.source.label }
     Row(verticalAlignment = Alignment.CenterVertically) {
+        if (levelLabel != null) {
+            LevelText(levelLabel)
+            Spacer(Modifier.width(MerkezSpacing.sm))
+        }
         Box(
             modifier = Modifier
                 .size(PEN_DOT)
@@ -316,7 +340,14 @@ private fun SourceLine(word: VocabWord) {
  * aşağı itip anlamı ilk ekrandan çıkarıyordu.
  */
 @Composable
-private fun OpenFace(word: VocabWord, context: String, image: ImageBitmap?) {
+private fun OpenFace(
+    word: VocabWord,
+    context: String,
+    image: ImageBitmap?,
+    levelLabel: String?,
+    exampleHelp: ExampleHelpers?,
+) {
+    if (levelLabel != null) LevelText(levelLabel)
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -363,7 +394,7 @@ private fun OpenFace(word: VocabWord, context: String, image: ImageBitmap?) {
         if (word.examples.isNotEmpty()) {
             Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs)) {
                 word.examples.forEachIndexed { index, example ->
-                    NumberedLine(number = index + 1, text = example)
+                    NumberedLine(number = index + 1, text = example, helpers = exampleHelp)
                 }
             }
         }
@@ -775,7 +806,7 @@ private fun CollocationLine(group: Collocation) {
 
 /** Başa yaslı, "1. 2. 3." diye numaralanmış örnek cümle. */
 @Composable
-private fun NumberedLine(number: Int, text: String) {
+private fun NumberedLine(number: Int, text: String, helpers: ExampleHelpers? = null) {
     // Arapça örnekte numara da sağda olmalı: satırın başı sağ taraf.
     // Yazının yönünü Compose kendi çözüyor ama satırın düzenini biz
     // veriyoruz, o yüzden yönü burada çeviriyoruz.
@@ -788,14 +819,100 @@ private fun NumberedLine(number: Int, text: String) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.width(MerkezSpacing.xs))
+            if (helpers == null) {
+                Text(
+                    text = text,
+                    style = MerkezReadingType.cardBody,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            } else {
+                ExampleSentence(text, helpers)
+            }
+        }
+    }
+}
+
+/**
+ * Örnek cümle. Dokununca altında Türkçesi açılıyor; içindeki bir kelimeye
+ * basılı tutunca o kelimenin anlamı. Tarayıcı sürümündeki Arapça kartla
+ * aynı davranış (kullanıcı 2026-12-10). Türkçe kendiliğinden açık durmuyor:
+ * göz önce cümleyi anlamaya çalışsın.
+ */
+@Composable
+private fun ExampleSentence(text: String, helpers: ExampleHelpers) {
+    val help = helpers.help[text] ?: ExampleHelp()
+    var layout by remember { androidx.compose.runtime.mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val latest = androidx.compose.runtime.rememberUpdatedState(helpers)
+    Column {
+        Text(
+            text = text,
+            style = MerkezReadingType.cardBody,
+            color = MaterialTheme.colorScheme.onSurface,
+            onTextLayout = { layout = it },
+            modifier = Modifier.pointerInput(text) {
+                detectTapGestures(
+                    onTap = { latest.value.onTap(text) },
+                    onLongPress = { position ->
+                        val offset = layout?.getOffsetForPosition(position) ?: return@detectTapGestures
+                        val picked = wordAt(text, offset)
+                        if (picked.isNotEmpty()) latest.value.onWordLongPress(text, picked)
+                    },
+                )
+            },
+        )
+        if (help.shown || help.busy) {
             Text(
-                text = text,
-                style = MerkezReadingType.cardBody,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = if (help.busy && help.translation.isBlank()) "…" else help.translation,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = MerkezSpacing.xxs),
+            )
+        }
+        if (help.word.isNotBlank()) {
+            Text(
+                text = "${help.word} — ${help.wordMeaning.ifBlank { "…" }}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = MerkezSpacing.xxs),
             )
         }
     }
 }
+
+/** Dokunulan yerdeki kelime: harf, kesme ve tire dizisi. */
+private fun wordAt(text: String, offset: Int): String {
+    fun part(c: Char) = c.isLetter() || c == '\'' || c == '’' || c == '-'
+    var start = offset.coerceIn(0, text.length)
+    var end = start
+    while (start > 0 && part(text[start - 1])) start--
+    while (end < text.length && part(text[end])) end++
+    return text.substring(start, end).trim('\'', '’', '-')
+}
+
+@Composable
+private fun LevelText(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+/** Bir örnek cümlenin yardımı: Türkçesi ve basılı tutulan kelimenin anlamı. */
+data class ExampleHelp(
+    val translation: String = "",
+    val shown: Boolean = false,
+    val busy: Boolean = false,
+    val word: String = "",
+    val wordMeaning: String = "",
+)
+
+/** Kartın örnek cümleleri için durum ve eylemler; çağıran tutuyor. */
+class ExampleHelpers(
+    val help: Map<String, ExampleHelp>,
+    val onTap: (sentence: String) -> Unit,
+    val onWordLongPress: (sentence: String, word: String) -> Unit,
+)
 
 /** Metin Arapçaysa içeriği sağdan sola diziyor. */
 @Composable

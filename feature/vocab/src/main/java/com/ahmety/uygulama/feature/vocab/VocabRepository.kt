@@ -94,6 +94,7 @@ class VocabRepository @Inject constructor(
                     confusions = filled?.confusions.orEmpty(),
                     collocations = filled?.collocations.orEmpty(),
                     answers = filled?.answers.orEmpty(),
+                    language = filled?.language.orEmpty(),
                     context = entry.body.trim(),
                     // Kaynağın türünü işaretin etiketinden değil, gösterdiği
                     // kayıttan okuyoruz. Filmi kitaplıkta okurken elle
@@ -265,6 +266,7 @@ class VocabRepository @Inject constructor(
                 confusions = word.confusions,
                 collocations = word.collocations,
                 answers = word.answers,
+                language = word.language,
             ),
         )
     }
@@ -306,6 +308,7 @@ class VocabRepository @Inject constructor(
             confusions = filled.confusions,
             collocations = filled.collocations,
             answers = filled.answers,
+            language = filled.language,
         )
     }
 

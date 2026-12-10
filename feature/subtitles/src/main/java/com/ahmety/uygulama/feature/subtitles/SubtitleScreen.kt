@@ -57,21 +57,18 @@ import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
-import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLine
-import com.ahmety.uygulama.core.designsystem.StatusPill
 import com.ahmety.uygulama.core.designsystem.StatusTone
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.settingsRow
-import kotlin.math.roundToInt
 
 /**
  * Film izlemeden önce hazırlık.
  *
  * Filmin adı yazılıyor; aynı sürüme ait öğrenilen dildeki ve Türkçe
- * altyazı indiriliyor, öğrenilen dildekinden seviyene göre bilmediğin
- * kelimeler ve ifadeler çıkarılıyor. Listeyi onaylayınca destene giriyor ve
+ * altyazı indiriliyor, öğrenilen dildekinden filmin kelimeleri (en sık
+ * geçen önde) çıkarılıyor. Listeyi onaylayınca destene giriyor ve
  * filmi izlemeden önce çalışabiliyorsun.
  */
 @Composable
@@ -102,7 +99,6 @@ fun SubtitleRoute(
         viewModel.prepare()
     }
     val chosenCount = state.picks.count { it.text in state.chosen }
-    val wordCount = state.picks.count { !it.sentence }
     // Grup adı her yeniden çizimde iki kez aranıyordu; sonuç değişmedikçe
     // bir kez hesaplanıyor.
     val match = remember(state.pair) {
@@ -191,27 +187,6 @@ fun SubtitleRoute(
                         modifier = Modifier.width(YearFieldWidth),
                     )
                 }
-                // Zorluk indirmeden sonra da oynatılabiliyor: bırakınca
-                // liste yeni eşikle yeniden kuruluyor, yeniden indirme yok.
-                SettingsSliderRow(
-                    title = "Zorluk",
-                    value = state.difficulty.toFloat(),
-                    onValueChange = { viewModel.onDifficultyChange(it.roundToInt()) },
-                    onValueChangeFinished = viewModel::applyDifficulty,
-                    valueRange = 0f..100f,
-                    valueLabel = { value ->
-                        val bucket = difficultyWord(value.roundToInt())
-                        // Eklemeden sonra liste boşalıyor; o an "0 kelime"
-                        // demek yanıltır, sayı yalnız liste ya da "bir şey
-                        // çıkmadı" iletisi varken gösteriliyor.
-                        val counted = state.pair != null && !state.busy &&
-                            (state.picks.isNotEmpty() || state.message != null)
-                        if (counted) "$bucket · $wordCount kelime" else bucket
-                    },
-                    startLabel = "Kolay",
-                    endLabel = "Zor",
-                    enabled = inputsEnabled,
-                )
             }
         }
 
@@ -369,17 +344,6 @@ private enum class MatchState { Same, Different, None }
 private val YearFieldWidth = 120.dp
 
 /**
- * Zorluk puanının kelimesi. Kaydırıcıda ham sayı (60) bir şey
- * söylemiyordu; kova kelimesi ne beklemen gerektiğini söylüyor.
- */
-private fun difficultyWord(value: Int): String = when {
-    value < 40 -> "Kolay"
-    value < 60 -> "Orta"
-    value < 80 -> "Zor"
-    else -> "Çok zor"
-}
-
-/**
  * Kit alanının devre dışı bırakılabilen ikizi.
  *
  * Hesap bağlı değilken film adı yazılabiliyordu ama hiçbir şey
@@ -433,13 +397,13 @@ private fun ReleaseRow(title: String, release: String) {
 }
 
 /**
- * Listedeki bir öğe: kelime ya da zor ifade.
+ * Listedeki bir kelime.
  *
  * İşaret kutusu şart: "hepsini ekle"den başka seçenek olmayınca istemediğin
  * kelimeyi çıkarmanın yolu kalmıyordu. Hepsi seçili başlıyor, çıkarmak sana
  * kalıyor. Bütün satır dokunma alanı: küçük kutuyu tutturmak zordu.
  *
- * Kelime ve ifade filmden okunan metin olduğu için okuma yazı tipiyle
+ * Kelime ve bağlamı filmden okunan metin olduğu için okuma yazı tipiyle
  * (Literata) dizilir; arayüz yazısıyla karışmasın.
  */
 @Composable
@@ -463,13 +427,9 @@ private fun PickRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = pick.text,
-                style = if (pick.sentence) {
-                    MerkezReadingType.body(15.sp)
-                } else {
-                    MerkezReadingType.bodyStrong(16.sp)
-                },
+                style = MerkezReadingType.bodyStrong(16.sp),
             )
-            if (!pick.sentence && pick.context.isNotBlank()) {
+            if (pick.context.isNotBlank()) {
                 Text(
                     text = pick.context,
                     style = MerkezReadingType.body(14.sp),
@@ -478,7 +438,7 @@ private fun PickRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!pick.sentence && pick.count > 1) {
+            if (pick.count > 1) {
                 Spacer(Modifier.height(MerkezSpacing.xxs))
                 Text(
                     text = "${pick.count} kez",
@@ -487,9 +447,5 @@ private fun PickRow(
                 )
             }
         }
-        // Ham puan yerine kelime: eşiği neye göre kaydıracağını sayıdan
-        // çok "zor / çok zor" söylüyor.
-        val word = difficultyWord(pick.difficulty)
-        StatusPill(word, if (pick.difficulty >= 80) StatusTone.Warning else StatusTone.Neutral)
     }
 }

@@ -60,7 +60,7 @@ class SubtitleRepository @Inject constructor(
         }
         // İndirme "başarılı" dönüp elimize altyazı yerine boş gövde ya da bir
         // hata sayfası geçebiliyor. Bunu burada yakalamazsak akış sessizce
-        // "seviyenin üstünde kelime bulunamadı" diye biter ve sebep görünmez.
+        // "kelime bulunamadı" diye biter ve sebep görünmez.
         if (SubtitleText.lines(englishText).size < MIN_LINES) {
             return SubtitleResult.Failed(
                 "Altyazı indirildi ama içi okunamadı. Günlük indirme hakkın " +
@@ -85,28 +85,30 @@ class SubtitleRepository @Inject constructor(
     }
 
     /**
-     * Zorluk eşiğini geçen kelimeleri ve cümleleri çıkarır.
+     * Altyazıdaki kelimeleri listeye çıkarır.
      *
-     * Eşik kullanıcıdan geliyor (0-100). Seviye sınavına girdiysen, bildiğin
-     * kelimeler ayrıca eleniyor: sınav "şu sıklığa kadarını biliyorum"
-     * diyorsa o aralık eşiğin altında sayılmasa bile listeye girmiyor.
+     * Zorluğa göre seçim yok (bkz. [SubtitleText.selectWords]); filmde en
+     * çok geçen kelimeler önde. Cümle önerisi de yok: hangi cümlenin seni
+     * durdurduğunu ölçüyle tahmin etmek tutmuyordu, onları altyazıyı
+     * kitaplıkta okurken kendin işaretliyorsun.
      */
     suspend fun extract(
         pair: SubtitlePair,
-        minDifficulty: Int,
         wordLimit: Int,
-        sentenceLimit: Int,
     ): List<SubtitlePick> = withContext(Dispatchers.IO) {
-        // Sıklık listesi metnin dilinden seçiliyor: Almanca altyazıya
-        // İngilizce liste tutulursa her kelime "listede yok" çıkar. Arap
-        // harfi görülürse kayıttaki kod ne derse desin Arapça.
+        // Arap harfi görülürse kayıttaki kod ne derse desin Arapça.
         val code = if (ArabicText.isArabic(pair.englishText.take(SCRIPT_SAMPLE))) {
             "ar"
         } else {
             pair.english.language.take(2).lowercase().ifBlank { "en" }
         }
-        val vocabulary = frequency.wordsFor(code)
-        val ranks = vocabulary.withIndex().associate { (index, word) -> word to index + 1 }
+        // Sıklık listesi yalnız Arapçada adları elemek için gerekiyor; başka
+        // dilde boşuna on binlik liste yüklemiyoruz.
+        val ranks = if (code == "ar") {
+            frequency.wordsFor(code).withIndex().associate { (index, word) -> word to index + 1 }
+        } else {
+            emptyMap()
+        }
         val seen = entryRepository.listByType(EntryType.HIGHLIGHT)
             .map { it.title.trim().lowercase() }
             .toSet()
@@ -114,32 +116,15 @@ class SubtitleRepository @Inject constructor(
         // Almancada bütün isimler büyük harfle yazılıyor; "hiç küçük harfle
         // geçmeyen kelime özel addır" kuralı orada isimlerin hepsini atardı.
         val properNouns = if (code == "de") emptySet() else SubtitleText.properNouns(pair.englishText)
-        val words = SubtitleText.selectWords(
+        SubtitleText.selectWords(
             words = SubtitleText.words(pair.englishText),
             ranks = ranks,
             properNouns = properNouns,
-            minDifficulty = minDifficulty,
             alreadySeen = seen,
             limit = wordLimit,
         )
-        val sentences = SubtitleText.selectSentences(
-            srt = pair.englishText,
-            ranks = ranks,
-            minDifficulty = minDifficulty,
-            alreadySeen = seen,
-            limit = sentenceLimit,
-        )
-        // Cümleler başta: filmde seni asıl durduran onlar.
-        sentences + words
     }
 
-    /**
-     * Seçilenleri kelime destesine aktarır.
-     *
-     * Film, kitaplarla aynı biçimde okunabilir bir belge olarak kaydediliyor:
-     * altyazıyı kitap gibi okuyup kendin de işaretleyebilesin diye. Kelime
-     * maviye, anlaşılması zor cümle kırmızıya gidiyor.
-     */
     /**
      * Filmi yalnızca okumak için kitaplığa koyar.
      *
@@ -167,6 +152,12 @@ class SubtitleRepository @Inject constructor(
      */
     data class SaveResult(val count: Int, val movieId: Long?)
 
+    /**
+     * Seçilenleri kelime destesine aktarır.
+     *
+     * Film, kitaplarla aynı biçimde okunabilir bir belge olarak kaydediliyor:
+     * altyazıyı kitap gibi okuyup cümleleri de kendin işaretleyebilesin diye.
+     */
     suspend fun save(
         pair: SubtitlePair,
         picks: List<SubtitlePick>,
@@ -189,7 +180,7 @@ class SubtitleRepository @Inject constructor(
                 source = HighlightRef.encode(
                     kind = HighlightRef.KIND_SUBTITLE,
                     sourceId = movieId,
-                    color = if (pick.sentence) HighlightColor.RED else HighlightColor.BLUE,
+                    color = HighlightColor.BLUE,
                 ),
             )
         }

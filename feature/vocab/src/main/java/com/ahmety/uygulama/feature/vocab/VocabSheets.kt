@@ -1,5 +1,8 @@
 package com.ahmety.uygulama.feature.vocab
 
+import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
+import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.ai.LearnLanguage
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -392,6 +395,8 @@ internal fun VocabSettingsSheet(
     onFontScaleChange: (Int) -> Unit,
     dailyNew: Int,
     onDailyNewChange: (Int) -> Unit,
+    levelOf: (LearnLanguage) -> Int,
+    onLevelChange: (LearnLanguage, Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
     // Kaydırırken canlı değer; saklama parmak kalkınca. Her ara değerde
@@ -401,6 +406,28 @@ internal fun VocabSettingsSheet(
     var showInfo by remember { mutableStateOf(false) }
 
     MerkezSheet(onDismiss = onDismiss, title = "Kelime ayarları") {
+        // Seviye dil başına: Arapçaya yeni başlayan İngilizcede ileri olabilir.
+        var language by rememberSaveable { mutableStateOf(LearnLanguage.ENGLISH) }
+        var liveLevel by remember(language) { mutableFloatStateOf(levelOf(language).toFloat()) }
+        SettingsGroup(title = "Seviye") {
+            SettingsChoiceRow(
+                title = "Dil",
+                choices = LearnLanguage.entries.map { Choice(it, it.label) },
+                selected = language,
+                onSelect = { language = it },
+            )
+            SettingsSliderRow(
+                title = "Seviyem",
+                value = liveLevel,
+                onValueChange = { liveLevel = it },
+                onValueChangeFinished = { onLevelChange(language, liveLevel.roundToInt()) },
+                valueRange = 1f..10f,
+                step = 1f,
+                valueLabel = { "${it.roundToInt()}/10" },
+                startLabel = "Yeni başlayan",
+                endLabel = "İleri",
+            )
+        }
         SettingsGroup(title = "Kart") {
             SettingsSliderRow(
                 title = "Kaydırma mesafesi",
@@ -693,6 +720,8 @@ internal fun WordCardDialog(
     onEdit: () -> Unit,
     onMenu: () -> Unit,
     onDismiss: () -> Unit,
+    levelLabel: String? = null,
+    exampleHelp: com.ahmety.uygulama.core.designsystem.ExampleHelpers? = null,
 ) {
     var revealed by rememberSaveable(word.word) { mutableStateOf(true) }
     Dialog(
@@ -753,6 +782,8 @@ internal fun WordCardDialog(
                             saver = ScrollState.Saver,
                         ) { ScrollState(0) },
                         onOpenAiSettings = onOpenAiKeys,
+                        levelLabel = levelLabel,
+                        exampleHelp = exampleHelp,
                     )
                 }
             }

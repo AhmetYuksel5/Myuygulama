@@ -41,11 +41,11 @@ class SubtitleTextTest {
         // "lions" listede yok ama "lion" var: bilinen bir kelimeyi
         // "çok nadir" diye listeye sokmamalı.
         val ranks = mapOf("lion" to 1500, "owe" to 900, "straighten" to 3800)
-        assertEquals(1500, SubtitleDifficulty.rankOf("lions", ranks))
-        assertEquals(900, SubtitleDifficulty.rankOf("owes", ranks))
-        assertEquals(3800, SubtitleDifficulty.rankOf("straightened", ranks))
-        // Listede hiç karşılığı olmayan kelime en zor sayılıyor.
-        assertNull(SubtitleDifficulty.rankOf("amorphous", ranks))
+        assertEquals(1500, WordRank.rankOf("lions", ranks))
+        assertEquals(900, WordRank.rankOf("owes", ranks))
+        assertEquals(3800, WordRank.rankOf("straightened", ranks))
+        // Listede hiç karşılığı olmayan kelimenin yeri yok.
+        assertNull(WordRank.rankOf("amorphous", ranks))
     }
 
     @Test
@@ -72,67 +72,41 @@ class SubtitleTextTest {
     }
 
     @Test
-    fun `zorluk esigini gecmeyen kelime alinmiyor`() {
+    fun `kelimeler filmde gecme sikligina gore siralaniyor`() {
         val words = listOf(
-            SubtitleWord("lions", 4, "throw him to the lions"),
             SubtitleWord("amorphous", 1, "an amorphous shape"),
+            SubtitleWord("lions", 4, "throw him to the lions"),
+            SubtitleWord("harvest", 2, "the harvest"),
+            SubtitleWord("village", 2, "the village"),
         )
-        // Zorluk artık mutlak sıraya değil listedeki orana bakıyor, o yüzden
-        // gerçekçi uzunlukta bir liste gerekiyor: "lion" on binlik listenin
-        // 1500. sırasında, yani ilk yüzde on beşte.
-        val ranks = buildMap {
-            repeat(10_000) { put("dolgu$it", it + 1) }
-            put("lion", 1500)
-        }
         val picked = SubtitleText.selectWords(
             words = words,
-            ranks = ranks,
+            ranks = emptyMap(),
             properNouns = emptySet(),
-            minDifficulty = 60,
             alreadySeen = emptySet(),
             limit = 10,
         ).map { it.text }
-        // "lions" -> "lion" (1500. sıra) eşiğin altında; dört kez geçmesi
-        // onu zor yapmıyor.
-        assertTrue("lions" !in picked)
-        assertTrue("amorphous" in picked)
+        // Zorluk eşiği yok: hepsi listede, en sık geçen önde; eşitlerde
+        // filmdeki ilk geçiş sırası korunuyor.
+        assertEquals(listOf("lions", "harvest", "village", "amorphous"), picked)
     }
 
     @Test
-    fun `cumleler birlestiriliyor`() {
-        val srt = """
-            1
-            00:00:01,000 --> 00:00:03,000
-            I had to straighten out
-
-            2
-            00:00:04,000 --> 00:00:06,000
-            her boss at the diner.
-
-            3
-            00:00:07,000 --> 00:00:09,000
-            Let's go.
-        """.trimIndent()
-
-        val sentences = SubtitleText.sentences(srt)
-        assertEquals("I had to straighten out her boss at the diner.", sentences.first())
-        assertEquals(2, sentences.size)
-    }
-
-    @Test
-    fun `zor cumle kolay cumleden yuksek puan aliyor`() {
-        val ranks = mapOf(
-            "come" to 40, "here" to 60, "now" to 30,
-            "although" to 1200, "insisted" to 4500, "arrangement" to 5200,
+    fun `ozel ad ve kaydedilmis kelime listeye girmiyor`() {
+        val words = listOf(
+            SubtitleWord("janice", 9, "Janice can do what she wants"),
+            SubtitleWord("apartment", 3, "an apartment"),
+            SubtitleWord("empty", 2, "it was empty"),
+            SubtitleWord("diner", 1, "at the diner"),
         )
-        val easy = SubtitleDifficulty.ofSentence("Come here now.", ranks, 10_000)
-        val hard = SubtitleDifficulty.ofSentence(
-            "Although he insisted, the arrangement they had come up with " +
-                "was, in the long run, beside the point.",
-            ranks,
-            10_000,
-        )
-        assertTrue("$easy < $hard", easy < hard)
+        val picked = SubtitleText.selectWords(
+            words = words,
+            ranks = emptyMap(),
+            properNouns = setOf("janice"),
+            alreadySeen = setOf("apartment"),
+            limit = 2,
+        ).map { it.text }
+        assertEquals(listOf("empty", "diner"), picked)
     }
 
     @Test
@@ -228,7 +202,6 @@ class SubtitleTextTest {
             words = words,
             ranks = ranks,
             properNouns = emptySet(),
-            minDifficulty = 0,
             alreadySeen = emptySet(),
             limit = 10,
         ).map { it.text }
@@ -302,7 +275,7 @@ class SubtitleTextTest {
             <i>Peculiar</i> circumstances.
         """.trimIndent()
 
-        // Kelime ve cümle akışı etiketsiz metin görmeye devam ediyor:
+        // Kelime çıkarma etiketsiz metin görmeye devam ediyor:
         // italik yalnızca okuma ekranına gidiyor.
         val words = SubtitleText.words(srt).map { it.word }
         assertTrue("peculiar" in words)

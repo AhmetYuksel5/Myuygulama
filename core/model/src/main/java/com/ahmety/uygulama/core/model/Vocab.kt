@@ -10,7 +10,7 @@ package com.ahmety.uygulama.core.model
 data class VocabWord(
     val word: String,
     val meaning: String,
-    /** Kısa İngilizce tanım. */
+    /** Kelimenin kendi dilinde kısa tanım. */
     val definition: String = "",
     /**
      * Okunuş künyesi. Arapçada kelimenin harekeli yazımı, Latin okunuşu ve
@@ -63,6 +63,11 @@ data class VocabWord(
      * açıklama olarak isteniyor.
      */
     val isPassage: Boolean = false,
+    /**
+     * Kelimenin dili (ISO kodu: en, de, ar…). Kartı yazan model söylüyor;
+     * kartta seviyeyi göstermek için. Eski kartlarda boş.
+     */
+    val language: String = "",
 )
 
 /**

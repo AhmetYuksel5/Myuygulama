@@ -1,6 +1,15 @@
 package com.ahmety.uygulama.feature.vocab
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.dp
+import com.ahmety.uygulama.core.designsystem.merkezColors
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.offset
@@ -145,3 +154,58 @@ private val MODE_ORDER = listOf(
     VocabMode.KNOWN,
     VocabMode.IGNORED,
 )
+
+/**
+ * Mavi (kelime) ve kırmızı (ifade) kalem seçimi. Dolu nokta destede var
+ * demek; ikisi de dolu "hepsi". Tek dolu kalan boşaltılamaz: deste boş
+ * kalırdı.
+ */
+@Composable
+internal fun PenDots(pen: VocabPen, onPen: (VocabPen) -> Unit) {
+    val blueOn = pen != VocabPen.RED
+    val redOn = pen != VocabPen.BLUE
+    val colors = MaterialTheme.merkezColors
+    Row {
+        PenDot(color = colors.penWord, on = blueOn, label = "Kelimeler") {
+            when (pen) {
+                VocabPen.BOTH -> onPen(VocabPen.RED)
+                VocabPen.RED -> onPen(VocabPen.BOTH)
+                VocabPen.BLUE -> Unit
+            }
+        }
+        PenDot(color = colors.penPhrase, on = redOn, label = "İfadeler") {
+            when (pen) {
+                VocabPen.BOTH -> onPen(VocabPen.BLUE)
+                VocabPen.BLUE -> onPen(VocabPen.BOTH)
+                VocabPen.RED -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun PenDot(color: Color, on: Boolean, label: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(PEN_TOUCH)
+            .clip(CircleShape)
+            .toggleable(value = on, role = Role.Checkbox, onValueChange = { onClick() })
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(PEN_DOT)
+                .then(
+                    if (on) {
+                        Modifier.background(color, CircleShape)
+                    } else {
+                        Modifier.border(2.dp, color, CircleShape)
+                    },
+                ),
+        )
+    }
+}
+
+private val PEN_TOUCH = 36.dp
+private val PEN_DOT = 16.dp

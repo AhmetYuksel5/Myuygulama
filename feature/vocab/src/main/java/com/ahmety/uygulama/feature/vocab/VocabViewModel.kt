@@ -5,6 +5,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ahmety.uygulama.core.ai.AiResult
 import com.ahmety.uygulama.core.ai.AiSettings
+import com.ahmety.uygulama.core.ai.LearnLanguage
+import com.ahmety.uygulama.core.designsystem.ExampleHelp
+import com.ahmety.uygulama.core.designsystem.ExampleHelpers
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
 import com.ahmety.uygulama.feature.ebook.BookRepository
@@ -110,6 +115,9 @@ data class QuestionUiState(
 data class DecisionNotice(val message: String)
 
 /** Yapay zekâ anahtarı yokken verilen ileti; ekran buna 'Anahtar ekle' düğmesi koyuyor. */
+/** Örnek cümle çevirilerinin tutulduğu dosya. */
+private const val EXAMPLE_PREFS = "merkez_ornek_ceviri"
+
 const val AI_KEY_MISSING = "Görsel için OpenAI anahtarı eklenmemiş."
 
 /** Tam listedeki bir satır: kelime, kaynağı ve nerede olduğu. */
@@ -235,6 +243,92 @@ class VocabViewModel @Inject constructor(
 
     /** Kartı yazan sağlayıcının anahtarı var mı (OpenAI, Claude ya da Gemini). */
     val aiConfigured: Boolean get() = aiSettings.wordsConfigured
+
+    // ---- Örnek cümleler: dokununca Türkçesi, kelimeye basılı tutunca anlamı ----
+
+    /** Cümle çevirileri bir kez alınıp saklanıyor; kart her açıldığında istek gitmesin. */
+    private val exampleStore = appContext.getSharedPreferences(EXAMPLE_PREFS, Context.MODE_PRIVATE)
+
+    private val _exampleHelp = MutableStateFlow<Map<String, ExampleHelp>>(emptyMap())
+    val exampleHelp: StateFlow<Map<String, ExampleHelp>> = _exampleHelp
+
+    private fun helpOf(sentence: String): ExampleHelp = _exampleHelp.value[sentence]
+        ?: ExampleHelp(translation = exampleStore.getString(sentence, null).orEmpty())
+
+    private fun putHelp(sentence: String, change: (ExampleHelp) -> ExampleHelp) {
+        _exampleHelp.value = _exampleHelp.value + (sentence to change(helpOf(sentence)))
+    }
+
+    @androidx.compose.runtime.Composable
+    fun rememberExampleHelpers(): ExampleHelpers {
+        val help by exampleHelp.collectAsState()
+        return ExampleHelpers(help, ::tapExample, ::longPressExampleWord)
+    }
+
+    fun tapExample(sentence: String) {
+        val current = helpOf(sentence)
+        if (current.busy) return
+        if (current.translation.isNotBlank()) {
+            putHelp(sentence) { it.copy(shown = !it.shown) }
+            return
+        }
+        aiSettings.missingWordKey()?.let {
+            _aiMessage.value = it
+            return
+        }
+        putHelp(sentence) { it.copy(busy = true, shown = true) }
+        viewModelScope.launch {
+            when (val result = openAi.glossWord(sentence)) {
+                is AiResult.Ok -> {
+                    exampleStore.edit().putString(sentence, result.value).apply()
+                    putHelp(sentence) { it.copy(translation = result.value, busy = false, shown = true) }
+                }
+                is AiResult.Failed -> {
+                    putHelp(sentence) { it.copy(busy = false, shown = false) }
+                    _aiMessage.value = result.reason
+                }
+            }
+        }
+    }
+
+    /** Aynı kelimeye yeniden basılı tutmak anlamı kapatıyor. */
+    fun longPressExampleWord(sentence: String, word: String) {
+        val current = helpOf(sentence)
+        if (current.word == word) {
+            putHelp(sentence) { it.copy(word = "", wordMeaning = "") }
+            return
+        }
+        aiSettings.missingWordKey()?.let {
+            _aiMessage.value = it
+            return
+        }
+        putHelp(sentence) { it.copy(word = word, wordMeaning = "") }
+        viewModelScope.launch {
+            when (val result = openAi.glossWord(word, context = sentence)) {
+                is AiResult.Ok -> putHelp(sentence) {
+                    if (it.word == word) it.copy(wordMeaning = result.value) else it
+                }
+                is AiResult.Failed -> {
+                    putHelp(sentence) { if (it.word == word) it.copy(word = "") else it }
+                    _aiMessage.value = result.reason
+                }
+            }
+        }
+    }
+
+    fun levelOf(language: LearnLanguage): Int = aiSettings.level(language)
+
+    fun setLevel(language: LearnLanguage, value: Int) = aiSettings.setLevel(language, value)
+
+    /**
+     * Kartın sol üstündeki "3/10". Dil kartı yazan modelden; eski kartlarda
+     * yalnız Arap harfinden anlaşılabiliyor.
+     */
+    fun levelLabel(word: VocabWord): String? {
+        val code = word.language.ifBlank { if (word.word.any { it in '\u0600'..'\u06FF' }) "ar" else "" }
+        val language = LearnLanguage.fromCode(code) ?: return null
+        return "${aiSettings.level(language)}/10"
+    }
 
     /** Görsel yalnız OpenAI'den geliyor. */
     val imageConfigured: Boolean get() = aiSettings.configured

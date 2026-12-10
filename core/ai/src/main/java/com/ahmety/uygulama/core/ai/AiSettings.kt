@@ -33,6 +33,31 @@ enum class WordProvider(val id: String, val label: String) {
 }
 
 /**
+ * Öğrenilen diller. Altyazı aramasındaki listeyle aynı; burada da duruyor
+ * çünkü seviye kartı yazan yönergeye gidiyor.
+ */
+enum class LearnLanguage(val code: String, val label: String, val english: String) {
+    ENGLISH("en", "İngilizce", "English"),
+    ARABIC("ar", "Arapça", "Arabic"),
+    GERMAN("de", "Almanca", "German"),
+    FRENCH("fr", "Fransızca", "French"),
+    SPANISH("es", "İspanyolca", "Spanish"),
+    ITALIAN("it", "İtalyanca", "Italian"),
+    RUSSIAN("ru", "Rusça", "Russian"),
+    PORTUGUESE("pt", "Portekizce", "Portuguese"),
+    DUTCH("nl", "Felemenkçe", "Dutch"),
+    GREEK("el", "Yunanca", "Greek"),
+    POLISH("pl", "Lehçe", "Polish"),
+    SWEDISH("sv", "İsveççe", "Swedish"),
+    ;
+
+    companion object {
+        fun fromCode(code: String?): LearnLanguage? =
+            entries.firstOrNull { it.code == code?.trim()?.lowercase()?.take(2) }
+    }
+}
+
+/**
  * Yapay zekâ anahtarları **yalnızca cihazda** durur.
  *
  * Depo herkese açık olduğu için anahtarlar kaynağa, ayarlara ya da derleme
@@ -98,6 +123,17 @@ class AiSettings @Inject constructor(
             WordProvider.GEMINI -> geminiApiKey
         }
         return if (key.isBlank()) "${provider.label} anahtarı girilmemiş." else null
+    }
+
+    /**
+     * Dildeki seviyen, 10 üzerinden (kullanıcı 2026-12-10: "sıfırdan öğrenen
+     * de kullanabilsin"). Kartın tanımı, örnekleri, hepsi buna göre yazılıyor.
+     */
+    fun level(language: LearnLanguage): Int =
+        prefs.getInt(KEY_LEVEL_PREFIX + language.code, DEFAULT_LEVEL).coerceIn(1, 10)
+
+    fun setLevel(language: LearnLanguage, value: Int) {
+        prefs.edit().putInt(KEY_LEVEL_PREFIX + language.code, value.coerceIn(1, 10)).apply()
     }
 
     /** Kelime kartları için seçili sağlayıcının anahtarı var mı. */
@@ -291,6 +327,8 @@ class AiSettings @Inject constructor(
         val ASK_MODELS = listOf("claude-sonnet-5-5", "claude-opus-5-5")
         const val KEY_AGENT_PROVIDER = "agent_provider"
         private const val KEY_WORD_PROVIDER = "word_provider"
+        private const val KEY_LEVEL_PREFIX = "seviye_"
+        const val DEFAULT_LEVEL = 5
         private const val KEY_WORD_CLAUDE_MODEL = "word_claude_model"
         const val DEFAULT_WORD_CLAUDE_MODEL = "claude-sonnet-5-5"
         const val KEY_CLAUDE_ESCALATE = "claude_escalate"

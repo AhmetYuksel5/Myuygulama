@@ -43,6 +43,10 @@ class WordEnrichmentStore @Inject constructor(
         }
         return runCatching {
             val json = JSONObject(raw)
+            // Türkçe anlamın yerine Farsça gelmiş kart (kullanıcı 2026-12-10,
+            // "unbedingt"): anlam Arap harfiyle yazılmışsa kart bozuk sayılıyor,
+            // dokununca yeniden getiriliyor.
+            if (json.optString("t").any { it in '\u0600'..'\u06FF' }) return null
             VocabWord(
                 word = word,
                 meaning = json.optString("t"),
@@ -57,6 +61,7 @@ class WordEnrichmentStore @Inject constructor(
                 confusions = json.optJSONArray("x").toList(),
                 answers = json.optJSONArray("n").toList(),
                 collocations = json.optJSONArray("c").toCollocations(),
+                language = json.optString("l"),
             )
         }.getOrNull()?.also { cache[key] = it }
     }
@@ -66,6 +71,7 @@ class WordEnrichmentStore @Inject constructor(
             put("t", info.meaning)
             put("d", info.definition)
             put("y", info.reading)
+            put("l", info.language)
             put("e", JSONArray().apply { info.examples.forEach { put(it) } })
             put("r", JSONArray().apply { info.related.forEach { put(it) } })
             put("s", JSONArray().apply { info.synonyms.forEach { put(it) } })
@@ -104,6 +110,7 @@ class WordEnrichmentStore @Inject constructor(
             confusions = info.confusions,
             collocations = info.collocations,
             answers = info.answers,
+            language = info.language,
         )
     }
 

@@ -18,8 +18,6 @@ data class SubtitleUiState(
     val picks: List<SubtitlePick> = emptyList(),
     /** Eklenecek olanlar. Baştan hepsi seçili; istemediğini çıkarıyorsun. */
     val chosen: Set<String> = emptySet(),
-    /** Zorluk eşiği, 0-100. */
-    val difficulty: Int = 60,
     /** Öğrenilen dil: altyazının hangi dilde indirileceği. */
     val language: SubtitleLanguage = SubtitleLanguage.ENGLISH,
     /** Ekranda kalan kısa durum metni (hata ya da "bir şey çıkmadı"). İnsan diliyle. */
@@ -148,7 +146,6 @@ class SubtitleViewModel @Inject constructor(
     private val _state = MutableStateFlow(
         SubtitleUiState(
             configured = settings.configured,
-            difficulty = settings.difficulty,
             language = settings.language,
         ),
     )
@@ -172,15 +169,6 @@ class SubtitleViewModel @Inject constructor(
         _state.value = _state.value.copy(year = value.filter { it.isDigit() }.take(4))
     }
 
-    /**
-     * Kaydırıcı sürüklenirken yalnız ekrandaki değer değişir; saklama ve
-     * listeyi yeniden kurma bırakınca ([applyDifficulty]). Her karede diske
-     * yazmaya gerek yok.
-     */
-    fun onDifficultyChange(value: Int) {
-        _state.value = _state.value.copy(difficulty = value.coerceIn(0, 100))
-    }
-
     /** Dil değişince eldeki seçim geçersiz: yeni altyazı indirmek gerekiyor. */
     fun onLanguageChange(value: SubtitleLanguage) {
         if (_state.value.busy || _state.value.language == value) return
@@ -195,18 +183,6 @@ class SubtitleViewModel @Inject constructor(
             detail = null,
             errorAction = null,
         )
-    }
-
-    /**
-     * Zorluk bırakılınca saklanır. Altyazı zaten indirilmişse yeniden
-     * indirmeden liste yeni eşikle kurulur — kaydırıcıyı deneyerek
-     * ayarlayabilesin.
-     */
-    fun applyDifficulty() {
-        settings.difficulty = _state.value.difficulty
-        val pair = _state.value.pair ?: return
-        if (_state.value.busy) return
-        viewModelScope.launch { extract(pair) }
     }
 
     /** Listeden çıkar / geri al. */
@@ -279,21 +255,13 @@ class SubtitleViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Altyazıdan seçimi kurar. İndirmeden bağımsız: eşik değişince yeniden
-     * çağrılıyor.
-     */
+    /** Altyazıdan kelime listesini kurar. */
     private suspend fun extract(pair: SubtitlePair) {
-        _state.value = _state.value.copy(busy = true, step = "Zor kelime ve ifadeler seçiliyor…")
+        _state.value = _state.value.copy(busy = true, step = "Kelimeler çıkarılıyor…")
         // Çıkarma patlarsa bunu "bir şey bulunamadı" diye göstermek
         // yanıltıyordu: hata olarak gösteriyoruz, sebebi ayrıntıda.
         val extracted = runCatching {
-            repository.extract(
-                pair = pair,
-                minDifficulty = _state.value.difficulty,
-                wordLimit = WORD_LIMIT,
-                sentenceLimit = SENTENCE_LIMIT,
-            )
+            repository.extract(pair = pair, wordLimit = WORD_LIMIT)
         }
         val picks = extracted.getOrDefault(emptyList())
         val failure = extracted.exceptionOrNull()
@@ -304,7 +272,7 @@ class SubtitleViewModel @Inject constructor(
             chosen = picks.map { it.text }.toSet(),
             message = when {
                 failure != null -> "Kelimeler seçilemedi."
-                picks.isEmpty() -> "Bu zorlukta bir şey çıkmadı. Zorluğu düşürüp yeniden dene."
+                picks.isEmpty() -> "Bu altyazıda yeni kelime çıkmadı."
                 else -> null
             },
             failed = failure != null,
@@ -353,12 +321,6 @@ class SubtitleViewModel @Inject constructor(
                 _state.value = _state.value.copy(busy = false, step = "", notice = "Eklenemedi, yeniden dene")
                 return@launch
             }
-            val words = picks.count { !it.sentence }
-            val phrases = picks.size - words
-            val what = listOfNotNull(
-                words.takeIf { it > 0 }?.let { "$it kelime" },
-                phrases.takeIf { it > 0 }?.let { "$it ifade" },
-            ).joinToString(" ve ")
             _state.value = _state.value.copy(
                 busy = false,
                 step = "",
@@ -370,7 +332,7 @@ class SubtitleViewModel @Inject constructor(
                 message = null,
                 failed = false,
                 detail = null,
-                notice = "$what eklendi; film Kitaplık'ta da okunabilir",
+                notice = "${picks.size} kelime eklendi; film Kitaplık'ta da okunabilir",
             )
         }
     }
@@ -381,8 +343,5 @@ class SubtitleViewModel @Inject constructor(
          * üç yüz kelime düşerdi ve tekrar programı boğulurdu.
          */
         const val WORD_LIMIT = 40
-
-        /** Bir filmden alınacak en fazla zor cümle. */
-        const val SENTENCE_LIMIT = 15
     }
 }

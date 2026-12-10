@@ -15,15 +15,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,14 +49,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
 import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
@@ -123,7 +120,7 @@ internal fun VocabDeck(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
+                .padding(horizontal = MerkezSpacing.sm, vertical = MerkezSpacing.xxs),
         ) {
             if (state.deck.size > 1) BackSlab()
             SwipeableCard(
@@ -156,6 +153,8 @@ internal fun VocabDeck(
                     }
                 },
                 onLongPress = { onMenu(top) },
+                levelLabel = viewModel.levelLabel(top),
+                exampleHelp = viewModel.rememberExampleHelpers(),
                 onRevealedChange = {
                     open = it
                     onRevealedChange(it)
@@ -205,67 +204,71 @@ private fun BackSlab() {
 /**
  * Kartın altındaki dört karar düğmesi; soldan sağa kaydırma yönleriyle
  * aynı sırada. Tek dolu düğme 'Öğrendim': destenin asıl hedefi o.
+ *
+ * İnce tek sıra (kullanıcı 2026-12-10: "çok yer kaplıyor"): simge adın
+ * yanında, düğme 36 dp. Kart açıkken yalnız simge.
  */
 @Composable
 private fun DecisionBar(enabled: Boolean, compact: Boolean, onDecide: (SwipeDirection) -> Unit) {
     val decision = MaterialTheme.merkezColors
-    Column {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MerkezSpacing.sm, vertical = if (compact) MerkezSpacing.xxs else MerkezSpacing.xs),
-            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
-        ) {
-            val buttonModifier = Modifier
-                .weight(1f)
-                .height(if (compact) 40.dp else MerkezSizes.rowOneLine)
-            FilledTonalButton(
-                onClick = { onDecide(SwipeDirection.Left) },
-                enabled = enabled,
-                modifier = buttonModifier,
-                contentPadding = DecisionPadding,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = decision.decisionStudied.copy(alpha = 0.14f),
-                    contentColor = decision.decisionStudied,
-                ),
-            ) { DecisionLabel(MerkezIcons.ArrowLeft, "Çalıştım", compact) }
-            TextButton(
-                onClick = { onDecide(SwipeDirection.Down) },
-                enabled = enabled,
-                modifier = buttonModifier,
-                contentPadding = DecisionPadding,
-                colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionIgnored),
-            ) { DecisionLabel(MerkezIcons.ArrowDown, "Önemsiz", compact) }
-            Button(
-                onClick = { onDecide(SwipeDirection.Up) },
-                enabled = enabled,
-                modifier = buttonModifier,
-                contentPadding = DecisionPadding,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = decision.decisionLearned,
-                    contentColor = decision.onFill,
-                ),
-            ) { DecisionLabel(MerkezIcons.ArrowUp, "Öğrendim", compact) }
-            TextButton(
-                onClick = { onDecide(SwipeDirection.Right) },
-                enabled = enabled,
-                modifier = buttonModifier,
-                contentPadding = DecisionPadding,
-                colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionLater),
-            ) { DecisionLabel(MerkezIcons.ArrowRight, "Sonra", compact) }
-        }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MerkezSpacing.sm, vertical = MerkezSpacing.xxs),
+        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
+    ) {
+        val buttonModifier = Modifier
+            .weight(1f)
+            .height(BAR_HEIGHT)
+        FilledTonalButton(
+            onClick = { onDecide(SwipeDirection.Left) },
+            enabled = enabled,
+            modifier = buttonModifier,
+            contentPadding = DecisionPadding,
+            colors = ButtonDefaults.filledTonalButtonColors(
+                containerColor = decision.decisionStudied.copy(alpha = 0.14f),
+                contentColor = decision.decisionStudied,
+            ),
+        ) { DecisionLabel(MerkezIcons.ArrowLeft, "Çalıştım", compact) }
+        TextButton(
+            onClick = { onDecide(SwipeDirection.Down) },
+            enabled = enabled,
+            modifier = buttonModifier,
+            contentPadding = DecisionPadding,
+            colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionIgnored),
+        ) { DecisionLabel(MerkezIcons.ArrowDown, "Önemsiz", compact) }
+        Button(
+            onClick = { onDecide(SwipeDirection.Up) },
+            enabled = enabled,
+            modifier = buttonModifier,
+            contentPadding = DecisionPadding,
+            colors = ButtonDefaults.buttonColors(
+                containerColor = decision.decisionLearned,
+                contentColor = decision.onFill,
+            ),
+        ) { DecisionLabel(MerkezIcons.ArrowUp, "Öğrendim", compact) }
+        TextButton(
+            onClick = { onDecide(SwipeDirection.Right) },
+            enabled = enabled,
+            modifier = buttonModifier,
+            contentPadding = DecisionPadding,
+            colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionLater),
+        ) { DecisionLabel(MerkezIcons.ArrowRight, "Sonra", compact) }
     }
 }
 
 private val DecisionPadding = PaddingValues(horizontal = MerkezSpacing.xxs)
+private val BAR_HEIGHT = 36.dp
 
-/** Simge üstte, ad altta: dört düğme dar ekrana yan yana sığsın. */
+/** Simge solda, ad yanında; kart açıkken yalnız simge. */
 @Composable
 private fun DecisionLabel(icon: ImageVector, label: String, compact: Boolean) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, contentDescription = if (compact) label else null, modifier = Modifier.size(MerkezSizes.iconSmall))
-        if (!compact) Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+        if (!compact) {
+            Spacer(Modifier.width(MerkezSpacing.xxs))
+            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
     }
 }
 
@@ -395,6 +398,8 @@ private fun SwipeableCard(
     command: SwipeDirection?,
     onDecide: (SwipeDirection, revealed: Boolean) -> Unit,
     onLongPress: () -> Unit,
+    levelLabel: String?,
+    exampleHelp: com.ahmety.uygulama.core.designsystem.ExampleHelpers,
     onRevealedChange: (Boolean) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -415,7 +420,7 @@ private fun SwipeableCard(
     // Deste boşalıp kart ekrandan kalkınca üstteki seçiciler geri gelsin.
     DisposableEffect(Unit) { onDispose { latestReveal(false) } }
     var offsetX by remember(key) { mutableFloatStateOf(0f) }
-    var offsetY by remember(key) { mutableFloatStateOf(0f) }
+    val offsetY = 0f
     var dismissed by remember(key) { mutableStateOf(false) }
     // Parmak kartın üstündeyken kart parmağı birebir izliyor; bırakınca yay
     // ile dönüyor. Sabit süreli dönüş parmağın arkasından geride kalıyordu.
@@ -429,9 +434,6 @@ private fun SwipeableCard(
     val scrollState = rememberSaveable(key, revealed, saver = ScrollState.Saver) {
         ScrollState(0)
     }
-    // Bu parmak hareketinde metin kaydırıldı mı. Kaydırıldıysa artan dikey
-    // hareket karta geçmiyor.
-    var scrolled by remember(key) { mutableStateOf(false) }
 
     fun fly(direction: SwipeDirection) {
         if (dismissed) return
@@ -445,79 +447,14 @@ private fun SwipeableCard(
         dismissed = true
     }
 
-    /** Dikey fırlatma kararını uygular; hem jestten hem kaydırma artığından çağrılıyor. */
-    fun decideVertical() {
-        when {
-            offsetY < -threshold -> fly(SwipeDirection.Up)
-            offsetY > threshold -> fly(SwipeDirection.Down)
-            else -> offsetY = 0f
-        }
-    }
-
     LaunchedEffect(command) {
         command?.let(::fly)
     }
 
-    /**
-     * Kart açıkken içerik kaydırılabiliyor; ama "öğrendim" ve "önemsiz"
-     * jestleri de dikey. Kaydırmanın **tüketemediği** dikey hareketi buradan
-     * alıyoruz: metin sonuna gelindiğinde ya da zaten sığıyorsa kart hareket
-     * ediyor. Böylece iki davranış da kayboluyor değil, sırayla çalışıyor.
-     */
-    val verticalGestures = remember(key, threshold) {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset {
-                if (dismissed) return Offset.Zero
-                // Kart yalnız parmak ekrandayken hareket ediyor. Parmağı
-                // kaldırdıktan sonraki atalet metnin sonuna çarpınca artığı
-                // karta veriliyordu: kart yukarı kayıp orada kalıyor, sonraki
-                // hareket de onu "öğrendim" sayıyordu.
-                if (source != NestedScrollSource.UserInput) return Offset.Zero
-                // Bu harekette metin kaydırıldıysa artığı karta vermiyoruz.
-                // Uzun bir kartı okuyup sonuna gelince parmağını kaldırmak
-                // "yukarı fırlattım" sayılıyor ve kelime öğrenildiye
-                // gidiyordu.
-                if (consumed.y != 0f) {
-                    scrolled = true
-                    return Offset.Zero
-                }
-                if (scrolled || available.y == 0f) return Offset.Zero
-                dragging = true
-                offsetY += available.y
-                return Offset(0f, available.y)
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                dragging = false
-                if (!dismissed) {
-                    if (scrolled) {
-                        // Kaydırma hareketiydi: kart yerine dönsün.
-                        offsetY = 0f
-                    } else if (offsetY != 0f) {
-                        decideVertical()
-                    }
-                }
-                // Bir sonraki hareket temiz başlasın.
-                scrolled = false
-                return Velocity.Zero
-            }
-
-            /** Atalet bittiğinde kart mutlaka yerinde olsun. */
-            override suspend fun onPostFling(
-                consumed: Velocity,
-                available: Velocity,
-            ): Velocity {
-                dragging = false
-                if (!dismissed) offsetY = 0f
-                scrolled = false
-                return Velocity.Zero
-            }
-        }
-    }
+    // Aşağı-yukarı kaydırma jesti kaldırıldı (kullanıcı 2026-12-10): metni
+    // okurken parmak kayınca kelime "öğrendim" ya da "önemsiz"e gidiyordu.
+    // Dikey hareket artık yalnız kartın metnini kaydırıyor; o iki karar
+    // alttaki düğmelerle veriliyor.
 
     val spec: AnimationSpec<Float> = when {
         reduced -> snap()
@@ -593,7 +530,6 @@ private fun SwipeableCard(
                 translationY = animatedY
                 rotationZ = animatedX / tiltUnit
             }
-            .nestedScroll(verticalGestures)
             .pointerInput(key) {
                 detectDragGestures(
                     onDragStart = { dragging = true },
@@ -613,8 +549,7 @@ private fun SwipeableCard(
                         }
                     },
                     onDrag = { change, dragAmount ->
-                        // Dikeyi tüketmiyoruz: kart açıkken metnin kaydırılması
-                        // ve "öğrendim/önemsiz" jestleri o katmandan geçiyor.
+                        // Dikeyi tüketmiyoruz: kart açıkken metin kaydırılıyor.
                         if (abs(dragAmount.x) > abs(dragAmount.y) || offsetX != 0f) {
                             change.consume()
                             offsetX += dragAmount.x
@@ -646,11 +581,10 @@ private fun SwipeableCard(
                 if (revealed && empty && !enriching) onEnrich?.invoke()
             },
             onLongPress = onLongPress,
-            // Kapalı yüzde de kaydırıcı duruyor. Dikey jestler yalnız
-            // kaydırılabilir bir katmandan geçtiği için, kaydırıcı yokken
-            // "öğrendim" ve "önemsiz" hiç çalışmıyordu.
             scrollState = scrollState,
             onOpenAiSettings = onOpenAiKeys,
+            levelLabel = levelLabel,
+            exampleHelp = exampleHelp,
         )
         label?.let { overlay ->
             Row(

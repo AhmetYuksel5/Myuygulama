@@ -70,9 +70,9 @@ class BookCoverageImpl @Inject constructor(
             for (raw in SubtitleText.tokensOf(paragraph)) {
                 if (raw.length < 2 || raw.contains('\'')) continue
                 val word = if (arabic) ArabicText.normalize(raw) else raw.lowercase()
-                val candidates = if (arabic) ArabicText.stems(word) else SubtitleDifficulty.stems(word)
+                val candidates = if (arabic) ArabicText.stems(word) else WordRank.stems(word)
                 val entry = candidates.firstNotNullOfOrNull { deck[it] }
-                val rank = SubtitleDifficulty.rankOf(word, ranks)
+                val rank = WordRank.rankOf(word, ranks)
                 if (entry == null && rank == null && !arabic && raw.first().isUpperCase()) continue
 
                 counted++

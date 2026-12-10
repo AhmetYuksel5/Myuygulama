@@ -36,6 +36,8 @@ data class WordInfo(
     val collocations: List<Collocation>,
     /** Kullanıcının kart üstünde sorup kaydettiği sorular ve yanıtları. */
     val answers: List<String> = emptyList(),
+    /** Kelimenin dili (ISO kodu); model söylüyor. */
+    val language: String = "",
 )
 
 sealed interface AiResult<out T> {
@@ -84,7 +86,7 @@ class OpenAiClient @Inject constructor(
             passage -> passageInstruction(arabic)
             arabic -> arabicWordInstruction()
             else -> wordInstruction()
-        }
+        } + CARD_TAIL + levelInstruction()
         // Kitabın ya da filmin adı da gidiyor: aynı cümle bir mafya filminde
         // ve bir iş kitabında farklı şey demek olabiliyor, argo ve göndermeler
         // ancak eseri bilerek çözülüyor.
@@ -106,11 +108,22 @@ class OpenAiClient @Inject constructor(
             }
         }
 
-        return when (val result = complete(instruction, userText, json = true, temperature = 0.3)) {
-            is AiResult.Failed -> result
-            is AiResult.Ok -> runCatching { parseWord(word, JSONObject(jsonPart(result.value))) }
-                .getOrElse { AiResult.Failed("Yanıt anlaşılamadı.") }
+        // Anlam Türkçe değil de Arap harfiyle (Farsça) gelirse bir kez daha
+        // isteniyor (kullanıcı 2026-12-10: "bir daha böyle bir şey olmasın").
+        repeat(2) { attempt ->
+            val text = if (attempt == 0) userText else "$userText\n$TURKISH_REMINDER"
+            val parsed = when (val result = complete(instruction, text, json = true, temperature = 0.3)) {
+                is AiResult.Failed -> return result
+                is AiResult.Ok -> runCatching { parseWord(word, JSONObject(jsonPart(result.value))) }
+                    .getOrElse { AiResult.Failed("Yanıt anlaşılamadı.") }
+            }
+            if (parsed !is AiResult.Ok) return parsed
+            val info = parsed.value
+            if (!info.meaning.hasArabicScript()) {
+                return AiResult.Ok(if (arabic) info.copy(language = "ar") else info)
+            }
         }
+        return AiResult.Failed("Anlam Türkçe gelmedi; yeniden dene.")
     }
 
     /**
@@ -230,7 +243,8 @@ class OpenAiClient @Inject constructor(
             append("Do not simply agree with the way the question is framed: if ")
             append("its premise is wrong, say that first. Both readings being ")
             append("possible is also an answer — say which one this line means. ")
-            append("No markdown, no lists, no preamble.")
+            append("No markdown, no lists, no preamble. ")
+            append(levelInstruction())
         }
 
         val userText = buildString {
@@ -601,8 +615,33 @@ class OpenAiClient @Inject constructor(
                 family = family,
                 confusions = confusions,
                 collocations = collocations,
+                language = json.optString("l").trim().lowercase().take(2),
             ),
         )
+    }
+
+    private fun String.hasArabicScript(): Boolean = any { it in '\u0600'..'\u06FF' }
+
+    /**
+     * Her dildeki seviye. Hepsi gidiyor, model girdinin dilini kendisi
+     * bulduğu için hangisini kullanacağını da kendisi seçiyor.
+     */
+    private fun levelInstruction(): String = buildString {
+        append("\nLEARNER LEVEL per source language, 1 = absolute beginner, ")
+        append("10 = near-native: ")
+        append(LearnLanguage.entries.joinToString(", ") { "${it.english} ${settings.level(it)}/10" })
+        append(". Use the level of the input's language and fit EVERYTHING you write ")
+        append("to it — definition, every example sentence, synonyms, antonyms, ")
+        append("related words, look-alikes, word family, collocations and notes. ")
+        append("Levels 1-3: only the most basic, everyday words of that language; ")
+        append("definitions of at most 8 very simple words; examples 4-8 words long, ")
+        append("simple present or past, built from the commonest vocabulary; give ")
+        append("fewer, easier items in every list and skip rare or literary ones; ")
+        append("notes in plain Turkish without grammar terms. ")
+        append("Levels 4-6: ordinary everyday language; examples 6-12 words. ")
+        append("Levels 7-10: natural, idiomatic, rich language; examples up to 16 ")
+        append("words; full lists. ")
+        append("The Turkish meaning is always complete and correct at every level.")
     }
 
     /** `c` alanı: kalıp adı + o kalıptaki kelimeler. */
@@ -936,6 +975,15 @@ class OpenAiClient @Inject constructor(
     }
 
     private companion object {
+        /** Kart yönergelerinin ortak sonu: dil kodu ve Türkçe anlam şartı. */
+        const val CARD_TAIL = "\nALSO add key l = the ISO 639-1 code of the source " +
+            "language (en, de, fr, ar, ru…). The key t is ALWAYS Turkish (Türkçe), " +
+            "written in the Latin alphabet — never Persian, Arabic, Urdu or any other " +
+            "language, whatever the source language is."
+
+        const val TURKISH_REMINDER = "REMINDER: t must be Turkish (Türkçe, Latin " +
+            "alphabet). Your previous answer put Persian or Arabic there."
+
         /**
          * Kartın dili. Kelimenin kendisinden anlaşılıyor: kayıtlara dil alanı
          * eklemek yerine model girdiyle bağlamdan buluyor (Almanca, Fransızca…

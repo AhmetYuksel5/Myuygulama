@@ -133,11 +133,21 @@ fun VocabRoute(
         },
     ) {
         androidx.compose.animation.AnimatedVisibility(visible = !focus) {
-            ModeChips(
-                state = state,
-                onMode = viewModel::setMode,
-                modifier = Modifier.padding(horizontal = MerkezSpacing.gutter),
-            )
+            // Mavi/kırmızı seçimi süzgece girmeden (kullanıcı 2026-12-10):
+            // kip çiplerinin solunda iki renkli nokta.
+            androidx.compose.foundation.layout.Row(
+                modifier = Modifier.padding(start = MerkezSpacing.gutter),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PenDots(pen = state.filter.pen, onPen = viewModel::setPen)
+                ModeChips(
+                    state = state,
+                    onMode = viewModel::setMode,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = MerkezSpacing.xs, end = MerkezSpacing.gutter),
+                )
+            }
         }
         Box(
             modifier = Modifier
@@ -212,6 +222,8 @@ fun VocabRoute(
             onFontScaleChange = viewModel::setFontScale,
             dailyNew = dailyNew,
             onDailyNewChange = viewModel::setDailyNew,
+            levelOf = viewModel::levelOf,
+            onLevelChange = viewModel::setLevel,
             onDismiss = { showSettings = false },
         )
     }
@@ -251,6 +263,8 @@ fun VocabRoute(
             onEdit = { editWord = fresh },
             onMenu = { menuWord = fresh },
             onDismiss = { cardWord = null },
+            levelLabel = viewModel.levelLabel(fresh),
+            exampleHelp = viewModel.rememberExampleHelpers(),
         )
     }
 

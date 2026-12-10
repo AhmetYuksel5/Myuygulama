@@ -111,25 +111,4 @@ object ArabicText {
         "ونه", "ينه", "ات", "ون", "ين", "ان", "هم", "هن", "ها",
         "كم", "كن", "نا", "ته", "تي", "ه", "ك", "ي", "ا",
     )
-
-    /**
-     * Cümle zorluğunda kullanılan yan cümle bağlayıcıları.
-     * İngilizcedeki karşılıklarının yerine geçiyor.
-     */
-    val SUBORDINATORS = setOf(
-        "الذي", "التي", "الذين", "اللاتي", "لان", "لانه", "رغم", "بالرغم",
-        "بينما", "حين", "عندما", "اذا", "لو", "حتي", "كي", "لكي", "الا",
-        "لكن", "ولكن", "بعدما", "قبلما", "منذ", "طالما", "ريثما", "حيث",
-    )
-
-    /**
-     * Ağız ve konuşma dili işaretleri. Altyazılar çoğu zaman Mısır ya da
-     * Şam ağzıyla; bunlar fasih metinde geçmiyor ve öğrenciyi asıl zorlayan
-     * kısım oluyor.
-     */
-    val COLLOQUIAL = setOf(
-        "مش", "ايه", "ليه", "كده", "عشان", "بس", "دلوقتي", "ازاي", "فين",
-        "دي", "ده", "اهو", "خلاص", "يلا", "طيب", "ماشي", "شو", "هيك",
-        "هلق", "منيح", "كتير", "بدي", "بدك", "وين", "ليش", "هاد", "هاي",
-    )
 }
