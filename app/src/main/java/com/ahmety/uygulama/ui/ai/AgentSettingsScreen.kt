@@ -206,7 +206,8 @@ class AgentSettingsViewModel @Inject constructor(
 }
 
 /**
- * Ekran ajanı: hangi yapay zekâ, zamanlanmış görevler, bankalar, harcama.
+ * Ekran ajanı: aç/kapa, hangi yapay zekâ, zamanlanmış görevler, harcama.
+ * Bankalar bölümü kaldırıldı (kullanıcı 2026-12-10): banka uygulamaları ajana hep kapalı.
  *
  * Eski Yapay zekâ sayfasından ayrıldı; anahtarlar 'Anahtarlar ve modeller'
  * sayfasında. Ajan günlüğü ve token ayrıntısı Sorun giderme'de: günlük
@@ -227,6 +228,7 @@ fun AgentSettingsScreen(
     var usageOpen by rememberSaveable { mutableStateOf(false) }
     var mapOpen by rememberSaveable { mutableStateOf(false) }
     var mapClear by rememberSaveable { mutableStateOf(false) }
+    var agentOn by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AgentSwitch.isOn(context)) }
 
     val visibleJobs = state.jobs.filter { it.id !in state.hiddenJobs }
     val claude = state.provider == AgentProvider.CLAUDE
@@ -238,9 +240,19 @@ fun AgentSettingsScreen(
             title = "Ajan",
             info = InfoSpec(
                 title = "Ekran ajanı",
-                text = "Görev verdiğinde ekranı okuyup senin yerine dokunarak ve yazarak uygular. Banka uygulamalarında, izin vermediysen güvenlik için kendiliğinden durur.",
+                text = "Görev verdiğinde ekranı okuyup senin yerine dokunarak ve yazarak uygular. Banka uygulamalarında güvenlik için kendiliğinden durur.",
             ),
         ) {
+            // Ajanı tümden açıp kapatma (kullanıcı 2026-12-10): kapalıyken
+            // kenar hareketi ve kısayol açmıyor, zamanlanmış görevler çalışmıyor.
+            SettingsSwitchRow(
+                title = "Ekran ajanı",
+                checked = agentOn,
+                onCheckedChange = {
+                    agentOn = it
+                    com.ahmety.uygulama.feature.gestures.AgentSwitch.set(context, it)
+                },
+            )
             SettingsSegmentedRow(
                 title = "Hangi yapay zekâ",
                 options = AgentProvider.entries,
@@ -306,24 +318,6 @@ fun AgentSettingsScreen(
                         }
                     },
                 )
-            }
-        }
-
-        settingsGroup(
-            key = "bankalar",
-            title = "Bankalar",
-        ) {
-            val banks = state.banks
-            when {
-                banks == null -> Unit
-                banks.isEmpty() -> InlineEmpty("Telefonda banka uygulaması bulunamadı", modifier = Modifier.settingsRow())
-                else -> banks.forEach { bank ->
-                    BankSwitchRow(
-                        bank = bank,
-                        checked = bank.pkg in state.allowedBanks,
-                        onCheckedChange = { viewModel.setBank(bank.pkg, it) },
-                    )
-                }
             }
         }
 

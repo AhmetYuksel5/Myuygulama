@@ -447,7 +447,7 @@ internal object ScreenAsk {
         ).apply { visibility = View.GONE }
         trailingBox.addView(copy)
         trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
-        if (ScreenAskSettings.showAgent(service)) {
+        if (ScreenAskSettings.showAgent(service) && ScreenAgent.isEnabled(service)) {
             // Yazılı hap yerine sade simge; başlık satırı kısalıyor.
             val agentButton = OverlayStyle.compactIcon(
                 OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_agent, "Ekran ajanını aç", {

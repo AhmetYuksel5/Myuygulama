@@ -48,6 +48,19 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import com.ahmety.uygulama.core.designsystem.R as DsR
 
+/** Ekran ajanının aç/kapa anahtarı; Ekran ajanı sayfasından değişiyor (kullanıcı 2026-12-10). */
+object AgentSwitch {
+    private const val PREFS = "merkez_ajan_anahtari"
+    private const val KEY = "acik"
+
+    fun isOn(context: android.content.Context): Boolean =
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(KEY, true)
+
+    fun set(context: android.content.Context, on: Boolean) {
+        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putBoolean(KEY, on).apply()
+    }
+}
+
 /**
  * Bilgisayarsız ekran kontrol ajanı.
  *
@@ -95,8 +108,15 @@ internal object ScreenAgent {
     /** Ajan o an bir görevi yürütüyor mu. */
     val active: Boolean get() = running
 
+    fun isEnabled(context: android.content.Context): Boolean = AgentSwitch.isOn(context)
+
     fun open(service: AccessibilityService): Boolean {
         UpdatePing.kick(service)
+        // Kapalıyken yeni görev açılmıyor; sürmekte olanı durdurmak yine mümkün.
+        if (!isEnabled(service) && !running) {
+            OverlayStyle.toast(service, "Ekran ajanı kapalı. Ekran ajanı ayarlarından açabilirsin.")
+            return false
+        }
         if (running) {
             stop(service, showCard = true)
             return true

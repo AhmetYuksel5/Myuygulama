@@ -259,7 +259,9 @@ object AgentScheduler {
 class AgentAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getLongExtra(AgentScheduler.EXTRA_ID, -1L)
-        if (id >= 0) AgentScheduler.fire(context, id)
+        // Ajan kapalıyken zamanlanmış görev çalışmıyor; alarm yerinde kalıyor,
+        // yeniden açılınca kaldığı yerden devam ediyor.
+        if (id >= 0 && ScreenAgent.isEnabled(context)) AgentScheduler.fire(context, id)
     }
 }
 
