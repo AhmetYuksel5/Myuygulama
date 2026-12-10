@@ -18,7 +18,7 @@ import android.view.Display
  * saklanıyor. Yalnız bellekte: diske yazılmıyor, servis kapanınca gidiyor.
  * Banka gibi görüntü vermeyen uygulamalarda simge gösteriliyor.
  */
-internal object AppThumbnails {
+object AppThumbnails {
 
     private val handler = Handler(Looper.getMainLooper())
     private val cache = object : LruCache<String, Bitmap>(MAX_ITEMS) {}
@@ -72,7 +72,7 @@ internal object AppThumbnails {
      * Ekranı şimdi çeker. [onDone] çekilen görüntüyle çağrılıyor; çekilemezse
      * (sınır, güvenli pencere, eski sürüm) elde ne varsa onunla.
      */
-    fun capture(service: AccessibilityService, onDone: ((Bitmap?) -> Unit)? = null) {
+    fun capture(service: AccessibilityService, retried: Boolean = false, onDone: ((Bitmap?) -> Unit)? = null) {
         val top = AppHistory.snapshot(service, 1).firstOrNull()
         val rawPkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
         // WebAPK (Yeşil Temizlik vb.) pencerelerinde rootInActiveWindow bazen
@@ -80,13 +80,14 @@ internal object AppThumbnails {
         val pkg = AppHistory.appFor(service, rawPkg)
             ?: top?.takeIf { it.startsWith("org.chromium.webapk.") }
         val fallback: () -> Unit = { onDone?.invoke(pkg?.let { get(service, it) }) }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || pkg == null) return fallback()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return note(service, "Android 11 altı: çekilemez").let { fallback() }
+        if (pkg == null) return note(service, "Atlandı: öndeki uygulama bilinmiyor ($rawPkg)").let { fallback() }
         // Kendi overlay panellerimiz açıkken onların görüntüsünü çekmeyelim.
         if (RecentAppsPanel.showing || ClipboardPanel.showing) return fallback()
         // Sistem erişilebilirlik görüntüsünü saniyede bir ile sınırlıyor.
         val now = SystemClock.uptimeMillis()
         if (now - lastShot < MIN_GAP_MS) return fallback()
-        if (top != pkg) return fallback()
+        if (top != pkg) return note(service, "Atlandı: sıra başı $top, öndeki $pkg").let { fallback() }
         lastShot = now
         runCatching {
             service.takeScreenshot(
@@ -110,17 +111,61 @@ internal object AppThumbnails {
                         if (small != null) {
                             cache.put(pkg, small)
                             save(service, pkg, small)
+                            note(service, "Çekildi: $pkg")
+                        } else {
+                            note(service, "Çekildi ama görüntü işlenemedi: $pkg")
                         }
                         onDone?.invoke(small ?: get(service, pkg))
                     }
 
-                    override fun onFailure(errorCode: Int) = fallback()
+                    override fun onFailure(errorCode: Int) {
+                        note(service, "Telefon reddetti: $pkg, ${errorName(errorCode)}")
+                        // "Çok sık" ret: bazı telefonlar (Samsung) sınırı daha
+                        // sıkı uyguluyor; bir kez biraz sonra yeniden deneniyor.
+                        if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && !retried && onDone == null) {
+                            handler.postDelayed({ capture(service, retried = true) }, RETRY_MS)
+                        }
+                        fallback()
+                    }
                 },
             )
-        }.onFailure { fallback() }
+        }.onFailure {
+            note(service, "Çekim hatası: ${it.javaClass.simpleName}")
+            fallback()
+        }
     }
 
+    private fun errorName(code: Int): String = when (code) {
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR -> "iç hata (1)"
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_NO_ACCESSIBILITY_ACCESS -> "yetki yok (2)"
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT -> "çok sık (3)"
+        AccessibilityService.ERROR_TAKE_SCREENSHOT_INVALID_DISPLAY -> "ekran geçersiz (4)"
+        5 -> "pencere geçersiz (5)"
+        6 -> "güvenli pencere, uygulama izin vermiyor (6)"
+        else -> "kod $code"
+    }
+
+    /**
+     * Son görüntü denemelerinin kısa kaydı; Sorun giderme'de gösteriliyor.
+     * Bazı telefonlarda (arkadaşın Samsung'u, kullanıcı 2026-12-10) kartlarda
+     * hiç görüntü çıkmıyordu; sebebi tahmin değil bu kayıttan okunsun.
+     */
+    private fun note(context: android.content.Context, line: String) {
+        val prefs = context.getSharedPreferences(LOG_PREFS, android.content.Context.MODE_PRIVATE)
+        val time = java.text.SimpleDateFormat("dd.MM HH:mm:ss", java.util.Locale.forLanguageTag("tr")).format(java.util.Date())
+        val lines = (listOf("$time  $line") + prefs.getString(LOG_KEY, "").orEmpty().lines().filter { it.isNotBlank() }).take(LOG_LINES)
+        prefs.edit().putString(LOG_KEY, lines.joinToString("\n")).apply()
+    }
+
+    /** Sorun giderme için: son denemeler, en yenisi üstte. */
+    fun log(context: android.content.Context): String =
+        context.getSharedPreferences(LOG_PREFS, android.content.Context.MODE_PRIVATE).getString(LOG_KEY, "").orEmpty()
+
     private const val MAX_ITEMS = 12
+    private const val RETRY_MS = 1_500L
+    private const val LOG_PREFS = "merkez_kucuk_resim"
+    private const val LOG_KEY = "kayit"
+    private const val LOG_LINES = 12
     private const val THUMB_MIN_WIDTH = 360
     private const val SETTLE_MS = 900L
     private const val MIN_GAP_MS = 1_200L
