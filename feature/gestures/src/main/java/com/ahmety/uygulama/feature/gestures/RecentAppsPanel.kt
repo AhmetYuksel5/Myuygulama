@@ -106,16 +106,27 @@ internal object RecentAppsPanel {
         if (opening) return true
         if (current != null) {
             opening = true
-            AppThumbnails.capture(service) {
-                opening = false
-                present(service)
+            var done = false
+            val go = {
+                if (!done) {
+                    done = true
+                    openTimeout?.let { handler.removeCallbacks(it) }
+                    opening = false
+                    present(service)
+                }
             }
+            // Görüntü isteği hiç dönmezse panel "açılıyor"da kilitli kalıp bir
+            // daha açılmıyordu; en geç 1,5 sn sonra görüntüsüz açılıyor.
+            openTimeout = Runnable { go() }
+            handler.postDelayed(openTimeout!!, OPEN_TIMEOUT_MS)
+            AppThumbnails.capture(service) { go() }
             return true
         }
         return present(service)
     }
 
     private var opening = false
+    private var openTimeout: Runnable? = null
 
     private fun present(service: AccessibilityService): Boolean {
         if (root != null) return true
@@ -200,6 +211,8 @@ internal object RecentAppsPanel {
             blurView = frame
         }.isSuccess
         if (shown) {
+            covered = false
+            baselineSystem = largeSystemWindows(service)
             // Kenar şeritleri ve imleç panelin üstünde: kenardan geri hareketi çalışsın.
             QuickCursorService.raise()
             if (animate(service)) {
@@ -222,6 +235,30 @@ internal object RecentAppsPanel {
     }
 
     private var covered = false
+
+    /** Panel açılırken ekranda zaten olan büyük sistem pencereleri; bunlar sayılmıyor. */
+    private var baselineSystem: Set<Int> = emptySet()
+
+    /**
+     * Ekranı belirgin kaplayan sistem pencereleri (bildirim çubuğu, kontrol
+     * merkezi, ekran görüntüsü önizlemesi). Geniş olması da şart: Honor'da
+     * hareketle gezinmede kenarlarda boydan boya ince sistem pencereleri var;
+     * yalnız yüksekliğe bakınca panel açılır açılmaz kendini gizliyordu
+     * (kullanıcı 2026-12-10: "son uygulamalar çalışmıyor").
+     */
+    private fun largeSystemWindows(service: AccessibilityService): Set<Int> = runCatching {
+        val m = service.resources.displayMetrics
+        val r = android.graphics.Rect()
+        service.windows.filter { w ->
+            if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@filter false
+            w.getBoundsInScreen(r)
+            r.width() > m.widthPixels * 0.5f && r.height() > m.heightPixels * 0.15f
+        }.map { it.id }.toSet()
+    }.getOrDefault(emptySet())
+
+    /** Panel açıldıktan sonra yeni bir büyük sistem penceresi belirdi mi. */
+    fun newSystemPanel(service: AccessibilityService): Boolean =
+        (largeSystemWindows(service) - baselineSystem).isNotEmpty()
 
     /**
      * Sistem panelleri (bildirim çubuğu, kontrol merkezi, ekran görüntüsü
@@ -1079,6 +1116,7 @@ internal object RecentAppsPanel {
     private const val UNDO_MS = 4000L
     private const val BLUR_DP = 40
     private const val BG_BLUR = 75f
+    private const val OPEN_TIMEOUT_MS = 1_500L
     private const val SCRIM_MS = 280L
     private const val CARD_MS = 380L
     private const val STAGGER_MS = 30L
