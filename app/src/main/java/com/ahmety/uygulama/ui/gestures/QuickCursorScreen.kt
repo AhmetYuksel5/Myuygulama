@@ -348,7 +348,7 @@ internal fun FloatingButtonControls() {
         },
     )
             SettingsSliderRow(
-                title = "Tutamak genişliği",
+                title = "Genişlik",
                 value = barWidth.toFloat(),
                 onValueChange = { barWidth = it.roundToInt() },
                 onValueChangeFinished = { settings.handleWidthDp = barWidth },
@@ -359,7 +359,7 @@ internal fun FloatingButtonControls() {
                 endLabel = "Geniş",
             )
             SettingsSliderRow(
-                title = "Tutamak kalınlığı",
+                title = "Kalınlık",
                 value = barHeight.toFloat(),
                 onValueChange = { barHeight = it.roundToInt() },
                 onValueChangeFinished = { settings.handleHeightDp = barHeight },
