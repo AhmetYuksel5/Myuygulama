@@ -114,7 +114,7 @@ fun ShortcutsScreen(
     }
 
     MerkezScreen(
-        title = "Kısayol çubuğu",
+        title = "Yüzen buton",
         onBack = onBack,
         modifier = modifier,
         floatingActionButton = {
@@ -128,6 +128,10 @@ fun ShortcutsScreen(
             }
         },
     ) {
+        // Yüzen butonun kendi aç/kapa ve görünüm ayarları (kullanıcı 2026-12-10).
+        settingsGroup(key = "button", title = "Görünüm") {
+            FloatingButtonControls()
+        }
         item(key = "intro") {
             Text(
                 "Tutamağa hızlıca iki kez dokununca açılır.",

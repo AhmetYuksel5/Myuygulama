@@ -92,6 +92,9 @@ fun MoreScreen(
 
     var attention by remember { mutableStateOf(readMoreAttention(context)) }
     var takvimAcik by remember { mutableStateOf(TakvimBildirimi.acikMi(context)) }
+    var otomatikGuncelleme by remember {
+        mutableStateOf(com.ahmety.uygulama.ui.update.UpdateChecker.autoUpdate(context))
+    }
 
     // İzin ve hizmet sistem ayarlarında değişiyor; kullanıcı oradan
     // döndüğünde kart eski durumu göstermesin.
@@ -259,6 +262,12 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.CLIPBOARD) },
             )
             SettingsNavRow(
+                title = "Son uygulamalar",
+                icon = MerkezIcons.Cards,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.RECENTS) },
+            )
+            SettingsNavRow(
                 title = "Önceki uygulama",
                 icon = MerkezIcons.Swap,
                 iconTone = IconTone.Primary,
@@ -307,6 +316,18 @@ fun MoreScreen(
                     onClick = { onNavigate(Route.PERMISSIONS) },
                 )
             }
+            // Kapalıyken arka planda denetim, kendiliğinden kurulum, güncelleme
+            // bildirimleri ve açılış penceresi yok (kullanıcı 2026-12-10).
+            SettingsSwitchRow(
+                title = "Otomatik güncelleme",
+                icon = MerkezIcons.Refresh,
+                iconTone = IconTone.Neutral,
+                checked = otomatikGuncelleme,
+                onCheckedChange = {
+                    otomatikGuncelleme = it
+                    com.ahmety.uygulama.ui.update.UpdateChecker.setAutoUpdate(context, it)
+                },
+            )
             SettingsNavRow(
                 title = "Eşitleme",
                 icon = MerkezIcons.Sync,

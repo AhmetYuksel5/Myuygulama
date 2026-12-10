@@ -79,16 +79,10 @@ fun QuickCursorScreen(
 ) {
     val context = LocalContext.current
     val settings = remember { QuickCursorSettings(context) }
-    val screenHeightDp = LocalConfiguration.current.screenHeightDp
 
     var serviceEnabled by remember { mutableStateOf(QuickCursorSettings.isServiceEnabled(context)) }
     var enabled by remember { mutableStateOf(settings.enabled) }
-    var barWidth by remember { mutableIntStateOf(settings.handleWidthDp) }
-    var barHeight by remember { mutableIntStateOf(settings.handleHeightDp) }
-    var opacity by remember { mutableIntStateOf(settings.opacityPercent) }
     var sensitivityTimes10 by remember { mutableIntStateOf((settings.sensitivity * 10).roundToInt()) }
-    var offset by remember { mutableIntStateOf(settings.bottomOffsetDp) }
-    var centerOffset by remember { mutableIntStateOf(settings.centerOffsetDp) }
     var izRengi by remember { mutableIntStateOf(settings.izRengi) }
     var marker by remember { mutableIntStateOf(settings.marker) }
     var edgeActions by remember { mutableStateOf(settings.edgeActions) }
@@ -118,7 +112,7 @@ fun QuickCursorScreen(
 
         settingsGroup(key = "cursor", title = "İmleç") {
             SettingsSwitchRow(
-                title = "Tek elle imleci göster",
+                title = "Yüzen butonu göster",
                 checked = enabled,
                 onCheckedChange = {
                     enabled = it
@@ -133,76 +127,11 @@ fun QuickCursorScreen(
                         "ister; ekran içeriğini okumaz.",
                 ),
             )
-        }
-
-        settingsGroup(
-            key = "handle",
-            title = "Tutamak",
-            info = InfoSpec(
-                title = "Tutamağın yeri",
-                text = "Tutamağa uzun basıp sürükleyerek de yerini değiştirebilirsin. " +
-                    "Alttan uzaklık en küçükken ekranın tam dibinde durur.",
-            ),
-        ) {
-            SettingsSliderRow(
-                title = "Tutamak genişliği",
-                value = barWidth.toFloat(),
-                onValueChange = { barWidth = it.roundToInt() },
-                onValueChangeFinished = { settings.handleWidthDp = barWidth },
-                valueRange = 60f..320f,
-                step = 10f,
-                valueLabel = { MerkezFormat.word(it.roundToInt(), 60..320, GENISLIK_SOZLERI) },
-                startLabel = "Dar",
-                endLabel = "Geniş",
-            )
-            SettingsSliderRow(
-                title = "Tutamak kalınlığı",
-                value = barHeight.toFloat(),
-                onValueChange = { barHeight = it.roundToInt() },
-                onValueChangeFinished = { settings.handleHeightDp = barHeight },
-                valueRange = 8f..56f,
-                step = 2f,
-                valueLabel = { MerkezFormat.word(it.roundToInt(), 8..56, KALINLIK_SOZLERI) },
-                startLabel = "İnce",
-                endLabel = "Kalın",
-            )
-            SettingsSliderRow(
-                title = "Alttan uzaklık",
-                value = offset.toFloat(),
-                onValueChange = { offset = it.roundToInt() },
-                onValueChangeFinished = { settings.bottomOffsetDp = offset },
-                valueRange = 0f..1200f,
-                step = 10f,
-                // Ham ölçü yerine ekranın ne kadar yukarısında olduğu: "%12".
-                valueLabel = {
-                    val v = it.roundToInt()
-                    if (v == 0) "Dipte" else MerkezFormat.screenShare(v, screenHeightDp)
-                },
-                startLabel = "Dipte",
-                endLabel = "Yukarıda",
-            )
-            SettingsSliderRow(
-                title = "Yatay yer",
-                value = centerOffset.toFloat(),
-                onValueChange = { centerOffset = it.roundToInt() },
-                onValueChangeFinished = { settings.centerOffsetDp = centerOffset },
-                valueRange = -300f..300f,
-                step = 10f,
-                // Eksi sola, artı sağa kaydırıyor (servis böyle okuyor).
-                valueLabel = { MerkezFormat.position(it.roundToInt(), "Solda", "Sağda", limit = 300) },
-                startLabel = "Solda",
-                endLabel = "Sağda",
-            )
-            SettingsSliderRow(
-                title = "Görünürlük",
-                value = opacity.toFloat(),
-                onValueChange = { opacity = it.roundToInt() },
-                onValueChangeFinished = { settings.opacityPercent = opacity },
-                valueRange = 0f..100f,
-                step = 1f,
-                valueLabel = { MerkezFormat.percent(it.roundToInt()) },
-                startLabel = "Görünmez",
-                endLabel = "Belirgin",
+            // Tutamak = yüzen buton; görünüm ayarları kendi sayfasında (kullanıcı 2026-12-10).
+            SettingsNavRow(
+                title = "Yüzen buton ayarları",
+                onClick = onOpenShortcuts,
+                icon = MerkezIcons.Apps,
             )
         }
 
@@ -307,24 +236,6 @@ fun QuickCursorScreen(
                 dependent = true,
             )
         }
-
-        settingsGroup(key = "related", title = "İlgili") {
-            SettingsNavRow(
-                title = "Kısayol çubuğu",
-                onClick = onOpenShortcuts,
-                icon = MerkezIcons.Apps,
-            )
-            SettingsNavRow(
-                title = "Sesli yazma",
-                onClick = onOpenVoice,
-                icon = MerkezIcons.Mic,
-            )
-            SettingsNavRow(
-                title = "Uygulama geçişi",
-                onClick = onOpenAppSwitch,
-                icon = MerkezIcons.Swap,
-            )
-        }
     }
 }
 
@@ -410,4 +321,90 @@ private fun MarkerTiles(selected: Int, accent: Int, onSelect: (Int) -> Unit) {
             }
         }
     }
+}
+
+/**
+ * Yüzen butonun (imlecin tutamağı) açma anahtarı ve görünüm ayarları.
+ * Yüzen buton sayfasında duruyor; Tek elle imleç sayfası buraya yönlendiriyor
+ * (kullanıcı 2026-12-10).
+ */
+@Composable
+internal fun FloatingButtonControls() {
+    val context = LocalContext.current
+    val settings = remember { QuickCursorSettings(context) }
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp
+    var shown by remember { mutableStateOf(settings.enabled) }
+    var barWidth by remember { mutableIntStateOf(settings.handleWidthDp) }
+    var barHeight by remember { mutableIntStateOf(settings.handleHeightDp) }
+    var opacity by remember { mutableIntStateOf(settings.opacityPercent) }
+    var offset by remember { mutableIntStateOf(settings.bottomOffsetDp) }
+    var centerOffset by remember { mutableIntStateOf(settings.centerOffsetDp) }
+    SettingsSwitchRow(
+        title = "Yüzen butonu göster",
+        checked = shown,
+        onCheckedChange = {
+            shown = it
+            settings.enabled = it
+        },
+    )
+            SettingsSliderRow(
+                title = "Tutamak genişliği",
+                value = barWidth.toFloat(),
+                onValueChange = { barWidth = it.roundToInt() },
+                onValueChangeFinished = { settings.handleWidthDp = barWidth },
+                valueRange = 60f..320f,
+                step = 10f,
+                valueLabel = { MerkezFormat.word(it.roundToInt(), 60..320, GENISLIK_SOZLERI) },
+                startLabel = "Dar",
+                endLabel = "Geniş",
+            )
+            SettingsSliderRow(
+                title = "Tutamak kalınlığı",
+                value = barHeight.toFloat(),
+                onValueChange = { barHeight = it.roundToInt() },
+                onValueChangeFinished = { settings.handleHeightDp = barHeight },
+                valueRange = 8f..56f,
+                step = 2f,
+                valueLabel = { MerkezFormat.word(it.roundToInt(), 8..56, KALINLIK_SOZLERI) },
+                startLabel = "İnce",
+                endLabel = "Kalın",
+            )
+            SettingsSliderRow(
+                title = "Alttan uzaklık",
+                value = offset.toFloat(),
+                onValueChange = { offset = it.roundToInt() },
+                onValueChangeFinished = { settings.bottomOffsetDp = offset },
+                valueRange = 0f..1200f,
+                step = 10f,
+                // Ham ölçü yerine ekranın ne kadar yukarısında olduğu: "%12".
+                valueLabel = {
+                    val v = it.roundToInt()
+                    if (v == 0) "Dipte" else MerkezFormat.screenShare(v, screenHeightDp)
+                },
+                startLabel = "Dipte",
+                endLabel = "Yukarıda",
+            )
+            SettingsSliderRow(
+                title = "Yatay yer",
+                value = centerOffset.toFloat(),
+                onValueChange = { centerOffset = it.roundToInt() },
+                onValueChangeFinished = { settings.centerOffsetDp = centerOffset },
+                valueRange = -300f..300f,
+                step = 10f,
+                // Eksi sola, artı sağa kaydırıyor (servis böyle okuyor).
+                valueLabel = { MerkezFormat.position(it.roundToInt(), "Solda", "Sağda", limit = 300) },
+                startLabel = "Solda",
+                endLabel = "Sağda",
+            )
+            SettingsSliderRow(
+                title = "Görünürlük",
+                value = opacity.toFloat(),
+                onValueChange = { opacity = it.roundToInt() },
+                onValueChangeFinished = { settings.opacityPercent = opacity },
+                valueRange = 0f..100f,
+                step = 1f,
+                valueLabel = { MerkezFormat.percent(it.roundToInt()) },
+                startLabel = "Görünmez",
+                endLabel = "Belirgin",
+            )
 }

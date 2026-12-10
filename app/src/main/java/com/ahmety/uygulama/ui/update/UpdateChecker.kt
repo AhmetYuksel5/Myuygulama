@@ -270,7 +270,12 @@ class UpdateChecker @Inject constructor(
      * yalnız sormadan kurulabildiğinde çalışıyordu; güncellemeler elle
      * kurulduğu için bu hiç sağlanmadı ve ne kurulum ne bildirim geldi.
      */
+    fun autoUpdateEnabled(): Boolean = autoUpdate(context)
+
     fun updateInBackground() {
+        // Kullanıcı otomatik güncellemeyi kapattıysa arka planda ne denetim,
+        // ne indirme, ne bildirim (kullanıcı 2026-12-10).
+        if (!autoUpdate(context)) return
         if (!busy.compareAndSet(false, true)) return
         backgroundScope.launch {
             try {
@@ -341,6 +346,15 @@ class UpdateChecker @Inject constructor(
 
     internal companion object {
         const val CACHE_PREFS = "guncelleme_onbellek"
+        private const val KEY_AUTO = "otomatik"
+
+        /** Otomatik güncelleme ve güncelleme bildirimleri açık mı; elle denetleme hep çalışır. */
+        fun autoUpdate(context: Context): Boolean =
+            context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO, true)
+
+        fun setAutoUpdate(context: Context, on: Boolean) {
+            context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_AUTO, on).apply()
+        }
         const val NOTIFY_EVERY_MS = 6 * 3_600_000L
         const val RELEASES_URL =
             "https://api.github.com/repos/AhmetYuksel5/Myuygulama/releases/latest"

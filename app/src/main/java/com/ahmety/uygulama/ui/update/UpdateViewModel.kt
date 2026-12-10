@@ -94,6 +94,8 @@ class UpdateViewModel @Inject constructor(
      * saatlik sınırı dolmasın.
      */
     fun checkOnLaunch() {
+        // Otomatik güncelleme kapalıysa açılışta "Yeni güncelleme var" penceresi yok.
+        if (!checker.autoUpdateEnabled()) return
         if (System.currentTimeMillis() - dismissedAt < REPROMPT_MS) return
         if (_uiState.value.promptOnLaunch || _uiState.value.downloadProgress != null) return
         viewModelScope.launch {

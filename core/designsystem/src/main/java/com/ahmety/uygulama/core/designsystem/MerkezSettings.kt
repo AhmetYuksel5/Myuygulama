@@ -791,9 +791,12 @@ fun SettingsSliderRow(
             Box(Modifier.fillMaxWidth().padding(top = MerkezSpacing.xs)) { preview() }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            // Uç adları ("Dar", "Geniş") altta ayrı satır olarak yer kaplıyordu
+            // (kullanıcı 2026-12-10); − / + düğmelerinin adı oldular, anlam
+            // sağ üstteki değer yazısından okunuyor.
             RepeatButton(
                 icon = MerkezIcons.Minus,
-                contentDescription = "Azalt",
+                contentDescription = startLabel,
                 enabled = enabled && current > valueRange.start,
                 tonal = false,
                 onStep = { change(snapValue(current - buttonStep, valueRange, step)) },
@@ -812,26 +815,11 @@ fun SettingsSliderRow(
             )
             RepeatButton(
                 icon = MerkezIcons.Add,
-                contentDescription = "Artır",
+                contentDescription = endLabel,
                 enabled = enabled && current < valueRange.endInclusive,
                 tonal = false,
                 onStep = { change(snapValue(current + buttonStep, valueRange, step)) },
                 onRelease = { finished?.invoke() },
-            )
-        }
-        Row(Modifier.fillMaxWidth().padding(horizontal = MerkezSizes.touch)) {
-            Text(
-                startLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                endLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f),
             )
         }
     }

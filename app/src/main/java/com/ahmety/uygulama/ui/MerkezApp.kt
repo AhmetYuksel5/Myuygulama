@@ -109,7 +109,7 @@ private const val ARTICLE_ROUTE = "article"
 private val MORE_ROUTES = setOf(
     Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
     Route.SCREEN_ASK, Route.APPEARANCE,
-    Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.APP_SWITCH, Route.VOICE, Route.CLIPBOARD,
+    Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.APP_SWITCH, Route.RECENTS, Route.VOICE, Route.CLIPBOARD,
     Route.CALLS, Route.FILTER, Route.TROUBLESHOOT,
 )
 
@@ -384,6 +384,7 @@ fun MerkezApp(
                     }
                     composable(Route.SHORTCUTS) { ShortcutsScreen(onBack = back) }
                     composable(Route.APP_SWITCH) { AppSwitchScreen(onBack = back) }
+                    composable(Route.RECENTS) { AppSwitchScreen(onBack = back, recentsOnly = true) }
                     composable(Route.VOICE) {
                         VoiceTypingScreen(
                             onBack = back,

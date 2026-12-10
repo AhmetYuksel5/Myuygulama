@@ -33,6 +33,7 @@ object MerkezDeepLink {
         const val CURSOR = "cursor"
         const val SHORTCUTS = "kisayollar"
         const val APP_SWITCH = "uygulama_gecisi"
+        const val RECENTS = "son_uygulamalar"
         const val VOICE = "sesli_yazma"
         const val CLIPBOARD = "pano"
         const val CALLS = "aramalar"

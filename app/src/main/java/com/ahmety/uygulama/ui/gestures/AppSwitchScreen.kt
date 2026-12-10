@@ -40,6 +40,9 @@ import com.ahmety.uygulama.feature.gestures.ShizukuCloser
 fun AppSwitchScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    // Ayarlar'daki "Son uygulamalar" satırı yalnız bu bölümü açıyor
+    // (kullanıcı 2026-12-10: "diğerleri gibi gözüksün, aç kapa yapılabilsin").
+    recentsOnly: Boolean = false,
 ) {
     val context = LocalContext.current
     val gestureSettings = remember { GestureSettings(context) }
@@ -66,7 +69,7 @@ fun AppSwitchScreen(
         }
     }
 
-    MerkezScreen(title = "Uygulama geçişi", onBack = onBack, modifier = modifier) {
+    MerkezScreen(title = if (recentsOnly) "Son uygulamalar" else "Uygulama geçişi", onBack = onBack, modifier = modifier) {
         settingsGroup(key = "recents", title = "Son uygulamalar") {
             SettingsSwitchRow(
                 title = "Kendi son uygulamalar panelini kullan",
@@ -121,7 +124,7 @@ fun AppSwitchScreen(
                 },
             )
         }
-        settingsGroup(key = "previous", title = "Önceki uygulama") {
+        if (!recentsOnly) settingsGroup(key = "previous", title = "Önceki uygulama") {
             SettingsSegmentedRow(
                 title = "Kaç uygulama arasında geçilsin",
                 options = listOf(2, 3, 4),

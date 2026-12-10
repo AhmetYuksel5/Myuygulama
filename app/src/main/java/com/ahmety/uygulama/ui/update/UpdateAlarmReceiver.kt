@@ -56,7 +56,7 @@ class UpdatedReceiver : BroadcastReceiver() {
         val checker = UpdateChecker(context.applicationContext)
         val prefs = context.getSharedPreferences(UpdateChecker.CACHE_PREFS, Context.MODE_PRIVATE)
         val silent = prefs.getLong("silent_code", 0L)
-        if (silent != 0L && silent == checker.currentVersionCode()) {
+        if (silent != 0L && silent == checker.currentVersionCode() && UpdateChecker.autoUpdate(context)) {
             InstallResultReceiver.notifyUpdated(context, checker.currentVersionName())
         }
         prefs.edit().remove("silent_code").apply()
