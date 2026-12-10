@@ -59,7 +59,8 @@ internal object ScreenNumbers {
 
     // ---- Numaraları bulma ----
 
-    private fun collect(service: AccessibilityService): List<String> {
+    /** Ekrandaki numaralar; kısayol çubuğu açılırken de okunuyor (kullanıcı 2026-12-10). */
+    internal fun collect(service: AccessibilityService): List<String> {
         val text = StringBuilder()
         val roots = runCatching { service.windows }.getOrNull().orEmpty()
             .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -209,6 +210,14 @@ internal object ScreenNumbers {
         }
         QuickCursorService.raise()
     }
+
+    /** Numarayı arama ekranında açar. */
+    internal fun dial(service: AccessibilityService, number: String) {
+        open(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")), "Arama başlatılamadı.")
+    }
+
+    /** WhatsApp'ta (yoksa tarayıcıda) bu numarayla sohbeti açar. */
+    internal fun whatsApp(service: AccessibilityService, number: String) = openWhatsApp(service, number, WHATSAPP)
 
     private fun openWhatsApp(service: AccessibilityService, number: String, pkg: String) {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${forWhatsApp(number)}"))

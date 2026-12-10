@@ -48,6 +48,9 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         val p = OverlayStyle.palette(service)
         val items = ShortcutStore(service).items
         fun dp(v: Number) = OverlayStyle.dp(service, v)
+        // Ekrandaki numaralar panel çizilmeden okunuyor (panelin yazıları
+        // karışmasın); "Numaralar"a basmadan görünsünler (kullanıcı 2026-12-10).
+        val numbers = runCatching { ScreenNumbers.collect(service) }.getOrDefault(emptyList()).take(NUMBERS_IN_PANEL)
 
         val frame = object : FrameLayout(service) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -107,6 +110,52 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             LinearLayout.LayoutParams(dp(OverlayStyle.Size.TOUCH), dp(OverlayStyle.Size.TOUCH)),
         )
         card.addView(header)
+
+        numbers.forEach { number ->
+            val row = LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            row.addView(
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, ScreenNumbers.pretty(number), maxLines = 1).apply {
+                    fontFeatureSettings = "tnum"
+                },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            row.addView(
+                OverlayStyle.chip(service, p, "Ara", icon = R.drawable.mz_ic_phone) {
+                    hide()
+                    ScreenNumbers.dial(service, number)
+                }.apply { contentDescription = "${ScreenNumbers.pretty(number)} numarasını ara" },
+            )
+            row.addView(
+                OverlayStyle.chip(service, p, "WhatsApp", icon = R.drawable.mz_ic_chat) {
+                    hide()
+                    ScreenNumbers.whatsApp(service, number)
+                }.apply {
+                    contentDescription = "${ScreenNumbers.pretty(number)} numarasına WhatsApp'tan yaz"
+                    (layoutParams as? ViewGroup.MarginLayoutParams)?.marginStart = dp(OverlayStyle.Space.XS)
+                },
+            )
+            card.addView(
+                row,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(OverlayStyle.Space.XXS)
+                },
+            )
+        }
+        if (numbers.isNotEmpty()) {
+            card.addView(
+                View(service).apply {
+                    setBackgroundColor((p.onSurface and 0x00FFFFFF) or 0x14000000)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, dp(1))).apply {
+                    topMargin = dp(OverlayStyle.Space.XS)
+                    bottomMargin = dp(OverlayStyle.Space.XS)
+                },
+            )
+        }
 
         if (items.isEmpty()) {
             card.addView(
@@ -289,5 +338,6 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
 
     private companion object {
         const val COLUMNS = 4
+        const val NUMBERS_IN_PANEL = 3
     }
 }
