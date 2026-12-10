@@ -42,6 +42,19 @@ class WordFrequencyStore @Inject constructor(
     fun arabicWords(): List<String> =
         cachedArabic ?: load(ARABIC_ASSET_NAME).also { cachedArabic = it }
 
+    private val others = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+
+    /**
+     * Dil koduna göre liste. İngilizce ve Arapça yukarıdakiler; diğerleri
+     * (Almanca, Fransızca, Rusça…) aynı derlemden ilk on bin kelime. Listesi
+     * olmayan dilde boş döner; zorluk o zaman altyazının kendi sıklığından.
+     */
+    fun wordsFor(code: String): List<String> = when (code) {
+        "en" -> words()
+        "ar" -> arabicWords()
+        else -> others.getOrPut(code) { load("vocab_${code}_10k.txt") }
+    }
+
     private fun load(asset: String): List<String> = runCatching {
         context.assets.open(asset).bufferedReader().useLines { lines ->
             lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()

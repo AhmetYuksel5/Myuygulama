@@ -21,6 +21,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.ahmety.uygulama.core.ai.AiSettings
+import com.ahmety.uygulama.core.ai.WordProvider
 import com.ahmety.uygulama.core.designsystem.CheckState
 import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.CredentialCard
@@ -67,6 +68,8 @@ data class AiKeysUiState(
     val work: BridgeState = BridgeState(),
     val personal: BridgeState = BridgeState(),
     val askModel: String = AiSettings.DEFAULT_ASK_MODEL,
+    val wordProvider: WordProvider = WordProvider.OPENAI,
+    val wordClaudeModel: String = AiSettings.DEFAULT_WORD_CLAUDE_MODEL,
 )
 
 @HiltViewModel
@@ -92,6 +95,8 @@ class AiSettingsViewModel @Inject constructor(
         gemini = ProviderKeyState(settings.geminiConfigured, settings.maskedGeminiKey(), settings.geminiModel),
         claude = ProviderKeyState(settings.claudeConfigured, settings.maskedClaudeKey(), settings.claudeModel),
         askModel = settings.askModel,
+        wordProvider = settings.wordProvider,
+        wordClaudeModel = settings.wordClaudeModel,
         work = prev.work.copy(
             url = settings.driveBridgeUrl,
             configured = settings.driveBridgeConfigured,
@@ -129,6 +134,8 @@ class AiSettingsViewModel @Inject constructor(
     }
 
     fun saveAskModel(value: String) { settings.askModel = value; refresh() }
+    fun saveWordProvider(value: WordProvider) { settings.wordProvider = value; refresh() }
+    fun saveWordClaudeModel(value: String) { settings.wordClaudeModel = value; refresh() }
 
     fun saveDriveBridge(url: String, token: String) {
         if (url.isNotBlank()) settings.driveBridgeUrl = url
@@ -264,6 +271,37 @@ fun AiSettingsScreen(
                     label = { if (it.contains("opus")) "Opus · en akıllı" else "Sonnet · hızlı" },
                     enabled = state.claude.configured,
                 )
+            }
+        }
+
+        // Kelime kartları üç sağlayıcıdan biriyle; anahtarı olmayan seçenek
+        // seçilebiliyor ama kart açılınca "anahtar girilmemiş" diyor.
+        item(key = "word_provider") {
+            Spacer(Modifier.height(MerkezSpacing.sm))
+            com.ahmety.uygulama.core.designsystem.SettingsGroup {
+                com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
+                    title = "Kelimeler",
+                    options = WordProvider.entries,
+                    selected = state.wordProvider,
+                    onSelect = viewModel::saveWordProvider,
+                    label = { it.label },
+                )
+                if (state.wordProvider == WordProvider.CLAUDE) {
+                    com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
+                        title = "Kelimelerin Claude modeli",
+                        options = AiSettings.CLAUDE_MODELS,
+                        selected = state.wordClaudeModel.takeIf { it in AiSettings.CLAUDE_MODELS }
+                            ?: AiSettings.DEFAULT_WORD_CLAUDE_MODEL,
+                        onSelect = viewModel::saveWordClaudeModel,
+                        label = {
+                            when {
+                                it.contains("haiku") -> "Haiku"
+                                it.contains("opus") -> "Opus"
+                                else -> "Sonnet"
+                            }
+                        },
+                    )
+                }
             }
         }
 

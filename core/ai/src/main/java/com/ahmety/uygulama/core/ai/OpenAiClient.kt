@@ -74,8 +74,7 @@ class OpenAiClient @Inject constructor(
         brief: String = "",
     ): AiResult<WordInfo> {
         // "word" tek kelime de olabilir, kitaptan seçilmiş bir öbek de.
-        val key = settings.apiKey
-        if (key.isBlank()) return AiResult.Failed("OpenAI anahtarı girilmemiş.")
+        settings.missingWordKey()?.let { return AiResult.Failed(it) }
 
         // Dili kelimenin kendisinden anlıyoruz: Arap harfi varsa Arapça
         // yönergesi. Böylece iki dil aynı destede yan yana durabiliyor ve
@@ -107,35 +106,10 @@ class OpenAiClient @Inject constructor(
             }
         }
 
-        val payload = JSONObject().apply {
-            put("model", settings.model)
-            put("temperature", 0.3)
-            put("response_format", JSONObject().put("type", "json_object"))
-            put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", instruction))
-                    .put(JSONObject().put("role", "user").put("content", userText)),
-            )
-        }
-
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                send(ENDPOINT, key, payload).use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@use AiResult.Failed(readableError(response.code, body))
-                    }
-                    val content = JSONObject(body)
-                        .getJSONArray("choices")
-                        .getJSONObject(0)
-                        .getJSONObject("message")
-                        .getString("content")
-                    parseWord(word, JSONObject(content))
-                }
-            }.getOrElse { error ->
-                AiResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
-            }
+        return when (val result = complete(instruction, userText, json = true, temperature = 0.3)) {
+            is AiResult.Failed -> result
+            is AiResult.Ok -> runCatching { parseWord(word, JSONObject(jsonPart(result.value))) }
+                .getOrElse { AiResult.Failed("Yanıt anlaşılamadı.") }
         }
     }
 
@@ -154,13 +128,13 @@ class OpenAiClient @Inject constructor(
         sourceName: String = "",
         brief: String = "",
     ): AiResult<String> {
-        val key = settings.apiKey
-        if (key.isBlank()) return AiResult.Failed("OpenAI anahtarı girilmemiş.")
+        settings.missingWordKey()?.let { return AiResult.Failed(it) }
         if (word.isBlank()) return AiResult.Failed("Kelime boş.")
 
         val instruction = buildString {
             append("You are a literary translator working into Turkish for a ")
-            append("reader who is in the middle of an English book. ")
+            append("reader who is in the middle of a book or film in a foreign ")
+            append("language (usually English, sometimes German, French or another). ")
             append("Write the Turkish a good translator would write — natural, ")
             append("idiomatic Turkish that reads as if it had been written in ")
             append("Turkish — never a word-for-word rendering. ")
@@ -188,7 +162,7 @@ class OpenAiClient @Inject constructor(
             append("Do not explain, do not comment, do not add anything that is ")
             append("not in the text. ")
             append("No quotation marks, no markdown, no preamble, and never ")
-            append("repeat the English text itself.")
+            append("repeat the original text itself.")
         }
 
         val userText = buildString {
@@ -203,49 +177,13 @@ class OpenAiClient @Inject constructor(
             }
         }
 
-        val payload = JSONObject().apply {
-            // Kartla aynı model.
-            //
-            // Burası bir süre koda gömülü ucuz modeli kullandı; o karar
-            // karşılık tek satırlık bir etiketken verilmişti. Karşılık tam
-            // çeviriye dönüşünce karar geçersizleşti ama yerinde kaldı:
-            // çeviri, uygulamanın en çok okunan yazısı olduğu hâlde en zayıf
-            // modelden çıkıyordu.
-            put("model", settings.model)
-            put("temperature", 0.2)
-            // Uzun bir seçimin çevirisi kesilmesin diye geniş bir sınır;
-            // tek kelimede zaten birkaç belirteç harcanıyor.
-            put("max_tokens", 700)
-            put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", instruction))
-                    .put(JSONObject().put("role", "user").put("content", userText)),
-            )
-        }
-
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                send(ENDPOINT, key, payload).use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@use AiResult.Failed(readableError(response.code, body))
-                    }
-                    val content = JSONObject(body)
-                        .getJSONArray("choices")
-                        .getJSONObject(0)
-                        .getJSONObject("message")
-                        .getString("content")
-                        .trim()
-                        .trim('"')
-                    if (content.isBlank()) {
-                        AiResult.Failed("Karşılık gelmedi.")
-                    } else {
-                        AiResult.Ok(content)
-                    }
-                }
-            }.getOrElse { error ->
-                AiResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
+        // Kartla aynı model. Uzun bir seçimin çevirisi kesilmesin diye geniş
+        // bir sınır; tek kelimede zaten birkaç belirteç harcanıyor.
+        return when (val result = complete(instruction, userText, temperature = 0.2, maxTokens = 700)) {
+            is AiResult.Failed -> result
+            is AiResult.Ok -> {
+                val content = result.value.trim().trim('"')
+                if (content.isBlank()) AiResult.Failed("Karşılık gelmedi.") else AiResult.Ok(content)
             }
         }
     }
@@ -266,15 +204,15 @@ class OpenAiClient @Inject constructor(
         brief: String = "",
         card: String = "",
     ): AiResult<String> {
-        val key = settings.apiKey
-        if (key.isBlank()) return AiResult.Failed("OpenAI anahtarı girilmemiş.")
+        settings.missingWordKey()?.let { return AiResult.Failed(it) }
         if (question.isBlank()) return AiResult.Failed("Soru boş.")
 
         val instruction = buildString {
-            append("You are a bilingual English-Turkish teacher. The reader is ")
-            append("studying an English word or sentence and has a follow-up ")
+            append("You are a language teacher for a Turkish speaker. The reader is ")
+            append("studying a word or sentence in a foreign language (usually ")
+            append("English, but it may be German, French or another) and has a follow-up ")
             append("question about it. Answer IN TURKISH, directly, at most 120 ")
-            append("words, for an adult who already reads English at an ")
+            append("words, for an adult who already reads that language at an ")
             append("intermediate level. ")
             append("If the answer involves a figurative sense, give the literal ")
             append("meaning and how the sense travelled from it, not only the ")
@@ -304,38 +242,11 @@ class OpenAiClient @Inject constructor(
             append("\nQuestion: ").append(question)
         }
 
-        val payload = JSONObject().apply {
-            put("model", settings.model)
-            put("temperature", 0.3)
-            put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", instruction))
-                    .put(JSONObject().put("role", "user").put("content", userText)),
-            )
-        }
-
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                send(ENDPOINT, key, payload).use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@use AiResult.Failed(readableError(response.code, body))
-                    }
-                    val content = JSONObject(body)
-                        .getJSONArray("choices")
-                        .getJSONObject(0)
-                        .getJSONObject("message")
-                        .getString("content")
-                        .trim()
-                    if (content.isBlank()) {
-                        AiResult.Failed("Yanıt boş döndü.")
-                    } else {
-                        AiResult.Ok(content)
-                    }
-                }
-            }.getOrElse { error ->
-                AiResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
+        return when (val result = complete(instruction, userText, temperature = 0.3)) {
+            is AiResult.Failed -> result
+            is AiResult.Ok -> {
+                val content = result.value.trim()
+                if (content.isBlank()) AiResult.Failed("Yanıt boş döndü.") else AiResult.Ok(content)
             }
         }
     }
@@ -348,12 +259,11 @@ class OpenAiClient @Inject constructor(
      * sorgusuna ekleniyor, yani bu istek eser başına bir kez atılıyor.
      */
     suspend fun describeWork(title: String, sample: String): AiResult<String> {
-        val key = settings.apiKey
-        if (key.isBlank()) return AiResult.Failed("OpenAI anahtarı girilmemiş.")
+        settings.missingWordKey()?.let { return AiResult.Failed(it) }
         if (sample.isBlank()) return AiResult.Failed("Eserin metni bulunamadı.")
 
         val instruction = buildString {
-            append("You brief a Turkish-English dictionary assistant on a work ")
+            append("You brief a dictionary assistant (Turkish and the work\u0027s own language) on a work ")
             append("so that it can read individual lines correctly later. ")
             append("From the sample, write at most 150 words in TURKISH covering: ")
             append("türü ve dönemi; geçtiği yer ve çevre; kimler var ve ")
@@ -365,42 +275,11 @@ class OpenAiClient @Inject constructor(
             append("If the sample is too thin to tell, say only what you can.")
         }
 
-        val payload = JSONObject().apply {
-            put("model", settings.model)
-            put("temperature", 0.2)
-            put(
-                "messages",
-                JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", instruction))
-                    .put(
-                        JSONObject()
-                            .put("role", "user")
-                            .put("content", "Work: $title\n\nSample:\n$sample"),
-                    ),
-            )
-        }
-
-        return withContext(Dispatchers.IO) {
-            runCatching {
-                send(ENDPOINT, key, payload).use { response ->
-                    val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) {
-                        return@use AiResult.Failed(readableError(response.code, body))
-                    }
-                    val content = JSONObject(body)
-                        .getJSONArray("choices")
-                        .getJSONObject(0)
-                        .getJSONObject("message")
-                        .getString("content")
-                        .trim()
-                    if (content.isBlank()) {
-                        AiResult.Failed("Künye boş döndü.")
-                    } else {
-                        AiResult.Ok(content)
-                    }
-                }
-            }.getOrElse { error ->
-                AiResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
+        return when (val result = complete(instruction, "Work: $title\n\nSample:\n$sample", temperature = 0.2)) {
+            is AiResult.Failed -> result
+            is AiResult.Ok -> {
+                val content = result.value.trim()
+                if (content.isBlank()) AiResult.Failed("Künye boş döndü.") else AiResult.Ok(content)
             }
         }
     }
@@ -490,13 +369,15 @@ class OpenAiClient @Inject constructor(
 
     /** Tek kelime ya da öbek için sözlük maddesi. */
     private fun wordInstruction(): String = buildString {
-        append("You are a bilingual English-Turkish lexicographer writing a study ")
-        append("card for a Turkish learner of English. ")
+        append("You are a bilingual lexicographer writing a study card for a ")
+        append("Turkish learner. ")
+        append(SOURCE_LANGUAGE)
         append("The input may be a single word OR a multi-word phrase; treat it as ")
         append("one unit. ")
         append("FIRST decide the input's own part of speech. For a multi-word ")
         append("phrase the part of speech is that of its HEAD word, which in ")
-        append("English is the LAST word of a noun phrase: \"bum paychecks\" is a ")
+        append("English is the LAST word of a noun phrase (other languages follow ")
+        append("their own grammar): \"bum paychecks\" is a ")
         append("NOUN (head: paychecks), \"put up with\" is a VERB (head: put). ")
         append("The collocation labels depend on this decision, so make it before ")
         append("anything else and report it. ")
@@ -506,8 +387,8 @@ class OpenAiClient @Inject constructor(
         append("adjective, adverb, phrase), ")
 
         append("t (Turkish meanings, 1-3, comma separated), ")
-        append("d (short English definition, max 12 words, no final period), ")
-        append("e (array of exactly 3 natural example sentences using it, ")
+        append("d (short definition IN THE SOURCE LANGUAGE, max 12 words, no final period), ")
+        append("e (array of exactly 3 natural source-language example sentences using it, ")
         append("6-16 words each), ")
 
         append("s (SYNONYMS: 2-4 words that could REPLACE the input in a sentence ")
@@ -533,16 +414,16 @@ class OpenAiClient @Inject constructor(
         append("abbreviations: Lat., Yun., Fr., Alm., Ar., İng. Empty string only ")
         append("if the word has no identifiable root), ")
 
-        append("f (WORD FAMILY: 4-8 OTHER English words built on that SAME root, ")
+        append("f (WORD FAMILY: 4-8 OTHER source-language words built on that SAME root, ")
         append("however far their meanings have drifted. These are cognates that ")
         append("share the root — NOT inflections or mechanical derivations of the ")
         append("input itself: for \"amorphous\" do not list amorphously or ")
         append("amorphousness, and never repeat the input. Write each one as ")
         append("\"word — Türkçe karşılığı\", one or two Turkish words, no ")
         append("explanation: \"metamorphosis — başkalaşım\". ")
-        append("Empty array only if the root has no other descendants in English), ")
+        append("Empty array only if the root has no other descendants in that language), ")
 
-        append("x (LOOK-ALIKES: 2-3 English words that LOOK like the input — ")
+        append("x (LOOK-ALIKES: 2-3 source-language words that LOOK like the input — ")
         append("similar spelling or shape — even when their meaning and origin are ")
         append("completely unrelated. The point is not to warn about a likely ")
         append("mix-up; it is to carve a sharp outline of the word in memory, the ")
@@ -563,7 +444,7 @@ class OpenAiClient @Inject constructor(
         append("\"lookalike — Türkçe karşılığı\" and nothing else. Do NOT explain ")
         append("which letters differ; the reader sees that at a glance. Example ")
         append("for amorphous: \"amorous — aşk dolu\". ")
-        append("English has half a million words: an empty x almost always means ")
+        append("A language has hundreds of thousands of words: an empty x almost always means ")
         append("you did not search, not that nothing resembles the input), ")
 
         append("c (COLLOCATIONS grouped by grammatical pattern, like an Oxford ")
@@ -584,8 +465,8 @@ class OpenAiClient @Inject constructor(
         append("\"fiil +\" (earn, collect, live on) and \"sıfat +\". ")
         append("Every collocate must form a real phrase WITH the input: read ")
         append("\"collocate + input\" or \"input + collocate\" aloud and drop it ")
-        append("if it is not something English speakers actually say. ")
-        append("w is an array of 3-6 collocates, English only, no translation, no ")
+        append("if it is not something native speakers actually say. ")
+        append("w is an array of 3-6 collocates, source language only, no translation, no ")
         append("article unless it belongs to the collocation. Give 2-4 groups). ")
 
         append("Never pad a section to reach a count: fewer good items beat filler, ")
@@ -608,7 +489,8 @@ class OpenAiClient @Inject constructor(
             append("than Modern Standard Arabic; when the line is dialect, say ")
             append("which one and give the MSA equivalent. ")
         } else {
-            append("You are a bilingual English-Turkish teacher. ")
+            append("You are a language teacher for a Turkish speaker. ")
+            append(SOURCE_LANGUAGE)
         }
         append("The input is a sentence or clause a Turkish learner did not understand. ")
         append("Any surrounding text is context only — explain THE INPUT itself. ")
@@ -618,7 +500,7 @@ class OpenAiClient @Inject constructor(
         append("sense once you know the work. ")
         append("Return STRICT JSON with keys: ")
 
-        append("d (the same idea in simple English, max 15 words. It covers the ")
+        append("d (the same idea in simple words of the SOURCE LANGUAGE, max 15 words. It covers the ")
         append("INPUT and nothing else), ")
 
         append("t (natural Turkish translation of the INPUT and nothing else. ")
@@ -636,7 +518,7 @@ class OpenAiClient @Inject constructor(
         append("ready-made Turkish expression whenever one exists), ")
 
         append("e (array of 0-2 notes in Turkish, written for an adult who ")
-        append("already reads English at an intermediate level. ")
+        append("already reads the source language at an intermediate level. ")
         append("Write a note ONLY when a learner who knows every word separately ")
         append("would still read the sentence wrongly: a figurative use, an idiom ")
         append("whose meaning is not the sum of its parts, something left out. ")
@@ -669,7 +551,7 @@ class OpenAiClient @Inject constructor(
         append("only when it carries a sense its parts do not give ")
         append("(\"fuck off\" = defol), and then explain only that sense. ")
         append("Each note is a PLAIN Turkish string — never a JSON object, ")
-        append("never English. ")
+        append("never in another language. ")
         append("Do not restate the sentence. Do not label its speech act ")
         append("(\"bir tavsiye\", \"bir soru\"). Do not mention word order. ")
         append("Do not say that a word\u0027s reference \"depends on context\" — ")
@@ -796,11 +678,149 @@ class OpenAiClient @Inject constructor(
         }
     }
 
+    /**
+     * Metin isteğini kelime kartları için seçili sağlayıcıya gönderir.
+     *
+     * Kartlar uzun süre yalnız OpenAI ile çalıştı; Claude ya da Gemini
+     * anahtarı olan da kullanabilsin diye (kullanıcı 2026-12-10) yönergeler
+     * aynı kalıp yalnız taşıyıcı değişiyor. Görsel üretimi OpenAI'de kalıyor:
+     * diğer ikisinin aynı işi gören ucuz bir resim modeli yok.
+     */
+    private suspend fun complete(
+        system: String,
+        user: String,
+        json: Boolean = false,
+        temperature: Double = 0.3,
+        maxTokens: Int? = null,
+    ): AiResult<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            when (settings.wordProvider) {
+                WordProvider.OPENAI -> completeOpenAi(system, user, json, temperature, maxTokens)
+                WordProvider.CLAUDE -> completeClaude(system, user, json, maxTokens)
+                WordProvider.GEMINI -> completeGemini(system, user, json)
+            }
+        }.getOrElse { error ->
+            AiResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
+        }
+    }
+
+    private fun completeOpenAi(
+        system: String,
+        user: String,
+        json: Boolean,
+        temperature: Double,
+        maxTokens: Int?,
+    ): AiResult<String> {
+        val payload = JSONObject().apply {
+            put("model", settings.model)
+            put("temperature", temperature)
+            if (maxTokens != null) put("max_tokens", maxTokens)
+            if (json) put("response_format", JSONObject().put("type", "json_object"))
+            put(
+                "messages",
+                JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", system))
+                    .put(JSONObject().put("role", "user").put("content", user)),
+            )
+        }
+        return send(ENDPOINT, settings.apiKey, payload).use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) return@use AiResult.Failed(readableError(response.code, body, "OpenAI"))
+            AiResult.Ok(
+                JSONObject(body).getJSONArray("choices").getJSONObject(0)
+                    .getJSONObject("message").getString("content"),
+            )
+        }
+    }
+
+    /**
+     * Claude'da sıcaklık gönderilmiyor: yeni modeller bu ayarı kaldırdı ve
+     * gönderilince istek reddediliyor. JSON için ayrı bir kip yok; yönergenin
+     * sonuna hatırlatma ekleniyor, cevaptan da süslü parantez arası alınıyor.
+     */
+    private fun completeClaude(system: String, user: String, json: Boolean, maxTokens: Int?): AiResult<String> {
+        val payload = JSONObject().apply {
+            put("model", settings.wordClaudeModel)
+            put("max_tokens", maxTokens ?: 4000)
+            put("system", if (json) "$system\nReply with the JSON object only." else system)
+            put(
+                "messages",
+                JSONArray().put(JSONObject().put("role", "user").put("content", user)),
+            )
+        }
+        val request = Request.Builder()
+            .url(CLAUDE_ENDPOINT)
+            .header("x-api-key", settings.claudeApiKey)
+            .header("anthropic-version", "2023-06-01")
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) return@use AiResult.Failed(readableError(response.code, body, "Claude"))
+            val reply = JSONObject(body)
+            if (reply.optString("stop_reason") == "refusal") return@use AiResult.Failed("Claude yanıt vermedi.")
+            val blocks = reply.optJSONArray("content") ?: JSONArray()
+            val text = buildString {
+                for (i in 0 until blocks.length()) {
+                    val block = blocks.getJSONObject(i)
+                    if (block.optString("type") == "text") append(block.optString("text"))
+                }
+            }
+            AiResult.Ok(text)
+        }
+    }
+
+    /**
+     * Gemini; model ekran ajanıyla ortak ayardan geliyor. Sıcaklık burada da
+     * gönderilmiyor (yeni Flash modelleri kaldırdı).
+     */
+    private fun completeGemini(system: String, user: String, json: Boolean): AiResult<String> {
+        val payload = JSONObject().apply {
+            put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", system))))
+            put(
+                "contents",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", user))),
+                ),
+            )
+            val config = JSONObject()
+            if (json) config.put("responseMimeType", "application/json")
+            put("generationConfig", config)
+        }
+        val request = Request.Builder()
+            .url("$GEMINI_ENDPOINT/${settings.geminiModel.trim()}:generateContent")
+            // Anahtar adreste değil başlıkta: hata izlerinde görünmesin.
+            .header("x-goog-api-key", settings.geminiApiKey)
+            .post(payload.toString().toRequestBody(JSON_MEDIA))
+            .build()
+        return http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) return@use AiResult.Failed(readableError(response.code, body, "Gemini"))
+            val parts = JSONObject(body).optJSONArray("candidates")?.optJSONObject(0)
+                ?.optJSONObject("content")?.optJSONArray("parts") ?: JSONArray()
+            val text = buildString {
+                for (i in 0 until parts.length()) {
+                    val part = parts.getJSONObject(i)
+                    // Düşünce parçaları cevaba karışmasın.
+                    if (!part.optBoolean("thought")) append(part.optString("text"))
+                }
+            }
+            AiResult.Ok(text)
+        }
+    }
+
+    /** Cevabın JSON kısmı: Claude bazen önüne bir satır ya da kod çiti koyuyor. */
+    private fun jsonPart(text: String): String {
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        return if (start >= 0 && end > start) text.substring(start, end + 1) else text
+    }
+
     /** Anahtarı asla mesaja koymuyoruz; yalnızca ne yapılacağını söylüyoruz. */
-    private fun readableError(code: Int, body: String): String = when (code) {
-        401 -> "Anahtar reddedildi. Ayarlardan yeniden gir."
+    private fun readableError(code: Int, body: String, provider: String = "OpenAI"): String = when (code) {
+        401, 403 -> "Anahtar reddedildi. Ayarlardan yeniden gir."
         429 -> "Kota doldu ya da çok sık istek gönderildi."
-        in 500..599 -> "OpenAI tarafında geçici bir sorun var."
+        in 500..599 -> "$provider tarafında geçici bir sorun var."
         else -> {
             val message = runCatching {
                 JSONObject(body).getJSONObject("error").getString("message")
@@ -826,7 +846,7 @@ class OpenAiClient @Inject constructor(
 
         val prompt = buildString {
             append("Simple flat illustration that helps a language learner ")
-            append("remember the English expression \"").append(word).append("\"")
+            append("remember the expression \"").append(word).append("\"")
             if (meaning.isNotBlank()) append(" (meaning: ").append(meaning).append(")")
             append(". One clear subject, plain background, soft colours. ")
             append("No text, no letters, no numbers, no captions, no watermark.")
@@ -916,6 +936,19 @@ class OpenAiClient @Inject constructor(
     }
 
     private companion object {
+        /**
+         * Kartın dili. Kelimenin kendisinden anlaşılıyor: kayıtlara dil alanı
+         * eklemek yerine model girdiyle bağlamdan buluyor (Almanca, Fransızca…
+         * öğrenilebilsin diye, kullanıcı 2026-12-10). Örnekler İngilizce kaldı;
+         * yalnız fikri anlatıyorlar.
+         */
+        const val SOURCE_LANGUAGE = "The SOURCE LANGUAGE is the language the input is " +
+            "written in: usually English, but it may be German, French, Spanish, " +
+            "Italian, Russian, Portuguese, Dutch or another language — detect it from " +
+            "the input and the passage. Every non-Turkish field you write must be in " +
+            "that source language. The English examples below only illustrate the idea; " +
+            "apply the same idea in the source language. "
+
         val REASONING_PREFIXES = listOf("gpt-6", "gpt-5", "o1", "o3", "o4")
 
         // Yeni model reddederse denenecek eski model. Kapanış tarihinden
@@ -931,6 +964,10 @@ class OpenAiClient @Inject constructor(
         val RETRY_CODES = setOf(400, 404, 422)
 
         const val ENDPOINT = "https://api.openai.com/v1/chat/completions"
+
+        const val CLAUDE_ENDPOINT = "https://api.anthropic.com/v1/messages"
+
+        const val GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models"
 
         const val IMAGE_ENDPOINT = "https://api.openai.com/v1/images/generations"
 

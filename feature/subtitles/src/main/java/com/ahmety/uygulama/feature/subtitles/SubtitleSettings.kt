@@ -20,9 +20,24 @@ import javax.inject.Singleton
  * Türkçe tarafı sabit — karşılaştırmak için o duruyor. Değişen, filmi
  * hangi dilde izleyeceğin.
  */
-enum class SubtitleLanguage(val code: String, val label: String) {
+enum class SubtitleLanguage(
+    val code: String,
+    val label: String,
+    /** OpenSubtitles'ın aramada beklediği kod; Portekizcede iki ayrı kod var. */
+    val search: String = code,
+) {
     ENGLISH("en", "İngilizce"),
     ARABIC("ar", "Arapça"),
+    GERMAN("de", "Almanca"),
+    FRENCH("fr", "Fransızca"),
+    SPANISH("es", "İspanyolca"),
+    ITALIAN("it", "İtalyanca"),
+    RUSSIAN("ru", "Rusça"),
+    PORTUGUESE("pt", "Portekizce", "pt-pt,pt-br"),
+    DUTCH("nl", "Felemenkçe"),
+    GREEK("el", "Yunanca"),
+    POLISH("pl", "Lehçe"),
+    SWEDISH("sv", "İsveççe"),
 }
 
 @Singleton

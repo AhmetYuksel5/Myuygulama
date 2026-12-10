@@ -91,7 +91,7 @@ fun VocabRoute(
         // Düğme yalnız anahtar sorununda: bağlantı ya da sunucu hatasını
         // Anahtarlar sayfası çözmüyor, oraya götürmek yanıltıcıydı.
         val keyProblem = message == AI_KEY_MISSING ||
-            message.startsWith("OpenAI anahtarı") ||
+            message.contains("anahtarı girilmemiş") ||
             message.startsWith("Anahtar reddedildi")
         snackbar.show(
             message = message,
@@ -235,7 +235,7 @@ fun VocabRoute(
             fontScale = fontScale,
             image = wordImage(fresh.word, imageTurn, viewModel::imageOf),
             imaging = imagingWord == fresh.word,
-            onGenerateImage = if (aiReady) {
+            onGenerateImage = if (viewModel.imageConfigured) {
                 {
                     viewModel.forgetImage(fresh)
                     viewModel.generateImage(fresh)

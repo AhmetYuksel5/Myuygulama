@@ -55,7 +55,8 @@ import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
-import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
+import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLine
@@ -152,12 +153,12 @@ fun SubtitleRoute(
             SettingsGroup {
                 // Öğrenilen dil: altyazının hangi dilde indirileceği. Türkçe
                 // tarafı sabit, karşılaştırmak için o duruyor.
-                SettingsSegmentedRow(
+                // On iki dil yan yana sığmıyor: satırda seçili dil, dokununca liste.
+                SettingsChoiceRow(
                     title = "Öğrendiğin dil",
-                    options = SubtitleLanguage.entries,
+                    choices = SubtitleLanguage.entries.map { Choice(it, it.label) },
                     selected = state.language,
                     onSelect = viewModel::onLanguageChange,
-                    label = { it.label },
                     enabled = inputsEnabled,
                 )
                 Row(

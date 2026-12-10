@@ -306,7 +306,7 @@ private fun ColumnScope.WordContent(
 
     if (state.keyMissing) {
         StatusCard(
-            title = "OpenAI anahtarı eklenmemiş",
+            title = "Yapay zekâ anahtarı eklenmemiş",
             tone = StatusTone.Warning,
             summary = "Anlamı getirmek için gerekiyor; kelimeyi yine de ekleyebilirsin.",
             actionLabel = "Ayarları aç",

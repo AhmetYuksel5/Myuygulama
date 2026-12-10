@@ -104,8 +104,8 @@ class TextActionViewModel @Inject constructor(
             text = text,
             url = url,
             pageTitle = url?.let { pageTitle(raw, it, subject) }.orEmpty(),
-            aiConfigured = settings.configured,
-            keyMissing = !settings.configured,
+            aiConfigured = settings.wordsConfigured,
+            keyMissing = !settings.wordsConfigured,
             // Tek kelime mavi, ifade kırmızı. Başlangıç değeri; kutunun
             // üstündeki daireden çevrilebiliyor.
             pen = penFor(text),
@@ -113,7 +113,7 @@ class TextActionViewModel @Inject constructor(
         // Anahtar varsa kullanıcıyı bir tuşa daha bastırmıyoruz: metni seçip
         // uygulamayı açmak zaten "bunu sorgula" demek. Sayfa paylaşımında
         // sorulacak bir kelime yok; adresi yapay zekâya sormak boşuna.
-        if (url == null && settings.configured && text.isNotBlank()) ask()
+        if (url == null && settings.wordsConfigured && text.isNotBlank()) ask()
     }
 
     /**
@@ -144,7 +144,7 @@ class TextActionViewModel @Inject constructor(
      */
     fun refreshKey() {
         val current = _state.value
-        val configured = settings.configured
+        val configured = settings.wordsConfigured
         if (configured == current.aiConfigured) return
         _state.value = current.copy(aiConfigured = configured, keyMissing = !configured)
         if (configured && current.url == null && current.info == null && current.text.isNotBlank()) ask()
@@ -200,13 +200,13 @@ class TextActionViewModel @Inject constructor(
         val current = _state.value
         if (current.url == null) return
         _state.value = current.copy(url = null, error = null, errorDetail = null, saved = null)
-        if (settings.configured && current.text.isNotBlank()) ask()
+        if (settings.wordsConfigured && current.text.isNotBlank()) ask()
     }
 
     fun ask() {
         val text = _state.value.text
         if (text.isBlank() || _state.value.loading) return
-        if (!settings.configured) {
+        if (!settings.wordsConfigured) {
             _state.value = _state.value.copy(aiConfigured = false, keyMissing = true)
             return
         }
@@ -300,7 +300,7 @@ class TextActionViewModel @Inject constructor(
             errorDetail = null,
             addedToVocab = false,
         )
-        if (settings.configured && current.text.isNotBlank()) ask()
+        if (settings.wordsConfigured && current.text.isNotBlank()) ask()
     }
 
     /** Kutunun altındaki soru alanını açar/kapatır. */
@@ -324,7 +324,7 @@ class TextActionViewModel @Inject constructor(
         val text = current.text
         val question = current.question.trim()
         if (text.isBlank() || question.isBlank() || current.answering) return
-        if (!settings.configured) {
+        if (!settings.wordsConfigured) {
             _state.value = current.copy(aiConfigured = false, keyMissing = true)
             return
         }
@@ -356,7 +356,7 @@ class TextActionViewModel @Inject constructor(
      * düğmesini gösteriyor.
      */
     private fun aiFailure(base: TextActionUiState, reason: String): TextActionUiState = when {
-        reason.startsWith("OpenAI anahtarı") ->
+        reason.contains("anahtarı girilmemiş") ->
             base.copy(keyMissing = true, error = null, errorDetail = null)
 
         reason.startsWith("Bağlantı kurulamadı") ->

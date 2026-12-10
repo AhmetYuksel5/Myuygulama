@@ -18,6 +18,21 @@ enum class AgentProvider(val id: String, val label: String) {
 }
 
 /**
+ * Kelime kartlarını, çeviriyi ve kart sorularını hangi sağlayıcının
+ * yazacağı. Görsel her durumda OpenAI'den.
+ */
+enum class WordProvider(val id: String, val label: String) {
+    OPENAI("openai", "OpenAI"),
+    CLAUDE("claude", "Claude"),
+    GEMINI("gemini", "Gemini"),
+    ;
+
+    companion object {
+        fun fromId(id: String?): WordProvider = entries.firstOrNull { it.id == id } ?: OPENAI
+    }
+}
+
+/**
  * Yapay zekâ anahtarları **yalnızca cihazda** durur.
  *
  * Depo herkese açık olduğu için anahtarlar kaynağa, ayarlara ya da derleme
@@ -64,6 +79,29 @@ class AiSettings @Inject constructor(
         set(value) = prefs.edit().putString(KEY_MODEL, value.trim()).apply()
 
     val configured: Boolean get() = apiKey.isNotBlank()
+
+    var wordProvider: WordProvider
+        get() = WordProvider.fromId(prefs.getString(KEY_WORD_PROVIDER, null))
+        set(value) = prefs.edit().putString(KEY_WORD_PROVIDER, value.id).apply()
+
+    /** Kartların Claude modeli; ajanınkinden ayrı, çünkü kart kaliteyi istiyor. */
+    var wordClaudeModel: String
+        get() = prefs.getString(KEY_WORD_CLAUDE_MODEL, null)?.takeIf { it.isNotBlank() } ?: DEFAULT_WORD_CLAUDE_MODEL
+        set(value) = prefs.edit().putString(KEY_WORD_CLAUDE_MODEL, value.trim()).apply()
+
+    /** Seçili kelime sağlayıcısının anahtarı yoksa gösterilecek ileti. */
+    fun missingWordKey(): String? {
+        val provider = wordProvider
+        val key = when (provider) {
+            WordProvider.OPENAI -> apiKey
+            WordProvider.CLAUDE -> claudeApiKey
+            WordProvider.GEMINI -> geminiApiKey
+        }
+        return if (key.isBlank()) "${provider.label} anahtarı girilmemiş." else null
+    }
+
+    /** Kelime kartları için seçili sağlayıcının anahtarı var mı. */
+    val wordsConfigured: Boolean get() = missingWordKey() == null
 
     /** Ekranda gösterirken anahtarın tamamını asla yazmıyoruz. */
     fun maskedKey(): String = mask(apiKey)
@@ -252,6 +290,9 @@ class AiSettings @Inject constructor(
         const val DEFAULT_ASK_MODEL = "claude-sonnet-5-5"
         val ASK_MODELS = listOf("claude-sonnet-5-5", "claude-opus-5-5")
         const val KEY_AGENT_PROVIDER = "agent_provider"
+        private const val KEY_WORD_PROVIDER = "word_provider"
+        private const val KEY_WORD_CLAUDE_MODEL = "word_claude_model"
+        const val DEFAULT_WORD_CLAUDE_MODEL = "claude-sonnet-5-5"
         const val KEY_CLAUDE_ESCALATE = "claude_escalate"
         const val KEY_CLAUDE_PLANNER = "claude_planner"
         private const val KEY_HAIKU_MIGRATED = "claude_haiku_migrated"

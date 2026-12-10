@@ -41,7 +41,7 @@ class SubtitleRepository @Inject constructor(
         year: Int?,
         language: SubtitleLanguage,
     ): SubtitleResult<SubtitlePair> {
-        val hits = when (val result = client.search(query, year, language.code)) {
+        val hits = when (val result = client.search(query, year, language.search)) {
             is SubtitleResult.Failed -> return result
             is SubtitleResult.Ok -> result.value
         }
@@ -97,16 +97,23 @@ class SubtitleRepository @Inject constructor(
         wordLimit: Int,
         sentenceLimit: Int,
     ): List<SubtitlePick> = withContext(Dispatchers.IO) {
-        // Sıklık listesi metnin dilinden seçiliyor: Arapça altyazıya
-        // İngilizce liste tutulursa her kelime "listede yok" çıkar.
-        val arabic = ArabicText.isArabic(pair.englishText.take(SCRIPT_SAMPLE))
-        val vocabulary = if (arabic) frequency.arabicWords() else frequency.words()
+        // Sıklık listesi metnin dilinden seçiliyor: Almanca altyazıya
+        // İngilizce liste tutulursa her kelime "listede yok" çıkar. Arap
+        // harfi görülürse kayıttaki kod ne derse desin Arapça.
+        val code = if (ArabicText.isArabic(pair.englishText.take(SCRIPT_SAMPLE))) {
+            "ar"
+        } else {
+            pair.english.language.take(2).lowercase().ifBlank { "en" }
+        }
+        val vocabulary = frequency.wordsFor(code)
         val ranks = vocabulary.withIndex().associate { (index, word) -> word to index + 1 }
         val seen = entryRepository.listByType(EntryType.HIGHLIGHT)
             .map { it.title.trim().lowercase() }
             .toSet()
 
-        val properNouns = SubtitleText.properNouns(pair.englishText)
+        // Almancada bütün isimler büyük harfle yazılıyor; "hiç küçük harfle
+        // geçmeyen kelime özel addır" kuralı orada isimlerin hepsini atardı.
+        val properNouns = if (code == "de") emptySet() else SubtitleText.properNouns(pair.englishText)
         val words = SubtitleText.selectWords(
             words = SubtitleText.words(pair.englishText),
             ranks = ranks,

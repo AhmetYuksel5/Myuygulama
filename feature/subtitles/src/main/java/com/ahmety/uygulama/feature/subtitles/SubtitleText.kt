@@ -136,11 +136,11 @@ object SubtitleText {
     }
 
     /**
-     * Kelime harfi. Latin alfabesi ve Arap alfabesi; ikisi de aynı altyazı
-     * akışından geçiyor, ayrı bir ayrıştırıcı yazmak gerekmiyor.
+     * Kelime harfi. Her alfabenin harfi (Almancanın ü/ß'si, Kiril, Yunan)
+     * ve Arap alfabesinin harekeleri; eskiden yalnız a-z vardı ve "Mädchen"
+     * iki parçaya bölünüyordu.
      */
-    private fun Char.isWordLetter(): Boolean = this in 'a'..'z' || this in 'A'..'Z' ||
-        ArabicText.isArabicLetter(this)
+    private fun Char.isWordLetter(): Boolean = isLetter() || ArabicText.isArabicLetter(this)
 
     /** Altyazıdaki konuşma satırları, sırayla. */
     fun lines(srt: String): List<String> = srt

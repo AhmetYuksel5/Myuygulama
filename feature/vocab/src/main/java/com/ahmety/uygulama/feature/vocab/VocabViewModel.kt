@@ -110,7 +110,7 @@ data class QuestionUiState(
 data class DecisionNotice(val message: String)
 
 /** Yapay zekâ anahtarı yokken verilen ileti; ekran buna 'Anahtar ekle' düğmesi koyuyor. */
-const val AI_KEY_MISSING = "OpenAI anahtarı eklenmemiş."
+const val AI_KEY_MISSING = "Görsel için OpenAI anahtarı eklenmemiş."
 
 /** Tam listedeki bir satır: kelime, kaynağı ve nerede olduğu. */
 data class VocabListItem(
@@ -233,7 +233,11 @@ class VocabViewModel @Inject constructor(
     private val _aiMessage = MutableStateFlow<String?>(null)
     val aiMessage: StateFlow<String?> = _aiMessage
 
-    val aiConfigured: Boolean get() = aiSettings.configured
+    /** Kartı yazan sağlayıcının anahtarı var mı (OpenAI, Claude ya da Gemini). */
+    val aiConfigured: Boolean get() = aiSettings.wordsConfigured
+
+    /** Görsel yalnız OpenAI'den geliyor. */
+    val imageConfigured: Boolean get() = aiSettings.configured
 
     /**
      * Kitaptan gelip sözlükte karşılığı olmayan kelimenin anlamını, tanımını,
@@ -344,7 +348,7 @@ class VocabViewModel @Inject constructor(
     private fun cardSummary(word: VocabWord): String = buildString {
         if (word.meaning.isNotBlank()) append("Anlam: ").append(word.meaning).append("\n")
         if (word.definition.isNotBlank()) {
-            append("Basit İngilizce: ").append(word.definition).append("\n")
+            append("Kendi dilinde: ").append(word.definition).append("\n")
         }
         word.examples.forEach { append("Not: ").append(it).append("\n") }
         word.related.forEach { append("Kalıp: ").append(it).append("\n") }
