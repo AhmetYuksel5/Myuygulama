@@ -211,9 +211,20 @@ internal object ScreenNumbers {
         QuickCursorService.raise()
     }
 
-    /** Numarayı arama ekranında açar. */
+    /** Numarayı arar; arama izni yoksa arama ekranında açar. */
     internal fun dial(service: AccessibilityService, number: String) {
-        open(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")), "Arama başlatılamadı.")
+        open(service, callIntent(service, number), "Arama başlatılamadı.")
+    }
+
+    /**
+     * "Ara" doğrudan arasın, arama uygulamasına atmasın (kullanıcı 2026-12-11).
+     * Bunun için CALL_PHONE izni gerekiyor; verilmemişse eski yol: numara
+     * yazılı arama ekranı.
+     */
+    internal fun callIntent(context: android.content.Context, number: String): Intent {
+        val direct = context.checkSelfPermission(android.Manifest.permission.CALL_PHONE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        return Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, Uri.parse("tel:$number"))
     }
 
     /** WhatsApp'ta (yoksa tarayıcıda) bu numarayla sohbeti açar. */

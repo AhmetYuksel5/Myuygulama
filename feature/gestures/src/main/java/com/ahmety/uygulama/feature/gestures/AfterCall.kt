@@ -36,6 +36,7 @@ object AfterCall {
     private const val KEY_ON = "acik"
     private const val KEY_SECONDS = "sure"
     private const val KEY_LAST_STATE = "son_durum"
+    private const val KEY_LIVE_NUMBER = "gorusme_numarasi"
 
     /** Seçilebilen süreler, saniye; 0 = kapanmasın. */
     val DURATIONS = listOf(3, 5, 10, 0)
@@ -57,9 +58,10 @@ object AfterCall {
         }
 
     /** Telefon durumu değişti; konuşma (OFFHOOK) bitip boşta kalınınca kart. */
-    internal fun onState(context: Context, state: String) {
+    internal fun onState(context: Context, state: String, number: String? = null) {
         val previous = prefs(context).getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
         prefs(context).edit().putString(KEY_LAST_STATE, state).apply()
+        rememberLiveNumber(context, state, number)
         if (state != TelephonyManager.EXTRA_STATE_IDLE || previous != TelephonyManager.EXTRA_STATE_OFFHOOK) return
         if (!isEnabled(context) || !hasPermissions(context)) return
         val app = context.applicationContext
@@ -68,6 +70,28 @@ object AfterCall {
             val last = lastCall(app) ?: return@postDelayed
             show(app, last.first, last.second)
         }, 1_200L)
+    }
+
+    /**
+     * Görüşmedeki kişinin numarası; yüzen butonun panelinde en üstte duruyor
+     * (kullanıcı 2026-12-11: rehberdeki kişide görüşme ekranında numara
+     * yazmıyor, panel boş kalıyordu). Numarayı telefon, durum haberiyle
+     * veriyor (arama kaydı izni varsa); görüşme bitince siliniyor.
+     */
+    private fun rememberLiveNumber(context: Context, state: String, number: String?) {
+        val edit = prefs(context).edit()
+        when {
+            state == TelephonyManager.EXTRA_STATE_IDLE -> edit.remove(KEY_LIVE_NUMBER)
+            !number.isNullOrBlank() -> edit.putString(KEY_LIVE_NUMBER, number)
+        }
+        edit.apply()
+    }
+
+    /** Görüşme sürüyorsa konuşulan numara, yoksa null. */
+    internal fun liveNumber(context: Context): String? {
+        val state = prefs(context).getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
+        if (state == TelephonyManager.EXTRA_STATE_IDLE) return null
+        return prefs(context).getString(KEY_LIVE_NUMBER, null)?.let { ScreenNumbers.normalize(it) }
     }
 
     /** Son aramanın (numara, ad); iki dakikadan eskiyse ya da gizli numaraysa null. */
@@ -170,11 +194,11 @@ object AfterCall {
                 open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
             },
         )
-        // Arama ekranı numara yazılı açılıyor; aramayı kullanıcı başlatıyor,
-        // yanlışlıkla dokununca kimse aranmasın.
+        // Doğrudan arıyor (kullanıcı 2026-12-11); arama izni yoksa numara
+        // yazılı arama ekranı açılıyor.
         actions.addView(
             action("Ara", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_phone) {
-                open(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
+                open(service, ScreenNumbers.callIntent(service, number))
             },
         )
         card.addView(
@@ -237,6 +261,10 @@ class AfterCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
         CallButtons.onPhoneState(context, state)
-        AfterCall.onState(context, state)
+        // Numara yalnız arama kaydı izni olan uygulamaya, ayrı bir yayınla
+        // geliyor; numarasız yayın da geldiği için boşsa eskisi korunuyor.
+        @Suppress("DEPRECATION")
+        val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+        AfterCall.onState(context, state, number)
     }
 }

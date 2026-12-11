@@ -51,7 +51,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
 
     var afterCall by remember { mutableStateOf(AfterCall.isEnabled(context)) }
     var afterSeconds by remember { mutableIntStateOf(AfterCall.seconds(context)) }
-    var hasPerms by remember { mutableStateOf(AfterCall.hasPermissions(context)) }
+    var hasPerms by remember { mutableStateOf(AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)) }
     var callButtons by remember { mutableStateOf(CallButtons.isEnabled(context)) }
     var phoneState by remember { mutableStateOf(granted(Manifest.permission.READ_PHONE_STATE)) }
     var answerCalls by remember { mutableStateOf(CallButtons.canControlCalls(context)) }
@@ -62,7 +62,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     }
 
     fun refresh() {
-        hasPerms = AfterCall.hasPermissions(context)
+        hasPerms = AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)
         phoneState = granted(Manifest.permission.READ_PHONE_STATE)
         answerCalls = CallButtons.canControlCalls(context)
         listenerOn = NotificationFilterStore.isEnabled(context)
@@ -75,7 +75,13 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
         refresh()
     }
     fun requestAfterCallPerms() =
-        askPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG))
+        askPerms.launch(
+            arrayOf(
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.READ_CALL_LOG,
+                Manifest.permission.CALL_PHONE,
+            ),
+        )
     fun requestRingPerms() =
         askPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS))
 

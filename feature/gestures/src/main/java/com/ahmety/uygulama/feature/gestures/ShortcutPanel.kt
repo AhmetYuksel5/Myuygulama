@@ -50,7 +50,12 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         fun dp(v: Number) = OverlayStyle.dp(service, v)
         // Ekrandaki numaralar panel çizilmeden okunuyor (panelin yazıları
         // karışmasın); "Numaralar"a basmadan görünsünler (kullanıcı 2026-12-10).
-        val numbers = runCatching { ScreenNumbers.collect(service) }.getOrDefault(emptyList()).take(NUMBERS_IN_PANEL)
+        // Görüşme sürüyorsa konuşulan numara en üstte: rehberdeki kişide
+        // görüşme ekranında yalnız ad yazıyor, numara ekrandan okunamıyor.
+        val live = AfterCall.liveNumber(service)
+        val numbers = (listOfNotNull(live) + runCatching { ScreenNumbers.collect(service) }.getOrDefault(emptyList()))
+            .distinct()
+            .take(NUMBERS_IN_PANEL)
 
         val frame = object : FrameLayout(service) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {

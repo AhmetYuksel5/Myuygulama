@@ -245,10 +245,16 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
             title = "Telefon ve arama kaydı",
             rationale = "Görüşme bitince mesaj kartını göstermek için",
             kind = PermissionKind.RUNTIME,
-            manifestPermissions = listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG),
+            // CALL_PHONE: karttaki "Ara" doğrudan arasın, arama ekranına atmasın.
+            manifestPermissions = listOf(
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.READ_CALL_LOG,
+                Manifest.permission.CALL_PHONE,
+            ),
             isGranted = {
                 it.hasPermission(Manifest.permission.READ_PHONE_STATE) &&
-                    it.hasPermission(Manifest.permission.READ_CALL_LOG)
+                    it.hasPermission(Manifest.permission.READ_CALL_LOG) &&
+                    it.hasPermission(Manifest.permission.CALL_PHONE)
             },
             group = PermissionGroups.PHONE,
             sort = 0,
