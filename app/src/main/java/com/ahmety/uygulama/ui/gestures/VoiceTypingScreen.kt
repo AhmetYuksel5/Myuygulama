@@ -70,7 +70,6 @@ fun VoiceTypingScreen(
     val aiSettings = remember { AiSettings(context.applicationContext) }
 
     var voiceOn by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_ENABLED, true)) }
-    var clipBtnOn by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_CLIPBOARD_BUTTON, false)) }
     var voicePreview by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_PREVIEW, true)) }
     var voiceSize by remember { mutableFloatStateOf(VoiceTyping.buttonSizeDp(voicePrefs)) }
     var voiceColor by remember { mutableIntStateOf(VoiceTyping.buttonColor(voicePrefs)) }
@@ -137,7 +136,7 @@ fun VoiceTypingScreen(
             }
         }
 
-        settingsGroup(key = "button", title = "Klavye düğmeleri") {
+        settingsGroup(key = "button", title = "Mikrofon düğmesi") {
             SettingsSwitchRow(
                 title = "Klavyenin üstünde mikrofon",
                 checked = voiceOn,
@@ -149,20 +148,7 @@ fun VoiceTypingScreen(
                     title = "Sesli yazma",
                     text = "Klavye açılınca köşede bir mikrofon çıkar. Dokun, konuş, yeniden dokun: " +
                         "söylediğin OpenAI ile yazıya çevrilip kutuya yazılır. Sürükleyerek " +
-                        "taşıyabilir, boştayken uzun basarak Pano'yu açabilir, kayıt sırasında uzun basarak iptal edebilirsin.",
-                ),
-            )
-            SettingsSwitchRow(
-                title = "Klavyenin üstünde Pano düğmesi",
-                checked = clipBtnOn,
-                onCheckedChange = {
-                    clipBtnOn = it
-                    voicePrefs.edit().putBoolean(VoiceTyping.KEY_CLIPBOARD_BUTTON, it).apply()
-                },
-                info = InfoSpec(
-                    title = "Pano düğmesi",
-                    text = "Klavye açılınca mikrofondan bağımsız ayrı bir Pano düğmesi çıkar. " +
-                        "İkisini de sürükleyerek ayrı yerlere koyabilirsin.",
+                        "taşıyabilir, kayıt sırasında uzun basarak iptal edebilirsin.",
                 ),
             )
             SettingsSwitchRow(

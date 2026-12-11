@@ -43,6 +43,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.feature.gestures.VoiceTyping
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.settingsGroup
@@ -61,6 +62,8 @@ fun ClipboardScreen(
 ) {
     val context = LocalContext.current
     var enabled by remember { mutableStateOf(ClipboardStore.isEnabled(context)) }
+    val voicePrefs = remember { context.getSharedPreferences(VoiceTyping.PREFS, Context.MODE_PRIVATE) }
+    var clipButton by remember { mutableStateOf(voicePrefs.getBoolean(VoiceTyping.KEY_CLIPBOARD_BUTTON, false)) }
     var items by remember { mutableStateOf(ClipboardStore.items(context)) }
     var snippets by remember { mutableStateOf(ClipboardStore.snippets(context)) }
     var query by remember { mutableStateOf("") }
@@ -104,6 +107,17 @@ fun ClipboardScreen(
                 onCheckedChange = {
                     enabled = it
                     ClipboardStore.setEnabled(context, it)
+                },
+            )
+            // Pano düğmesinin ayarı Pano'nun kendi sayfasında (kullanıcı
+            // 2026-12-11); tercih yine klavye düğmelerinin dosyasında, çünkü
+            // düğmeyi klavye açılınca sesli yazma kodu çiziyor.
+            SettingsSwitchRow(
+                title = "Klavyenin üstünde Pano düğmesi",
+                checked = clipButton,
+                onCheckedChange = {
+                    clipButton = it
+                    voicePrefs.edit().putBoolean(VoiceTyping.KEY_CLIPBOARD_BUTTON, it).apply()
                 },
             )
         }
