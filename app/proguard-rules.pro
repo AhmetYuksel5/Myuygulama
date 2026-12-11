@@ -46,3 +46,12 @@
 
 # Shizuku UserService: Shizuku sunucusu bu sınıfı adıyla yansıma üzerinden oluşturuyor.
 -keep class com.ahmety.uygulama.feature.gestures.ShizukuCloserService { *; }
+
+# Kablosuz hata ayıklama istemcisi. Conscrypt ve SPAKE2 yerel (JNI) kod
+# taşıyor; yerel taraf Java sınıflarını ve alanlarını adıyla arıyor, R8 onları
+# atarsa eşleşme çökerek düşüyor. libadb Conscrypt'i yansımayla buluyor.
+-keep class io.github.muntashirakon.** { *; }
+-keep class org.conscrypt.** { *; }
+-keep class com.android.org.conscrypt.** { *; }
+# BouncyCastle eşleştirme sertifikasını üretiyor; algoritmaları adla eşliyor.
+-keep class org.bouncycastle.** { *; }

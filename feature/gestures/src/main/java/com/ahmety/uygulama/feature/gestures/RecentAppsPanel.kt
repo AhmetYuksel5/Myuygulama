@@ -33,6 +33,7 @@ import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.adb.LocalAdb
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
@@ -521,7 +522,18 @@ internal object RecentAppsPanel {
         val run = pendingClear ?: return
         handler.removeCallbacks(run)
         pendingClear = null
-        pendingClearContext?.let { AppHistory.clearOthers(it) }
+        pendingClearContext?.let { context ->
+            // Listeden silinenler gerçekten de kapansın: ADB ya da Shizuku
+            // hazırsa her biri force-stop ile, değilse yalnız listeden düşüyor.
+            val cleared = AppHistory.others(context, COUNT).filter { it != current && it != context.packageName }
+            cleared.forEach { pkg ->
+                when {
+                    ShizukuCloser.status() == ShizukuCloser.Status.READY -> ShizukuCloser.forceStop(context, pkg)
+                    LocalAdb.isPaired(context) -> LocalAdb.forceStop(context, pkg) {}
+                }
+            }
+            AppHistory.clearOthers(context)
+        }
         pendingClearContext = null
     }
 
@@ -990,6 +1002,25 @@ internal object RecentAppsPanel {
                 handler.postDelayed({ ShizukuCloser.forceStop(service, pkg) }, 120L)
             } else {
                 ShizukuCloser.forceStop(service, pkg)
+            }
+            return
+        }
+        // Shizuku'suz yol: uygulamanın kendi ADB bağlantısı. Bağlanamazsa
+        // (Wi-Fi yok, eşleşme silinmiş) eski yola düşüyor.
+        if (LocalAdb.isPaired(service)) {
+            val killOld = {
+                if (pkg != current) {
+                    runCatching {
+                        (service.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                            .killBackgroundProcesses(pkg)
+                    }
+                }
+            }
+            if (pkg == current) {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+                handler.postDelayed({ LocalAdb.forceStop(service, pkg) {} }, 120L)
+            } else {
+                LocalAdb.forceStop(service, pkg) { handler.post { killOld() } }
             }
             return
         }

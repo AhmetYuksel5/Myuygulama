@@ -52,6 +52,11 @@
             </intent-filter>
         </service>
 
+        <!-- Kablosuz hata ayıklama eşleştirme kodu bildirimden geliyor. -->
+        <receiver
+            android:name=".adb.AdbPairingReceiver"
+            android:exported="false" />
+
         <!-- Ekran ajanı zamanlayıcısı: saat gelince, telefon açılınca ve güncellemeden sonra. -->
         <receiver
             android:name=".AgentAlarmReceiver"

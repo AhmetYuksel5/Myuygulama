@@ -11,6 +11,15 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // Kablosuz hata ayıklamaya bağlanan ADB istemcisi (libadb-android) ve
+        // eşleştirme şifrelemesi (spake2) yalnız burada yayınlanıyor. Başka hiçbir
+        // paket buradan inmesin diye depo yalnız bu yazarın gruplarına açık.
+        maven("https://jitpack.io") {
+            content {
+                includeGroup("com.github.MuntashirAkon")
+                includeGroup("com.github.MuntashirAkon.spake2-java")
+            }
+        }
     }
 }
 

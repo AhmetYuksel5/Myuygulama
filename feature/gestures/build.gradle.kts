@@ -31,5 +31,11 @@ dependencies {
     // Son uygulamalar panelinde yana kaydırılan uygulamaları gerçekten kapatmak (force-stop).
     implementation(libs.shizuku.api)
     implementation(libs.shizuku.provider)
+    // Shizuku'suz aynı iş: telefonun kablosuz hata ayıklamasına uygulamanın
+    // kendisi bağlanıyor. TLS 1.3 anahtar dışa aktarımı Conscrypt'ten,
+    // eşleştirme sertifikası BouncyCastle'dan.
+    implementation(libs.libadb.android)
+    implementation(libs.conscrypt.android)
+    implementation(libs.bouncycastle.pkix)
     testImplementation(libs.junit)
 }

@@ -25,6 +25,8 @@ import com.ahmety.uygulama.feature.gestures.GestureSettings
 import com.ahmety.uygulama.feature.gestures.HiddenApps
 import com.ahmety.uygulama.feature.gestures.QuickCursorSettings
 import com.ahmety.uygulama.feature.gestures.ShizukuCloser
+import com.ahmety.uygulama.feature.gestures.adb.AdbPairing
+import com.ahmety.uygulama.feature.gestures.adb.LocalAdb
 
 /**
  * Uygulama geçişi: son uygulamalar paneli ve önceki uygulamaya dönüş.
@@ -54,11 +56,14 @@ fun AppSwitchScreen(
     var quickSwitch by remember { mutableStateOf(cursorSettings.systemQuickSwitch) }
     var pickingHidden by rememberSaveable { mutableStateOf(false) }
     var shizukuStatus by remember { mutableStateOf(ShizukuCloser.status()) }
+    // Eşleşme bildirimden yapılıyor; sayfaya dönünce yeniden okunuyor.
+    var adbPaired by remember { mutableStateOf(LocalAdb.isPaired(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 shizukuStatus = ShizukuCloser.status()
+                adbPaired = LocalAdb.isPaired(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -92,35 +97,24 @@ fun AppSwitchScreen(
                 // Panel kapalıyken de açık kalıyor: aynı liste önceki uygulama
                 // geçişinde de atlanıyor, devre dışı bırakmak o ayarı erişilmez yapardı.
             )
+            // Shizuku kuruluysa o, değilse uygulamanın kendi kablosuz ADB
+            // bağlantısı (kullanıcı 2026-12-11: "Shizuku'ya gerek kalmadan").
             SettingsNavRow(
-                title = "Uygulamaları tamamen kapat (Shizuku)",
+                title = "Uygulamaları tamamen kapat",
                 onClick = {
-                    when (ShizukuCloser.status()) {
-                        ShizukuCloser.Status.NEED_PERMISSION -> {
-                            ShizukuCloser.requestPermission {
-                                shizukuStatus = ShizukuCloser.status()
-                            }
-                        }
-
-                        ShizukuCloser.Status.UNAVAILABLE -> {
-                            runCatching {
-                                context.packageManager
-                                    .getLaunchIntentForPackage("moe.shizuku.privileged.api")
-                                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    ?.let { context.startActivity(it) }
-                            }
-                            shizukuStatus = ShizukuCloser.status()
-                        }
-
-                        ShizukuCloser.Status.READY -> {
-                            shizukuStatus = ShizukuCloser.status()
-                        }
+                    when {
+                        shizukuStatus == ShizukuCloser.Status.NEED_PERMISSION ->
+                            ShizukuCloser.requestPermission { shizukuStatus = ShizukuCloser.status() }
+                        shizukuStatus == ShizukuCloser.Status.READY -> Unit
+                        adbPaired -> AdbPairing.check(context)
+                        else -> AdbPairing.start(context)
                     }
                 },
-                value = when (shizukuStatus) {
-                    ShizukuCloser.Status.READY -> "Etkin"
-                    ShizukuCloser.Status.NEED_PERMISSION -> "İzin ver"
-                    ShizukuCloser.Status.UNAVAILABLE -> "Kapalı"
+                value = when {
+                    shizukuStatus == ShizukuCloser.Status.READY -> "Etkin (Shizuku)"
+                    adbPaired -> "Etkin"
+                    shizukuStatus == ShizukuCloser.Status.NEED_PERMISSION -> "İzin ver"
+                    else -> "Eşleştir"
                 },
             )
         }
