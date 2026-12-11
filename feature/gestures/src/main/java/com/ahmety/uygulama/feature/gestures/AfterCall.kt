@@ -22,9 +22,9 @@ import com.ahmety.uygulama.feature.gestures.overlay.CountdownBar
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
- * Görüşme bitince üstte küçük kart: WhatsApp'tan yaz, SMS gönder.
+ * Görüşme bitince üstte küçük kart: WhatsApp'tan yaz, SMS gönder, geri ara.
  *
- * My Asistan'ın görüşme sonu kartından alındı, sade hâliyle: yalnız bu iki
+ * My Asistan'ın görüşme sonu kartından alındı, sade hâliyle: yalnız bu üç
  * iş. Kayıtlı olmayan bir numaraya WhatsApp'tan yazmak için numarayı
  * kaydetmek gerekmiyor. Kart ekranın üstünde, küçük; kendi kendine kapanıyor
  * (süre ayarlanabilir), dokununca sayaç duruyor. Numara arama kaydından
@@ -153,23 +153,28 @@ object AfterCall {
         val whatsapp = runCatching { service.packageManager.getLaunchIntentForPackage(WHATSAPP) != null }
             .getOrDefault(false)
         val wa = "https://wa.me/${ScreenNumbers.forWhatsApp(number)}"
-        if (whatsapp || !business) {
-            actions.addView(
-                action("WhatsApp", OverlayStyle.Tone.WHATSAPP, R.drawable.mz_ic_chat) {
-                    open(service, Intent(Intent.ACTION_VIEW, Uri.parse(wa)).setPackageIf(service, WHATSAPP))
-                },
-            )
-        }
-        if (business) {
-            actions.addView(
-                action("WA Business", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_chat) {
-                    open(service, Intent(Intent.ACTION_VIEW, Uri.parse(wa)).setPackage(BUSINESS))
-                },
-            )
-        }
+        // Tam üç düğme (kullanıcı 2026-12-11): WhatsApp, SMS, Ara. Business
+        // ayrı düğme değil; yalnız o kuruluysa WhatsApp düğmesi onu açıyor.
+        actions.addView(
+            action("WhatsApp", OverlayStyle.Tone.WHATSAPP, R.drawable.mz_ic_chat) {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(wa))
+                when {
+                    whatsapp -> intent.setPackage(WHATSAPP)
+                    business -> intent.setPackage(BUSINESS)
+                }
+                open(service, intent)
+            },
+        )
         actions.addView(
             action("SMS", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_sms) {
                 open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
+            },
+        )
+        // Arama ekranı numara yazılı açılıyor; aramayı kullanıcı başlatıyor,
+        // yanlışlıkla dokununca kimse aranmasın.
+        actions.addView(
+            action("Ara", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_phone) {
+                open(service, Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number")))
             },
         )
         card.addView(
@@ -206,11 +211,6 @@ object AfterCall {
             // sonra eklendiği için imleç yeniden en üste alınıyor.
             QuickCursorService.raise()
         }
-    }
-
-    private fun Intent.setPackageIf(context: Context, pkg: String): Intent {
-        if (runCatching { context.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)) setPackage(pkg)
-        return this
     }
 
     private fun open(context: Context, intent: Intent) {
