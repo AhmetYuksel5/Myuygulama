@@ -95,7 +95,19 @@ internal object ScreenAsk {
             OverlayStyle.toast(service, "Banka ve ödeme uygulamalarında ekrana sor kapalı.")
             return false
         }
-        selectedText = mask(extractSelectedText(service))
+        val direct = extractSelectedText(service)
+        // Seçim çoğu uygulamada (Chrome, sayfa yazıları) erişilebilirliğe
+        // bildirilmiyor; o zaman seçim araç çubuğundaki "Kopyala"ya basıp
+        // seçili metni panodan alıyoruz (kullanıcı 2026-12-11: "seçili metin
+        // varsa çevir, açıkla yalnız ona").
+        if (direct.isBlank() && copySelection(service) { copied -> begin(service, copied) }) return true
+        begin(service, direct)
+        return true
+    }
+
+    /** Seçili metin (boş olabilir) belli olduktan sonra kartı açar. */
+    private fun begin(service: AccessibilityService, selection: String) {
+        selectedText = mask(selection)
         screen = mask(screenText(service))
         image = null
         // Her açılışta taze ekran: eski konuşmalar geçmiş düğmesinde saklanıyor.
@@ -111,7 +123,100 @@ internal object ScreenAsk {
                 show(service, if (encoded != null) "ekrandaki yazı ve görüntü" else "ekrandaki yazı")
             }
         }
+    }
+
+    /**
+     * Ekranda metin seçim araç çubuğu açıksa "Kopyala"ya basar, panodaki
+     * yazıyı [then]'e verir. Araç çubuğu yoksa false döner, hiçbir şey yapmaz.
+     *
+     * Araç çubuğunu "Kopyala" ile birlikte "Tümünü seç" ya da "Paylaş"
+     * bulunan pencere olarak tanıyoruz: yalnız "Kopyala" yazan bir düğmeye
+     * (ör. bir uygulamanın kendi menüsü) basılmasın.
+     */
+    private fun copySelection(service: AccessibilityService, then: (String) -> Unit): Boolean {
+        val copy = selectionToolbarCopy(service) ?: return false
+        val cm = service.getSystemService(android.content.ClipboardManager::class.java) ?: return false
+        if (!copy.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false
+        // Pano yazısı arka plandaki uygulamaya kapalı; 1 piksellik odaklı
+        // pencereyle okunuyor (Pano'nun yaptığı gibi).
+        handler.postDelayed({
+            readClipWithFocus(service, cm) { text -> then(text.orEmpty()) }
+        }, 300L)
         return true
+    }
+
+    private fun selectionToolbarCopy(service: AccessibilityService): AccessibilityNodeInfo? {
+        val copyWords = setOf("kopyala", "copy")
+        val toolbarWords = setOf("tümünü seç", "select all", "paylaş", "share")
+        val roots = runCatching { service.windows }.getOrNull().orEmpty()
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+            .filter { it.packageName?.toString() != service.packageName }
+        for (root in roots) {
+            var copy: AccessibilityNodeInfo? = null
+            var toolbar = false
+            fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+                if (node == null || depth > 25) return
+                val label = (node.text ?: node.contentDescription)?.toString()?.trim()?.lowercase(Locale("tr"))
+                if (label != null && node.isVisibleToUser) {
+                    if (label in copyWords && copy == null) copy = clickable(node)
+                    if (label in toolbarWords) toolbar = true
+                }
+                for (i in 0 until node.childCount) walk(runCatching { node.getChild(i) }.getOrNull(), depth + 1)
+            }
+            walk(root, 0)
+            if (copy != null && toolbar) return copy
+        }
+        return null
+    }
+
+    private fun clickable(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var n: AccessibilityNodeInfo? = node
+        repeat(4) {
+            if (n?.isClickable == true) return n
+            n = n?.parent
+        }
+        return null
+    }
+
+    private fun readClip(context: Context, cm: android.content.ClipboardManager): String? = runCatching {
+        cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+    }.getOrNull()
+
+    private fun readClipWithFocus(
+        service: AccessibilityService,
+        cm: android.content.ClipboardManager,
+        then: (String?) -> Unit,
+    ) {
+        val wm = service.getSystemService(WindowManager::class.java)
+        val view = View(service)
+        var done = false
+        fun finish() {
+            if (done) return
+            done = true
+            val text = readClip(service, cm)
+            runCatching { wm?.removeView(view) }
+            then(text)
+        }
+        view.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
+            if (focused) handler.postDelayed({ finish() }, 40L)
+        }
+        val params = WindowManager.LayoutParams(
+            1, 1,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            alpha = 0f
+        }
+        if (wm == null || runCatching { wm.addView(view, params) }.isFailure) {
+            finish()
+            return
+        }
+        handler.postDelayed({ finish() }, 700L)
     }
 
     /**
