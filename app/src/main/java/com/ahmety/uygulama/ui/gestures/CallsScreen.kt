@@ -51,6 +51,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
 
     var afterCall by remember { mutableStateOf(AfterCall.isEnabled(context)) }
     var afterSeconds by remember { mutableIntStateOf(AfterCall.seconds(context)) }
+    var afterBottom by remember { mutableStateOf(AfterCall.atBottom(context)) }
     var hasPerms by remember { mutableStateOf(AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)) }
     var callButtons by remember { mutableStateOf(CallButtons.isEnabled(context)) }
     var phoneState by remember { mutableStateOf(granted(Manifest.permission.READ_PHONE_STATE)) }
@@ -108,7 +109,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 info = InfoSpec(
                     title = "Görüşme sonu mesaj kartı",
                     text = "Görüşme kapanınca küçük bir kart çıkar: WhatsApp'tan yaz, " +
-                        "WA Business, SMS. Numarayı kaydetmen gerekmez. Karta dokununca süre durur.",
+                        "SMS gönder, geri ara. Numarayı kaydetmen gerekmez. Karta dokununca süre durur.",
                 ),
             )
             SettingsSegmentedRow(
@@ -120,6 +121,18 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     AfterCall.setSeconds(context, it)
                 },
                 label = { if (it == 0) "Kapanmasın" else "$it sn" },
+                enabled = afterCall,
+                dependent = true,
+            )
+            SettingsSegmentedRow(
+                title = "Kartın yeri",
+                options = listOf(false, true),
+                selected = afterBottom,
+                onSelect = {
+                    afterBottom = it
+                    AfterCall.setAtBottom(context, it)
+                },
+                label = { if (it) "Altta" else "Üstte" },
                 enabled = afterCall,
                 dependent = true,
             )

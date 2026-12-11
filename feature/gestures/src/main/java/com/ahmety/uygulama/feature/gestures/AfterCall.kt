@@ -26,7 +26,7 @@ import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
  *
  * My Asistan'ın görüşme sonu kartından alındı, sade hâliyle: yalnız bu üç
  * iş. Kayıtlı olmayan bir numaraya WhatsApp'tan yazmak için numarayı
- * kaydetmek gerekmiyor. Kart ekranın üstünde, küçük; kendi kendine kapanıyor
+ * kaydetmek gerekmiyor. Kart ekranın üstünde ya da altında, küçük; kendi kendine kapanıyor
  * (süre ayarlanabilir), dokununca sayaç duruyor. Numara arama kaydından
  * okunuyor; bunun için arama kaydı ve telefon durumu izni gerekiyor.
  */
@@ -35,6 +35,7 @@ object AfterCall {
     private const val PREFS = "merkez_arama_sonu"
     private const val KEY_ON = "acik"
     private const val KEY_SECONDS = "sure"
+    private const val KEY_BOTTOM = "altta"
     private const val KEY_LAST_STATE = "son_durum"
     private const val KEY_LIVE_NUMBER = "gorusme_numarasi"
 
@@ -51,6 +52,13 @@ object AfterCall {
     fun setEnabled(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_ON, on).apply()
     fun seconds(context: Context) = prefs(context).getInt(KEY_SECONDS, 5)
     fun setSeconds(context: Context, value: Int) = prefs(context).edit().putInt(KEY_SECONDS, value).apply()
+
+    /** Kart ekranın altında mı (kullanıcı 2026-12-11: "üstte ya da altta seçilebilsin"). */
+    fun atBottom(context: Context) = prefs(context).getBoolean(KEY_BOTTOM, false)
+    fun setAtBottom(context: Context, value: Boolean) = prefs(context).edit().putBoolean(KEY_BOTTOM, value).apply()
+
+    /** Kartın açıldığı yer; kapanırken aynı yöne gitsin diye saklanıyor. */
+    private var shownAt = OverlayStyle.Position.TOP
 
     fun hasPermissions(context: Context): Boolean =
         listOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG).all {
@@ -225,12 +233,14 @@ object AfterCall {
         window.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // Kartın dışı alttaki uygulamaya geçiyor; ekranı kaplamıyor, odak almıyor.
-        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.TOP, focusable = false)
+        val position = if (atBottom(context)) OverlayStyle.Position.BOTTOM else OverlayStyle.Position.TOP
+        shownAt = position
+        val params = OverlayStyle.layoutParams(service, position, focusable = false)
         runCatching {
             manager.addView(window, params)
             root = window
             rootCard = card
-            OverlayStyle.animateIn(card, OverlayStyle.Position.TOP)
+            OverlayStyle.animateIn(card, position)
             // Fare imleci kartın altında kalıyordu (kullanıcı 2026-12-09); kart
             // sonra eklendiği için imleç yeniden en üste alınıyor.
             QuickCursorService.raise()
@@ -249,7 +259,7 @@ object AfterCall {
         rootCard = null
         val service = QuickCursorService.current() ?: return
         val remove = { runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }; Unit }
-        if (card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.TOP, remove)
+        if (card == null) remove() else OverlayStyle.animateOut(card, shownAt, remove)
     }
 
     private const val WHATSAPP = "com.whatsapp"
