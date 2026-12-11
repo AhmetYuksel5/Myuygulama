@@ -177,11 +177,49 @@ object LocalAdb {
     fun forceStop(context: Context, pkg: String, onFallback: () -> Unit) {
         val app = context.applicationContext
         executor.execute {
-            val done = shell(app, "am force-stop $pkg") != null
+            // force-stop uygulamayı durduruyor ama telefonun kendi son
+            // uygulamalar listesindeki kartı silmiyor (kullanıcı 2026-12-11:
+            // "Gmail kapanmış gözüküyor ama telefonun kendi listesinde duruyor").
+            // Kart bir "görev"; numarası dumpsys'ten okunup `am stack remove`
+            // ile siliniyor. Komut Android 13-16 kaynağında var.
+            val recents = shell(app, "dumpsys activity recents")
+            val removes = taskIdsOf(recents.orEmpty(), pkg).joinToString("") { "am stack remove $it; " }
+            val done = shell(app, "${removes}am force-stop $pkg") != null
             if (!done) onFallback()
             scheduleIdleClose(app)
         }
     }
+
+    /**
+     * Paketin son uygulamalar görevleri. dumpsys çıktısında her görev
+     * "* Recent #0: Task{… #12 type=standard …}" satırıyla başlıyor; altındaki
+     * intent / origActivity / mActivityComponent / realActivity satırlarından
+     * biri paketi söylüyor.
+     */
+    internal fun taskIdsOf(dump: String, pkg: String): List<Int> {
+        val ids = mutableListOf<Int>()
+        var current: Int? = null
+        var standard = false
+        dump.lineSequence().forEach { line ->
+            val head = TASK_HEAD.find(line)
+            if (head != null) {
+                current = head.groupValues[1].toIntOrNull()
+                standard = head.groupValues[2] == "standard"
+                return@forEach
+            }
+            val id = current ?: return@forEach
+            if (!standard) return@forEach
+            val owner = COMPONENT.find(line)?.groupValues?.get(1)
+            if (owner == pkg) {
+                ids += id
+                current = null
+            }
+        }
+        return ids.distinct()
+    }
+
+    private val TASK_HEAD = Regex("""Recent #\d+: Task\{\S+ #(\d+) type=(\w+)""")
+    private val COMPONENT = Regex("""(?:cmp=|origActivity=|mActivityComponent=|realActivity=\{?)([\w.]+)/""")
 
     /**
      * Bağlantı iş bitince kapanıyor. Açık ADB bağlantısı ve açık kablosuz hata
