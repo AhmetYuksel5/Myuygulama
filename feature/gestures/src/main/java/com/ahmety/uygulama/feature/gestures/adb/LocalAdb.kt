@@ -46,6 +46,7 @@ object LocalAdb {
     private const val PREFS = "merkez_yerel_adb"
     private const val KEY_PAIRED = "eslesti"
     private const val KEY_PORT = "kapi"
+    private const val IDLE_CLOSE_MS = 20_000L
     private const val DISCOVER_TIMEOUT_MS = 15_000L
 
     /** Komutlar sırayla; aynı bağlantıdan iki akış aynı anda açılmasın. */
@@ -82,6 +83,7 @@ object LocalAdb {
         // Bağlanıp kalıcı izni hemen alıyoruz: kablosuz hata ayıklama şu an
         // açık, telefon yeniden başlayınca kapanacak.
         if (connect(context)) grantSecureSettings(context)
+        scheduleIdleClose(context.applicationContext)
     }
 
     /** Bağlantı açık değilse açar. Kablosuz hata ayıklama kapalıysa ve izin varsa önce onu açar. */
@@ -135,6 +137,7 @@ object LocalAdb {
     fun check(context: Context): Boolean {
         val ok = connect(context)
         if (ok) grantSecureSettings(context)
+        scheduleIdleClose(context.applicationContext)
         return ok
     }
 
@@ -176,7 +179,38 @@ object LocalAdb {
         executor.execute {
             val done = shell(app, "am force-stop $pkg") != null
             if (!done) onFallback()
+            scheduleIdleClose(app)
         }
+    }
+
+    /**
+     * Bağlantı iş bitince kapanıyor. Açık ADB bağlantısı ve açık kablosuz hata
+     * ayıklama için telefon kalıcı bildirim gösteriyor ("bağlandı", "bağlantı
+     * koptu"; kullanıcı 2026-12-11). Bir süre komut gelmezse bağlantı kesiliyor
+     * ve izin varsa kablosuz hata ayıklama kapatılıyor; sonraki kapatmada
+     * yeniden açılıp bağlanılıyor (birkaç saniye).
+     */
+    private val idle = Executors.newSingleThreadScheduledExecutor()
+
+    @Volatile
+    private var idleTask: java.util.concurrent.ScheduledFuture<*>? = null
+
+    private fun scheduleIdleClose(context: Context) {
+        idleTask?.cancel(false)
+        idleTask = idle.schedule({ executor.execute { close(context) } }, IDLE_CLOSE_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun close(context: Context) {
+        runCatching { manager?.disconnect() }
+        if (!hasSecureSettings(context)) return
+        runCatching { Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 0) }
+    }
+
+    /** Kendi son uygulamalar paneli kapatılınca: bağlantı ve kablosuz hata ayıklama hemen kapanıyor. */
+    fun shutdown(context: Context) {
+        idleTask?.cancel(false)
+        val app = context.applicationContext
+        executor.execute { close(app) }
     }
 
     /**

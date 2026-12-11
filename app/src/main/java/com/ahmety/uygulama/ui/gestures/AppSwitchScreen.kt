@@ -82,6 +82,10 @@ fun AppSwitchScreen(
                 onCheckedChange = {
                     ownRecents = it
                     gestureSettings.ownRecents = it
+                    // Telefonun kendi ekranı kullanılacaksa kapatma bağlantısına
+                    // gerek yok; açık kalırsa telefon "bağlandı / koptu" bildirimi
+                    // gösteriyor (kullanıcı 2026-12-11).
+                    if (!it) LocalAdb.shutdown(context)
                 },
                 info = InfoSpec(
                     title = "Son uygulamalar paneli",
@@ -116,6 +120,8 @@ fun AppSwitchScreen(
                     shizukuStatus == ShizukuCloser.Status.NEED_PERMISSION -> "İzin ver"
                     else -> "Eşleştir"
                 },
+                enabled = ownRecents,
+                dependent = true,
             )
         }
         if (!recentsOnly) settingsGroup(key = "previous", title = "Önceki uygulama") {
