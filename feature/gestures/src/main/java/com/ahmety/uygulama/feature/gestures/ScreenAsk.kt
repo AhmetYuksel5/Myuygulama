@@ -519,7 +519,17 @@ internal object ScreenAsk {
         // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
         // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
         val frame = OverlayStyle.dismissibleWindow(service, { close(service) }, onBack = { onCardBack(service) })
-        val card = OverlayStyle.card(service, p)
+        // Sıkı yerleşim (kullanıcı 2026-12-12: "kullanılabilir alan az, gereksiz
+        // boşlukları sıkıştır ama sıkışık da görünmesin"). Pencere aynı boyda;
+        // kenar, çip, kutu ve tutamak boşluklarından kazanılan yer cevaba gidiyor.
+        val card = OverlayStyle.card(service, p).apply {
+            setPadding(
+                OverlayStyle.dp(service, OverlayStyle.Space.SM),
+                OverlayStyle.dp(service, OverlayStyle.Space.XS),
+                OverlayStyle.dp(service, OverlayStyle.Space.SM),
+                0,
+            )
+        }
 
         appContext = service.applicationContext
         val historyPanel = OverlayStyle.panel(service, p).apply { visibility = View.GONE }
@@ -648,6 +658,7 @@ internal object ScreenAsk {
                 selectChip(index)
                 if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) addToCalendar(service) else ask(service, action.prompt)
             }
+            tighten(service, chip)
             chipViews += chip
             actions.addView(chip)
         }
@@ -656,7 +667,10 @@ internal object ScreenAsk {
             historyPanel.visibility = View.GONE
             selectChip(-1)
             ask(service, DETAIL_PROMPT, search = true)
-        }.apply { visibility = View.GONE }
+        }.apply {
+            visibility = View.GONE
+            tighten(service, this)
+        }
         actions.addView(detail)
         card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(modelRow, matchWidth(service, OverlayStyle.Space.XXS))
@@ -664,7 +678,12 @@ internal object ScreenAsk {
 
         // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
         // kapalı: boş bir kutu ve "dokun" yazısı yer kaplıyordu.
-        val panel = OverlayStyle.panel(service, p).apply { visibility = View.GONE }
+        val panel = OverlayStyle.panel(service, p).apply {
+            visibility = View.GONE
+            val side = OverlayStyle.dp(service, 10)
+            val edge = OverlayStyle.dp(service, OverlayStyle.Space.XS)
+            setPadding(side, edge, side, edge)
+        }
         val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
 
         val loading = LinearLayout(service).apply {
@@ -721,7 +740,8 @@ internal object ScreenAsk {
                 // Klavye açıkken ya da yazı kutusu odaktayken cevap alanı sabit
                 // kısa yükseklikte kalır; böylece yazı kutusu klavyenin altında kalmaz.
                 val up = inputFocused || root?.let { OverlayStyle.keyboardVisible(it, service) } == true
-                val maxAnswer = (metrics.heightPixels * if (up) 0.14f else 0.24f).toInt()
+                // Kazanılan boşluk cevaba: 0,24'ten 0,30'a (pencerenin kendisi büyümedi).
+                val maxAnswer = (metrics.heightPixels * if (up) 0.14f else 0.30f).toInt()
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxAnswer, MeasureSpec.AT_MOST))
             }
         }.apply {
@@ -730,7 +750,7 @@ internal object ScreenAsk {
         }
         panel.addView(scroll)
 
-        card.addView(panel, matchWidth(service, OverlayStyle.Space.XS))
+        card.addView(panel, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Soru kutusu ve gönder düğmesi
         lateinit var input: OverlayStyle.InputRow
@@ -747,7 +767,7 @@ internal object ScreenAsk {
             scroll.requestLayout()
             handler.postDelayed({ scroll.requestLayout() }, 200L)
         }
-        card.addView(input.root, matchWidth(service, OverlayStyle.Space.SM))
+        card.addView(input.root, matchWidth(service, OverlayStyle.Space.XS))
 
         // Alttan da tutup sürüklensin: kart yukarıda kalınca başlığa
         // uzanmak zor, aşağı çekecek yer yoktu (kullanıcı 2026-12-05).
@@ -765,7 +785,7 @@ internal object ScreenAsk {
         }
         card.addView(
             grabber,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, OverlayStyle.dp(service, 20)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, OverlayStyle.dp(service, 14)),
         )
 
         answerText = answerView
@@ -791,6 +811,16 @@ internal object ScreenAsk {
             panel.visibility = View.VISIBLE
             showAnswer(lastAnswer)
         }
+    }
+
+    /**
+     * Çipler kartta biraz daha dar: yandaki boşluk 16'dan 12 dp'ye. Yükseklik
+     * aynı kalıyor; hap dokunma alanının içine çizildiği için boyu kısaltmak
+     * hapı ezerdi.
+     */
+    private fun tighten(context: Context, chip: TextView) {
+        val side = OverlayStyle.dp(context, OverlayStyle.Space.SM)
+        chip.setPadding(side, chip.paddingTop, side, chip.paddingBottom)
     }
 
     /** Tam genişlikte, üstünde [topDp] boşluk bırakan yerleşim. */
