@@ -113,6 +113,8 @@ internal object ScreenAsk {
         // Her açılışta taze ekran: eski konuşmalar geçmiş düğmesinde saklanıyor.
         lastAnswer = ""
         turns.clear()
+        modelOverride = null
+        lastPrompt = null
         // Seçili metin varsa yalnız o kısım gönderiliyor; ekran görüntüsü
         // eklenirse model ekranın geri kalanından da bahsedebiliyordu.
         if (selectedText.isNotBlank() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -408,6 +410,46 @@ internal object ScreenAsk {
     /** Son isteğin numarası; geç gelen eski cevap yenisinin üstüne yazılmasın. */
     private var requestId = 0
 
+    /**
+     * Bu kart için seçilen model (kullanıcı 2026-12-12: "cevabı beğenmezsem
+     * model değiştirip yeniden cevap alabileyim"). Yalnız bu kartta geçerli;
+     * varsayılan model ayarı değişmiyor. Yeni açılışta sıfırlanıyor.
+     */
+    private var modelOverride: AskModel? = null
+
+    /** Son sorulan; model değişince aynı soru yeniden soruluyor. */
+    private var lastPrompt: String? = null
+    private var lastSearch = false
+
+    private enum class Provider { CLAUDE, OPENAI }
+
+    private data class AskModel(val id: String, val label: String, val provider: Provider)
+
+    private val CLAUDE_CHOICES = listOf(
+        AskModel("claude-haiku-5-5", "Haiku", Provider.CLAUDE),
+        AskModel("claude-sonnet-5-5", "Sonnet", Provider.CLAUDE),
+        AskModel("claude-opus-5-5", "Opus", Provider.CLAUDE),
+    )
+    private val OPENAI_CHOICES = listOf(
+        AskModel("gpt-6-luna", "GPT Luna", Provider.OPENAI),
+        AskModel("gpt-6.1-terra", "GPT Terra", Provider.OPENAI),
+    )
+
+    /** Anahtarı girilmiş sağlayıcıların modelleri. */
+    private fun modelChoices(context: Context): List<AskModel> =
+        (if (claudeKey(context).isNotBlank()) CLAUDE_CHOICES else emptyList()) +
+            (if (apiKey(context).isNotBlank()) OPENAI_CHOICES else emptyList())
+
+    /** Şu an cevap verecek model: seçilen, yoksa ayardaki (Claude varsa o). */
+    private fun currentModel(context: Context): AskModel {
+        modelOverride?.let { return it }
+        if (claudeKey(context).isNotBlank()) {
+            val id = askModel(context)
+            return CLAUDE_CHOICES.firstOrNull { it.id == id } ?: AskModel(id, id, Provider.CLAUDE)
+        }
+        return OPENAI_CHOICES.first()
+    }
+
     /** Pencereyi kurar: kök, kart, alt konum, klavye kaldırma, sürükleme, giriş hareketi. */
     private fun attach(
         service: AccessibilityService,
@@ -550,7 +592,36 @@ internal object ScreenAsk {
         val copy = OverlayStyle.compactIcon(
             OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_copy, "Kopyala", { copyAnswer(service) }),
         ).apply { visibility = View.GONE }
+        // Model seçimi: başlıkta simge, basınca modeller satırı açılıyor.
+        val modelRow = OverlayStyle.wrapRow(service).apply { visibility = View.GONE }
+        fun rebuildModels() {
+            modelRow.removeAllViews()
+            val current = currentModel(service)
+            modelChoices(service).forEach { choice ->
+                modelRow.addView(
+                    OverlayStyle.chip(service, p, choice.label, selected = choice.id == current.id) {
+                        modelOverride = choice
+                        modelRow.visibility = View.GONE
+                        // Cevap varsa aynı soru seçilen modelle yeniden soruluyor.
+                        if (lastPrompt != null) redo(service)
+                    },
+                )
+            }
+        }
+        val modelBtn = OverlayStyle.iconButton(
+            service, p, DsR.drawable.mz_ic_sparkle, "Modeli değiştir",
+            onClick = {
+                if (modelRow.visibility == View.VISIBLE) {
+                    modelRow.visibility = View.GONE
+                } else {
+                    rebuildModels()
+                    historyPanel.visibility = View.GONE
+                    modelRow.visibility = View.VISIBLE
+                }
+            },
+        )
         trailingBox.addView(copy)
+        if (modelChoices(service).size > 1) trailingBox.addView(OverlayStyle.compactIcon(modelBtn))
         trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
         if (ScreenAskSettings.showAgent(service) && ScreenAgent.isEnabled(service)) {
             // Yazılı hap yerine sade simge; başlık satırı kısalıyor.
@@ -588,6 +659,7 @@ internal object ScreenAsk {
         }.apply { visibility = View.GONE }
         actions.addView(detail)
         card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
+        card.addView(modelRow, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(historyPanel, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
@@ -855,19 +927,34 @@ internal object ScreenAsk {
 
     // ---- Yapay zekâ ----
 
+    /**
+     * Son soruyu başka modelle yeniden sorar. Beğenilmeyen cevap konuşmadan
+     * çıkarılıyor: yeni model ona bakıp aynısını tekrarlamasın.
+     */
+    private fun redo(service: AccessibilityService) {
+        val prompt = lastPrompt ?: return
+        if (turns.isNotEmpty() && turns.last().first == prompt) turns.removeAt(turns.size - 1)
+        ask(service, prompt, lastSearch)
+    }
+
     private fun ask(service: AccessibilityService, prompt: String, search: Boolean = false) {
         if (answer == null) return
         val id = ++requestId
         showLoading("Ekrana bakıyorum…")
+        lastPrompt = prompt
+        lastSearch = search
         val key = apiKey(service)
         val claude = claudeKey(service)
-        val model = askModel(service)
+        val chosen = currentModel(service)
         Thread {
             val result = runCatching {
-                if (claude.isNotBlank()) {
+                if (chosen.provider == Provider.CLAUDE && claude.isNotBlank()) {
                     // Claude varsa o cevaplıyor (kullanıcı 2026-12-05: "bu model akıllı
                     // değil, Opus veya Sonnet olsun"). Serbest soruda web araması açık.
-                    claudeAnswer(claude, model, prompt, search, json = false)
+                    claudeAnswer(claude, chosen.id, prompt, search, json = false)
+                } else if (modelOverride != null) {
+                    // Elle seçilen OpenAI modeli: arama yolu sabit modelli, atlanıyor.
+                    call(key, chosen.id, system(), userContent(prompt), json = false)
                 } else {
                     // Arama yolu yeni arayüzden; o reddederse arama olmadan cevap.
                     val searched = if (search) runCatching { searchAnswer(key, prompt) }.getOrNull() else null
