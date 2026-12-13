@@ -62,11 +62,31 @@ object WhatsAppMessageBar {
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED || pkg !in PACKAGES) return
         if (!isEnabled(service)) return
         val source = runCatching { event.source }.getOrNull() ?: return
+        // Bildirim perdesindeki WhatsApp bildirimi de aynı paketin adıyla
+        // geliyor. Orada çubuk yalnız IBAN ya da telefon numarası varsa çıkıyor
+        // ve yalnız onu kopyalıyor (kullanıcı 2026-12-13: "durduk yere kopyala
+        // çıkıyor").
+        val window = runCatching { source.window }.getOrNull()
+        if (window != null && window.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+            val all = buildString { collectText(source, this, 0) }
+            val value = NotificationCopy.value(all) ?: return
+            val bounds = Rect().also { source.getBoundsInScreen(it) }
+            show(service, source, value, own = false, bounds = bounds)
+            return
+        }
         val message = messageRow(source) ?: return
         val text = messageText(message) ?: return
         val own = isOwn(message)
         val bounds = Rect().also { message.getBoundsInScreen(it) }
         show(service, message, text, own, bounds)
+    }
+
+    private fun collectText(node: AccessibilityNodeInfo, out: StringBuilder, depth: Int) {
+        if (depth > 10 || out.length > 4000) return
+        node.text?.let { out.append(it).append('\n') }
+        for (i in 0 until node.childCount) {
+            runCatching { node.getChild(i) }.getOrNull()?.let { collectText(it, out, depth + 1) }
+        }
     }
 
     /** Dokunulan düğümden yukarı çıkıp mesaj satırını bulur. */
@@ -121,10 +141,12 @@ object WhatsAppMessageBar {
         val screenW = service.resources.displayMetrics.widthPixels
         val gap = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
         val top = OverlayStyle.statusBarHeight(service)
-        // Mesajın üstünde; yer yoksa altında. Yatayda mesajın hizasında.
+        // Mesajın üstünde; yer yoksa altında. Yatayda sağa yaslı: sağ elin
+        // başparmağı oraya uzanıyor (kullanıcı 2026-12-13).
         val above = bounds.top - bar.measuredHeight - gap
         val y = if (above > top) above else bounds.bottom + gap
-        val x = bounds.left.coerceIn(gap, (screenW - bar.measuredWidth - gap).coerceAtLeast(gap))
+        val edge = OverlayStyle.dp(service, OverlayStyle.Space.XS)
+        val x = (screenW - bar.measuredWidth - edge).coerceAtLeast(edge)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -183,7 +205,9 @@ object WhatsAppMessageBar {
             LinearLayout(service).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(14), dp(10), dp(16), dp(10))
+                // Simge aynı boyda; çevresindeki boşluk daraldı (kullanıcı
+                // 2026-12-13: "butonları küçültürsen sevinirim").
+                setPadding(dp(10), dp(7), dp(12), dp(7))
                 background = android.graphics.drawable.RippleDrawable(
                     android.content.res.ColorStateList.valueOf(line), null,
                     android.graphics.drawable.ColorDrawable(0xFFFFFFFF.toInt()),
@@ -201,21 +225,21 @@ object WhatsAppMessageBar {
                 addView(
                     android.widget.TextView(service).apply {
                         text = label
-                        textSize = 15f
+                        textSize = 14f
                         setTextColor(textColor)
                         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                     },
                     LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT,
-                    ).apply { marginStart = dp(10) },
+                    ).apply { marginStart = dp(6) },
                 )
             }
         bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_copy, "Kopyala", onCopy))
         if (own) {
             bar.addView(
                 View(service).apply { setBackgroundColor(line) },
-                LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(24)),
+                LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)),
             )
             bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_edit, "Düzenle", onEdit))
         }
@@ -289,5 +313,22 @@ object WhatsAppMessageBar {
             n = current.parent
         }
         return null
+    }
+}
+
+/**
+ * Bildirimde kopyalanmaya değer tek şey: önce IBAN (boşluksuz, banka
+ * uygulamaları öyle bekliyor), yoksa telefon numarası. Ayrı nesne: çubuğun
+ * kendisi Android'e bağlı, bu kısım bilgisayarda da sınanabilsin.
+ */
+internal object NotificationCopy {
+    private val IBAN = Regex("""\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,4})?\b""")
+
+    fun value(text: String): String? {
+        IBAN.find(text.uppercase(Locale.ROOT))?.let { match ->
+            val iban = match.value.replace(" ", "")
+            if (iban.length in 15..34) return iban
+        }
+        return ScreenNumbers.find(text).firstOrNull()
     }
 }
