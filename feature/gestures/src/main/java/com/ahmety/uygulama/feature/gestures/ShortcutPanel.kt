@@ -58,6 +58,20 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             .take(NUMBERS_IN_PANEL)
 
         val frame = object : FrameLayout(service) {
+            // Simge menüsü açıkken başka yere dokunmak yalnız menüyü kapatıyor.
+            override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+                val open = menu
+                if (open != null && ev.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                    val r = android.graphics.Rect()
+                    open.getHitRect(r)
+                    if (!r.contains(ev.x.toInt(), ev.y.toInt())) {
+                        closeMenu()
+                        return true
+                    }
+                }
+                return super.dispatchTouchEvent(ev)
+            }
+
             override fun dispatchKeyEvent(event: KeyEvent): Boolean {
                 if (event.keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_UP) {
                     dismiss()
@@ -205,6 +219,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                             store.setPosition(shortcut, FreePlacement.Spot((px.right / density).roundToInt(), (px.bottom / density).roundToInt()))
                         }
                     },
+                    onMenu = { cell -> showMenu(frame, cell, p, item) },
                 )
             }
             card.addView(
@@ -236,7 +251,17 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
         )
-        params.gravity = Gravity.BOTTOM
+        // Kenar hareketlerinin şeritleri açıksa pencere onların eni kadar
+        // içeride: ekranın kenarına kadar uzanınca şeritleri örtüyor, kenardan
+        // kaydırma pencereye gidiyordu (kullanıcı 2026-12-13).
+        val edges = GestureSettings(service)
+        val screenW = service.resources.displayMetrics.widthPixels
+        val strip = if (edges.enabled) dp(edges.widthDp + 2) else 0
+        val leftInset = if (edges.enabled && edges.showLeft) strip else 0
+        val rightInset = if (edges.enabled && edges.showRight) strip else 0
+        params.width = (screenW - leftInset - rightInset).coerceAtLeast(screenW / 2)
+        params.gravity = Gravity.BOTTOM or Gravity.START
+        params.x = leftInset
         runCatching {
             manager.addView(frame, params)
             root = frame
@@ -245,11 +270,67 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         }
     }
 
+    private var menu: View? = null
+
+    private fun closeMenu() {
+        val open = menu ?: return
+        menu = null
+        (open.parent as? ViewGroup)?.removeView(open)
+    }
+
+    /**
+     * Basılı tutup kıpırdatmadan bırakınca simgenin üstünde küçük menü:
+     * kısayolu ayarlara girmeden kaldırmak (kullanıcı 2026-12-13).
+     */
+    private fun showMenu(frame: FrameLayout, cell: View, p: OverlayStyle.Palette, item: Shortcut) {
+        closeMenu()
+        fun dp(v: Number) = OverlayStyle.dp(service, v)
+        val bubble = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(p.surface)
+                setStroke(maxOf(1, dp(1)), p.stroke)
+            }
+            elevation = dp(8).toFloat()
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+        }
+        bubble.addView(
+            OverlayStyle.chip(service, p, "Kaldır", icon = R.drawable.mz_ic_trash) {
+                closeMenu()
+                val store = ShortcutStore(service)
+                val index = store.items.indexOfFirst { it.id == item.id }
+                if (index >= 0) store.removeAt(index)
+                GestureFeedback.vibrateOnce(service, 15L)
+                // Pencere yeni listeyle yeniden kuruluyor; kalanlar yerinde.
+                hide()
+                show()
+            },
+        )
+        frame.addView(bubble, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        menu = bubble
+        bubble.visibility = View.INVISIBLE
+        // Simgenin üstüne, sığmazsa altına; yatayda simgeye ortalı ve pencerede.
+        bubble.post {
+            val cellPos = IntArray(2).also { cell.getLocationInWindow(it) }
+            val w = bubble.width
+            val h = bubble.height
+            val x = (cellPos[0] + cell.width / 2 - w / 2).coerceIn(0, (frame.width - w).coerceAtLeast(0))
+            val above = cellPos[1] - h - dp(4)
+            val y = if (above >= 0) above else (cellPos[1] + cell.height + dp(4)).coerceAtMost((frame.height - h).coerceAtLeast(0))
+            bubble.translationX = x.toFloat()
+            bubble.translationY = y.toFloat()
+            bubble.visibility = View.VISIBLE
+        }
+    }
+
     /**
      * Hemen kaldırır. Kısayol çalıştırılırken bu kullanılıyor: açılan
      * uygulama ya da ekran okuması panelin altında kalmasın.
      */
     fun hide() {
+        menu = null
         val view = root ?: return
         root = null
         sheet = null
@@ -259,6 +340,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
 
     /** Kullanıcı kapattığında: aşağı kayarak çekilir. Birden çok çağrı zararsız. */
     private fun dismiss() {
+        menu = null
         val view = root ?: return
         val card = sheet
         root = null

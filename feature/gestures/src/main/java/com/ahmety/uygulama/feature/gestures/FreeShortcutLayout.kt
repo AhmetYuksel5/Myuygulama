@@ -45,12 +45,13 @@ internal class FreeShortcutLayout(
         onTap: () -> Unit,
         onLift: () -> Unit,
         onDrop: (List<FreePlacement.Spot>) -> Unit,
+        onMenu: (View) -> Unit = {},
     ) {
         addView(view)
         spots += spot
         // Erişilebilirlik hizmeti dokunmayı tıklama olarak yapıyor.
         view.setOnClickListener { onTap() }
-        attachDrag(view, onTap, onLift, onDrop)
+        attachDrag(view, onTap, onLift, onDrop, onMenu)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -83,6 +84,7 @@ internal class FreeShortcutLayout(
         onTap: () -> Unit,
         onLift: () -> Unit,
         onDrop: (List<FreePlacement.Spot>) -> Unit,
+        onMenu: (View) -> Unit,
     ) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         val longMs = ViewConfiguration.getLongPressTimeout().toLong()
@@ -90,6 +92,10 @@ internal class FreeShortcutLayout(
         var downY = 0f
         var lifted = false
         var moved = false
+        // Kalktıktan sonra parmak gerçekten taşıdı mı: basılı tutup
+        // kıpırdatmadan bırakmak menüyü açıyor (kullanıcı 2026-12-13:
+        // "ayarlara girmeden silebileyim").
+        var dragged = false
         val lift = Runnable {
             lifted = true
             beginDrag(view)
@@ -102,6 +108,7 @@ internal class FreeShortcutLayout(
                     downY = e.rawY
                     lifted = false
                     moved = false
+                    dragged = false
                     v.isPressed = true
                     v.postDelayed(lift, longMs)
                 }
@@ -109,7 +116,8 @@ internal class FreeShortcutLayout(
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
                     if (lifted) {
-                        follow(v, dx, dy)
+                        if (!dragged && hypot(dx, dy) > slop) dragged = true
+                        if (dragged) follow(v, dx, dy)
                     } else if (!moved && hypot(dx, dy) > slop) {
                         // Basılı tutmadan kayan parmak taşımıyor da dokunmuyor da.
                         moved = true
@@ -120,7 +128,10 @@ internal class FreeShortcutLayout(
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(lift)
                     v.isPressed = false
-                    if (lifted) {
+                    if (lifted && !dragged) {
+                        cancelDrag(v)
+                        onMenu(v)
+                    } else if (lifted) {
                         endDrag(v, onDrop)
                     } else if (!moved) {
                         v.playSoundEffect(SoundEffectConstants.CLICK)
@@ -130,7 +141,7 @@ internal class FreeShortcutLayout(
                 MotionEvent.ACTION_CANCEL -> {
                     v.removeCallbacks(lift)
                     v.isPressed = false
-                    if (lifted) endDrag(v, onDrop)
+                    if (lifted && dragged) endDrag(v, onDrop) else if (lifted) cancelDrag(v)
                 }
             }
             true
@@ -163,6 +174,18 @@ internal class FreeShortcutLayout(
         val top = wanted.coerceIn(0f, (height - cellH).toFloat().coerceAtLeast(0f))
         view.translationX = left - view.left
         view.translationY = top - view.top
+    }
+
+    /** Taşımadan bırakıldı: görünüş eski hâline, yer değişmiyor. */
+    private fun cancelDrag(view: View) {
+        view.translationX = 0f
+        view.translationY = 0f
+        view.translationZ = 0f
+        view.scaleX = 1f
+        view.scaleY = 1f
+        view.alpha = 1f
+        dragging = null
+        requestLayout()
     }
 
     private fun endDrag(view: View, onDrop: (List<FreePlacement.Spot>) -> Unit) {
