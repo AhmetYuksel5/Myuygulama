@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.update
 
 data class LauncherState(
     val items: List<HomeItem> = emptyList(),
+    val widgets: List<HomeWidget> = emptyList(),
     val iconDp: Int = LauncherStore.DEFAULT_ICON,
     val gapDp: Int = LauncherStore.DEFAULT_GAP,
     val labels: Boolean = true,
@@ -24,6 +25,7 @@ data class LauncherState(
 object LauncherStore {
     private const val PREFS = "baslatici"
     private const val K_ITEMS = "simgeler"
+    private const val K_WIDGETS = "widgetlar"
     private const val K_ICON = "simge_boyu"
     private const val K_GAP = "simge_araligi"
     private const val K_LABELS = "simge_adlari"
@@ -47,6 +49,7 @@ object LauncherStore {
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             _state.value = LauncherState(
                 items = HomeCodec.decode(p.getString(K_ITEMS, null)),
+                widgets = WidgetCodec.decode(p.getString(K_WIDGETS, null)),
                 iconDp = p.getInt(K_ICON, DEFAULT_ICON).coerceIn(ICON_RANGE.first, ICON_RANGE.last),
                 gapDp = p.getInt(K_GAP, DEFAULT_GAP).coerceIn(GAP_RANGE.first, GAP_RANGE.last),
                 labels = p.getBoolean(K_LABELS, true),
@@ -61,6 +64,7 @@ object LauncherStore {
         val s = _state.value
         prefs?.edit()
             ?.putString(K_ITEMS, HomeCodec.encode(s.items))
+            ?.putString(K_WIDGETS, WidgetCodec.encode(s.widgets))
             ?.putInt(K_ICON, s.iconDp)
             ?.putInt(K_GAP, s.gapDp)
             ?.putBoolean(K_LABELS, s.labels)
@@ -81,8 +85,31 @@ object LauncherStore {
      * Bırakılan simgenin yeri; öbürleri o anda durdukları yere sabitleniyor
      * (paneldeki gibi): yoksa boşalan yere kendiliğinden kayarlardı.
      */
-    fun placeAll(spots: Map<String, FreePlacement.Spot>) = save { s ->
-        s.copy(items = s.items.map { item -> spots[item.pkg]?.let { item.copy(spot = it) } ?: item })
+    fun placeAll(
+        spots: Map<String, FreePlacement.Spot>,
+        widgetSpots: Map<Int, FreePlacement.Spot> = emptyMap(),
+    ) = save { s ->
+        s.copy(
+            items = s.items.map { item -> spots[item.pkg]?.let { item.copy(spot = it) } ?: item },
+            widgets = s.widgets.map { w -> widgetSpots[w.id]?.let { w.copy(spot = it) } ?: w },
+        )
+    }
+
+    fun addWidget(widget: HomeWidget) = save { s ->
+        if (s.widgets.any { it.id == widget.id }) s else s.copy(widgets = s.widgets + widget)
+    }
+
+    fun removeWidget(id: Int) = save { s -> s.copy(widgets = s.widgets.filterNot { it.id == id }) }
+
+    /** Boyutlandırma bitince yeni boy ve yer birlikte yazılıyor. */
+    fun setWidgetFrame(id: Int, spot: FreePlacement.Spot, widthDp: Int, heightDp: Int) = save { s ->
+        s.copy(widgets = s.widgets.map { if (it.id == id) it.copy(spot = spot, widthDp = widthDp, heightDp = heightDp) else it })
+    }
+
+    /** Sağlayıcısı kaldırılmış widget'lar; kimlikleri ayrıca sisteme geri veriliyor. */
+    fun dropWidgets(ids: Set<Int>) {
+        if (ids.isEmpty() || _state.value.widgets.none { it.id in ids }) return
+        save { s -> s.copy(widgets = s.widgets.filterNot { it.id in ids }) }
     }
 
     fun setAction(pkg: String, gesture: IconGesture, action: IconAction) = save { s ->
@@ -104,11 +131,21 @@ object LauncherStore {
 
     fun markContactsAsked() = save { it.copy(contactsAsked = true) }
 
-    /** Bütün yerleri unutur; geri almak için eski listeyi döndürür. */
-    fun resetPlaces(): List<HomeItem> {
-        val before = _state.value.items
-        save { s -> s.copy(items = s.items.map { it.copy(spot = null) }) }
+    /** Bütün yerleri unutur; geri almak için eski durumu döndürür. */
+    fun resetPlaces(): LauncherState {
+        val before = _state.value
+        save { s -> s.copy(items = s.items.map { it.copy(spot = null) }, widgets = s.widgets.map { it.copy(spot = null) }) }
         return before
+    }
+
+    /** Sıfırlamayı geri alma; arada eklenip silinenler korunuyor. */
+    fun restorePlaces(before: LauncherState) = save { s ->
+        val icons = before.items.associate { it.pkg to it.spot }
+        val widgets = before.widgets.associate { it.id to it.spot }
+        s.copy(
+            items = s.items.map { if (it.pkg in icons) it.copy(spot = icons[it.pkg]) else it },
+            widgets = s.widgets.map { if (it.id in widgets) it.copy(spot = widgets[it.id]) else it },
+        )
     }
 
     /** Kaldırılmış uygulamaların simgeleri sessizce düşüyor. */

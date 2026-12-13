@@ -89,10 +89,10 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
             SettingsActionRow(
                 title = "Yerleri sıfırla",
                 icon = MerkezIcons.Refresh,
-                enabled = state.items.any { it.spot != null },
+                enabled = state.items.any { it.spot != null } || state.widgets.any { it.spot != null },
                 onClick = {
                     val before = LauncherStore.resetPlaces()
-                    snackbar.showUndo("Yerler sıfırlandı", onUndo = { LauncherStore.setItems(before) })
+                    snackbar.showUndo("Yerler sıfırlandı", onUndo = { LauncherStore.restorePlaces(before) })
                 },
             )
         }
