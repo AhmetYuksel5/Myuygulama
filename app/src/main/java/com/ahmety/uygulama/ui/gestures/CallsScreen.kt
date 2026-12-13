@@ -30,6 +30,7 @@ import com.ahmety.uygulama.feature.gestures.NotificationFilterStore
 import com.ahmety.uygulama.feature.gestures.Shortcut
 import com.ahmety.uygulama.feature.gestures.ShortcutKind
 import com.ahmety.uygulama.feature.gestures.ShortcutStore
+import com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar
 
 /** Kısayol çubuğunda "Numaralar" kısayolunun saklanan adı. */
 private const val NUMBERS_KEY = "numbers"
@@ -52,6 +53,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     var afterCall by remember { mutableStateOf(AfterCall.isEnabled(context)) }
     var afterSeconds by remember { mutableIntStateOf(AfterCall.seconds(context)) }
     var afterBottom by remember { mutableStateOf(AfterCall.atBottom(context)) }
+    var waBar by remember { mutableStateOf(WhatsAppMessageBar.isEnabled(context)) }
     var hasPerms by remember { mutableStateOf(AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)) }
     var callButtons by remember { mutableStateOf(CallButtons.isEnabled(context)) }
     var phoneState by remember { mutableStateOf(granted(Manifest.permission.READ_PHONE_STATE)) }
@@ -144,6 +146,18 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     onAction = { requestAfterCallPerms() },
                 )
             }
+        }
+
+        // WhatsApp'ta mesaja dokununca Kopyala / Düzenle çubuğu (kullanıcı 2026-12-13).
+        settingsGroup(key = "whatsapp", title = "WhatsApp") {
+            SettingsSwitchRow(
+                title = "Mesaja dokununca Kopyala ve Düzenle",
+                checked = waBar,
+                onCheckedChange = {
+                    waBar = it
+                    WhatsAppMessageBar.setEnabled(context, it)
+                },
+            )
         }
 
         settingsGroup(key = "incoming", title = "Gelen arama") {

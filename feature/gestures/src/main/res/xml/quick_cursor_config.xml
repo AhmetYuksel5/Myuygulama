@@ -15,10 +15,13 @@
 <!--
     typeViewClicked ve typeNotificationStateChanged pano için: "Kopyala"ya
     basıldığını ve "Kopyalandı" bildirimini duymak. Bunlar olmadan Pano hiçbir
+    kopyayı yakalayamıyordu. typeViewClicked WhatsApp mesaj çubuğunda da
+    kullanılıyor; flagReportViewIds mesaj yazısını ve kendi mesajındaki iletim
+    işaretini kimliğinden tanımak için.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged|typeViewFocused|typeViewClicked|typeNotificationStateChanged"
-    android:accessibilityFlags="flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagRetrieveInteractiveWindows|flagReportViewIds"
     android:accessibilityFeedbackType="feedbackGeneric"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
