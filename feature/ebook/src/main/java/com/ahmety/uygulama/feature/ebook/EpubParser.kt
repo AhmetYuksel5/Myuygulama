@@ -77,9 +77,13 @@ object EpubParser {
                     .map { it.attr("href") }
             }
 
+            // Bölüm adları önce kitabın kendi içindekiler tablosundan:
+            // dosyanın içindeki <title> çoğu kitapta ya dosya adı
+            // ("ch003.xhtml", Pandoc böyle yazıyor) ya da kitabın adı.
+            val tocTitles = tableOfContents(zip, opfDoc, basePath)
             val chapters = hrefs.mapNotNull { href ->
                 val entryPath = resolve(basePath, href)
-                readChapter(zip, entryPath)
+                readChapter(zip, entryPath, tocTitles[entryPath], title)
             }.filter { it.paragraphs.isNotEmpty() }
 
             if (chapters.isEmpty()) null else EpubBook(title, author, chapters)
@@ -151,7 +155,82 @@ object EpubParser {
             .firstOrNull { it.endsWith(".opf", ignoreCase = true) }
     }
 
-    private fun readChapter(zip: ZipFile, path: String): EpubChapter? {
+    /**
+     * İçindekiler tablosu: arşivdeki dosya yolu → bölüm adı.
+     *
+     * EPUB 3 bunu `properties="nav"` taşıyan XHTML'de, EPUB 2 `toc.ncx`'te
+     * tutuyor; çoğu kitapta ikisi birden var. Aynı dosyaya birden çok
+     * bağlantı varsa (alt başlıklar `#bölüm` ekiyle aynı dosyayı gösterir)
+     * ilk geçen alınıyor: o, dosyanın başladığı yerin adı.
+     */
+    private fun tableOfContents(zip: ZipFile, opfDoc: org.jsoup.nodes.Document, basePath: String): Map<String, String> {
+        val titles = LinkedHashMap<String, String>()
+        val items = opfDoc.select("manifest > item")
+
+        items.firstOrNull { it.attr("properties").split(' ').contains("nav") }?.let { navItem ->
+            val navPath = resolve(basePath, navItem.attr("href"))
+            val navDir = navPath.substringBeforeLast('/', "")
+            val navDoc = zip.readXml(navPath) ?: return@let
+            val navs = navDoc.select("nav")
+            // Sayfa listesi ve işaret noktaları da <nav>; yalnız içindekiler.
+            val toc = navs.firstOrNull { it.attr("epub:type").split(' ').contains("toc") }
+                ?: navs.firstOrNull()
+                ?: return@let
+            toc.select("a[href]").forEach { link ->
+                val label = cleanTitle(repairMojibake(link.text().trim()))
+                if (label.isNotEmpty()) titles.putIfAbsent(resolve(navDir, link.attr("href")), label)
+            }
+        }
+
+        // Nav'ın atladığı dosyalar için NCX de okunuyor; ikisi çelişirse nav kazanır.
+        val ncxId = opfDoc.selectFirst("spine")?.attr("toc").orEmpty()
+        val ncxItem = items.firstOrNull { ncxId.isNotBlank() && it.attr("id") == ncxId }
+            ?: items.firstOrNull { it.attr("media-type").contains("dtbncx", ignoreCase = true) }
+        ncxItem?.let { item ->
+            val ncxPath = resolve(basePath, item.attr("href"))
+            val ncxDir = ncxPath.substringBeforeLast('/', "")
+            val ncx = zip.readXml(ncxPath) ?: return@let
+            // Seçici belgedeki sırayla dönüyor: iç içe noktalarda önce üst
+            // başlık geliyor, aynı dosyada o kalıyor.
+            ncx.select("navPoint").forEach { point ->
+                val label = cleanTitle(
+                    repairMojibake(point.selectFirst("navLabel > text")?.text()?.trim().orEmpty()),
+                )
+                val src = point.selectFirst("content")?.attr("src").orEmpty()
+                if (label.isNotEmpty() && src.isNotBlank()) titles.putIfAbsent(resolve(ncxDir, src), label)
+            }
+        }
+        return titles
+    }
+
+    /**
+     * Ekranda bölüm adı olarak gösterilebilecek bir yazı mı.
+     *
+     * Dosya adı ("ch003.xhtml", "Text/part0003.html") okura bir şey
+     * söylemiyor; öyle bir ad boş sayılıyor, ekran da "Bölüm 3" ya da
+     * "Sonraki bölüm" yazıyor. Eski kayıtlar da okunurken bundan geçiyor:
+     * o kitaplarda dosya adı bölüm adı olarak saklanmış durumda.
+     */
+    fun cleanTitle(raw: String): String {
+        val text = raw.trim()
+        if (text.isEmpty()) return ""
+        if (FILE_NAME.matches(text)) return ""
+        // Boşluksuz ve eğik çizgili bir şey yoldur, başlık değil.
+        if (!text.contains(' ') && (text.contains('/') || text.contains('\\'))) return ""
+        return text
+    }
+
+    /** Uzantısıyla bir dosya adı ya da yol; boşluksuz ad + bilinen uzantı. */
+    private val FILE_NAME = Regex(
+        "(?i)^\\S*\\.(x?html?|xml|ncx|opf|txt|css|jpe?g|png|gif|svg|webp)$",
+    )
+
+    private fun readChapter(
+        zip: ZipFile,
+        path: String,
+        tocTitle: String?,
+        bookTitle: String,
+    ): EpubChapter? {
         val entry = zip.getEntry(path) ?: return null
         val bytes = runCatching {
             zip.getInputStream(entry).use { it.readBytes() }
@@ -167,7 +246,16 @@ object EpubParser {
         // svg ve betikler gidiyor ama <img> kalıyor: resimler kitabın parçası.
         doc.select("script, style, nav, svg").remove()
 
-        val title = repairMojibake(doc.selectFirst("h1, h2, h3, title")?.text()?.trim().orEmpty())
+        // Sıra: içindekiler → metindeki ilk başlık → <title>. Eskiden
+        // seçici belge sırasıyla döndüğü için <head> içindeki <title>
+        // her zaman kazanıyordu; Pandoc'un ürettiği kitaplarda o, dosya adı.
+        // <title> kitabın adıysa (Calibre her dosyaya onu yazıyor) bölüm adı
+        // sayılmıyor: kırk bölümün kırkı da aynı adla görünürdü.
+        val heading = cleanTitle(repairMojibake(doc.selectFirst("h1, h2, h3")?.text()?.trim().orEmpty()))
+        val headTitle = cleanTitle(repairMojibake(doc.selectFirst("title")?.text()?.trim().orEmpty()))
+            .takeUnless { it.equals(bookTitle, ignoreCase = true) }
+            .orEmpty()
+        val title = tocTitle?.takeIf { it.isNotEmpty() } ?: heading.ifEmpty { headTitle }
         // Seçici, belgedeki sırayla dönüyor; resimler de metnin arasına
         // girdiği yerde çıkıyor. Resim, yolunu taşıyan bir "paragraf" olarak
         // akışa katılıyor — kitap zaten paragraf dizisi olarak saklandığı

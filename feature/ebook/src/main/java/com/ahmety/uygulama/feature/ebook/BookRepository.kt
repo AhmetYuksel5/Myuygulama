@@ -265,7 +265,39 @@ class BookRepository @Inject constructor(
         if (path.isBlank() || path == HighlightRef.SUBTITLE_SOURCE_MARKER) return@withContext null
         val file = File(path)
         if (!file.exists()) return@withContext null
-        runCatching { decodeBook(file.readText(), entry.title, entry.body) }.getOrNull()
+        val book = runCatching { decodeBook(file.readText(), entry.title, entry.body) }.getOrNull()
+            ?: return@withContext null
+        if (book.chapters.none { it.title.isNotEmpty() && EpubParser.cleanTitle(it.title).isEmpty() }) {
+            return@withContext book
+        }
+        retitle(book, file)
+    }
+
+    /**
+     * Bölüm adı olarak dosya adı saklanmış eski bir kitabı düzeltir.
+     *
+     * Ayrıştırıcı eskiden <title>'ı alıyordu; bazı kitaplarda o "ch003.xhtml"
+     * idi ve okuyucu "Sonraki: ch003.xhtml" yazıyordu. Metne dokunmadan
+     * yalnız adlar EPUB'ın içindekiler tablosundan yeniden okunuyor:
+     * [refresh] gibi bütün kitabı baştan yazmak, ayrıştırıcı değiştiyse
+     * paragraf sırasını, dolayısıyla kaldığın yeri oynatabilirdi.
+     * Sonuç dosyaya yazılıyor ki her açılışta tekrarlanmasın; bölüm sayısı
+     * tutmazsa adlar boşaltılıp yazılıyor, ekran "Bölüm 3" gösteriyor.
+     */
+    private fun retitle(book: EpubBook, jsonFile: File): EpubBook {
+        val epub = File(jsonFile.path.removeSuffix(".json") + ".epub")
+        val fresh = if (epub.exists()) EpubParser.parse(epub) else null
+        val chapters = book.chapters.mapIndexed { index, chapter ->
+            val fromToc = fresh?.chapters
+                ?.takeIf { it.size == book.chapters.size }
+                ?.get(index)
+                ?.title
+                .orEmpty()
+            chapter.copy(title = EpubParser.cleanTitle(fromToc.ifEmpty { chapter.title }))
+        }
+        val fixed = book.copy(chapters = chapters)
+        runCatching { jsonFile.writeText(encodeBook(fixed)) }
+        return fixed
     }
 
     /**
