@@ -5,6 +5,7 @@ package com.ahmety.uygulama.feature.library
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -380,7 +381,7 @@ fun PocketRoute(
     var feed by remember { mutableStateOf(emptyList<FeedItem>()) }
     var feedLoading by remember { mutableStateOf(false) }
     var feedCategory by rememberSaveable { mutableStateOf(FeedCategory.ALL) }
-    var feedShown by rememberSaveable { mutableStateOf(6) }
+    var feedShown by rememberSaveable { mutableStateOf(FEED_PAGE) }
     var dismissedUrls by remember { mutableStateOf(ReadingFeed.dismissed(context)) }
     fun loadFeed(force: Boolean) {
         scope.launch {
@@ -535,6 +536,11 @@ fun PocketRoute(
                             ),
                         )
                     }
+                    // Yalnız yazısı olan kategoriler: boş çıkan bir çip
+                    // dokununca listeyi boşaltıyordu.
+                    val categories = listOf(FeedCategory.ALL) +
+                        FeedCategory.entries.filter { c -> c != FeedCategory.ALL && live.any { it.category == c } }
+                    val activeCategory = feedCategory.takeIf { it in categories } ?: FeedCategory.ALL
                     item(key = "feed-categories") {
                         Row(
                             modifier = Modifier
@@ -543,13 +549,13 @@ fun PocketRoute(
                                 .padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.xxs),
                             horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
                         ) {
-                            FeedCategory.entries.forEach { cat ->
+                            categories.forEach { cat ->
                                 androidx.compose.material3.FilterChip(
-                                    selected = feedCategory == cat,
+                                    selected = activeCategory == cat,
                                     onClick = {
-                                        if (feedCategory != cat) {
+                                        if (activeCategory != cat) {
                                             feedCategory = cat
-                                            feedShown = 6
+                                            feedShown = FEED_PAGE
                                         }
                                     },
                                     label = { Text(cat.label) },
@@ -557,17 +563,18 @@ fun PocketRoute(
                             }
                         }
                     }
-                    val filteredLive = if (feedCategory == FeedCategory.ALL) {
+                    val filteredLive = if (activeCategory == FeedCategory.ALL) {
                         live
                     } else {
-                        live.filter { it.category == feedCategory }
+                        live.filter { it.category == activeCategory }
                     }
                     val visibleLive = filteredLive.take(feedShown)
                     items(visibleLive, key = { "feed:" + it.url }) { item ->
-                        SuggestionRow(
+                        EditorialRow(
                             modifier = Modifier.animateItem(),
                             title = item.title,
-                            note = feedMeta(item),
+                            excerpt = item.excerpt,
+                            meta = feedMeta(item),
                             imageUrl = item.imageUrl,
                             saving = saving == item.url,
                             onOpen = {
@@ -586,10 +593,10 @@ fun PocketRoute(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = MerkezSpacing.sm),
+                                    .padding(vertical = MerkezSpacing.md),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                OutlinedButton(onClick = { feedShown += 6 }) {
+                                OutlinedButton(onClick = { feedShown += FEED_PAGE }) {
                                     Text("Daha fazla")
                                 }
                             }
@@ -610,10 +617,11 @@ fun PocketRoute(
                         )
                     }
                     items(open, key = { it.url }) { suggestion ->
-                        SuggestionRow(
+                        EditorialRow(
                             modifier = Modifier.animateItem(),
                             title = suggestion.title,
-                            note = suggestion.note,
+                            excerpt = suggestion.note.substringAfter(" · ", ""),
+                            meta = suggestion.note.substringBefore(" · "),
                             imageUrl = null,
                             saving = saving == suggestion.url,
                             onOpen = {
@@ -674,6 +682,8 @@ private fun ArticleRow(
         MerkezListRow(
             headline = entry.title.ifBlank { "Adsız" },
             headlineMaxLines = 3,
+            // Başlık okuma yazısıyla: Keşfet'teki yazılarla aynı ses.
+            headlineStyle = SavedTitleStyle,
             // Künye bodySmall: başlık göz taranan şey, site ve süre ikincil.
             meta = listOfNotNull(site, "$minutes dk").joinToString(" · "),
             onClick = onClick,
@@ -768,11 +778,38 @@ private fun RowMenu(onOpenOriginal: (() -> Unit)?, onDelete: () -> Unit) {
     }
 }
 
-/** Önerilen bir yazı: dokununca uygulama içi okuyucuda açılır, uzun basınca gizlenir. */
+/** Keşfet'te bir sayfada gösterilen yazı sayısı; "Daha fazla" bu kadar ekler. */
+private const val FEED_PAGE = 8
+
+/**
+ * Dergi satırı başlığı: okuma yazısı (Literata), sıkı ama nefes alan
+ * satır aralığı. Okuyucudaki başlığın küçüğü; açınca aynı yazıyla devam.
+ */
+private val FeedTitleStyle = MerkezReadingType.title.copy(
+    fontSize = 19.sp,
+    lineHeight = 26.sp,
+    letterSpacing = 0.sp,
+)
+
+/** Kaydedilen makale başlığı: Keşfet'ten bir kademe küçük, liste sık. */
+private val SavedTitleStyle = MerkezReadingType.title.copy(
+    fontSize = 17.sp,
+    lineHeight = 24.sp,
+    letterSpacing = 0.sp,
+)
+
+/**
+ * Keşfet'te bir yazı. Dergi içindekiler sayfası gibi: büyük serif başlık,
+ * iki üç satır giriş, en altta tek sessiz künye satırı. Görsel yalnız
+ * gerçekten varsa ve düzgün duruyorsa sağda çıkar; yoksa yazı tüm genişliği
+ * alır, boş kutu kalmaz. Dokununca okuyucuda açılır, uzun basınca gizlenir.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SuggestionRow(
+private fun EditorialRow(
     title: String,
-    note: String,
+    excerpt: String,
+    meta: String,
     imageUrl: String?,
     saving: Boolean,
     onOpen: () -> Unit,
@@ -781,43 +818,80 @@ private fun SuggestionRow(
     modifier: Modifier = Modifier,
 ) {
     var menuOpen by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
     Box(modifier) {
-        Column {
-            MerkezListRow(
-                headline = title,
-                headlineMaxLines = 3,
-                meta = note,
-                onClick = onOpen,
-                onLongClick = { menuOpen = true },
-                contentPadding = PaddingValues(
-                    start = MerkezSpacing.gutter,
-                    end = MerkezSpacing.xs,
-                    top = MerkezSpacing.sm,
-                    bottom = MerkezSpacing.sm,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = { menuOpen = true },
                 ),
-                leading = imageUrl?.let { url ->
-                    { FeedThumb(url) }
-                },
-                trailing = {
-                    if (saving) {
-                        androidx.compose.material3.CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(horizontal = MerkezSpacing.sm)
-                                .size(20.dp),
-                            strokeWidth = 2.dp,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .animateContentSize()
+                    .padding(
+                        start = MerkezSpacing.gutter,
+                        end = MerkezSpacing.gutter,
+                        top = MerkezSpacing.lg,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = FeedTitleStyle,
+                        color = colors.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (excerpt.isNotBlank()) {
+                        Spacer(Modifier.height(MerkezSpacing.xs))
+                        Text(
+                            text = excerpt,
+                            style = MerkezReadingType.body(15.sp),
+                            color = colors.onSurfaceVariant,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
                         )
-                    } else {
-                        IconButton(onClick = onSave) {
-                            Icon(
-                                MerkezIcons.Bookmark,
-                                contentDescription = "Kaydet",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(MerkezSizes.iconSmall),
-                            )
-                        }
                     }
-                },
-            )
+                }
+                imageUrl?.let { FeedThumb(it) }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = MerkezSpacing.gutter, end = MerkezSpacing.xs, bottom = MerkezSpacing.xxs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (saving) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier
+                            .padding(horizontal = MerkezSpacing.sm)
+                            .size(MerkezSizes.iconSmall),
+                        strokeWidth = 2.dp,
+                    )
+                } else {
+                    IconButton(onClick = onSave) {
+                        Icon(
+                            MerkezIcons.Bookmark,
+                            contentDescription = "Kaydet",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(MerkezSizes.iconSmall),
+                        )
+                    }
+                }
+            }
             RowDivider()
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -833,30 +907,26 @@ private fun SuggestionRow(
     }
 }
 
+/** Sağdaki kare görsel; yüklenmeden ya da kötü çıkarsa hiç yer tutmaz. */
 @Composable
 private fun FeedThumb(url: String) {
+    if (FeedImages.isRejected(url)) return
     val bmp by produceState(initialValue = FeedImages.cached(url), key1 = url) {
         if (value == null) value = FeedImages.load(url)
     }
-    val image = bmp
-    if (image != null) {
-        Image(
-            bitmap = image.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier
-                .size(56.dp)
-                .clip(MaterialTheme.shapes.small),
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(MaterialTheme.shapes.small)
-                .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-        )
-    }
+    val image = bmp ?: return
+    Image(
+        bitmap = image.asImageBitmap(),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        modifier = Modifier
+            .padding(top = MerkezSpacing.xxs)
+            .size(FEED_THUMB)
+            .clip(MaterialTheme.shapes.small),
+    )
 }
+
+private val FEED_THUMB = 84.dp
 
 @Composable
 fun NoteEditorRoute(
@@ -1285,15 +1355,20 @@ private val ARTICLE_SUGGESTIONS = listOf(
     ),
 )
 
-/** "Kaynak · 3 gün önce" — tarih yoksa yalnız kaynak. */
+/** "Kaynak · 8 dk · 3 gün önce"; bilinmeyen parça yazılmaz. */
 private fun feedMeta(item: FeedItem): String {
-    if (item.published <= 0L) return item.source
-    val days = ((System.currentTimeMillis() - item.published) / 86_400_000L).coerceAtLeast(0)
-    val age = when {
-        days == 0L -> "bugün"
-        days == 1L -> "dün"
-        days < 30 -> "$days gün önce"
-        else -> "${days / 30} ay önce"
+    val parts = mutableListOf(item.source)
+    // Özet akışlarında yazının boyu bilinmiyor; tahmin yazılmıyor.
+    if (item.words > 0) parts += "${((item.words + 229) / 230).coerceAtLeast(1)} dk"
+    if (item.published > 0L) {
+        val days = ((System.currentTimeMillis() - item.published) / 86_400_000L).coerceAtLeast(0)
+        parts += when {
+            days == 0L -> "bugün"
+            days == 1L -> "dün"
+            days < 7 -> "$days gün önce"
+            days < 30 -> "${days / 7} hafta önce"
+            else -> "${days / 30} ay önce"
+        }
     }
-    return "${item.source} · $age"
+    return parts.joinToString(" · ")
 }

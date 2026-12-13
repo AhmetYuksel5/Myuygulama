@@ -4,81 +4,44 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
-import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
-import org.xmlpull.v1.XmlPullParser
+import java.io.ByteArrayInputStream
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.time.OffsetDateTime
-import java.util.Locale
-
-/** Pocket Keşfet kategorileri. */
-internal enum class FeedCategory(val id: String, val label: String) {
-    ALL("all", "Tümü"),
-    PRODUCTIVITY("productivity", "Verimlilik"),
-    PSYCHOLOGY("psychology", "Psikoloji"),
-    GROWTH("growth", "Kişisel gelişim"),
-    TECH("tech", "Teknoloji"),
-    ;
-
-    companion object {
-        fun fromId(id: String?): FeedCategory = entries.firstOrNull { it.id == id } ?: GROWTH
-    }
-}
-
-/** Akıştan gelen tek bir yazı. */
-internal data class FeedItem(
-    val title: String,
-    val source: String,
-    val url: String,
-    val published: Long,
-    val category: FeedCategory = FeedCategory.GROWTH,
-    val imageUrl: String? = null,
-)
+import java.util.Collections
 
 /**
- * Pocket'taki "Keşfet" listesi: seçilmiş sitelerin RSS/Atom akışlarından
- * kategorili ve görselli olarak sürekli yenilenen okumalar.
+ * Pocket'taki "Keşfet" listesi: seçilmiş yazar ve dergilerin akışlarından
+ * süzülmüş, kategorili okumalar. Kurallar ve kaynaklar [FeedCore] içinde;
+ * burada yalnız ağ, önbellek ve sağlık kaydı var.
  */
 internal object ReadingFeed {
 
-    private data class Source(val name: String, val url: String, val category: FeedCategory)
-
-    private val SOURCES = listOf(
-        Source("James Clear", "https://jamesclear.com/feed", FeedCategory.PRODUCTIVITY),
-        Source("Cal Newport", "https://www.calnewport.com/feed/", FeedCategory.PRODUCTIVITY),
-        Source("Zen Habits", "https://zenhabits.net/feed", FeedCategory.PRODUCTIVITY),
-        Source("Lifehacker", "https://lifehacker.com/feed/rss", FeedCategory.PRODUCTIVITY),
-        Source("Psyche", "https://psyche.co/feed", FeedCategory.PSYCHOLOGY),
-        Source("Aeon", "https://aeon.co/feed.rss", FeedCategory.PSYCHOLOGY),
-        Source("The Atlantic", "https://www.theatlantic.com/feed/channel/health/", FeedCategory.PSYCHOLOGY),
-        Source("Farnam Street", "https://fs.blog/feed/", FeedCategory.GROWTH),
-        Source("Ness Labs", "https://nesslabs.com/feed", FeedCategory.GROWTH),
-        Source("Raptitude", "https://www.raptitude.com/feed/", FeedCategory.GROWTH),
-        Source("Mark Manson", "https://markmanson.net/feed", FeedCategory.GROWTH),
-        Source("Wait But Why", "https://waitbutwhy.com/feed", FeedCategory.GROWTH),
-        Source("Wired Ideas", "https://www.wired.com/feed/category/ideas/latest/rss", FeedCategory.TECH),
-        Source("MIT Technology Review", "https://www.technologyreview.com/feed/", FeedCategory.TECH),
-        Source("The Verge", "https://www.theverge.com/rss/index.xml", FeedCategory.TECH),
-    )
-
-    private const val PER_SOURCE = 8
-    private const val MAX_ITEMS = 96
     private const val TTL_MS = 6 * 60 * 60 * 1000L
-    private const val CACHE_FILE = "reading_feed_v2.json"
+    // Yeni alanlar (giriş, kelime sayısı) geldi; eski önbellek bir kez
+    // atılıp yeniden çekiliyor.
+    private const val CACHE_FILE = "reading_feed_v3.json"
+    private val OLD_CACHE_FILES = listOf("reading_feed_v2.json")
+    private const val HEALTH_FILE = "reading_feed_health.tsv"
     private const val DISMISS_PREFS = "merkez_pocket_gizli"
     private const val KEY_DISMISSED = "gizli_urller"
 
-    private val IMG_REGEX = Regex("""<img[^>]+src=["'](https?://[^"']+)["']""", RegexOption.IGNORE_CASE)
+    /** Bir akışın en çok bekleneceği süre; aşan akış o turda boş sayılır. */
+    private const val FEED_DEADLINE_MS = 20_000L
+    private const val MAX_FEED_BYTES = 4 * 1024 * 1024
+
+    private val refreshLock = Mutex()
 
     fun dismissed(context: Context): Set<String> =
         context.applicationContext.getSharedPreferences(DISMISS_PREFS, Context.MODE_PRIVATE)
@@ -98,124 +61,100 @@ internal object ReadingFeed {
 
     /** Önbellek eskiyse (ya da [force]) akışları yeniden çeker; başarısızsa eldekini döner. */
     suspend fun refresh(context: Context, force: Boolean = false): List<FeedItem> = withContext(Dispatchers.IO) {
+        // Sekmeye hızlı gidip gelince iki tur aynı anda dosyaya yazmasın.
+        refreshLock.withLock { refreshLocked(context, force) }
+    }
+
+    private suspend fun refreshLocked(context: Context, force: Boolean): List<FeedItem> {
         val file = cacheFile(context)
+        OLD_CACHE_FILES.forEach { runCatching { File(context.filesDir, it).delete() } }
         val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < TTL_MS
         val old = cached(context)
-        if (fresh && !force && old.isNotEmpty()) return@withContext old
+        if (fresh && !force && old.isNotEmpty()) return old
 
-        val fetched = coroutineScope {
-            SOURCES.map { src ->
-                async { withTimeoutOrNull(15_000) { runCatching { fetch(src) }.getOrNull() }.orEmpty() }
+        val now = System.currentTimeMillis()
+        val health = loadHealth(context).toMutableMap()
+        val due = FeedSources.ALL.filter { health[it.url]?.shouldFetch(now) ?: true }
+
+        // Her akış kendi işinde ve kendi süresiyle: biri takılsa ya da hata
+        // verse öbürleri etkilenmiyor.
+        val results: List<Pair<FeedSource, List<RawFeedItem>?>> = coroutineScope {
+            due.map { src ->
+                async {
+                    src to withTimeoutOrNull(FEED_DEADLINE_MS + 2_000) {
+                        runInterruptible { runCatching { fetch(src) }.getOrNull() }
+                    }
+                }
             }.awaitAll()
         }
-        // Siteler sırayla harmanlanıyor: her siteden en yeni yazılar dengeli dizilsin.
-        val mixed = buildList {
-            val lists = fetched.map { it.sortedByDescending(FeedItem::published).take(PER_SOURCE) }
-            for (i in 0 until PER_SOURCE) lists.forEach { l -> l.getOrNull(i)?.let(::add) }
-        }.distinctBy { it.url }.take(MAX_ITEMS)
 
-        if (mixed.isEmpty()) return@withContext old
-        runCatching { file.writeText(encode(mixed)) }
-        mixed
+        val okSources = HashSet<String>()
+        val perSource = ArrayList<Pair<FeedSource, List<RawFeedItem>>>()
+        results.forEach { (src, items) ->
+            val h = health[src.url] ?: FeedHealth()
+            if (items == null) {
+                health[src.url] = h.failed(now)
+            } else {
+                health[src.url] = h.succeeded(now, items.maxOfOrNull { it.published } ?: 0L)
+                okSources += src.url
+                perSource += src to items
+            }
+        }
+        saveHealth(context, health)
+
+        // Bu tur çekilemeyen (ya da bekletilen) akışların eski yazıları
+        // listede kalıyor: tek akışın hatası listeyi boşaltmasın.
+        val fetchedNames = FeedSources.ALL.filter { it.url in okSources }.map { it.name }.toSet()
+        val carried = old.filter { it.source !in fetchedNames }
+        val weights = FeedSources.ALL.groupBy { it.name }.mapValues { (_, v) -> v.maxOf { it.weight } }
+        val merged = FeedFilter.rank(FeedFilter.select(perSource, now) + carried, weights, now)
+
+        if (merged.isEmpty()) return old
+        runCatching { file.writeText(encode(merged)) }
+        return merged
     }
 
     private fun cacheFile(context: Context) = File(context.filesDir, CACHE_FILE)
 
-    private fun fetch(src: Source): List<FeedItem> {
+    private fun loadHealth(context: Context): Map<String, FeedHealth> =
+        runCatching { FeedHealth.decode(File(context.filesDir, HEALTH_FILE).readText()) }.getOrDefault(emptyMap())
+
+    private fun saveHealth(context: Context, map: Map<String, FeedHealth>) {
+        runCatching { File(context.filesDir, HEALTH_FILE).writeText(FeedHealth.encode(map)) }
+    }
+
+    private fun fetch(src: FeedSource): List<RawFeedItem>? {
         val conn = URL(src.url).openConnection() as HttpURLConnection
         conn.connectTimeout = 8_000
         conn.readTimeout = 10_000
         conn.instanceFollowRedirects = true
         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) MyUygulama")
+        conn.setRequestProperty("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8")
         return try {
-            if (conn.responseCode !in 200..299) return emptyList()
-            conn.inputStream.use { parse(it, src) }
+            if (conn.responseCode !in 200..299) return null
+            val bytes = conn.inputStream.use { readLimited(it) } ?: return null
+            FeedParser.parse(ByteArrayInputStream(bytes), src.site)
         } finally {
             conn.disconnect()
         }
     }
 
-    /** RSS ve Atom akışlarını başlık, bağlantı, tarih ve kapak görseliyle okur. */
-    private fun parse(input: java.io.InputStream, src: Source): List<FeedItem> {
-        val parser = Xml.newPullParser()
-        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        parser.setInput(input, null)
-        val out = ArrayList<FeedItem>()
-        var inItem = false
-        var title = ""
-        var link = ""
-        var date = 0L
-        var image: String? = null
-        var event = parser.eventType
-        while (event != XmlPullParser.END_DOCUMENT) {
-            when (event) {
-                XmlPullParser.START_TAG -> when (parser.name.lowercase(Locale.US)) {
-                    "item", "entry" -> {
-                        inItem = true; title = ""; link = ""; date = 0L; image = null
-                    }
-                    "title" -> if (inItem) title = parser.nextText().trim()
-                    "link" -> if (inItem) {
-                        val href = parser.getAttributeValue(null, "href")
-                        val rel = parser.getAttributeValue(null, "rel")
-                        val type = parser.getAttributeValue(null, "type").orEmpty()
-                        if (href != null) {
-                            if (rel == "enclosure" && type.startsWith("image/") && image == null) {
-                                image = href
-                            } else if (link.isEmpty() || rel == "alternate") {
-                                link = href
-                            }
-                        } else {
-                            val text = parser.nextText().trim()
-                            if (text.isNotEmpty()) link = text
-                        }
-                    }
-                    "media:content", "media:thumbnail" -> if (inItem && image == null) {
-                        val u = parser.getAttributeValue(null, "url")
-                        if (!u.isNullOrBlank() && u.startsWith("http")) image = u
-                    }
-                    "enclosure" -> if (inItem && image == null) {
-                        val u = parser.getAttributeValue(null, "url")
-                        val t = parser.getAttributeValue(null, "type").orEmpty()
-                        if (!u.isNullOrBlank() && u.startsWith("http") && (t.isEmpty() || t.startsWith("image/"))) {
-                            image = u
-                        }
-                    }
-                    "description", "summary", "content", "content:encoded" -> if (inItem && image == null) {
-                        val body = runCatching { parser.nextText() }.getOrNull().orEmpty()
-                        image = IMG_REGEX.find(body)?.groupValues?.getOrNull(1)
-                    }
-                    "pubdate", "published", "updated", "dc:date" -> if (inItem && date == 0L) {
-                        date = parseDate(parser.nextText().trim())
-                    }
-                }
-                XmlPullParser.END_TAG -> {
-                    val tag = parser.name.lowercase(Locale.US)
-                    if (tag == "item" || tag == "entry") {
-                        inItem = false
-                        if (title.isNotEmpty() && link.startsWith("http")) {
-                            out += FeedItem(cleanTitle(title), src.name, link, date, src.category, image)
-                        }
-                    }
-                }
-            }
-            event = parser.next()
+    /**
+     * Akışı süre ve boy sınırıyla okur. readTimeout yalnız tek okumayı
+     * sınırlıyor; damla damla gelen bir sunucu yenilemeyi dakikalarca
+     * tutabiliyordu.
+     */
+    private fun readLimited(input: java.io.InputStream): ByteArray? {
+        val deadline = System.currentTimeMillis() + FEED_DEADLINE_MS
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            if (out.size() > MAX_FEED_BYTES || System.currentTimeMillis() > deadline) return null
         }
-        return out
-    }
-
-    private fun cleanTitle(raw: String): String = raw
-        .replace(Regex("<[^>]+>"), "")
-        .replace("&amp;", "&").replace("&#8217;", "’").replace("&#8216;", "‘")
-        .replace("&#8220;", "“").replace("&#8221;", "”").replace("&#8211;", "–")
-        .replace("&#8212;", "—").replace("&quot;", "\"").replace("&#039;", "'")
-        .trim()
-
-    private fun parseDate(text: String): Long {
-        runCatching { return OffsetDateTime.parse(text).toInstant().toEpochMilli() }
-        for (pattern in listOf("EEE, dd MMM yyyy HH:mm:ss Z", "EEE, dd MMM yyyy HH:mm:ss zzz", "EEE, d MMM yyyy HH:mm:ss Z")) {
-            runCatching { return SimpleDateFormat(pattern, Locale.US).parse(text)!!.time }
-        }
-        return 0L
+        return out.toByteArray()
     }
 
     private fun encode(items: List<FeedItem>): String = JSONArray().apply {
@@ -227,7 +166,9 @@ internal object ReadingFeed {
                     .put("u", it.url)
                     .put("p", it.published)
                     .put("c", it.category.id)
-                    .put("i", it.imageUrl ?: ""),
+                    .put("i", it.imageUrl ?: "")
+                    .put("e", it.excerpt)
+                    .put("w", it.words),
             )
         }
     }.toString()
@@ -243,19 +184,32 @@ internal object ReadingFeed {
                 published = o.optLong("p"),
                 category = FeedCategory.fromId(o.optString("c")),
                 imageUrl = o.optString("i").takeIf { s -> s.startsWith("http") },
+                excerpt = o.optString("e"),
+                words = o.optInt("w"),
             )
         }
     }
 }
 
-/** Keşfet kapak küçük resimleri için hafif bellek önbellekli yükleyici. */
+/**
+ * Keşfet kapak resimleri için bellek önbellekli yükleyici. Kötü duran
+ * görseller (küçük simge, upuzun şerit, açılmayan dosya) null döner ve
+ * satırda hiç yer tutmaz: boş gri kutu listeyi ucuz gösteriyordu.
+ */
 internal object FeedImages {
     private val cache = object : LruCache<String, Bitmap>(48) {}
+    private val rejected = Collections.synchronizedSet(HashSet<String>())
 
     fun cached(url: String): Bitmap? = cache.get(url)
 
+    fun isRejected(url: String): Boolean = url in rejected
+
     suspend fun load(url: String): Bitmap? = withContext(Dispatchers.IO) {
         cache.get(url)?.let { return@withContext it }
+        if (url in rejected) return@withContext null
+        // Yalnız görsel gerçekten kötüyse kalıcı olarak atlanıyor; ağ
+        // hatasında bir sonraki çizimde yeniden deneniyor.
+        var bad = false
         val bmp = runCatching {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 6_000
@@ -267,17 +221,28 @@ internal object FeedImages {
                 val bytes = conn.inputStream.use { it.readBytes() }
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                val target = 200
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= target && bounds.outHeight / (sample * 2) >= target) {
-                    sample *= 2
+                val w = bounds.outWidth
+                val h = bounds.outHeight
+                val ratio = if (h > 0) w.toFloat() / h else 0f
+                if (w < MIN_SIDE || h < MIN_SIDE * 2 / 3 || ratio < 0.6f || ratio > 2.4f) {
+                    bad = true
+                    return@runCatching null
                 }
+                // Satırdaki kare küçük resim 3x ekranda ~260 piksel.
+                val target = 320
+                var sample = 1
+                while (w / (sample * 2) >= target && h / (sample * 2) >= target) sample *= 2
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
             } finally {
                 conn.disconnect()
             }
         }.getOrNull()
-        if (bmp != null) cache.put(url, bmp)
+        when {
+            bmp != null -> cache.put(url, bmp)
+            bad -> rejected += url
+        }
         bmp
     }
+
+    private const val MIN_SIDE = 240
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
@@ -592,10 +593,15 @@ fun ArticleRoute(
                         .wrapContentHeight(),
                 )
 
-                else -> Box(Modifier.fillMaxSize()) {
+                // Geniş ekranda (yatay, tablet) satır sayfa boyunca uzayınca
+                // göz satır başını kaybediyor; metin ortada okunur genişlikte.
+                else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize().selectionHandles(selection),
+                        modifier = Modifier
+                            .widthIn(max = MaxReadingWidth)
+                            .fillMaxSize()
+                            .selectionHandles(selection),
                         // Üstte ve altta çubukların boyu kadar boşluk: başlık
                         // ve son satır açık çubukların arkasında kalmasın.
                         contentPadding = PaddingValues(
@@ -825,3 +831,6 @@ private class ArticleMemory(context: Context) {
         const val KEY_POSITION = "konum_"
     }
 }
+
+/** Okuyucu sütununun en geniş hâli; kenar boşlukları bunun içinde. */
+private val MaxReadingWidth = 680.dp
