@@ -41,8 +41,23 @@ class SelectionLookup(
     private val _detail = MutableStateFlow<WordDetail?>(null)
     val detail: StateFlow<WordDetail?> = _detail.asStateFlow()
 
+    /**
+     * Kutu açılınca karşılık kendiliğinden sorulsun mu.
+     *
+     * Eser Türkçeyse kapalı: karşılık, seçilen Türkçe cümlenin aynısı
+     * çıkıyordu ve her seçim boşa bir istek demekti. Soru ve kart yine
+     * çalışıyor, onlar okurun kendi isteği. Ekran eserin dilini bir kez
+     * öğrenince bunu ayarlıyor.
+     */
+    @Volatile
+    var autoGloss: Boolean = true
+
     /** Kutu açılınca karşılığı sorar; karar buna bakılarak veriliyor. */
     fun lookUp(word: String, context: String) {
+        if (!autoGloss) {
+            _gloss.value = WordGloss()
+            return
+        }
         scope.launch { lookup.into(_gloss, word, context, sourceName()) }
     }
 

@@ -12,6 +12,7 @@ import com.ahmety.uygulama.core.model.Entry
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
+import com.ahmety.uygulama.core.lookup.TextLanguage
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -267,10 +268,21 @@ class BookRepository @Inject constructor(
         if (!file.exists()) return@withContext null
         val book = runCatching { decodeBook(file.readText(), entry.title, entry.body) }.getOrNull()
             ?: return@withContext null
-        if (book.chapters.none { it.title.isNotEmpty() && EpubParser.cleanTitle(it.title).isEmpty() }) {
-            return@withContext book
+        var fixed = book
+        if (book.chapters.any { it.title.isNotEmpty() && EpubParser.cleanTitle(it.title).isEmpty() }) {
+            fixed = retitle(fixed, file)
         }
-        retitle(book, file)
+        // Dil alanından önce kaydedilmiş kitap: bir kez bakılıp yazılıyor,
+        // sonraki açılışlarda kayıttan okunuyor.
+        if (fixed.language.isEmpty()) {
+            val epub = File(file.path.removeSuffix(".json") + ".epub")
+            val declared = if (epub.exists()) EpubParser.declaredLanguage(epub) else ""
+            fixed = fixed.copy(
+                language = TextLanguage.decide(declared, EpubParser.textSample(fixed.chapters)),
+            )
+            runCatching { file.writeText(encodeBook(fixed)) }
+        }
+        fixed
     }
 
     /**
@@ -599,6 +611,18 @@ class BookRepository @Inject constructor(
     }
 
     /**
+     * PDF'in saklı dili; henüz bakılmadıysa boş.
+     *
+     * EPUB'ta dil kitabın metin kaydında duruyor; PDF'in öyle bir kaydı
+     * yok, sayfa konumu gibi kitap kimliğine bağlı saklanıyor.
+     */
+    fun pdfLanguage(bookId: Long): String = readerPrefs.getString("dil_$bookId", "").orEmpty()
+
+    fun savePdfLanguage(bookId: Long, language: String) {
+        readerPrefs.edit().putString("dil_$bookId", language).apply()
+    }
+
+    /**
      * Esere ait işaretleme sayısı: silme kutusunda "kaç kelime gidecek"
      * yazabilmek için. Sayı olmadan seçim körlemesine yapılıyor.
      */
@@ -688,6 +712,7 @@ class BookRepository @Inject constructor(
             put("title", book.title)
             put("author", book.author)
             put("chapters", chapters)
+            if (book.language.isNotEmpty()) put("lang", book.language)
         }.toString()
     }
 
@@ -706,6 +731,7 @@ class BookRepository @Inject constructor(
             title = root.optString("title").ifBlank { fallbackTitle },
             author = root.optString("author").ifBlank { fallbackAuthor },
             chapters = chapters,
+            language = root.optString("lang"),
         )
     }
 }

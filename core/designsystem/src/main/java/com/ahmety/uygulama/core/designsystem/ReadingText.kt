@@ -154,9 +154,12 @@ fun HighlightableParagraph(
     }
 
     fun confirmSelection() {
-        val range = selection
+        val picked = selection
+        // Son kapı: seçim hangi yoldan kurulmuş olursa olsun kutuya yarım
+        // kelime gitmesin. Uçlar zaten kelime sınırındaysa bir şey değişmez.
+        val range = picked?.let { expandToWords(paragraph, it.first, it.last + 1) }
         if (range != null && !range.isEmpty()) {
-            val text = paragraph.substring(range.first, range.last + 1).trim()
+            val text = paragraph.substring(range.first, range.last + 1)
             if (text.isNotEmpty()) {
                 onSelection(text, contextAround(paragraph, range.first, range.last + 1))
             }
@@ -545,8 +548,8 @@ private fun wordNear(text: String, offset: Int, preferNext: Boolean): Pair<Int, 
     wordBoundsAt(text, offset)?.let { return it }
     if (text.isEmpty()) return null
     val from = offset.coerceIn(0, text.length - 1)
-    val forward = (from until text.length).firstOrNull { text[it].isLetter() }
-    val backward = (from downTo 0).firstOrNull { text[it].isLetter() }
+    val forward = (from until text.length).firstOrNull { isWordCore(text[it]) }
+    val backward = (from downTo 0).firstOrNull { isWordCore(text[it]) }
     val pick = if (preferNext) forward ?: backward else backward ?: forward
     return pick?.let { wordBoundsAt(text, it) }
 }
@@ -914,7 +917,6 @@ fun ColorPickerDialog(
 
 // --- Metin yardımcıları (saf fonksiyonlar) ---
 
-private fun isWordChar(c: Char): Boolean = c.isLetter() || c == '\'' || c == '-' || c == '’'
 
 /** [offset] konumundaki kelimenin [start, end) sınırları; kelime değilse null. */
 private fun wordBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
@@ -939,8 +941,8 @@ private fun wordBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
 private fun trimBounds(text: String, startIn: Int, endIn: Int): Pair<Int, Int>? {
     var start = startIn
     var end = endIn
-    while (start < end && !text[start].isLetter()) start++
-    while (end > start && !text[end - 1].isLetter()) end--
+    while (start < end && !isWordCore(text[start])) start++
+    while (end > start && !isWordCore(text[end - 1])) end--
     // Tek harfli kelimeler de kelimedir: "a" ve "I" hem kendi başlarına
     // işaretlenebilmeli hem de bir seçimin başında ya da sonunda kalınca
     // seçime girmeli. Eskiden iki harften kısası yok sayılıyordu ve

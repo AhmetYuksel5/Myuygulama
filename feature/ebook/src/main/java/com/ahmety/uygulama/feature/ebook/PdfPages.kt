@@ -3,6 +3,8 @@ package com.ahmety.uygulama.feature.ebook
 import android.graphics.Bitmap
 import androidx.annotation.RequiresApi
 import com.ahmety.uygulama.core.designsystem.readingContext
+import com.ahmety.uygulama.core.designsystem.snapToPageWords
+import com.ahmety.uygulama.core.designsystem.completeCutWords
 import android.os.Build
 import android.graphics.pdf.models.selection.SelectionBoundary
 import android.graphics.Point
@@ -323,7 +325,22 @@ class PdfPages private constructor(
             // ayarlamaları yüzünden birden çok parçaya bölünebiliyor —
             // "typeface" bu belgede "typefac" ve "e" diye duruyor — ve her
             // parça sınırına boşluk konursa kelime ikiye ayrılıyor.
-            val text = flowPieces(contents.map { it.asPiece() })
+            val cut = flowPieces(contents.map { it.asPiece() })
+            if (cut.isBlank()) return null
+            val pageText = runCatching { flowPieces(page.textContents.map { it.asPiece() }) }
+                .getOrDefault("")
+
+            // Platform iki nokta arasını harf harf seçiyor. Uçlar kelimeye
+            // oturtulmaya çalışılıyor ama o kutular parmak kalkmadan
+            // gelmezse ham parmak noktası gidiyordu ve kutuya
+            // "rırken … ba" gibi yarım kelimeler düşüyordu. Bu yüzden
+            // sonuç burada, metin olarak tamamlanıyor: önce sayfanın
+            // metnindeki yerinden, olmazsa uçlardaki kelimelerden.
+            val text = snapToPageWords(cut, pageText)
+                ?: completeCutWords(
+                    cut,
+                    listOf(wordTextAt(page, startX, startY), wordTextAt(page, endX, endY)),
+                )
             if (text.isBlank()) return null
 
             val rects = contents.flatMap { it.bounds }
@@ -342,8 +359,7 @@ class PdfPages private constructor(
             // kesilirdi: PDF'te satır sonu paragraf sonuyla aynı görünüyor,
             // oysa nokta yoksa cümle devam ediyor.
             val context = runCatching {
-                readingContext(flowPieces(page.textContents.map { it.asPiece() }), text)
-                    .take(MAX_CONTEXT)
+                readingContext(pageText, text).take(MAX_CONTEXT)
             }.getOrDefault("")
 
             PdfWord(
@@ -399,6 +415,21 @@ class PdfPages private constructor(
                 }.getOrNull()
             }
         }
+
+    /** Noktadaki kelimenin metni (nokta sayfanın oranı olarak); yoksa boş. */
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private fun wordTextAt(page: PdfRenderer.Page, x: Float, y: Float): String = runCatching {
+        val point = SelectionBoundary(
+            Point(
+                (x * page.width).toInt().coerceIn(0, page.width - 1),
+                (y * page.height).toInt().coerceIn(0, page.height - 1),
+            ),
+        )
+        page.selectContent(point, point)
+            ?.selectedTextContents
+            ?.joinToString("") { it.text }
+            .orEmpty()
+    }.getOrDefault("")
 
     /** Noktadaki kelimenin çerçevesi; sayfa pikselinde. */
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
@@ -476,6 +507,30 @@ class PdfPages private constructor(
             bandCache.remove(bandCache.keys.first())
         }
         bands
+    }
+
+    /**
+     * Dil kararı için ilk sayfaların metni; metni okunamayan sayfada boş.
+     *
+     * Birkaç sayfa yetiyor: kapak ve içindekiler sayfasında az yazı
+     * oluyor, ondan sonrası metnin kendisi.
+     */
+    suspend fun textSample(maxPages: Int = 6, maxChars: Int = 8000): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return ""
+        return mutex.withLock {
+            withContext(Dispatchers.IO) {
+                buildString {
+                    for (index in 0 until minOf(maxPages, renderer.pageCount)) {
+                        runCatching {
+                            renderer.openPage(index).use { page ->
+                                append(flowPieces(page.textContents.map { it.asPiece() })).append(' ')
+                            }
+                        }
+                        if (length >= maxChars) break
+                    }
+                }
+            }
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)

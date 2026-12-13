@@ -79,6 +79,7 @@ import com.ahmety.uygulama.core.designsystem.SelectionPreview
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.lookup.SelectionDialogs
 import com.ahmety.uygulama.core.lookup.SelectionLookup
+import com.ahmety.uygulama.core.lookup.TextLanguage
 import com.ahmety.uygulama.core.model.Entry
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
@@ -290,7 +291,12 @@ class ArticleViewModel @Inject constructor(
     fun load(id: Long) {
         articleId = id
         viewModelScope.launch {
-            _entry.value = entryRepository.getById(id)
+            val loadedEntry = entryRepository.getById(id)
+            // Türkçe yazıda karşılık sorulmuyor. Makalenin ayrı bir kaydı
+            // yok; metin zaten bellekte ve ilk birkaç bin harfe bakmak
+            // açılış başına bir kez, seçim başına değil.
+            words.autoGloss = !TextLanguage.looksTurkish(loadedEntry?.body.orEmpty())
+            _entry.value = loadedEntry
             _loaded.value = true
             refresh()
             // Dosyadan okuma ana iş parçacığında yapılmıyor: küçük bir JPEG

@@ -89,6 +89,7 @@ import kotlinx.coroutines.launch
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
 import com.ahmety.uygulama.core.lookup.SelectionLookup
+import com.ahmety.uygulama.core.lookup.TextLanguage
 import javax.inject.Inject
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -172,6 +173,21 @@ class PdfReaderViewModel @Inject constructor(
                 return@launch
             }
             pages = opened
+            // Dil PDF başına bir kez belirleniyor. Metni okunamayan
+            // belgede (taranmış, ya da Android 15 öncesi) örnek kısa
+            // kalıyor; o zaman karar saklanmıyor, karşılık eskisi gibi
+            // gösteriliyor — her açılışta yalnız o birkaç sayfa okunuyor.
+            var language = repository.pdfLanguage(id)
+            if (language.isEmpty()) {
+                val sample = opened.textSample()
+                if (sample.isNotBlank()) {
+                    language = TextLanguage.decide(null, sample)
+                    if (TextLanguage.enoughToDecide(sample)) {
+                        repository.savePdfLanguage(id, language)
+                    }
+                }
+            }
+            words.autoGloss = language != TextLanguage.TURKISH
             _state.value = PdfUiState(
                 title = title,
                 sizes = opened.sizes(),

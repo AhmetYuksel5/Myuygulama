@@ -12,6 +12,7 @@ import com.ahmety.uygulama.core.ai.AiResult
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.database.repository.EntryRepository
 import com.ahmety.uygulama.core.lookup.SelectionLookup
+import com.ahmety.uygulama.core.lookup.TextLanguage
 import com.ahmety.uygulama.core.ai.WorkBriefStore
 import android.graphics.Bitmap
 import com.ahmety.uygulama.core.model.Entry
@@ -487,6 +488,8 @@ class BookReaderViewModel @Inject constructor(
         lastOpened.bookId = id
         viewModelScope.launch {
             val book = repository.loadBook(id)
+            // Dil kitapla birlikte saklı; burada yalnız okunuyor.
+            words.autoGloss = book?.language != TextLanguage.TURKISH
             val film = runCatching { entries.getById(id)?.let(repository::isFilm) }
                 .getOrNull() ?: false
             val chapters = book?.chapters.orEmpty()

@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.ebook
 
+import com.ahmety.uygulama.core.lookup.TextLanguage
 import org.jsoup.Jsoup
 import org.jsoup.parser.Parser
 import java.io.File
@@ -18,6 +19,12 @@ data class EpubBook(
     val title: String,
     val author: String,
     val chapters: List<EpubChapter>,
+    /**
+     * [TextLanguage.TURKISH], [TextLanguage.OTHER] ya da boş (henüz
+     * bakılmadı — bu alandan önce kaydedilmiş kitaplar). Bir kez
+     * belirlenip kitapla birlikte saklanıyor.
+     */
+    val language: String = "",
 )
 
 /**
@@ -86,9 +93,41 @@ object EpubParser {
                 readChapter(zip, entryPath, tocTitles[entryPath], title)
             }.filter { it.paragraphs.isNotEmpty() }
 
-            if (chapters.isEmpty()) null else EpubBook(title, author, chapters)
+            if (chapters.isEmpty()) return@use null
+            // Dil kitap yüklenirken bir kez belirleniyor ve saklanıyor:
+            // Türkçe kitapta seçim kutusu karşılık sormuyor.
+            val language = TextLanguage.decide(declaredLanguage(opfDoc), textSample(chapters))
+            EpubBook(title, author, chapters, language)
         }
     }.getOrNull()
+
+    /**
+     * Yalnız OPF'teki dil beyanı; kitabın tamamını ayrıştırmadan.
+     *
+     * Dil alanından önce yüklenmiş kitaplar için: onların metni zaten
+     * kayıtlı, bir kez dil için bütün arşivi açıp okumak gereksiz.
+     */
+    fun declaredLanguage(file: File): String = runCatching {
+        ZipFile(file).use { zip ->
+            val opfPath = findOpfPath(zip) ?: return@use ""
+            val opfDoc = zip.readXml(opfPath) ?: return@use ""
+            declaredLanguage(opfDoc)
+        }
+    }.getOrDefault("")
+
+    private fun declaredLanguage(opfDoc: org.jsoup.nodes.Document): String =
+        opfDoc.selectFirst("metadata > dc|language, metadata > language")?.text()?.trim().orEmpty()
+
+    /** Dil kararı için metin örneği: ilk bölümlerin yazıları, resimler hariç. */
+    fun textSample(chapters: List<EpubChapter>): String = buildString {
+        for (chapter in chapters) {
+            for (paragraph in chapter.paragraphs) {
+                if (paragraph.startsWith(IMAGE_MARKER)) continue
+                append(paragraph).append(' ')
+                if (length > 8000) return@buildString
+            }
+        }
+    }
 
     /**
      * Kitabın kapak görseli.
