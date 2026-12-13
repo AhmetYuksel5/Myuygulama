@@ -36,8 +36,10 @@ fun Modifier.homeIconGestures(
         val settled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull UP
+                // Önce kalkışa bak: tüketilmiş kalkışı changedToUp() kalkış saymıyor.
+                val up = change.changedToUp()
                 change.consume()
-                if (change.changedToUp()) return@withTimeoutOrNull UP
+                if (up) return@withTimeoutOrNull UP
                 total = change.position - down.position
                 if (total.getDistance() > slop) return@withTimeoutOrNull MOVE
             }
@@ -71,9 +73,10 @@ fun Modifier.homeIconGestures(
             MOVE -> {
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                    val up = change.changedToUp()
                     change.consume()
                     total = change.position - down.position
-                    if (change.changedToUp()) break
+                    if (up) break
                 }
                 SwipeClassifier.classify(total.x, total.y, swipe)?.let(onGesture)
             }
@@ -129,8 +132,9 @@ fun Modifier.emptyAreaGestures(
                         break
                     }
                     total = change.position - down.position
+                    val up = change.changedToUp()
                     change.consume()
-                    if (change.changedToUp()) {
+                    if (up) {
                         lifted = true
                         break
                     }
@@ -152,8 +156,9 @@ fun Modifier.emptyAreaGestures(
 private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return
+        val up = change.changedToUp()
         change.consume()
-        if (change.changedToUp()) return
+        if (up) return
     }
 }
 

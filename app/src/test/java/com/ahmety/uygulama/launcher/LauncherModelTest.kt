@@ -87,10 +87,13 @@ class LauncherModelTest {
         val icon = 52
         val cw = HomeLayout.cellWidth(icon)
         val ch = HomeLayout.cellHeight(icon, labels = true)
-        val spots = HomeLayout.place(360, 700, icon, 8, true, listOf(Spot(0, 2000), null, null))
-        assertEquals(700 - ch, spots[0].bottom)
+        val placed = HomeLayout.place(360, 700, icon, 8, true, listOf(Spot(0, 2000), null, null))
+        val spots = placed.spots
         assertEquals(Spot(0, 0), spots[1])
         assertEquals(Spot(cw + 8, 0), spots[2])
+        // Sığmayan kayıtlı yer ilk boş hücreye iniyor ve sabitlenmeye aday değil.
+        assertEquals(Spot(2 * (cw + 8), 0), spots[0])
+        assertEquals(listOf(false, true, true), placed.fits)
         assertEquals(ch, HomeLayout.cellHeight(icon, true))
         assertEquals(icon + 2 * HomeLayout.CELL_PAD, HomeLayout.cellHeight(icon, false))
     }
@@ -100,5 +103,35 @@ class LauncherModelTest {
         assertEquals(Spot(0, 0), HomeLayout.dropSpot(360, 700, 64, 90, 400, 900))
         assertEquals(Spot(296, 610), HomeLayout.dropSpot(360, 700, 64, 90, -20, -5))
         assertEquals(Spot(196, 410), HomeLayout.dropSpot(360, 700, 64, 90, 100, 200))
+    }
+
+    @Test
+    fun yatayEkrandaSigmayanlarBirbirineBinmiyor() {
+        val icon = 52
+        val cw = HomeLayout.cellWidth(icon)
+        val ch = HomeLayout.cellHeight(icon, labels = true)
+        // Dikeyde üst üste duran üç simge, kısa ekranda ayrı hücrelere dağılmalı.
+        val saved = listOf(Spot(0, 500), Spot(0, 600), Spot(0, 400))
+        val placed = HomeLayout.place(700, 300, icon, 8, true, saved)
+        assertEquals(listOf(false, false, false), placed.fits)
+        val s = placed.spots
+        for (i in s.indices) for (j in i + 1 until s.size) {
+            val a = s[i]
+            val b = s[j]
+            val binis = a.right < b.right + cw && b.right < a.right + cw && a.bottom < b.bottom + ch && b.bottom < a.bottom + ch
+            assertFalse("$a $b", binis)
+        }
+        assertTrue(s.all { it.bottom <= 300 - ch })
+    }
+
+    @Test
+    fun dokunmayaHicbiriKaliyor() {
+        val item = HomeItem("p", null, mapOf(IconGesture.TAP to IconAction.None, IconGesture.UP to IconAction.None))
+        val back = HomeCodec.decode(HomeCodec.encode(listOf(item))).single()
+        assertEquals(IconAction.None, back.actionFor(IconGesture.TAP))
+        assertEquals(mapOf(IconGesture.TAP to IconAction.None), back.actions)
+        // Tanınmayan tür dokunmayı kapatmıyor, varsayılana düşüyor.
+        val unknown = HomeCodec.decode("p\t\t\tt=gelecek:x").single()
+        assertEquals(IconAction.App("p"), unknown.actionFor(IconGesture.TAP))
     }
 }

@@ -90,7 +90,7 @@ object LauncherStore {
             items = s.items.map { item ->
                 if (item.pkg != pkg) return@map item
                 val map = item.actions.toMutableMap()
-                if (action == IconAction.None) map.remove(gesture) else map[gesture] = action
+                if (HomeCodec.keeps(gesture, action)) map[gesture] = action else map.remove(gesture)
                 item.copy(actions = map)
             },
         )

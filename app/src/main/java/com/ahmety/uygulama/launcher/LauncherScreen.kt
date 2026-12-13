@@ -226,7 +226,8 @@ private fun HomePage(
         )
         val cellW = HomeLayout.cellWidth(state.iconDp)
         val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
-        val spots = HomeLayout.place(widthDp, heightDp, state.iconDp, state.gapDp, state.labels, items.map { it.spot })
+        val placed = HomeLayout.place(widthDp, heightDp, state.iconDp, state.gapDp, state.labels, items.map { it.spot })
+        val spots = placed.spots
         items.forEachIndexed { index, item ->
             val spot = spots.getOrNull(index) ?: return@forEachIndexed
             androidx.compose.runtime.key(item.pkg) {
@@ -248,7 +249,10 @@ private fun HomePage(
                             )
                         }
                         val all = HashMap<String, FreePlacement.Spot>()
-                        items.forEachIndexed { i, other -> spots.getOrNull(i)?.let { all[other.pkg] = it } }
+                        // Sığmayıp geçici yere konanlar sabitlenmiyor: kayıtlı yerleri korunsun.
+                        items.forEachIndexed { i, other ->
+                            if (placed.fits.getOrElse(i) { false }) spots.getOrNull(i)?.let { all[other.pkg] = it }
+                        }
                         all[item.pkg] = mine
                         LauncherStore.placeAll(all)
                     },

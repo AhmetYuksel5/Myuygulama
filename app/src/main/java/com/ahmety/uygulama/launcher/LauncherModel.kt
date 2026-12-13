@@ -100,7 +100,7 @@ object HomeCodec {
             add(escape(item.pkg))
             add(item.spot?.right?.toString().orEmpty())
             add(item.spot?.bottom?.toString().orEmpty())
-            item.actions.forEach { (g, a) -> if (a != IconAction.None) add(g.key + "=" + escape(a.encode())) }
+            item.actions.forEach { (g, a) -> if (keeps(g, a)) add(g.key + "=" + escape(a.encode())) }
         }.joinToString("\t")
     }
 
@@ -117,12 +117,19 @@ object HomeCodec {
                 val eq = field.indexOf('=')
                 if (eq <= 0) return@mapNotNull null
                 val gesture = IconGesture.of(field.substring(0, eq)) ?: return@mapNotNull null
-                val action = IconAction.decode(unescape(field.substring(eq + 1)))
-                if (action == IconAction.None) null else gesture to action
+                val text = unescape(field.substring(eq + 1))
+                val action = IconAction.decode(text)
+                // Tanınmayan tür dokunmayı kapatmasın; yalnız açık "none" kapatır.
+                if (action == IconAction.None && text != IconAction.None.encode()) null
+                else if (keeps(gesture, action)) gesture to action else null
             }.toMap()
             HomeItem(pkg, spot, actions)
         }.distinctBy { it.pkg }
     }
+
+    /** Hiçbiri yalnız dokunmada anlamlı; öbür hareketlerde zaten varsayılan. */
+    fun keeps(gesture: IconGesture, action: IconAction): Boolean =
+        action != IconAction.None || gesture == IconGesture.TAP
 
     // Numara ya da adres içinde sekme/satır sonu olursa kayıt bölünmesin.
     private fun escape(s: String) = s.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A")
@@ -224,8 +231,16 @@ object HomeLayout {
     fun cellHeight(iconDp: Int, labels: Boolean): Int = iconDp + CELL_PAD * 2 + if (labels) LABEL_DP else 0
 
     /**
-     * Yerler dp. Panelden farkı: alan tüm ekran, yukarı büyümüyor; kayıtlı
-     * yer ekrana sığmıyorsa (döndürme, ayar değişti) üst kenara yaslanıyor.
+     * Yerleşim sonucu. [fits] false olan simge ekrana sığmadığı için geçici
+     * bir yere kondu (döndürme, ayar değişti); bırakmada sabitlenmemeli, yoksa
+     * dikey ekrana dönünce de o geçici yerde kalırdı.
+     */
+    data class Placed(val spots: List<FreePlacement.Spot>, val fits: List<Boolean>)
+
+    /**
+     * Yerler dp. Panelden farkı: alan tüm ekran, yukarı büyümüyor. Ekrana
+     * sığmayan simge sağ alttan ilk boş hücreye; boş hücre yoksa üst kenara
+     * yaslanıyor (o zaman binişme kaçınılmaz).
      */
     fun place(
         widthDp: Int,
@@ -234,14 +249,27 @@ object HomeLayout {
         gapDp: Int,
         labels: Boolean,
         saved: List<FreePlacement.Spot?>,
-    ): List<FreePlacement.Spot> {
+    ): Placed {
         val cw = cellWidth(iconDp)
         val ch = cellHeight(iconDp, labels)
         val maxBottom = (heightDp - ch).coerceAtLeast(0)
-        return FreePlacement.place(widthDp, cw, ch, gapDp, saved).spots.map {
-            if (it.bottom > maxBottom) it.copy(bottom = maxBottom) else it
+        val raw = FreePlacement.place(widthDp, cw, ch, gapDp, saved).spots
+        val fits = raw.map { it.bottom <= maxBottom }
+        val taken = raw.filterIndexed { i, _ -> fits[i] }.toMutableList()
+        val columns = ((widthDp + gapDp) / (cw + gapDp)).coerceAtLeast(1)
+        val rows = (maxBottom / (ch + gapDp)) + 1
+        val spots = raw.mapIndexed { i, spot ->
+            if (fits[i]) return@mapIndexed spot
+            val free = (0 until columns * rows).asSequence()
+                .map { FreePlacement.Spot((it % columns) * (cw + gapDp), (it / columns) * (ch + gapDp)) }
+                .firstOrNull { c -> c.bottom <= maxBottom && taken.none { overlaps(it, c, cw, ch) } }
+            (free ?: spot.copy(bottom = maxBottom)).also { taken += it }
         }
+        return Placed(spots, fits)
     }
+
+    private fun overlaps(a: FreePlacement.Spot, b: FreePlacement.Spot, w: Int, h: Int): Boolean =
+        a.right < b.right + w && b.right < a.right + w && a.bottom < b.bottom + h && b.bottom < a.bottom + h
 
     /** Sürüklenip bırakılan simgenin yeni yeri; ekranın içinde tutuluyor. */
     fun dropSpot(

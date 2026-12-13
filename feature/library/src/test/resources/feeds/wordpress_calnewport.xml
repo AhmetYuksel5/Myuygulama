@@ -1,0 +1,314 @@
+<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"
+	xmlns:content="http://purl.org/rss/1.0/modules/content/"
+	xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+	xmlns:dc="http://purl.org/dc/elements/1.1/"
+	xmlns:atom="http://www.w3.org/2005/Atom"
+	xmlns:sy="http://purl.org/rss/1.0/modules/syndication/"
+	xmlns:slash="http://purl.org/rss/1.0/modules/slash/"
+	>
+
+<channel>
+	<title>Cal Newport</title>
+	<atom:link href="https://calnewport.com/feed/" rel="self" type="application/rss+xml" />
+	<link>https://calnewport.com/</link>
+	<description>Computer Scientist &#38; Bestselling Author</description>
+	<lastBuildDate>Sun, 22 Nov 2026 22:35:56 +0000</lastBuildDate>
+	<language>en-US</language>
+	<sy:updatePeriod>
+	hourly	</sy:updatePeriod>
+	<sy:updateFrequency>
+	1	</sy:updateFrequency>
+	
+
+<image>
+	<url>https://calnewport.com/wp-content/uploads/2022/10/cropped-cal-newport-favicon-512x512-1-32x32.png</url>
+	<title>Cal Newport</title>
+	<link>https://calnewport.com/</link>
+	<width>32</width>
+	<height>32</height>
+</image> 
+	<item>
+		<title>The Anthropic IPO Concerns Me</title>
+		<link>https://calnewport.com/the-anthropic-ipo-concerns-me/</link>
+					<comments>https://calnewport.com/the-anthropic-ipo-concerns-me/#comments</comments>
+		
+		<dc:creator><![CDATA[Cal Newport]]></dc:creator>
+		<pubDate>Mon, 23 Nov 2026 11:00:00 +0000</pubDate>
+				<category><![CDATA[Uncategorized]]></category>
+		<guid isPermaLink="false">https://calnewport.com/?p=17010</guid>
+
+					<description><![CDATA[<p>Last week, the AI company Anthropic went public in what became the largest IPO in American history. Given my sustained criticism of Anthropic’s beliefs and ... <a title="The Anthropic IPO Concerns Me" class="read-more" href="https://calnewport.com/the-anthropic-ipo-concerns-me/" aria-label="Read more about The Anthropic IPO Concerns Me">Read more</a></p>
+<p>The post <a href="https://calnewport.com/the-anthropic-ipo-concerns-me/">The Anthropic IPO Concerns Me</a> appeared first on <a href="https://calnewport.com">Cal Newport</a>.</p>
+]]></description>
+										<content:encoded><![CDATA[
+<p class="wp-block-paragraph">Last week, the AI company Anthropic went public in what became the largest IPO in American history. Given my sustained criticism of Anthropic’s beliefs and actions, many people have asked me for my opinion on this event.</p>
+
+
+
+<p class="wp-block-paragraph">The good news for the curious among you is that I captured my thoughts in an op-ed for <em>The New York Times</em>, which they published Thursday, the same day that Anthropic went public. It was titled “<a href="https://www.nytimes.com/2026/11/19/opinion/anthropic-ipo-ai-regulation.html">​Don’t Play Anthropic’s Game​</a>,” and it opens as follows:</p>
+
+
+
+<p class="wp-block-paragraph">“By the close of the stock market today, Anthropic will have become a central pillar of the American economy. This is deeply concerning to me, because it’s unclear how many of the retail and institutional investors handing over their money to Anthropic realize that they are, in some sense, funding a doomsday cult that also happens to build enterprise software.”</p>
+
+
+
+<p class="wp-block-paragraph">My use of “doomsday cult” isn’t facetious; it underscores a critical reality. As many have reported (<a href="https://www.nytimes.com/2026/09/05/opinion/ai-silicon-valley.html">​including myself​</a>), the leaders of Anthropic have long believed that AI is destined to transform the human species, either delivering a utopia or killing us all. They see themselves, with their highly rational minds, trained on long hours during the 2000s debating these issues on blogs like <em>Less Wrong</em> and <em>Overcoming Bias</em>, as the select few who must rise up to guide humanity through this next evolution.</p>
+
+
+
+<p class="wp-block-paragraph">This may sound like hyperbole, but it’s not. <a href="https://www.youtube.com/watch?v=jt508VjX2H8">​It’s exactly what they believe​</a>.</p>
+
+
+
+<span id="more-17010"></span>
+
+
+
+<p class="wp-block-paragraph">Some ask, “Why is this a problem? If any company is going to advance AI, shouldn’t it be one that cares about bad outcomes?”</p>
+
+
+
+<p class="wp-block-paragraph">As I elaborate in my op-ed, the situation is not so simple. Anthropic’s belief that transformational AI is imminent has made it reckless. Anthropic now releases models faster than they can build safeguards because they believe the fate of the human race depends on getting to superintelligent AI first. (Case in point: earlier this year, they announced they were relaxing rules that required them to slow down development if models became hard to control. Their reason? If they applied such rules “unilaterally,” other – presumably less righteous – parties might get ahead of them in the race.)</p>
+
+
+
+<p class="wp-block-paragraph">Indeed, Anthropic stated a key rationale for their IPO is to raise the money needed to accelerate investments in so-called “recursive self-improvement,” where AI systems upgrade themselves. This is, of course, a terrible idea, as it creates models that are even less safe and harder to understand. Anthropic acknowledged these risks in its S-1 filing, but sees no alternative if they&#8217;re to continue as humanity’s shepherd through this revolution.</p>
+
+
+
+<p class="wp-block-paragraph">It’s unclear to what degree they even care about profits or building a durable business. As I summarize in my op-ed:</p>
+
+
+
+<p class="wp-block-paragraph">“It’s a business plan that starts with a lot of red ink and then abruptly ends with superintelligence arriving and rendering money superfluous.”</p>
+
+
+
+<p class="wp-block-paragraph">To be clear: generative AI is an incredibly important technological revolution. It brings with it great promises and real risks. But the right way to navigate these innovations can’t possibly be to let a small number of people in Silicon Valley, who have been worshipping AI as a millenarian agent since well before LLMs entered the scene, gather as much money as possible to fund their self-proclaimed role as prophets who will lead the rest of us to their idiosyncratic vision of a better future.</p>
+
+
+
+<hr class="wp-block-separator has-alpha-channel-opacity"/>
+
+
+
+<h4 class="wp-block-heading">In Other News</h4>
+
+
+
+<p class="wp-block-paragraph">For more on the question of whether Amodei and company are right in their beliefs that we’re on a trajectory toward superintelligence, check out <a href="https://spectrum.ieee.org/ai-superintelligence-debate">​my recent technical article​</a> for the <em>IEEE Spectrum</em>, which lays out an engineering case against the feasibility of AI superintelligence. (You should also consider signing up for the Spectrum’s always insightful <a href="https://spectrum.ieee.org/ai-alert-signup">​AI Alert newsletter​</a>.)</p>
+<p>The post <a href="https://calnewport.com/the-anthropic-ipo-concerns-me/">The Anthropic IPO Concerns Me</a> appeared first on <a href="https://calnewport.com">Cal Newport</a>.</p>
+]]></content:encoded>
+					
+					<wfw:commentRss>https://calnewport.com/the-anthropic-ipo-concerns-me/feed/</wfw:commentRss>
+			<slash:comments>4</slash:comments>
+		
+		
+			</item><item>
+		<title>In Search of the Deep Life</title>
+		<link>https://calnewport.com/in-search-of-the-deep-life/</link>
+					<comments>https://calnewport.com/in-search-of-the-deep-life/#comments</comments>
+		
+		<dc:creator><![CDATA[Cal Newport]]></dc:creator>
+		<pubDate>Mon, 16 Nov 2026 11:00:00 +0000</pubDate>
+				<category><![CDATA[Uncategorized]]></category>
+		<guid isPermaLink="false">https://calnewport.com/?p=17004</guid>
+
+					<description><![CDATA[<p>Early in the coronavirus pandemic, as I sat at home channeling my anxiety into publishing daily essays on this newsletter (a streak I kept up ... <a title="In Search of the Deep Life" class="read-more" href="https://calnewport.com/in-search-of-the-deep-life/" aria-label="Read more about In Search of the Deep Life">Read more</a></p>
+<p>The post <a href="https://calnewport.com/in-search-of-the-deep-life/">In Search of the Deep Life</a> appeared first on <a href="https://calnewport.com">Cal Newport</a>.</p>
+]]></description>
+										<content:encoded><![CDATA[
+<p class="wp-block-paragraph">Early in the coronavirus pandemic, as I sat at home channeling my anxiety into publishing daily essays on this newsletter (a streak I kept up for six weeks), I had a revelation: none of my advice, ideas, or systems really mattered if you didn’t build them on the foundation of a meaningful life.</p>
+
+
+
+<p class="wp-block-paragraph">Who cares about losing yourself to social media or letting work devolve into email whack-a-mole if the world outside of your phone and inbox isn’t that compelling?</p>
+
+
+
+<p class="wp-block-paragraph">On March 17th of that infamous spring, I captured these notions in an essay titled <a href="https://calnewport.com/the-deep-life-some-notes/">​“The Deep Life: Some Notes.”​</a> As I explained:</p>
+
+
+
+<blockquote class="wp-block-quote is-layout-flow wp-block-quote-is-layout-flow">
+<p class="wp-block-paragraph">“To me, the deep life is about focusing with energetic intention on things that really matter — in work, at home, and in your soul — and not wasting too much attention on things that don’t.”</p>
+</blockquote>
+
+
+
+<p class="wp-block-paragraph">In the weeks that followed, I wrote <a href="https://calnewport.com/on-productivity-and-the-deep-life/">​several​</a> <a href="https://calnewport.com/work-and-the-deep-life/">​more​</a> <a href="https://calnewport.com/more-on-cultivating-a-deep-life-mindset/">​essays​</a> on pursuing the deep life. Later that summer, when I <a href="https://podcasts.apple.com/at/podcast/ep-1-my-new-task-system-deep-work-with-kids-and/id1515786216?i=1000476077409">​launched my podcast​</a>, I dedicated a third of my inaugural episode to this concept. (My original tagline: “a show about work, technology, and the deep life.”)</p>
+
+
+
+<p class="wp-block-paragraph">Two years later, as we returned to normalcy, I convinced my publisher to let me try writing a book on these ideas. I then set out on the long, patient process of elaborating and developing my thoughts into a coherent system.</p>
+
+
+
+<p class="wp-block-paragraph">All of this brings me to the current moment. I’m proud to finally announce that my next book, <a href="https://www.thedeeplife.com/">​<strong>The Deep Life: A Structured Approach</strong>​</a>, <em></em>is now <a href="https://www.thedeeplife.com/">​available for pre-order​</a>.</p>
+
+
+
+<span id="more-17004"></span>
+
+
+<div class="wp-block-image">
+<figure class="aligncenter is-resized" id="https://www.thedeeplife.com/"><img decoding="async" src="https://embed.filekitcdn.com/e/ekndSb6aixDTy6CAJEGkrv/oDRv5Yhez5rjM7D6zVZcrb/email" alt="" style="width:398px;height:auto"/></figure>
+</div>
+
+
+<p class="wp-block-paragraph"><em>The Deep Life</em> brings together and significantly expands on my past thinking on this topic. It presents a step-by-step approach to achieving the intentional-living goal laid out in that original March 2020 post. It’s less an idea book than a classic-style advice guide, offering practical details on how to identify what resonates, refine it into an actionable vision, and then move toward that vision systematically.</p>
+
+
+
+<p class="wp-block-paragraph">My friend <a href="https://www.amazon.com/Four-Thousand-Weeks-Management-Mortals/dp/1250849357/">​Oliver Burkeman​</a>, to whom I sent a proof copy of the manuscript, had the following reaction:</p>
+
+
+
+<blockquote class="wp-block-quote is-layout-flow wp-block-quote-is-layout-flow">
+<p class="wp-block-paragraph">&#8220;It’s hard to imagine a more timely or inspiring manual for a life of sanity and accomplishment, or a better guide than Cal Newport. This is a profound book, but just as importantly, a profoundly practical one: it shows that depth is something we can do.”</p>
+</blockquote>
+
+
+
+<p class="wp-block-paragraph">I believe that this book is <em>the</em> <em>key</em> that unlocks the value in almost everything else I write about. If you’ve followed me this far, then you need to read this one.</p>
+
+
+
+<p class="wp-block-paragraph">With this in mind, here are some of the places where you can pre-order the book right now in advance of its March publication date:</p>
+
+
+
+<ul class="wp-block-list">
+<li><a href="https://www.amazon.com/Deep-Life-Structured-Approach/dp/0593544870/">​Amazon​</a></li>
+
+
+
+<li><a href="https://www.barnesandnoble.com/w/the-deep-life-cal-newport/1150475131">​Barnes &amp; Noble​</a></li>
+
+
+
+<li><a href="https://bookshop.org/p/books/the-deep-life-tk-cal-newport/e0548b9282c19397">​Bookshop.org​</a></li>
+
+
+
+<li><a href="https://www.amazon.co.uk/Deep-Life-Structured-Approach-Meaning/dp/024184777X?maas=maas_adg_5415FAC779DFD0467C9715278D881B94_afap_abs&amp;ref_=aa_maas&amp;tag=maas&amp;th=1">​Amazon UK​</a></li>
+
+
+
+<li><a href="https://www.waterstones.com/book/9780241847770?sv1=affiliate&amp;sv_campaign_id=117976&amp;awc=3787_1794332947_70780920f00186c80dbe28e794089d47&amp;utm_source=117976&amp;utm_medium=affiliate&amp;utm_campaign=Penguin+Books">​Waterstones ​</a></li>
+</ul>
+
+
+
+<p class="wp-block-paragraph">You can also pre-order <strong></strong><a href="https://peoplesbooktakoma.com/product/the-deep-life/">​<strong>a signed copy</strong>​</a> from my local bookstore here in Takoma Park.</p>
+
+
+
+<p class="wp-block-paragraph">If you think you’ll eventually read this one, <strong>I humbly ask that you consider pre-ordering it</strong>, as these early purchases signal to booksellers that the book is worth stocking on their shelves. (And if you do pre-order, hold on to your digital receipt, as I’m working on a pretty cool bonus that I’ll announce soon.)</p>
+
+
+
+<p class="wp-block-paragraph">Most of all, however, I want to extend my thanks for your support over all these years as I’ve explored these fundamental ideas. We only get one life. <em>Why not make it deep?</em></p>
+<p>The post <a href="https://calnewport.com/in-search-of-the-deep-life/">In Search of the Deep Life</a> appeared first on <a href="https://calnewport.com">Cal Newport</a>.</p>
+]]></content:encoded>
+					
+					<wfw:commentRss>https://calnewport.com/in-search-of-the-deep-life/feed/</wfw:commentRss>
+			<slash:comments>10</slash:comments>
+		
+		
+			</item><item>
+		<title>The Good Thing About Hard Things</title>
+		<link>https://calnewport.com/the-good-thing-about-hard-things/</link>
+					<comments>https://calnewport.com/the-good-thing-about-hard-things/#comments</comments>
+		
+		<dc:creator><![CDATA[Cal Newport]]></dc:creator>
+		<pubDate>Mon, 19 Oct 2026 10:00:00 +0000</pubDate>
+				<category><![CDATA[Uncategorized]]></category>
+		<guid isPermaLink="false">https://calnewport.com/?p=16994</guid>
+
+					<description><![CDATA[<p>A new research paper titled “​AI Assistance Reduces Persistence and Hurts Independent Performance,”​ which was recently presented at the ​Conference on Language Modeling​, has been ... <a title="The Good Thing About Hard Things" class="read-more" href="https://calnewport.com/the-good-thing-about-hard-things/" aria-label="Read more about The Good Thing About Hard Things">Read more</a></p>
+<p>The post <a href="https://calnewport.com/the-good-thing-about-hard-things/">The Good Thing About Hard Things</a> appeared first on <a href="https://calnewport.com">Cal Newport</a>.</p>
+]]></description>
+										<content:encoded><![CDATA[
+<p class="wp-block-paragraph">A new research paper titled “<a href="https://arxiv.org/pdf/2604.04721">​AI Assistance Reduces Persistence and Hurts Independent Performance,”​</a> which was recently presented at the <a href="https://colm.cc/">​Conference on Language Modeling​</a>, has been attracting attention.</p>
+
+
+
+<p class="wp-block-paragraph">It explores an obvious question: do AI tools negatively affect your ability to think? It does so with a simple experimental design: participants were divided into two groups tasked with solving a series of math problems involving fractions. One group had to find answers on their own, while the other used ChatGPT to help.</p>
+
+
+
+<p class="wp-block-paragraph">At first, the ChatGPT group performed better, which is not surprising because LLMs are good at solving math problems. But then the researchers turned off the chatbot. Not only did the AI group’s accuracy fall below the control group, but many participants in the AI group gave up and started skipping questions altogether.</p>
+
+
+<div class="wp-block-image">
+<figure class="aligncenter is-resized"><img fetchpriority="high" decoding="async" width="1024" height="1016" src="https://calnewport.com/wp-content/uploads/2026/10/Figure1Combined_SolveSkip-1024x1016-1.jpg" alt="Two charts; the top one shows two lines — one orange for a group that had access to an AI tool and one green, representing the group that did not use AI. The orange line for the group with AI drops sharply down after the 12th problem, when the AI tool was removed, representing the solve rate. The Solve rate line for the non-AI group held steady and even increased. Similarly, the second graph shows how the line for the skip rate rose substantially when the AI tool was removed, yet for the other group, the skip rate line held steady." class="wp-image-16996" style="width:500px;height:auto" srcset="https://calnewport.com/wp-content/uploads/2026/10/Figure1Combined_SolveSkip-1024x1016-1.jpg 1024w, https://calnewport.com/wp-content/uploads/2026/10/Figure1Combined_SolveSkip-1024x1016-1-300x298.jpg 300w, https://calnewport.com/wp-content/uploads/2026/10/Figure1Combined_SolveSkip-1024x1016-1-150x150.jpg 150w, https://calnewport.com/wp-content/uploads/2026/10/Figure1Combined_SolveSkip-1024x1016-1-768x762.jpg 768w" sizes="(max-width: 1024px) 100vw, 1024px" /><figcaption class="wp-element-caption"><a href="https://arxiv.org/pdf/2604.04721">​AI Assistance Reduces Persistence and Hurts Independent Performance​</a></figcaption></figure>
+</div>
+
+
+<p class="wp-block-paragraph">The researchers repeated the same experiment several more times, including one instance where math problems were replaced with an SAT reading comprehension prompt. They kept finding the same drop-offs in accuracy and persistence.</p>
+
+
+
+<p class="wp-block-paragraph">Here’s how <a href="https://news.berkeley.edu/2026/10/09/using-ai-for-just-10-minutes-erodes-your-ability-to-persist-at-hard-things/">​a press release​</a> about the paper summarized these results:</p>
+
+
+
+<blockquote class="wp-block-quote is-layout-flow wp-block-quote-is-layout-flow">
+<p class="wp-block-paragraph">“The findings backed up what anecdotes and surveys have increasingly found in recent years: An overreliance on AI for answers erodes our cognitive fitness. When AI produces answers in seconds, we get used to that speed; anything that takes longer feels inefficient.”</p>
+</blockquote>
+
+
+
+<p class="wp-block-paragraph">Brian Christian, one of the paper’s authors, put it plainly: “You almost couldn’t ask for a clearer story.”</p>
+
+
+
+<span id="more-16994"></span>
+
+
+<div class="gb-container gb-container-59cacc3c">
+
+<p class="wp-block-paragraph">I’ve spent the last decade thinking and writing about how technologies might accidentally degrade our <a href="https://www.nytimes.com/2026/03/27/opinion/technology-mental-fitness-cognitive.html?eafs_enabled=false">​cognitive fitness​</a>, and how this might in turn degrade not only our economic productivity, but also the quality of the human experience more generally.</p>
+
+</div>
+
+
+<p class="wp-block-paragraph">In this sense, these LLM findings aren’t revealing something new.</p>
+
+
+
+<p class="wp-block-paragraph">What is new, however, is the jaw-dropping <em>speed</em> of these impacts. We’re accustomed to slow-moving techno-cognition trends such as the negative effects of ubiquitous smartphone usage, which took years to emerge in the data.</p>
+
+
+
+<p class="wp-block-paragraph">With chatbots, the negative impact is immediate. The high generated by side-stepping mental effort using LLMs is so compelling that, with only a short exposure, hard thinking quickly becomes intolerable.</p>
+
+
+
+<p class="wp-block-paragraph">The good news is that we don’t yet know if these effects are permanent. Presumably, the research participants who struggled immediately after ChatGPT was turned off might do much better on the same type of test if they tried again later in a setting where AI help was clearly not an option.</p>
+
+
+
+<p class="wp-block-paragraph">But we cannot ignore the warnings that these early studies are generating. When it comes to our cognitive fitness, we’re playing with a powerful new force that we don’t yet fully understand.</p>
+
+
+
+<p class="wp-block-paragraph">A key theme of my work in the technology critic space is that a life without serious, sustained, intentional thought is impoverished. Thinking is how we make sense of ourselves and the world, and is how we imagine new horizons and create the key elements of our future. It’s at the heart of philosophy, theology, and human empathy; the ability that separates our species from all other animals.</p>
+
+
+
+<p class="wp-block-paragraph">Silicon Valley is good at creating tools, but terrible at figuring out how we should use them. The latter step is still up to us — but it requires us to care.</p>
+<p>The post <a href="https://calnewport.com/the-good-thing-about-hard-things/">The Good Thing About Hard Things</a> appeared first on <a href="https://calnewport.com">Cal Newport</a>.</p>
+]]></content:encoded>
+					
+					<wfw:commentRss>https://calnewport.com/the-good-thing-about-hard-things/feed/</wfw:commentRss>
+			<slash:comments>20</slash:comments>
+		
+		
+			</item>
+	</channel>
+</rss>
+
+<!-- plugin=object-cache-pro client=phpredis metric#hits=2725 metric#misses=12 metric#hit-ratio=99.6 metric#bytes=769752 metric#prefetches=0 metric#store-reads=67 metric#store-writes=1 metric#store-hits=124 metric#store-misses=3 metric#sql-queries=29 metric#ms-total=307.25 metric#ms-cache=6.07 metric#ms-cache-avg=0.0906 metric#ms-cache-ratio=2.0 -->
