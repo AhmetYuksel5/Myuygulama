@@ -1,0 +1,390 @@
+package com.ahmety.uygulama.launcher
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import java.text.Collator
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+/*
+ * Uygulama listesi ve arama (kullanıcı 2026-12-14): duvar kâğıdı üstünde
+ * koyu zemin, açık yazı — tema açıkken yazılar siyah kalıp okunmuyordu.
+ * Liste yerine kartlar, harf başlıkları ve başparmağa yakın, ekranın alt
+ * yarısında duran harf çubuğu.
+ */
+
+private val Zemin = Color(0xF2101114)
+private val Kart = Color.White.copy(alpha = 0.07f)
+private val Yazi = Color.White
+private val SolukYazi = Color.White.copy(alpha = 0.62f)
+private val Vurgu = Color(0xFFFFB59A)
+
+/** Harf başlıklarına bölme; Android'e bağlı değil, bilgisayarda sınanıyor. */
+object AppIndex {
+    private val TR = Locale.forLanguageTag("tr")
+
+    /** Türkçe sıralı uygulamalar ve her harfin ilk uygulaması. */
+    fun <T> sections(items: List<T>, label: (T) -> String): List<Pair<String, List<T>>> {
+        val collator = Collator.getInstance(TR).apply { strength = Collator.SECONDARY }
+        val sorted = items.sortedWith { a, b -> collator.compare(label(a).trim(), label(b).trim()) }
+        val out = LinkedHashMap<String, MutableList<T>>()
+        sorted.forEach { item -> out.getOrPut(letterOf(label(item))) { mutableListOf() }.add(item) }
+        return out.map { (k, v) -> k to v }
+    }
+
+    /** Baş harf Türkçe büyütülüyor ("i" → "İ"); harf değilse "#". */
+    fun letterOf(label: String): String {
+        val c = label.trim().firstOrNull() ?: return "#"
+        return if (c.isLetter()) c.toString().uppercase(TR) else "#"
+    }
+}
+
+@Composable
+private fun DrawerIcon(pkg: String, sizeDp: Int) {
+    val icon = LauncherPlatform.rememberIcon(pkg)
+    if (icon != null) {
+        Image(icon, contentDescription = null, modifier = Modifier.size(sizeDp.dp))
+    } else {
+        Box(Modifier.size(sizeDp.dp).clip(RoundedCornerShape(sizeDp.dp / 4)).background(Kart))
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?) {
+    val haptic = LocalHapticFeedback.current
+    Column(
+        Modifier
+            .padding(3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Kart)
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = onLong?.let { long ->
+                    {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        long()
+                    }
+                },
+            )
+            .padding(top = 10.dp, bottom = 8.dp, start = 4.dp, end = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        DrawerIcon(app.pkg, 44)
+        Text(
+            app.label,
+            color = Yazi,
+            fontSize = 12.sp,
+            lineHeight = 15.sp,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+@Composable
+private fun SearchBox(
+    query: String,
+    onQuery: (String) -> Unit,
+    onClose: () -> Unit,
+    focus: FocusRequester? = null,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+    ) {
+        Row(
+            Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Kart)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(MerkezIcons.Search, contentDescription = null, tint = SolukYazi, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = onQuery,
+                singleLine = true,
+                textStyle = TextStyle(color = Yazi, fontSize = 17.sp),
+                cursorBrush = SolidColor(Vurgu),
+                keyboardOptions = KeyboardOptions.Default,
+                modifier = Modifier
+                    .weight(1f)
+                    .let { if (focus != null) it.focusRequester(focus) else it },
+            )
+        }
+        IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
+    }
+}
+
+/** Bütün uygulamalar: kartlar, harf başlıkları, altta harf çubuğu. */
+@Composable
+internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd: (String) -> Unit) {
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val sections = remember(apps, query) {
+        val all = apps.orEmpty()
+        if (query.isBlank()) AppIndex.sections(all) { it.label } else listOf("" to LauncherSearch.rank(all, query) { it.label })
+    }
+    // Her harfin ızgaradaki başlık sırası: harf çubuğu oraya atlıyor.
+    val headerIndex = remember(sections) {
+        var i = 0
+        sections.associate { (letter, list) -> (letter to i).also { i += 1 + list.size } }
+    }
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val open = { pkg: String ->
+        LauncherPlatform.run(context, IconAction.App(pkg))
+        onClose()
+    }
+    Box(Modifier.fillMaxSize().background(Zemin)) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            SearchBox(query, { query = it }, onClose)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                state = grid,
+                modifier = Modifier.fillMaxSize(),
+                // Sağda harf çubuğuna yer.
+                contentPadding = PaddingValues(start = 10.dp, end = 34.dp, bottom = 24.dp),
+            ) {
+                sections.forEach { (letter, list) ->
+                    item(key = "h$letter", span = { GridItemSpan(maxLineSpan) }) {
+                        if (letter.isNotEmpty()) {
+                            Text(
+                                letter,
+                                color = Vurgu,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(start = 8.dp, top = 14.dp, bottom = 4.dp),
+                            )
+                        }
+                    }
+                    list.forEach { app ->
+                        item(key = app.pkg) {
+                            AppCard(app, onOpen = { open(app.pkg) }, onLong = { onAdd(app.pkg) })
+                        }
+                    }
+                }
+            }
+        }
+        if (query.isBlank() && sections.size > 1) {
+            LetterRail(
+                letters = sections.map { it.first },
+                onLetter = { letter -> headerIndex[letter]?.let { scope.launch { grid.scrollToItem(it) } } },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .fillMaxHeight(0.55f)
+                    .padding(end = 2.dp, bottom = 16.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Harf çubuğu: ekranın alt yarısında, sağda — sağ elin başparmağı tepeye
+ * uzanmadan bütün harflere yetişiyor. Parmak üstünde gezdikçe o harfe atlıyor,
+ * solunda büyük harf baloncuğu görünüyor.
+ */
+@Composable
+private fun LetterRail(letters: List<String>, onLetter: (String) -> Unit, modifier: Modifier = Modifier) {
+    val haptic = LocalHapticFeedback.current
+    var active by remember { mutableStateOf<String?>(null) }
+    BoxWithConstraints(modifier.width(30.dp)) {
+        val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        fun pick(y: Float) {
+            val i = ((y / heightPx) * letters.size).toInt().coerceIn(0, letters.lastIndex)
+            val letter = letters[i]
+            if (letter != active) {
+                active = letter
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onLetter(letter)
+            }
+        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(15.dp))
+                .background(if (active != null) Kart else Color.Transparent)
+                .pointerInput(letters) {
+                    detectTapGestures(onPress = { pick(it.y); tryAwaitRelease(); active = null })
+                }
+                .pointerInput(letters) {
+                    detectDragGestures(
+                        onDragStart = { pick(it.y) },
+                        onDragEnd = { active = null },
+                        onDragCancel = { active = null },
+                        onDrag = { change, _ -> pick(change.position.y) },
+                    )
+                },
+            verticalArrangement = Arrangement.SpaceEvenly,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            letters.forEach { letter ->
+                Text(
+                    letter,
+                    color = if (letter == active) Vurgu else SolukYazi,
+                    fontSize = 11.sp,
+                    fontWeight = if (letter == active) FontWeight.Bold else FontWeight.Medium,
+                )
+            }
+        }
+    }
+    val shown = active
+    if (shown != null) {
+        Box(modifier.padding(end = 44.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF26282D)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(shown, color = Vurgu, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Aşağı çekince açılan arama: uygulamalar kart, kişiler kart satırı. */
+@Composable
+internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<LauncherContact>>(emptyList()) }
+    var granted by remember { mutableStateOf(LauncherPlatform.hasContacts(context)) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok }
+    LaunchedEffect(Unit) {
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+        // İzin yalnız ilk aramada bir kez soruluyor; reddedilirse yalnız uygulamalar.
+        if (!granted && !contactsAsked) {
+            LauncherStore.markContactsAsked()
+            ask.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+    LaunchedEffect(granted) {
+        if (granted) contacts = LauncherPlatform.contacts(context)
+    }
+    val appHits = remember(apps, query) { if (query.isBlank()) emptyList() else LauncherSearch.rank(apps, query) { it.label }.take(16) }
+    val contactHits = remember(contacts, query) {
+        if (query.isBlank()) {
+            emptyList()
+        } else {
+            val digits = LauncherSearch.digits(query)
+            val byName = LauncherSearch.rank(contacts, query) { it.name }
+            val byNumber = if (digits.length >= 3) contacts.filter { LauncherSearch.digits(it.number).contains(digits) } else emptyList()
+            (byName + byNumber).distinct().take(30)
+        }
+    }
+    val open = { action: IconAction ->
+        LauncherPlatform.run(context, action)
+        onClose()
+    }
+    Box(Modifier.fillMaxSize().background(Zemin)) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+            SearchBox(query, { query = it }, onClose, focus)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(4),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+            ) {
+                appHits.forEach { app ->
+                    item(key = "a" + app.pkg) { AppCard(app, onOpen = { open(IconAction.App(app.pkg)) }, onLong = null) }
+                }
+                contactHits.forEachIndexed { i, person ->
+                    item(key = "k$i|${person.name}|${person.number}", span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(3.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Kart)
+                                .clickable { open(IconAction.Call(person.number)) }
+                                .padding(start = 14.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                                Text(person.name, color = Yazi, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(person.number, color = SolukYazi, fontSize = 13.sp)
+                            }
+                            IconButton(onClick = { open(IconAction.Call(person.number)) }) {
+                                Icon(MerkezIcons.Phone, contentDescription = "Ara", tint = Yazi)
+                            }
+                            IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }) {
+                                Icon(MerkezIcons.Chat, contentDescription = "WhatsApp", tint = Yazi)
+                            }
+                        }
+                    }
+                }
+                item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }
+            }
+        }
+    }
+}

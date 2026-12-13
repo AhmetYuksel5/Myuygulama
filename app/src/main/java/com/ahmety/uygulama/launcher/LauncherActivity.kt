@@ -35,6 +35,28 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    // Widget'lar yalnız dinlenirken güncelleniyor: ekran görünürken dinle,
+    // arka planda sağlayıcıların güncellemesi boşa işlenmesin. Döndüğünde
+    // host biriken son hâli kendisi çekiyor.
+    override fun onStart() {
+        super.onStart()
+        LauncherWidgets.startListening(this)
+    }
+
+    override fun onStop() {
+        LauncherWidgets.stopListening(this)
+        super.onStop()
+    }
+
+    // Widget kurulum ekranını AppWidgetHost kendisi açıyor (startIntentSenderForResult);
+    // sonucu Activity Result API'si değil, bu eski yol taşıyor.
+    @Deprecated("AppWidgetHost'un kurulum sonucu yalnız buradan geliyor")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        LauncherWidgets.onActivityResult(this, requestCode, resultCode)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         homeTick.intValue++

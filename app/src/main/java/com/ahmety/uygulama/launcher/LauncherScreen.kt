@@ -11,6 +11,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,6 +67,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -101,7 +103,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** Ana sayfada üstte açık kalan katman. */
-private enum class Layer { NONE, DRAWER, SEARCH, SETTINGS }
+private enum class Layer { NONE, DRAWER, SEARCH, SETTINGS, WIDGETS }
 
 @Composable
 fun LauncherScreen(homeTick: Int) {
@@ -135,6 +137,11 @@ fun LauncherScreen(homeTick: Int) {
         val list = LauncherPlatform.apps(context)
         apps = list
         LauncherStore.prune(list.mapTo(HashSet()) { it.pkg })
+        LauncherWidgets.prune(context)
+    }
+    val activity = context as? Activity
+    val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        activity?.let { LauncherWidgets.afterBind(it, r.resultCode == Activity.RESULT_OK) }
     }
     LaunchedEffect(homeTick) {
         if (homeTick > 0) {
@@ -158,10 +165,11 @@ fun LauncherScreen(homeTick: Int) {
                 onOpenDrawer = { layer = Layer.DRAWER },
                 onOpenSearch = { layer = Layer.SEARCH },
                 onOpenSettings = { layer = Layer.SETTINGS },
+                onOpenWidgets = { layer = Layer.WIDGETS },
                 onEdit = { editing = it },
             )
             when (layer) {
-                Layer.DRAWER -> AppDrawer(
+                Layer.DRAWER -> AppDrawerCards(
                     apps = apps,
                     onClose = { layer = Layer.NONE },
                     onAdd = { pkg ->
@@ -169,10 +177,23 @@ fun LauncherScreen(homeTick: Int) {
                         layer = Layer.NONE
                     },
                 )
-                Layer.SEARCH -> SearchOverlay(
+                Layer.SEARCH -> SearchCards(
                     apps = apps.orEmpty(),
                     contactsAsked = state.contactsAsked,
                     onClose = { layer = Layer.NONE },
+                )
+                Layer.WIDGETS -> WidgetPicker(
+                    onClose = { layer = Layer.NONE },
+                    onPick = { info ->
+                        layer = Layer.NONE
+                        val a = activity
+                        if (a != null) {
+                            val intent = LauncherWidgets.begin(a, info)
+                            if (intent != null) {
+                                runCatching { bindWidget.launch(intent) }.onFailure { LauncherWidgets.afterBind(a, false) }
+                            }
+                        }
+                    },
                 )
                 Layer.SETTINGS -> MerkezSheet(onDismiss = { layer = Layer.NONE }, title = "Başlatıcı", edgeToEdge = true) {
                     LauncherSettingsContent()
@@ -201,10 +222,19 @@ private fun HomePage(
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenWidgets: () -> Unit,
     onEdit: (String) -> Unit,
 ) {
     val context = LocalContext.current
     var menuAt by remember { mutableStateOf<Offset?>(null) }
+    // Boyutlandırılan widget ve parmak oynarken anlık çerçevesi.
+    var resizing by remember { mutableStateOf<Int?>(null) }
+    var live by remember { mutableStateOf<WidgetSizing.Frame?>(null) }
+    val finishResize = {
+        resizing = null
+        live = null
+    }
+    BackHandler(enabled = resizing != null) { finishResize() }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -224,10 +254,48 @@ private fun HomePage(
                     onLongPress = { menuAt = it },
                 ),
         )
+        LaunchedEffect(widthDp, heightDp) {
+            LauncherWidgets.areaW = widthDp
+            LauncherWidgets.areaH = heightDp
+        }
         val cellW = HomeLayout.cellWidth(state.iconDp)
         val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
-        val placed = HomeLayout.place(widthDp, heightDp, state.iconDp, state.gapDp, state.labels, items.map { it.spot })
+        val widgets = state.widgets
+        val manager = remember { LauncherWidgets.manager(context) }
+        // Sağlayıcı bilgisi bir kez okunuyor (sisteme gidip gelme); liste değişince tazeleniyor.
+        val infos = remember(widgets.map { it.id }) {
+            widgets.associate { it.id to runCatching { manager.getAppWidgetInfo(it.id) }.getOrNull() }
+        }
+        val widgetSizes = widgets.map { WidgetSizing.fit(it.widthDp, it.heightDp, widthDp, heightDp) }
+        val boxes = items.map { MixedLayout.Box(cellW, cellH, it.spot) } +
+            widgets.mapIndexed { i, w -> MixedLayout.Box(widgetSizes[i].first, widgetSizes[i].second, w.spot) }
+        val placed = MixedLayout.place(widthDp, heightDp, cellW, cellH, state.gapDp, boxes)
         val spots = placed.spots
+        val n = items.size
+        // Yeni eklenen widget bulduğu yere hemen sabitleniyor: sonra eklenen
+        // simgeler onu yerinden kaydırmasın.
+        LaunchedEffect(placed) {
+            val pins = HashMap<Int, FreePlacement.Spot>()
+            widgets.forEachIndexed { i, w ->
+                if (w.spot == null && placed.fits.getOrElse(n + i) { false }) spots.getOrNull(n + i)?.let { pins[w.id] = it }
+            }
+            if (pins.isNotEmpty()) LauncherStore.placeAll(emptyMap(), pins)
+        }
+        /** Bırakılan kutunun yeni yeri; öbürleri durdukları yere sabitleniyor. */
+        fun dropAll(iconPkg: String?, widgetId: Int?, mine: FreePlacement.Spot) {
+            val icons = HashMap<String, FreePlacement.Spot>()
+            val pins = HashMap<Int, FreePlacement.Spot>()
+            // Sığmayıp geçici yere konanlar sabitlenmiyor: kayıtlı yerleri korunsun.
+            items.forEachIndexed { i, other ->
+                if (placed.fits.getOrElse(i) { false }) spots.getOrNull(i)?.let { icons[other.pkg] = it }
+            }
+            widgets.forEachIndexed { i, other ->
+                if (placed.fits.getOrElse(n + i) { false }) spots.getOrNull(n + i)?.let { pins[other.id] = it }
+            }
+            if (iconPkg != null) icons[iconPkg] = mine
+            if (widgetId != null) pins[widgetId] = mine
+            LauncherStore.placeAll(icons, pins)
+        }
         items.forEachIndexed { index, item ->
             val spot = spots.getOrNull(index) ?: return@forEachIndexed
             androidx.compose.runtime.key(item.pkg) {
@@ -248,17 +316,63 @@ private fun HomePage(
                                 leftPx.toDp().value.roundToInt(), topPx.toDp().value.roundToInt(),
                             )
                         }
-                        val all = HashMap<String, FreePlacement.Spot>()
-                        // Sığmayıp geçici yere konanlar sabitlenmiyor: kayıtlı yerleri korunsun.
-                        items.forEachIndexed { i, other ->
-                            if (placed.fits.getOrElse(i) { false }) spots.getOrNull(i)?.let { all[other.pkg] = it }
-                        }
-                        all[item.pkg] = mine
-                        LauncherStore.placeAll(all)
+                        dropAll(item.pkg, null, mine)
                     },
                     onEdit = { onEdit(item.pkg) },
                 )
             }
+        }
+        widgets.forEachIndexed { i, widget ->
+            val spot = spots.getOrNull(n + i) ?: return@forEachIndexed
+            val (w0, h0) = widgetSizes[i]
+            val frame = live?.takeIf { resizing == widget.id } ?: WidgetSizing.Frame(spot.right, spot.bottom, w0, h0)
+            androidx.compose.runtime.key("w" + widget.id) {
+                HomeWidgetBox(
+                    widget = widget,
+                    info = infos[widget.id],
+                    frame = frame,
+                    areaW = widthDp,
+                    areaH = heightDp,
+                    onDropAt = { leftPx, topPx ->
+                        val mine = with(density) {
+                            HomeLayout.dropSpot(
+                                widthDp, heightDp, frame.w, frame.h,
+                                leftPx.toDp().value.roundToInt(), topPx.toDp().value.roundToInt(),
+                            )
+                        }
+                        dropAll(null, widget.id, mine)
+                    },
+                    onResize = {
+                        resizing = widget.id
+                        live = frame
+                    },
+                    onRemove = { LauncherWidgets.remove(context, widget.id) },
+                )
+            }
+        }
+        val resizingId = resizing
+        val resizingInfo = resizingId?.let { infos[it] }
+        val frameNow = live
+        if (resizingId != null && resizingInfo != null && frameNow != null) {
+            // Dışarı dokununca biter; bu katman açıkken alttaki hareketler (çekiş, widget) çalışmıyor.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) { detectTapGestures { finishResize() } },
+            )
+            val limits = remember(resizingId) { LauncherWidgets.limits(context, resizingInfo) }
+            ResizeFrame(
+                frame = frameNow,
+                limits = limits,
+                areaW = widthDp,
+                areaH = heightDp,
+                onChange = { live = it },
+                onCommit = { f ->
+                    LauncherStore.setWidgetFrame(resizingId, FreePlacement.Spot(f.right, f.bottom), f.w, f.h)
+                },
+            )
+        } else if (resizingId != null && resizingInfo == null) {
+            LaunchedEffect(resizingId) { finishResize() }
         }
         val at = menuAt
         if (at != null) {
@@ -270,6 +384,14 @@ private fun HomePage(
                         onClick = {
                             menuAt = null
                             onOpenDrawer()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Widget ekle") },
+                        leadingIcon = { Icon(MerkezIcons.Cards, null) },
+                        onClick = {
+                            menuAt = null
+                            onOpenWidgets()
                         },
                     )
                     DropdownMenuItem(
@@ -358,7 +480,13 @@ private fun HomeIcon(
             Modifier.padding(top = HomeLayout.CELL_PAD.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            AppIcon(item.pkg, iconDp)
+            Box {
+                AppIcon(item.pkg, iconDp)
+                val badge = DoubleTapBadge.of(item)
+                if (badge != DoubleTapBadge.None) {
+                    BadgeView(badge, iconDp, Modifier.align(Alignment.BottomStart))
+                }
+            }
             if (labels) {
                 Text(
                     label,

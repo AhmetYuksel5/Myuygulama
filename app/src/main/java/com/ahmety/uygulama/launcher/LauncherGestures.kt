@@ -5,8 +5,10 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
@@ -149,6 +151,59 @@ fun Modifier.emptyAreaGestures(
                 if (!lifted) consumeUntilUp(down.id)
             }
             else -> Unit
+        }
+    }
+}
+
+/**
+ * Widget'ın üstünde basılı tutup taşıma / menü. Widget'a giden dokunuşa
+ * karışmamak için olaylar yalnız izleniyor (Initial geçişinde, tüketmeden):
+ * dokunma, kaydırma, kutucuk işaretleme olduğu gibi widget'a ulaşıyor. Eski
+ * denemede kutucuk işaretlenmiyordu; atadaki algılayıcı olayı tüketince
+ * sistemin görünümü iptal alıyordu. Burada parmak kıpırdarsa ya da süre
+ * dolmadan kalkarsa algılayıcı hiçbir şey yapmadan çekiliyor; yalnız
+ * kıpırdamadan uzun basılınca olayları üstleniyor (widget o anda iptal alır,
+ * yarım kalan dokunuşu tıklama saymaz).
+ */
+fun Modifier.widgetHoldGestures(
+    key: Any,
+    onLift: () -> Unit,
+    onDrag: (Offset) -> Unit,
+    onDrop: (moved: Boolean) -> Unit,
+): Modifier = pointerInput(key) {
+    val slop = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                // İkinci parmak (yakınlaştırma vb.) widget'ın işi.
+                if (event.changes.size > 1) return@withTimeoutOrNull true
+                val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
+                if (!change.pressed) return@withTimeoutOrNull true
+                if ((change.position - down.position).getDistance() > slop) return@withTimeoutOrNull true
+            }
+            @Suppress("UNREACHABLE_CODE")
+            true
+        }
+        if (released != null) return@awaitEachGesture
+        onLift()
+        var travelled = 0f
+        var dropped = false
+        try {
+            while (true) {
+                val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+                val up = change.changedToUpIgnoreConsumed()
+                val delta = change.position - change.previousPosition
+                change.consume()
+                if (up) break
+                travelled += delta.getDistance()
+                onDrag(delta)
+            }
+            dropped = true
+            onDrop(travelled > slop)
+        } finally {
+            if (!dropped) onDrop(travelled > slop)
         }
     }
 }
