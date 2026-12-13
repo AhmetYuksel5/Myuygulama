@@ -288,7 +288,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         PermissionSpec(
             id = "notification_access",
             title = "Bildirim erişimi",
-            rationale = "Bildirim süzgeci istemediğin bildirimleri gizler",
+            rationale = "Bildirim engelleyici istemediğin bildirimleri gizler",
             kind = PermissionKind.SPECIAL,
             isGranted = { context ->
                 context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)

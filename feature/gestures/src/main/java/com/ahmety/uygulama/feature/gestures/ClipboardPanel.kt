@@ -673,38 +673,59 @@ internal object ClipboardPanel {
         onRefresh: () -> Unit,
     ): View {
         fun dp(v: Int) = OverlayStyle.dp(service, v)
-        val card = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
+        // Zaman ayrı satır kaplamasın (kullanıcı 2026-12-13): metnin son satırının
+        // sağ altına biniyor. Metnin sonuna zamanla aynı genişlikte görünmez bir
+        // kuyruk ekleniyor; son satırda yer yoksa kuyruk alt satıra iner ve zaman
+        // yine hiçbir yazının üstüne binmez (WhatsApp balonlarındaki saat gibi).
+        val time = buildString {
+            if (item.pinned) append("★ ")
+            append(relativeTime(item.timestamp))
+        }
+        val timeSize = 10.5f
+        val card = FrameLayout(service).apply {
             background = cardBackground(service, p)
             setPadding(dp(10), dp(8), dp(10), dp(7))
         }
+        val body = TextView(service).apply {
+            text = android.text.SpannableStringBuilder(item.text).apply {
+                append("\u00A0\u00A0\u00A0")
+                val from = length
+                append(time.replace(' ', '\u00A0'))
+                setSpan(android.text.style.ForegroundColorSpan(0), from, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(android.text.style.AbsoluteSizeSpan(timeSize.toInt().coerceAtLeast(1), true), from, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            setTextColor(p.onSurface)
+            textSize = 13.5f
+            maxLines = 8
+            ellipsize = TextUtils.TruncateAt.END
+            includeFontPadding = false
+            setLineSpacing(dp(2).toFloat(), 1f)
+        }
+        card.addView(body)
+        val stamp = TextView(service).apply {
+            text = time
+            setTextColor(if (item.pinned) p.accent else p.muted)
+            textSize = timeSize
+            includeFontPadding = false
+            alpha = if (item.pinned) 0.9f else 0.6f
+            maxLines = 1
+            setPadding(dp(4), 0, 0, 0)
+        }
         card.addView(
-            TextView(service).apply {
-                text = item.text
-                setTextColor(p.onSurface)
-                textSize = 13.5f
-                maxLines = 8
-                ellipsize = TextUtils.TruncateAt.END
-                includeFontPadding = false
-                setLineSpacing(dp(2).toFloat(), 1f)
-            },
+            stamp,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END),
         )
-        card.addView(
-            TextView(service).apply {
-                text = buildString {
-                    if (item.pinned) append("★ ")
-                    append(relativeTime(item.timestamp))
-                }
-                setTextColor(if (item.pinned) p.accent else p.muted)
-                textSize = 10.5f
-                includeFontPadding = false
-                alpha = if (item.pinned) 0.9f else 0.6f
-                maxLines = 1
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(5)
-            },
-        )
+        // Uzun metin kesilince kuyruk da kesiliyor; zaman son satırın ucuna
+        // biniyor. Altındaki yazı görünmesin diye kartın rengiyle örtülüyor.
+        body.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ ->
+            val layout = (v as TextView).layout ?: return@addOnLayoutChangeListener
+            val cut = layout.lineCount > 0 && layout.getEllipsisCount(layout.lineCount - 1) > 0
+            val bg = if (cut) p.surfaceInner else 0
+            if ((stamp.background as? android.graphics.drawable.ColorDrawable)?.color != bg) {
+                stamp.setBackgroundColor(bg)
+                stamp.text = if (cut) "…  $time" else time
+            }
+        }
         attachTapAndLongPress(
             view = card,
             onTap = {

@@ -98,7 +98,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    MerkezScreen(title = "Aramalar", onBack = onBack) {
+    MerkezScreen(title = "Arama kartı", onBack = onBack) {
         settingsGroup(key = "after", title = "Görüşme sonu") {
             SettingsSwitchRow(
                 title = "Görüşme sonu mesaj kartı",

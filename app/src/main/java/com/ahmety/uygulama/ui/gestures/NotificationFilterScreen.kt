@@ -123,7 +123,7 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
         )
     }
 
-    MerkezScreen(title = "Bildirim süzgeci", onBack = onBack) {
+    MerkezScreen(title = "Bildirim engelleyici", onBack = onBack) {
         item(key = "service") {
             ToolServiceStatus(
                 name = "Bildirim erişimi",

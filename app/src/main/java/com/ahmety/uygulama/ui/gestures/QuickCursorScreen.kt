@@ -131,7 +131,7 @@ fun QuickCursorScreen(
             SettingsNavRow(
                 title = "Yüzen buton ayarları",
                 onClick = onOpenShortcuts,
-                icon = MerkezIcons.Apps,
+                icon = MerkezIcons.FloatingButton,
             )
         }
 

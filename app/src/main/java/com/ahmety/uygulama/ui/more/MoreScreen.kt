@@ -92,9 +92,6 @@ fun MoreScreen(
 
     var attention by remember { mutableStateOf(readMoreAttention(context)) }
     var takvimAcik by remember { mutableStateOf(TakvimBildirimi.acikMi(context)) }
-    var otomatikGuncelleme by remember {
-        mutableStateOf(com.ahmety.uygulama.ui.update.UpdateChecker.autoUpdate(context))
-    }
 
     // İzin ve hizmet sistem ayarlarında değişiyor; kullanıcı oradan
     // döndüğünde kart eski durumu göstermesin.
@@ -220,13 +217,13 @@ fun MoreScreen(
 
         settingsGroup(key = "ana") {
             SettingsNavRow(
-                title = "Aramalar",
+                title = "Arama kartı",
                 icon = MerkezIcons.Phone,
                 iconTone = IconTone.Phone,
                 onClick = { onNavigate(Route.CALLS) },
             )
             SettingsNavRow(
-                title = "Bildirimler",
+                title = "Bildirim engelleyici",
                 icon = MerkezIcons.Bell,
                 iconTone = IconTone.Phone,
                 onClick = { onNavigate(Route.FILTER) },
@@ -245,7 +242,7 @@ fun MoreScreen(
             )
             SettingsNavRow(
                 title = "Yüzen buton",
-                icon = MerkezIcons.Apps,
+                icon = MerkezIcons.FloatingButton,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.SHORTCUTS) },
             )
@@ -285,6 +282,13 @@ fun MoreScreen(
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.AGENT) },
             )
+            SettingsSwitchRow(
+                title = "Takvim bildirimi",
+                icon = MerkezIcons.Calendar,
+                iconTone = IconTone.Daily,
+                checked = takvimAcik,
+                onCheckedChange = ::setTakvim,
+            )
         }
 
         settingsGroup(key = "ikincil") {
@@ -293,13 +297,6 @@ fun MoreScreen(
                 icon = MerkezIcons.Eye,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.APPEARANCE) },
-            )
-            SettingsSwitchRow(
-                title = "Takvim bildirimi",
-                icon = MerkezIcons.Calendar,
-                iconTone = IconTone.Daily,
-                checked = takvimAcik,
-                onCheckedChange = ::setTakvim,
             )
             SettingsNavRow(
                 title = "Anahtarlar",
@@ -316,18 +313,6 @@ fun MoreScreen(
                     onClick = { onNavigate(Route.PERMISSIONS) },
                 )
             }
-            // Kapalıyken arka planda denetim, kendiliğinden kurulum, güncelleme
-            // bildirimleri ve açılış penceresi yok (kullanıcı 2026-12-10).
-            SettingsSwitchRow(
-                title = "Otomatik güncelleme",
-                icon = MerkezIcons.Refresh,
-                iconTone = IconTone.Neutral,
-                checked = otomatikGuncelleme,
-                onCheckedChange = {
-                    otomatikGuncelleme = it
-                    com.ahmety.uygulama.ui.update.UpdateChecker.setAutoUpdate(context, it)
-                },
-            )
             SettingsNavRow(
                 title = "Eşitleme",
                 icon = MerkezIcons.Sync,

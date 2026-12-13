@@ -263,7 +263,7 @@ fun DiagnosticsScreen(
             }
         }
 
-        settingsGroup(key = "aramalar", title = "Aramalar") {
+        settingsGroup(key = "aramalar", title = "Arama kartı") {
             LogBlock(title = "Son arama bildirimi", text = snap.lastCall, label = "Arama bildirimi")
         }
 

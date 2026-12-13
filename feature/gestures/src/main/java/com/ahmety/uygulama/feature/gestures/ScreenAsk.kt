@@ -113,7 +113,8 @@ internal object ScreenAsk {
         // Her açılışta taze ekran: eski konuşmalar geçmiş düğmesinde saklanıyor.
         lastAnswer = ""
         turns.clear()
-        modelOverride = null
+        // En son seçilen model sonraki açılışta da geçerli (kullanıcı 2026-12-13).
+        modelOverride = savedModel(service)
         lastPrompt = null
         // Seçili metin varsa yalnız o kısım gönderiliyor; ekran görüntüsü
         // eklenirse model ekranın geri kalanından da bahsedebiliyordu.
@@ -411,9 +412,9 @@ internal object ScreenAsk {
     private var requestId = 0
 
     /**
-     * Bu kart için seçilen model (kullanıcı 2026-12-12: "cevabı beğenmezsem
-     * model değiştirip yeniden cevap alabileyim"). Yalnız bu kartta geçerli;
-     * varsayılan model ayarı değişmiyor. Yeni açılışta sıfırlanıyor.
+     * Başlıktaki simgeyle seçilen model (kullanıcı 2026-12-12: "cevabı
+     * beğenmezsem model değiştirip yeniden cevap alabileyim"). Seçim saklanıyor,
+     * yeni açılış en son seçilenle başlıyor (kullanıcı 2026-12-13).
      */
     private var modelOverride: AskModel? = null
 
@@ -439,6 +440,20 @@ internal object ScreenAsk {
     private fun modelChoices(context: Context): List<AskModel> =
         (if (claudeKey(context).isNotBlank()) CLAUDE_CHOICES else emptyList()) +
             (if (apiKey(context).isNotBlank()) OPENAI_CHOICES else emptyList())
+
+    private const val SON_MODEL = "sor_son_model"
+
+    /** Saklanan seçim; anahtarı silinmiş sağlayıcının modeli geri gelmesin. */
+    private fun savedModel(context: Context): AskModel? {
+        val id = context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
+            .getString(SON_MODEL, null) ?: return null
+        return modelChoices(context).firstOrNull { it.id == id }
+    }
+
+    private fun saveModel(context: Context, model: AskModel) {
+        context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
+            .edit().putString(SON_MODEL, model.id).apply()
+    }
 
     /** Şu an cevap verecek model: seçilen, yoksa ayardaki (Claude varsa o). */
     private fun currentModel(context: Context): AskModel {
@@ -615,6 +630,7 @@ internal object ScreenAsk {
                 modelRow.addView(
                     OverlayStyle.chip(service, p, choice.label, selected = choice.id == current.id) {
                         modelOverride = choice
+                        saveModel(service, choice)
                         modelRow.visibility = View.GONE
                         // Cevap varsa aynı soru seçilen modelle yeniden soruluyor.
                         if (lastPrompt != null) redo(service)

@@ -76,7 +76,10 @@ object WhatsAppMessageBar {
         }
         val message = messageRow(source) ?: return
         val text = messageText(message) ?: return
-        val own = isOwn(message)
+        // Düzenle yalnız gerçekten düzenlenebilecek mesajda: WhatsApp ilk 15
+        // dakikadan sonra izin vermiyor, çubuk boşuna "Düzenle yok" demesin
+        // (kullanıcı 2026-12-13). Saat zaten balonda yazıyor, ayrı dinleyici yok.
+        val own = isOwn(message) && EditWindow.open(sentTime(message))
         val bounds = Rect().also { message.getBoundsInScreen(it) }
         show(service, message, text, own, bounds)
     }
@@ -110,6 +113,10 @@ object WhatsAppMessageBar {
      */
     private fun isOwn(row: AccessibilityNodeInfo): Boolean =
         find(row) { it.viewIdResourceName?.endsWith(":id/status") == true } != null
+
+    /** Balondaki gönderim saati ("10:47"); WhatsApp onu "date" kimliğiyle koyuyor. */
+    private fun sentTime(row: AccessibilityNodeInfo): String? =
+        find(row) { it.viewIdResourceName?.endsWith(":id/date") == true }?.text?.toString()
 
     private fun find(node: AccessibilityNodeInfo, depth: Int = 0, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (depth > 12) return null
@@ -330,5 +337,30 @@ internal object NotificationCopy {
             if (iban.length in 15..34) return iban
         }
         return ScreenNumbers.find(text).firstOrNull()
+    }
+}
+
+/**
+ * Giden mesaj hâlâ düzenlenebilir mi. Yalnız saat biliniyor, gün bilinmiyor:
+ * dünün aynı saatindeki mesaj yanlışlıkla açık sayılabilir; nadir, ve o
+ * durumda eski davranış (basınca "Düzenle yok" uyarısı) sürüyor.
+ */
+internal object EditWindow {
+    private const val LIMIT_MIN = 15
+    private val CLOCK = Regex("""(\d{1,2})[:.](\d{2})\s*([AaPp][Mm]|ÖÖ|ÖS|öö|ös)?""")
+
+    /** Saat okunamazsa açık sayılıyor: emin olmadan düğmeyi saklamayalım. */
+    fun open(time: String?, now: java.util.Calendar = java.util.Calendar.getInstance()): Boolean {
+        val m = CLOCK.find(time ?: return true) ?: return true
+        var hour = m.groupValues[1].toInt()
+        val minute = m.groupValues[2].toInt()
+        val suffix = m.groupValues[3].lowercase(Locale.ROOT)
+        if (suffix == "pm" || suffix == "ös") { if (hour < 12) hour += 12 }
+        if (suffix == "am" || suffix == "öö") { if (hour == 12) hour = 0 }
+        if (hour > 23 || minute > 59) return true
+        val nowMin = now.get(java.util.Calendar.HOUR_OF_DAY) * 60 + now.get(java.util.Calendar.MINUTE)
+        val ago = (nowMin - (hour * 60 + minute) + 1440) % 1440
+        // Telefonla sunucu saati bir iki dakika kayabiliyor; "gelecekteki" saat yeni sayılıyor.
+        return ago <= LIMIT_MIN || ago >= 1440 - 2
     }
 }

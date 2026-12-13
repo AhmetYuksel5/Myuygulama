@@ -3,6 +3,7 @@ package com.ahmety.uygulama.ui.update
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
@@ -10,13 +11,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -76,7 +81,23 @@ fun UpdateDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text(if (fromLaunch) "Yeni sürüm var" else "Güncelleme") },
+        // Otomatik güncelleme ana ekranda ayrı satır kaplıyordu; güncellemeyle
+        // ilgili olduğu için bu pencerenin başlığına taşındı (kullanıcı 2026-12-13).
+        title = {
+            var auto by remember { mutableStateOf(UpdateChecker.autoUpdate(context)) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (fromLaunch) "Yeni sürüm var" else "Güncelleme", modifier = Modifier.weight(1f))
+                Text("Otomatik", style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(MerkezSpacing.sm))
+                Switch(
+                    checked = auto,
+                    onCheckedChange = {
+                        auto = it
+                        UpdateChecker.setAutoUpdate(context, it)
+                    },
+                )
+            }
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm)) {
                 if (available != null) {

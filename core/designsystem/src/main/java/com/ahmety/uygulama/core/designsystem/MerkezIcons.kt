@@ -510,6 +510,9 @@ object MerkezIcons {
     /** Uygulamalar: 2×2 kare. */
     val Apps: ImageVector by lazy { outlinedPath("MerkezApps", "M4.5 4.5H10.5V10.5H4.5ZM13.5 4.5H19.5V10.5H13.5ZM4.5 13.5H10.5V19.5H4.5ZM13.5 13.5H19.5V19.5H13.5Z") }
 
+    /** Yüzen buton: kenarları yuvarlak tek düğme; dört kare ızgara uygulama listesi gibi duruyordu. */
+    val FloatingButton: ImageVector by lazy { outlinedPath("MerkezFloatingButton", "M9 4.5H15A4.5 4.5 0 0 1 19.5 9V15A4.5 4.5 0 0 1 15 19.5H9A4.5 4.5 0 0 1 4.5 15V9A4.5 4.5 0 0 1 9 4.5Z") }
+
     /** Geçiş: karşılıklı iki ok. */
     val Swap: ImageVector by lazy { outlinedPath("MerkezSwap", "M4 8.5H19M15.5 5L19 8.5L15.5 12M20 15.5H5M8.5 12L5 15.5L8.5 19") }
 
