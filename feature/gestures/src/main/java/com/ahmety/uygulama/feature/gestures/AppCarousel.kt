@@ -33,7 +33,7 @@ internal object AppCarousel {
     private var highlight: View? = null
     private var order: List<String> = emptyList()
     private val handler = Handler(Looper.getMainLooper())
-    private val close = Runnable { hide() }
+    private val close = Runnable { timeUp() }
 
     fun show(service: AccessibilityService, notice: String? = null) {
         val count = QuickCursorSettings(service).carouselCount
@@ -47,13 +47,16 @@ internal object AppCarousel {
 
         val shown = root
         if (sameSet && shown != null) {
+            // Silinirken yeni geçiş geldiyse şerit yeniden belirginleşsin.
+            shown.animate().cancel()
+            shown.alpha = 1f
             moveHighlight(order.indexOf(active), animate = true)
-            restartTimer()
+            restartTimer(service)
             return
         }
         hide()
         build(service, active, notice)
-        restartTimer()
+        restartTimer(service)
     }
 
     /**
@@ -115,7 +118,7 @@ internal object AppCarousel {
                         AppHistory.promote(service, name)
                         moveHighlight(order.indexOf(name), animate = true)
                     }
-                    restartTimer()
+                    restartTimer(service)
                 }
                 // Uzun basış: kapatılmış uygulamayı listeden çıkar. Şerit
                 // yeni listeyle baştan çiziliyor; ne olduğu notla söyleniyor,
@@ -221,14 +224,33 @@ internal object AppCarousel {
         }
     }
 
-    private fun restartTimer() {
+    private fun restartTimer(context: Context) {
         handler.removeCallbacks(close)
-        handler.postDelayed(close, VISIBLE_MS)
+        // Silinirken dokunulduysa ya da yeni geçiş geldiyse yeniden belirginleşsin.
+        root?.let { it.animate().cancel(); it.alpha = 1f }
+        val settings = QuickCursorSettings(context)
+        fadeOnClose = settings.carouselFade
+        handler.postDelayed(close, settings.carouselVisibleMs.toLong())
+    }
+
+    private var fadeOnClose = false
+
+    /** Süre dolunca: ayar açıksa yavaşça silinerek, değilse birden. */
+    private fun timeUp() {
+        val view = root ?: return
+        if (!fadeOnClose || OverlayStyle.animationScale(view.context) == 0f) {
+            hide()
+            return
+        }
+        view.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+            if (root === view) hide()
+        }.start()
     }
 
     fun hide() {
         handler.removeCallbacks(close)
         val view = root ?: return
+        view.animate().cancel()
         root = null
         highlight = null
         val manager = view.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -237,5 +259,5 @@ internal object AppCarousel {
 
     private const val CELL_DP = 80
     private const val CELL_HEIGHT_DP = 88
-    private const val VISIBLE_MS = 1_500L
+    private const val FADE_MS = 350L
 }

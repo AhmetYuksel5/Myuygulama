@@ -23,15 +23,16 @@ internal class FreeShortcutLayout(
     private val cellW: Int,
     private val cellH: Int,
     private val gap: Int,
-    /** Sürüklerken alan bu kadar yükselebiliyor; yukarı taşımaya yer açılsın. */
-    private val maxDragHeight: Int,
 ) : ViewGroup(context) {
 
     /** Her hücrenin kayıtlı yeri (px); null = sağ alttan kendiliğinden. */
     private val spots = mutableListOf<FreePlacement.Spot?>()
     private var placed: List<FreePlacement.Spot> = emptyList()
     private var dragging: View? = null
-    private var dragHeight = 0
+
+    /** Sürüklerken başlangıç yüksekliği ve parmak üstten taşınca eklenen pay. */
+    private var dragBase = 0
+    private var dragExtra = 0
 
     /**
      * Hücre ekler. [onDrop] bırakınca bütün hücrelerin o anki yerleriyle
@@ -59,8 +60,10 @@ internal class FreeShortcutLayout(
         for (i in 0 until childCount) getChildAt(i).measure(w, h)
         val result = FreePlacement.place(width, cellW, cellH, gap, spots)
         placed = result.spots
-        val height = if (dragging != null) max(result.height, dragHeight) else result.height
-        setMeasuredDimension(width, height)
+        // Sürüklerken alan büyümüyor (kullanıcı 2026-12-13: "iki katına çıkıp
+        // küçülmesine gerek yok"); simge alanın içinde taşınıyor.
+        // Yalnız parmak üst kenarı geçerse, geçtiği kadar uzuyor.
+        setMeasuredDimension(width, if (dragging != null) max(result.height, dragBase + dragExtra) else result.height)
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -136,20 +139,28 @@ internal class FreeShortcutLayout(
 
     private fun beginDrag(view: View) {
         dragging = view
-        // Alan yukarı doğru büyüyor; simgeler alta bağlı olduğu için yerinde kalıyor.
-        dragHeight = max(height, maxDragHeight)
+        dragBase = height
+        dragExtra = 0
         parent?.requestDisallowInterceptTouchEvent(true)
         view.isPressed = false
         view.translationZ = cellH / 6f
         view.scaleX = 1.08f
         view.scaleY = 1.08f
         view.alpha = 0.9f
-        requestLayout()
     }
 
     private fun follow(view: View, dx: Float, dy: Float) {
         val left = (view.left + dx).coerceIn(0f, (width - cellW).toFloat().coerceAtLeast(0f))
-        val top = (view.top + dy).coerceIn(0f, (height - cellH).toFloat().coerceAtLeast(0f))
+        val wanted = view.top + dy
+        if (wanted < 0f) {
+            val limit = (resources.displayMetrics.heightPixels / 2 - dragBase).coerceAtLeast(0)
+            val extra = (dragExtra - wanted.toInt()).coerceAtMost(limit)
+            if (extra > dragExtra) {
+                dragExtra = extra
+                requestLayout()
+            }
+        }
+        val top = wanted.coerceIn(0f, (height - cellH).toFloat().coerceAtLeast(0f))
         view.translationX = left - view.left
         view.translationY = top - view.top
     }

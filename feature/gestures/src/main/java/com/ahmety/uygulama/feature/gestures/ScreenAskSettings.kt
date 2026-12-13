@@ -174,4 +174,32 @@ object ScreenAskSettings {
         }
         prefs(context).edit().putString(KEY_HISTORY, arr.toString()).apply()
     }
+
+    /**
+     * Kalıcı hafıza (kullanıcı 2026-12-13): cevabı beğenmeyince ya da aklına
+     * bir şey gelince yazdığı notlar. Her soruda yönergeye ekleniyor.
+     */
+    private const val KEY_MEMORY = "hafiza_json"
+    private const val MAX_MEMORY = 100
+
+    fun memory(context: Context): List<String> = runCatching {
+        val arr = org.json.JSONArray(prefs(context).getString(KEY_MEMORY, null) ?: return emptyList())
+        (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { t -> t.isNotEmpty() } }
+    }.getOrDefault(emptyList())
+
+    fun addMemory(context: Context, note: String) {
+        val text = note.trim()
+        if (text.isEmpty()) return
+        saveMemory(context, (memory(context) + text).takeLast(MAX_MEMORY))
+    }
+
+    fun removeMemory(context: Context, index: Int) {
+        saveMemory(context, memory(context).filterIndexed { i, _ -> i != index })
+    }
+
+    private fun saveMemory(context: Context, items: List<String>) {
+        val arr = org.json.JSONArray()
+        items.forEach { arr.put(it) }
+        prefs(context).edit().putString(KEY_MEMORY, arr.toString()).apply()
+    }
 }

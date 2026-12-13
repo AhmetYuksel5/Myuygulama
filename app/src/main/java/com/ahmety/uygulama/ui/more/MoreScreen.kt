@@ -218,14 +218,14 @@ fun MoreScreen(
         settingsGroup(key = "ana") {
             SettingsNavRow(
                 title = "Arama kartı",
-                icon = MerkezIcons.Phone,
-                iconTone = IconTone.Phone,
+                icon = MerkezIcons.CallCard,
+                iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CALLS) },
             )
             SettingsNavRow(
                 title = "Bildirim engelleyici",
                 icon = MerkezIcons.Bell,
-                iconTone = IconTone.Phone,
+                iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.FILTER) },
             )
             SettingsNavRow(
@@ -254,7 +254,7 @@ fun MoreScreen(
             )
             SettingsNavRow(
                 title = "Pano",
-                icon = MerkezIcons.Copy,
+                icon = MerkezIcons.Clipboard,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CLIPBOARD) },
             )
@@ -272,7 +272,7 @@ fun MoreScreen(
             )
             SettingsNavRow(
                 title = "Ekrana sor",
-                icon = MerkezIcons.Sparkle,
+                icon = MerkezIcons.Question,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.SCREEN_ASK) },
             )
@@ -285,7 +285,7 @@ fun MoreScreen(
             SettingsSwitchRow(
                 title = "Takvim bildirimi",
                 icon = MerkezIcons.Calendar,
-                iconTone = IconTone.Daily,
+                iconTone = IconTone.Primary,
                 checked = takvimAcik,
                 onCheckedChange = ::setTakvim,
             )
@@ -295,7 +295,7 @@ fun MoreScreen(
             SettingsNavRow(
                 title = "Görünüm",
                 icon = MerkezIcons.Eye,
-                iconTone = IconTone.Primary,
+                iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.APPEARANCE) },
             )
             SettingsNavRow(
@@ -309,7 +309,6 @@ fun MoreScreen(
                     title = "İzinler",
                     icon = MerkezIcons.Shield,
                     iconTone = IconTone.Neutral,
-                    value = "Tamam",
                     onClick = { onNavigate(Route.PERMISSIONS) },
                 )
             }

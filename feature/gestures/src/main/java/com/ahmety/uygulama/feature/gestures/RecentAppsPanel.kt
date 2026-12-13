@@ -101,8 +101,19 @@ internal object RecentAppsPanel {
         // MyUygulama da dahil: kendi paketimiz dışlanınca öndeyken ne "açık"
         // kart oluyor ne de listede görünüyordu (others ilk kaydı atlıyor);
         // bazen görünüp bazen görünmemesi buradandı.
-        current = AppHistory.appFor(service, runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull())
-            ?.takeIf { AppHistory.snapshot(service, 1).firstOrNull() == it }
+        //
+        // Banka uygulamaları (Android 14+) ekranlarını erişilebilirlikten
+        // gizleyebiliyor: öndeki pencere okunamıyor. Eskiden o zaman "açık"
+        // kart hiç olmuyor, liste de ilk kaydı (bankayı) "açık olan" sayıp
+        // atladığı için banka listede hiç görünmüyordu (kullanıcı 2026-12-13).
+        // Pencere okunamıyorsa kullanım kaydının söylediği öndeki uygulama alınıyor.
+        val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        val head = AppHistory.snapshot(service, 1).firstOrNull()
+        current = if (front != null) {
+            AppHistory.appFor(service, front)?.takeIf { head == it }
+        } else {
+            head?.takeUnless { AppHistory.isAtHome() }
+        }
         // Kartında güncel görüntüsü olsun: panel görüntü alındıktan sonra açılıyor.
         if (opening) return true
         if (current != null) {

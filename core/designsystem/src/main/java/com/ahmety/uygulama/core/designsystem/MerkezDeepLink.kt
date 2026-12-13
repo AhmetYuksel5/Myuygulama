@@ -32,6 +32,8 @@ object MerkezDeepLink {
         const val GESTURES = "gestures"
         const val CURSOR = "cursor"
         const val SHORTCUTS = "kisayollar"
+        /** Kısayollar sayfası, "Ne eklensin?" açık: paneldeki + düğmesi. */
+        const val SHORTCUTS_ADD = "kisayol_ekle"
         const val APP_SWITCH = "uygulama_gecisi"
         const val RECENTS = "son_uygulamalar"
         const val VOICE = "sesli_yazma"

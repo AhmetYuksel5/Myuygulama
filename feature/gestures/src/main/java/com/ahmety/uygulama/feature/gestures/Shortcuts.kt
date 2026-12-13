@@ -64,6 +64,17 @@ class ShortcutStore(context: Context) {
         }
 
     /**
+     * Kendiliğinden dizilen simgeler arasındaki boşluk (dp; kullanıcı
+     * 2026-12-13: "simge aralık boyutunu seçebilelim"). Elle taşınanlar
+     * olduğu yerde kalıyor.
+     */
+    var iconGapDp: Int
+        get() = prefs.getInt(KEY_GAP, GAP_DEFAULT).coerceIn(GAP_MIN, GAP_MAX)
+        set(value) {
+            prefs.edit().putInt(KEY_GAP, value.coerceIn(GAP_MIN, GAP_MAX)).apply()
+        }
+
+    /**
      * Elle taşınan kısayolların yerleri (kullanıcı 2026-12-13: "elle serbest
      * taşıyabilmeliyim, otomatik sıralama olmasın"). Yer, panelin sağ alt
      * köşesine uzaklık: sağ elin başparmağı oradan dönüyor ve ekran eni
@@ -132,6 +143,10 @@ class ShortcutStore(context: Context) {
         const val ICON_MIN = 36
         const val ICON_MAX = 64
         const val ICON_DEFAULT = 48
+        private const val KEY_GAP = "kisayol_aralik"
+        const val GAP_MIN = 0
+        const val GAP_MAX = 24
+        const val GAP_DEFAULT = 2
 
         /** Sistem kısayolları: saklanan ad → ekranda görünen ad. */
         val SYSTEM: Map<String, String> = linkedMapOf(

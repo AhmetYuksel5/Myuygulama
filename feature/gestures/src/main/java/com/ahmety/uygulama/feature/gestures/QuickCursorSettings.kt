@@ -115,6 +115,16 @@ class QuickCursorSettings(context: Context) {
         get() = prefs.getBoolean(KEY_EDGE_ON_RELEASE, true)
         set(value) = prefs.edit().putBoolean(KEY_EDGE_ON_RELEASE, value).apply()
 
+    /** Geçiş şeridi ne kadar görünsün (ms; kullanıcı 2026-12-13). */
+    var carouselVisibleMs: Int
+        get() = prefs.getInt("serit_sure", 1500).coerceIn(CAROUSEL_MS_MIN, CAROUSEL_MS_MAX)
+        set(value) = prefs.edit().putInt("serit_sure", value.coerceIn(CAROUSEL_MS_MIN, CAROUSEL_MS_MAX)).apply()
+
+    /** Şerit birden kaybolmasın, yavaşça silinsin. */
+    var carouselFade: Boolean
+        get() = prefs.getBoolean("serit_solma", false)
+        set(value) = prefs.edit().putBoolean("serit_solma", value).apply()
+
     /** Uygulama geçişinde ortada görünen şeritte kaç uygulama olsun (2–4). */
     var carouselCount: Int
         get() = prefs.getInt(KEY_CAROUSEL, 3)
@@ -154,6 +164,8 @@ class QuickCursorSettings(context: Context) {
 
     companion object {
         const val PREFS_NAME = "merkez_quick_cursor"
+        const val CAROUSEL_MS_MIN = 300
+        const val CAROUSEL_MS_MAX = 5000
         private const val KEY_ENABLED = "enabled"
         private const val KEY_OFFSET = "bottom_offset"
         // Yeni anahtarlar: eski "side_offset" kenardan içeri ölçülüyordu,

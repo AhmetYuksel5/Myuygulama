@@ -170,6 +170,9 @@ internal object AppHistory {
      */
     private var atHome = false
 
+    /** Ana ekranda mıyız (son öne gelen pencere ana ekran uygulamasıydı). */
+    fun isAtHome(): Boolean = atHome
+
     /** Geçilecek uygulama: ana ekrandaysak az önce çıkılan, değilsek ondan önceki. */
     @Synchronized
     fun previous(context: Context): String? {

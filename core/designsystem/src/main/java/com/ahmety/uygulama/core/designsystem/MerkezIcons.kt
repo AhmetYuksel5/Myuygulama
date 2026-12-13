@@ -510,8 +510,17 @@ object MerkezIcons {
     /** Uygulamalar: 2×2 kare. */
     val Apps: ImageVector by lazy { outlinedPath("MerkezApps", "M4.5 4.5H10.5V10.5H4.5ZM13.5 4.5H19.5V10.5H13.5ZM4.5 13.5H10.5V19.5H4.5ZM13.5 13.5H19.5V19.5H13.5Z") }
 
-    /** Yüzen buton: kenarları yuvarlak tek düğme; dört kare ızgara uygulama listesi gibi duruyordu. */
-    val FloatingButton: ImageVector by lazy { outlinedPath("MerkezFloatingButton", "M9 4.5H15A4.5 4.5 0 0 1 19.5 9V15A4.5 4.5 0 0 1 15 19.5H9A4.5 4.5 0 0 1 4.5 15V9A4.5 4.5 0 0 1 9 4.5Z") }
+    /** Yüzen buton: yatay, uçları yuvarlak hap; kare duruyordu (kullanıcı 2026-12-13). */
+    val FloatingButton: ImageVector by lazy { outlinedPath("MerkezFloatingButton", "M7 7H17A5 5 0 0 1 17 17H7A5 5 0 0 1 7 7Z") }
+
+    /** Arama kartı: altında üç düğme olan kart (WhatsApp, SMS, Ara). */
+    val CallCard: ImageVector by lazy { outlinedPath("MerkezCallCard", "M5 3.5H19A1.5 1.5 0 0 1 20.5 5V19A1.5 1.5 0 0 1 19 20.5H5A1.5 1.5 0 0 1 3.5 19V5A1.5 1.5 0 0 1 5 3.5ZM7 8H14M7 11H11M7.5 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM11 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0ZM14.5 16a1 1 0 1 0 2 0a1 1 0 1 0 -2 0Z") }
+
+    /** Pano: herkesin bildiği kıskaçlı pano; kopyala simgesine benziyordu. */
+    val Clipboard: ImageVector by lazy { outlinedPath("MerkezClipboard", "M9 4.5H7A1.5 1.5 0 0 0 5.5 6V19.5A1.5 1.5 0 0 0 7 21H17A1.5 1.5 0 0 0 18.5 19.5V6A1.5 1.5 0 0 0 17 4.5H15M10 3H14A1 1 0 0 1 15 4V5A1 1 0 0 1 14 6H10A1 1 0 0 1 9 5V4A1 1 0 0 1 10 3ZM9 11H15M9 14.5H13") }
+
+    /** Ekrana sor: daire içinde soru işareti. */
+    val Question: ImageVector by lazy { outlinedPath("MerkezQuestion", "M3 12a9 9 0 1 1 18 0a9 9 0 1 1 -18 0ZM9.6 9.6a2.4 2.4 0 1 1 3.3 2.2C12.3 12.1 12 12.6 12 13.3V13.8M12 16.9V17") }
 
     /** Geçiş: karşılıklı iki ok. */
     val Swap: ImageVector by lazy { outlinedPath("MerkezSwap", "M4 8.5H19M15.5 5L19 8.5L15.5 12M20 15.5H5M8.5 12L5 15.5L8.5 19") }

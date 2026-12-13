@@ -1,5 +1,7 @@
 package com.ahmety.uygulama.ui.gestures
 
+import kotlin.math.roundToInt
+import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import android.content.Intent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,6 +55,8 @@ fun AppSwitchScreen(
     var ownRecents by remember { mutableStateOf(gestureSettings.ownRecents) }
     var hidden by remember { mutableStateOf(HiddenApps.all(context)) }
     var carousel by remember { mutableIntStateOf(cursorSettings.carouselCount) }
+    var carouselMs by remember { mutableIntStateOf(cursorSettings.carouselVisibleMs) }
+    var carouselFade by remember { mutableStateOf(cursorSettings.carouselFade) }
     var quickSwitch by remember { mutableStateOf(cursorSettings.systemQuickSwitch) }
     var pickingHidden by rememberSaveable { mutableStateOf(false) }
     var shizukuStatus by remember { mutableStateOf(ShizukuCloser.status()) }
@@ -134,6 +138,26 @@ fun AppSwitchScreen(
                     cursorSettings.carouselCount = it
                 },
                 label = { it.toString() },
+            )
+            // Geçişten sonra ortada çıkan şeridin süresi ve kayboluşu (kullanıcı 2026-12-13).
+            SettingsSliderRow(
+                title = "Şeridin süresi",
+                value = carouselMs.toFloat(),
+                onValueChange = { carouselMs = it.roundToInt() },
+                onValueChangeFinished = { cursorSettings.carouselVisibleMs = carouselMs },
+                valueRange = QuickCursorSettings.CAROUSEL_MS_MIN.toFloat()..QuickCursorSettings.CAROUSEL_MS_MAX.toFloat(),
+                step = 100f,
+                valueLabel = { "${it.roundToInt()} ms" },
+                startLabel = "Kısa",
+                endLabel = "Uzun",
+            )
+            SettingsSwitchRow(
+                title = "Yavaşça kaybolsun",
+                checked = carouselFade,
+                onCheckedChange = {
+                    carouselFade = it
+                    cursorSettings.carouselFade = it
+                },
             )
             SettingsSwitchRow(
                 title = "Sistemin hızlı geçişini kullan",

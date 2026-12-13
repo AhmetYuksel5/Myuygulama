@@ -72,13 +72,16 @@ import kotlinx.coroutines.withContext
 fun ShortcutsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Paneldeki + ile gelindi: ekleme seçenekleri hemen açılsın. */
+    startAdding: Boolean = false,
 ) {
     val context = LocalContext.current
     val snackbar = rememberMerkezSnackbar()
     val store = remember { ShortcutStore(context) }
     var list by remember { mutableStateOf(store.items) }
     var iconSize by remember { androidx.compose.runtime.mutableIntStateOf(store.iconSizeDp) }
-    var adding by remember { mutableStateOf(false) }
+    var iconGap by remember { androidx.compose.runtime.mutableIntStateOf(store.iconGapDp) }
+    var adding by remember { mutableStateOf(startAdding) }
     var pickingApp by remember { mutableStateOf(false) }
     var pickingSystem by remember { mutableStateOf(false) }
     // Rehberden gelen kişi; aramak mı WhatsApp mı diye sorulacak.
@@ -150,6 +153,17 @@ fun ShortcutsScreen(
                 valueLabel = { MerkezFormat.word(it.roundToInt(), ShortcutStore.ICON_MIN..ShortcutStore.ICON_MAX, SIMGE_SOZLERI) },
                 startLabel = "Küçük",
                 endLabel = "Büyük",
+            )
+            SettingsSliderRow(
+                title = "Simge aralığı",
+                value = iconGap.toFloat(),
+                onValueChange = { iconGap = it.roundToInt() },
+                onValueChangeFinished = { store.iconGapDp = iconGap },
+                valueRange = ShortcutStore.GAP_MIN.toFloat()..ShortcutStore.GAP_MAX.toFloat(),
+                step = 1f,
+                valueLabel = { MerkezFormat.word(it.roundToInt(), ShortcutStore.GAP_MIN..ShortcutStore.GAP_MAX, ARALIK_SOZLERI) },
+                startLabel = "Sık",
+                endLabel = "Geniş",
             )
             SettingsActionRow(
                 title = "Yerleri sıfırla",
@@ -423,3 +437,4 @@ private fun readContact(context: Context, uri: Uri): Pair<String, String>? = run
 }.getOrNull()
 
 private val SIMGE_SOZLERI = listOf("Çok küçük", "Küçük", "Orta", "Büyük", "Çok büyük")
+private val ARALIK_SOZLERI = listOf("Bitişik", "Sık", "Orta", "Geniş", "Çok geniş")

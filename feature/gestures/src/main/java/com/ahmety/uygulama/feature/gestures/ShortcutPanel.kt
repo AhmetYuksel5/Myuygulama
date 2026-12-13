@@ -93,26 +93,13 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             isClickable = true
         }
 
-        // Tutamak: bunun bir alt pencere olduğunu ve aşağı doğru kapandığını gösteriyor.
-        card.addView(
-            View(service).apply {
-                background = GradientDrawable().apply {
-                    cornerRadius = dp(2).toFloat()
-                    setColor(p.hint)
-                }
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },
-            LinearLayout.LayoutParams(dp(32), dp(4)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                bottomMargin = dp(OverlayStyle.Space.XXS)
-            },
-        )
-
+        // Tutamak yok: sürüklenmiyordu, yalnız yer kaplıyordu (kullanıcı 2026-12-13).
         val header = OverlayStyle.header(service, p, "Kısayollar", onClose = { dismiss() })
-        // Düzenle ✕'nin solunda: kısayolları değiştirmenin yolu panelden de görünsün.
-        val edit = OverlayStyle.iconButton(service, p, R.drawable.mz_ic_edit, "Düzenle", onClick = {
+        // + ✕'nin solunda: kısayol eklemek panelden tek dokunuş; taşımak
+        // zaten panelin içinde, kalem gereksizdi (kullanıcı 2026-12-13).
+        val edit = OverlayStyle.iconButton(service, p, R.drawable.mz_ic_add, "Kısayol ekle", onClick = {
             hide()
-            OverlayStyle.openApp(service, MerkezDeepLink.Route.SHORTCUTS)
+            OverlayStyle.openApp(service, MerkezDeepLink.Route.SHORTCUTS_ADD)
         })
         header.addView(
             edit,
@@ -196,8 +183,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 service,
                 cellW = dp(icon + CELL_EXTRA_W),
                 cellH = dp(icon + CELL_EXTRA_H),
-                gap = dp(CELL_GAP),
-                maxDragHeight = (service.resources.displayMetrics.heightPixels * DRAG_SHARE).toInt(),
+                gap = dp(store.iconGapDp),
             )
             items.forEach { item ->
                 val spot = saved[item.id]?.let {
@@ -226,7 +212,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = dp(OverlayStyle.Space.XXS) },
+                ),
             )
         }
 
@@ -373,9 +359,6 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         /** Hücre simgeden bu kadar geniş/uzun: ad ve dokunma payı. */
         const val CELL_EXTRA_W = 24
         const val CELL_EXTRA_H = 34
-        const val CELL_GAP = 2
-        /** Sürüklerken alan ekranın bu kadarına kadar yükselebiliyor. */
-        const val DRAG_SHARE = 0.55f
         const val NUMBERS_IN_PANEL = 3
     }
 }

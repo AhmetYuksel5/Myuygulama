@@ -418,6 +418,10 @@ internal object ScreenAsk {
      */
     private var modelOverride: AskModel? = null
 
+    /** Hafıza kutusu: kök pencere kurulunca dokunuşla odak alsın diye tutuluyor. */
+    private var memoryField: android.widget.EditText? = null
+    private var memoryKeyboardOff: (() -> Unit)? = null
+
     /** Son sorulan; model değişince aynı soru yeniden soruluyor. */
     private var lastPrompt: String? = null
     private var lastSearch = false
@@ -601,6 +605,60 @@ internal object ScreenAsk {
             }
         }
 
+        // Hafıza: notlar listesi, silme ve yeni not kutusu.
+        val memoryPanel = OverlayStyle.panel(service, p).apply { visibility = View.GONE }
+        val memoryList = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val memoryScroll = object : ScrollView(service) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val maxH = (metrics.heightPixels * 0.22f).toInt()
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
+            }
+        }.apply { addView(memoryList) }
+        memoryPanel.addView(memoryScroll)
+        fun rebuildMemory() {
+            memoryList.removeAllViews()
+            ScreenAskSettings.memory(service).forEachIndexed { idx, note ->
+                val row = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                row.addView(
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, note),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                )
+                row.addView(
+                    OverlayStyle.compactIcon(
+                        OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_trash, "Notu sil", {
+                            ScreenAskSettings.removeMemory(service, idx)
+                            rebuildMemory()
+                        }),
+                    ),
+                )
+                memoryList.addView(row)
+            }
+        }
+        val memoryInput = OverlayStyle.inputRow(service, p, "Hafızaya not…", "Kaydet") { note ->
+            ScreenAskSettings.addMemory(service, note)
+            rebuildMemory()
+            memoryKeyboardOff?.invoke()
+            // Cevap varsa aynı soru notla yeniden soruluyor: düzeltme hemen görülsün.
+            if (lastPrompt != null) {
+                memoryPanel.visibility = View.GONE
+                redo(service)
+            }
+        }
+        memoryKeyboardOff = {
+            memoryInput.field.setText("")
+            memoryInput.hideKeyboard()
+        }
+        memoryPanel.addView(
+            memoryInput.root,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
+            },
+        )
+        memoryField = memoryInput.field
+
         val trailingBox = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -652,6 +710,20 @@ internal object ScreenAsk {
         )
         trailingBox.addView(copy)
         if (modelChoices(service).size > 1) trailingBox.addView(OverlayStyle.compactIcon(modelBtn))
+        val memoryBtn = OverlayStyle.iconButton(
+            service, p, DsR.drawable.mz_ic_memory, "Hafıza",
+            onClick = {
+                if (memoryPanel.visibility == View.VISIBLE) {
+                    memoryPanel.visibility = View.GONE
+                } else {
+                    rebuildMemory()
+                    historyPanel.visibility = View.GONE
+                    modelRow.visibility = View.GONE
+                    memoryPanel.visibility = View.VISIBLE
+                }
+            },
+        )
+        trailingBox.addView(OverlayStyle.compactIcon(memoryBtn))
         trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
         if (ScreenAskSettings.showAgent(service) && ScreenAgent.isEnabled(service)) {
             // Yazılı hap yerine sade simge; başlık satırı kısalıyor.
@@ -711,6 +783,7 @@ internal object ScreenAsk {
         card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(modelRow, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(historyPanel, matchWidth(service, OverlayStyle.Space.XXS))
+        card.addView(memoryPanel, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
         // kapalı: boş bir kutu ve "dokun" yazısı yer kaplıyordu.
@@ -837,6 +910,7 @@ internal object ScreenAsk {
         detailChip = detail
         answer = answerView
 
+        memoryField?.let { OverlayStyle.focusOnTouch(frame, it) }
         if (!attach(service, p, frame, card, header, input.field, grabber)) {
             clearParts()
             return
@@ -1274,7 +1348,13 @@ internal object ScreenAsk {
         val base = appContext?.let { ScreenAskSettings.instructions(it) } ?: ScreenAskSettings.DEFAULT_INSTRUCTIONS
         // Model ayrıntıya boğuyordu (kullanıcı 2026-12-07: "gereksiz cevaplar
         // veriyor"); önce kısa açıklama, ayrıntı Detaylandır'la.
-        return "$base $BRIEF Şu an: $day (Türkiye saati)."
+        val notes = appContext?.let { ScreenAskSettings.memory(it) }.orEmpty()
+        // Kullanıcının kalıcı notları en sonda ve en güçlü: önceki cevapları
+        // beğenmeyince düzeltme olarak yazıyor (kullanıcı 2026-12-13).
+        val memory = if (notes.isEmpty()) "" else
+            " Kullanıcının kalıcı notları; her cevapta bunlara mutlaka uy, başka bir yönergeyle çelişirse notlar geçerli:\n" +
+                notes.joinToString("\n") { "- $it" }
+        return "$base $BRIEF Şu an: $day (Türkiye saati).$memory"
     }
 
     private var selectedText = ""
