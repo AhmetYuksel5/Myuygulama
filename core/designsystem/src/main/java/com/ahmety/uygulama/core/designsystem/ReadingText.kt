@@ -805,7 +805,7 @@ fun ColorPickerDialog(
         }
 
         // Her noktanın altında kısa adı var: renk tek başına anlam
-        // taşımasın, mavinin "bilmediğim" demek olduğu görünsün. Seçili
+        // taşımasın, ekran okuyucu da adını söylesin. Seçili
         // renge yeniden dokunmak bir şey yapmıyor; işareti yanlışlıkla
         // silmek kolaydı, kaldırmak artık yalnız aşağıdaki düğmeyle.
         val entries = HighlightColor.entries

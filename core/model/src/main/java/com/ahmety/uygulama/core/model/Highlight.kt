@@ -7,7 +7,7 @@ package com.ahmety.uygulama.core.model
  */
 enum class HighlightColor(val label: String) {
     YELLOW("Sarı"),
-    BLUE("Mavi — bilmediğim kelime"),
+    BLUE("Mavi"),
     GREEN("Yeşil"),
     RED("Kırmızı"),
 }
