@@ -31,7 +31,7 @@ fun inWordAt(text: String, i: Int): Boolean {
 }
 
 /** [offset]'teki kelime; tam kelimenin bittiği yere dokunulmuşsa o kelime. */
-fun wordAt(text: String, offset: Int): IntRange? {
+fun wordRangeAt(text: String, offset: Int): IntRange? {
     if (text.isEmpty()) return null
     var i = offset.coerceIn(0, text.length - 1)
     if (!inWordAt(text, i)) {
@@ -51,13 +51,13 @@ fun wordAt(text: String, offset: Int): IntRange? {
  * uzun basınca da bir şey seçilsin diye.
  */
 fun wordNear(text: String, offset: Int, preferNext: Boolean): IntRange? {
-    wordAt(text, offset)?.let { return it }
+    wordRangeAt(text, offset)?.let { return it }
     if (text.isEmpty()) return null
     val from = offset.coerceIn(0, text.length - 1)
     val forward = (from until text.length).firstOrNull { inWordAt(text, it) }
     val backward = (from downTo 0).firstOrNull { inWordAt(text, it) }
     val pick = if (preferNext) forward ?: backward else backward ?: forward
-    return pick?.let { wordAt(text, it) }
+    return pick?.let { wordRangeAt(text, it) }
 }
 
 /**

@@ -228,7 +228,7 @@ fun HighlightableParagraph(
                                 onPreview(null)
                             }
                             val offset = offsetAt(position) ?: return@detectTapGestures
-                            val word = wordAt(paragraph, offset) ?: return@detectTapGestures
+                            val word = wordRangeAt(paragraph, offset) ?: return@detectTapGestures
                             // Bekleme süresince kelime boyalı: dokunuşun
                             // yakalandığı görünsün.
                             selection.select(DocPos(index, word.first), DocPos(index, word.last + 1))
@@ -385,7 +385,7 @@ fun HighlightableParagraph(
                         if (which == SelectionHandle.Start && !holdsStart) return@forEach
                         if (which == SelectionHandle.End && !holdsEnd) return@forEach
                         val tip = handleTip(result, range, which)
-                        val center = handleCenter(result, range, which, r, size.width)
+                        val center = handleCenter(result, range, which, r, size.width.toInt())
                         drawCircle(handleColor, r, center)
                         drawRect(
                             handleColor,

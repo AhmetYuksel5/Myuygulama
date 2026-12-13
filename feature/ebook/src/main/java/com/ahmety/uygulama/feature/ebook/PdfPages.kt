@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import androidx.annotation.RequiresApi
 import com.ahmety.uygulama.core.designsystem.readingContext
 import com.ahmety.uygulama.core.designsystem.snapToPageWords
+import com.ahmety.uygulama.core.model.PdfRect
 import com.ahmety.uygulama.core.designsystem.completeCutWords
 import android.os.Build
 import android.graphics.pdf.models.selection.SelectionBoundary
@@ -54,7 +55,13 @@ data class PdfWord(
     val bottom: Float,
     /** Kelimenin geçtiği blok; kelime kartındaki bağlam cümlesi için. */
     val context: String,
-)
+    /** Satır satır dikdörtgenler; boşsa tek çerçeve (left/top/right/bottom). */
+    val lines: List<PdfRect> = emptyList(),
+) {
+    /** İşaret olarak çizilecek dikdörtgenler. */
+    val rects: List<PdfRect>
+        get() = lines.ifEmpty { listOf(PdfRect(left, top, right, bottom)) }
+}
 
 /** Bir sayfanın en-boy oranı; yerleşim resim gelmeden önce yerini bilsin diye. */
 data class PdfPageSize(val width: Int, val height: Int) {
@@ -349,6 +356,18 @@ class PdfPages private constructor(
             val top = rects.minOf { it.top } / page.height
             val right = rects.maxOf { it.right } / page.width
             val bottom = rects.maxOf { it.bottom } / page.height
+            // Satır satır: tek çerçeve iki satırlık seçimde ilk satırın
+            // başından başlıyor ve seçilmemiş kelimeleri de boyuyordu.
+            val lines = groupIntoLines(
+                rects.map {
+                    PdfRect(
+                        it.left / page.width,
+                        it.top / page.height,
+                        it.right / page.width,
+                        it.bottom / page.height,
+                    )
+                },
+            )
 
             // Bağlam: kelimenin geçtiği cümle. Bloğun tamamı değil —
             // PDF'te bir blok bazen bütün sayfa oluyor ve kart okunmaz
@@ -369,6 +388,7 @@ class PdfPages private constructor(
                 right = right,
                 bottom = bottom,
                 context = context.take(MAX_CONTEXT),
+                lines = lines,
             )
         }
 
@@ -1068,4 +1088,33 @@ class PdfPages private constructor(
             }
         }.getOrDefault(false)
     }
+}
+
+/**
+ * Harf dikdörtgenlerini satırlara toplar: dikeyde yarıdan çok örtüşenler
+ * aynı satır. Her satır kendi dikdörtgeni olarak çiziliyor ve dokunuş da
+ * yalnız onların içinde işareti açıyor.
+ */
+fun groupIntoLines(rects: List<PdfRect>): List<PdfRect> {
+    val lines = mutableListOf<PdfRect>()
+    rects.filter { it.right > it.left && it.bottom > it.top }
+        .sortedBy { it.top }
+        .forEach { r ->
+            val i = lines.indexOfFirst { line ->
+                val overlap = minOf(line.bottom, r.bottom) - maxOf(line.top, r.top)
+                overlap > 0.5f * minOf(line.bottom - line.top, r.bottom - r.top)
+            }
+            if (i < 0) {
+                lines += r
+            } else {
+                val l = lines[i]
+                lines[i] = PdfRect(
+                    minOf(l.left, r.left),
+                    minOf(l.top, r.top),
+                    maxOf(l.right, r.right),
+                    maxOf(l.bottom, r.bottom),
+                )
+            }
+        }
+    return lines
 }

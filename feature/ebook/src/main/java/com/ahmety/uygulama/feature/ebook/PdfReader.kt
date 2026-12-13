@@ -252,6 +252,7 @@ class PdfReaderViewModel @Inject constructor(
                 top = word.top,
                 right = word.right,
                 bottom = word.bottom,
+                lines = word.rects,
             )
             refreshMarks()
         }
@@ -801,14 +802,12 @@ private fun PdfPages(
                         // düzenlemek demek: rengini değiştir ya
                         // da kaldır. Boş yere dokunmak çubukları
                         // açıp kapatmaya devam ediyor.
+                        // Yalnız satır dikdörtgenlerinin içi sayılıyor; iç
+                        // içe işaretlerde en küçüğü (üstte görünen) açılıyor.
                         val hit = state.marks[index]
                             .orEmpty()
-                            .firstOrNull { mark ->
-                                spot.x >= mark.spot.left &&
-                                    spot.x <= mark.spot.right &&
-                                    spot.y >= mark.spot.top &&
-                                    spot.y <= mark.spot.bottom
-                            }
+                            .filter { mark -> mark.spot.contains(spot.x, spot.y) }
+                            .minByOrNull { it.spot.area }
                         if (hit == null) {
                             onToggleChrome()
                         } else {
@@ -822,6 +821,7 @@ private fun PdfPages(
                                         right = hit.spot.right,
                                         bottom = hit.spot.bottom,
                                         context = hit.context,
+                                        lines = hit.spot.lines,
                                     ),
                                     current = hit.color,
                                 ),
@@ -1176,17 +1176,20 @@ private fun PdfPage(
                         )
                     }
                 }
+                // Her satır ayrı: seçilmeyen kelimeler boyanmasın.
                 marks.forEach { mark ->
-                    val left = (mark.spot.left - crop.left) / crop.width * boxWidth
-                    val top = (mark.spot.top - crop.top) / crop.height * boxHeight
-                    val right = (mark.spot.right - crop.left) / crop.width * boxWidth
-                    val bottom = (mark.spot.bottom - crop.top) / crop.height * boxHeight
-                    if (right <= left || bottom <= top) return@forEach
-                    drawRect(
-                        color = markPaint(mark.color).copy(alpha = 0.38f),
-                        topLeft = Offset(left, top),
-                        size = Size(right - left, bottom - top),
-                    )
+                    mark.spot.lines.forEach { rect ->
+                        val left = (rect.left - crop.left) / crop.width * boxWidth
+                        val top = (rect.top - crop.top) / crop.height * boxHeight
+                        val right = (rect.right - crop.left) / crop.width * boxWidth
+                        val bottom = (rect.bottom - crop.top) / crop.height * boxHeight
+                        if (right <= left || bottom <= top) return@forEach
+                        drawRect(
+                            color = markPaint(mark.color).copy(alpha = 0.38f),
+                            topLeft = Offset(left, top),
+                            size = Size(right - left, bottom - top),
+                        )
+                    }
                 }
             }
         }

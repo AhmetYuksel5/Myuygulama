@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.ebook
 
+import com.ahmety.uygulama.core.model.PdfRect
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -470,17 +471,23 @@ class BookRepository @Inject constructor(
         top: Float,
         right: Float,
         bottom: Float,
+        lines: List<PdfRect> = emptyList(),
     ) {
         val trimmed = word.trim()
         if (trimmed.isEmpty()) return
-        val source = HighlightRef.encodeSpot(
-            source = HighlightRef.encode(HighlightRef.KIND_BOOK, bookId, color),
-            page = page,
-            left = left,
-            top = top,
-            right = right,
-            bottom = bottom,
-        )
+        val base = HighlightRef.encode(HighlightRef.KIND_BOOK, bookId, color)
+        val source = if (lines.isNotEmpty()) {
+            HighlightRef.encodeSpot(base, page, lines)
+        } else {
+            HighlightRef.encodeSpot(
+                source = base,
+                page = page,
+                left = left,
+                top = top,
+                right = right,
+                bottom = bottom,
+            )
+        }
         val existing = highlightsFor(bookId).firstOrNull {
             it.title.equals(trimmed, ignoreCase = true)
         }

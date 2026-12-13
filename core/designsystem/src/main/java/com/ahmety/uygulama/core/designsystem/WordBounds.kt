@@ -63,7 +63,10 @@ fun snapToPageWords(selected: String, pageText: String): String? {
     val page = pageText.replace(Regex("\\s+"), " ")
     val first = page.indexOf(needle)
     if (first < 0 || page.indexOf(needle, first + 1) >= 0) return null
-    val range = expandToWords(page, first, first + needle.length)
+    // Kitaptaki kuralın aynısı: tam kelimeler ve dengeli tırnak/parantez.
+    // Yalnız kelimeye genişletmek «sosyal priming” (… değiştirmesi)» gibi
+    // açılışı düşmüş, kapanışı kalmış metin veriyordu.
+    val range = snapSelection(page, first, first + needle.length)
     return if (range.isEmpty()) null else page.substring(range.first, range.last + 1)
 }
 
