@@ -9,8 +9,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -54,7 +52,8 @@ import kotlin.math.hypot
  * Ekranın alt ~%35'ini (klavyenin bulunduğu alanı) kaplayan kompakt pano paneli.
  *
  * Üstte tek sıra küçük simge çubuğu: Geçmiş, Hazır ifadeler, Ekran görüntüleri,
- * Ara, (hazır ifadelerde) Ekle, Ayarlar ve Kapat.
+ * Ara, (hazır ifadelerde) Ekle, Ayarlar ve Kapat. Altında son 3 görselin
+ * küçük şeridi (bkz. [loadImageStrip]).
  * Tek dokunuş doğrudan yapıştırıp kapatır; ~1 sn basılı tutup bırakınca küçük
  * açılır kutucukta Sabitle, Düzenle, Sil ve akıllı eylemler çıkar.
  * Pano butonuna tekrar basınca (dış dokunuşla kapanmanın hemen ardından) geri
@@ -66,6 +65,13 @@ internal object ClipboardPanel {
 
     private const val LONG_PRESS_MS = 550L
     private const val REOPEN_GUARD_MS = 320L
+    private const val PANEL_SIDE_PAD = 14
+    private const val CARD_PAD_H = 10
+    private const val STRIP_THUMB_W = 64
+    private const val STRIP_THUMB_H = 56
+
+    /** Şerit dolunca görünürlüğü o anki sekmeye göre yeniden ayarlansın. */
+    private var onStripLoaded: (() -> Unit)? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var root: View? = null
@@ -100,6 +106,7 @@ internal object ClipboardPanel {
         root = null
         rootCard = null
         windowParams = null
+        onStripLoaded = null
         lastClosedAt = SystemClock.uptimeMillis()
         val remove = { runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }; Unit }
         if (!animated || card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove)
@@ -156,7 +163,7 @@ internal object ClipboardPanel {
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
             elevation = dp(OverlayStyle.Size.ELEVATION_CARD).toFloat()
-            setPadding(dp(10), dp(5), dp(10), dp(6))
+            setPadding(dp(CARD_PAD_H), dp(5), dp(CARD_PAD_H), dp(6))
         }
 
         var activeTab = Tab.HISTORY
@@ -170,6 +177,11 @@ internal object ClipboardPanel {
         lateinit var searchBtn: ImageButton
         lateinit var addSnippetBtn: ImageButton
         val contentHost = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val imageStrip = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+        }
 
         val searchBox = EditText(service).apply {
             hint = "Ara…"
@@ -195,6 +207,14 @@ internal object ClipboardPanel {
             }
         }
 
+        fun syncStrip() {
+            // Görsel sekmesinde aynı resimler zaten büyük; yazı girilirken de
+            // yer daralıyor. Şerit boşsa (izin/görsel yok) hiç görünmez.
+            val wanted = activeTab != Tab.IMAGES && fillingSnippet == null && !addingSnippet &&
+                editingId == null && editingSnippetId == null
+            imageStrip.visibility = if (wanted && imageStrip.childCount > 0) View.VISIBLE else View.GONE
+        }
+
         fun render() {
             contentHost.removeAllViews()
             styleToolbarIcon(historyBtn, p, selected = activeTab == Tab.HISTORY)
@@ -204,6 +224,7 @@ internal object ClipboardPanel {
             addSnippetBtn.visibility = if (activeTab == Tab.SNIPPETS) View.VISIBLE else View.GONE
             styleToolbarIcon(addSnippetBtn, p, selected = addingSnippet)
             searchBtn.visibility = if (activeTab == Tab.IMAGES) View.GONE else View.VISIBLE
+            syncStrip()
             syncFocus()
 
             val snippetToFill = fillingSnippet
@@ -389,6 +410,15 @@ internal object ClipboardPanel {
             },
         )
 
+        card.addView(
+            imageStrip,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(4)
+            },
+        )
+        // Tam render değil: o an yazılan bir düzenleme kutusu sıfırlanmasın.
+        onStripLoaded = { syncStrip() }
+
         // Klavyenin birebir üstüne (katman gibi) oturacak yükseklik:
         // klavye açıksa klavyenin yüksekliği kadar, kapalıysa ekranın %35'i.
         val metrics = service.resources.displayMetrics
@@ -405,7 +435,7 @@ internal object ClipboardPanel {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),
         )
 
-        val sidePad = dp(14)
+        val sidePad = dp(PANEL_SIDE_PAD)
         frame.addView(
             card,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, panelHeight).apply {
@@ -432,6 +462,7 @@ internal object ClipboardPanel {
         windowParams = params
 
         render()
+        loadImageStrip(service, p, imageStrip)
 
         card.alpha = 0f
         card.translationY = dp(8).toFloat()
@@ -739,9 +770,15 @@ internal object ClipboardPanel {
         }
         host.addView(status)
 
+        val gap = dp(4)
+        val cols = 3
+        val cellH = dp(86)
+        // Hücrenin gerçek piksel genişliği: küçük resim tam bu boyda üretilsin,
+        // ImageView onu büyütmek zorunda kalmasın (bulanıklığın sebebi buydu).
+        val cellW = (panelContentWidth(service) - gap * (cols - 1)) / cols
         Thread {
             val shots = queryScreenshots(service, limit = 15)
-            val thumbs = shots.mapNotNull { uri -> loadThumb(service, uri)?.let { uri to it } }
+            val thumbs = shots.mapNotNull { uri -> ClipboardThumbs.decodeCover(service, uri, cellW, cellH)?.let { uri to it } }
             mainHandler.post {
                 if (!showing || host.parent == null) return@post
                 host.removeAllViews()
@@ -752,9 +789,6 @@ internal object ClipboardPanel {
                     )
                     return@post
                 }
-                val gap = dp(4)
-                val cols = 3
-                val cellH = dp(86)
                 thumbs.chunked(cols).forEachIndexed { rIdx, rowItems ->
                     val row = LinearLayout(service).apply {
                         orientation = LinearLayout.HORIZONTAL
@@ -787,6 +821,81 @@ internal object ClipboardPanel {
                     }
                     host.addView(row)
                 }
+            }
+        }.start()
+    }
+
+    /** Kartın içindeki kullanılabilir genişlik: ekran − iki yan boşluk − kart iç boşluğu. */
+    private fun panelContentWidth(context: Context): Int =
+        context.resources.displayMetrics.widthPixels - OverlayStyle.dp(context, PANEL_SIDE_PAD) * 2 -
+            OverlayStyle.dp(context, CARD_PAD_H) * 2
+
+    /**
+     * Panelin en üstündeki görsel şeridi: son 3 görsel, eskiden yeniye soldan
+     * sağa, en yenisi en sağda (kullanıcı 2026-12-13: "ayrı bir yere
+     * girmeyeyim, son 3 görsel gözüksün ama çok yer kaplamasın"). En yeniyi
+     * yalnız köşesindeki küçük vurgu noktası belli ediyor; yazı yok. Daha
+     * eskileri üst çubuktaki görsel simgesinden. İzin ya da görsel yoksa
+     * şerit hiç görünmez.
+     */
+    private fun loadImageStrip(service: AccessibilityService, p: OverlayStyle.Palette, strip: LinearLayout) {
+        strip.removeAllViews()
+        strip.visibility = View.GONE
+        if (!hasMediaPermission(service)) return
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val w = dp(STRIP_THUMB_W)
+        val h = dp(STRIP_THUMB_H)
+        Thread {
+            // Sorgu en yeniden eskiye döner; şeritte en yeni sağda olsun diye ters çevriliyor.
+            val thumbs = queryScreenshots(service, limit = 3)
+                .mapNotNull { uri -> ClipboardThumbs.decodeCover(service, uri, w, h)?.let { uri to it } }
+                .reversed()
+            mainHandler.post {
+                if (!showing || strip.parent == null || thumbs.isEmpty()) return@post
+                thumbs.forEachIndexed { idx, (uri, bmp) ->
+                    val cell = FrameLayout(service)
+                    cell.addView(
+                        ImageView(service).apply {
+                            setImageBitmap(bmp)
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            background = GradientDrawable().apply {
+                                cornerRadius = dp(8).toFloat()
+                                setColor(p.field)
+                            }
+                            clipToOutline = true
+                            contentDescription = "Görsel ${idx + 1}"
+                            setOnClickListener {
+                                GestureFeedback.tick(service)
+                                pasteImageAndClose(service, uri)
+                            }
+                        },
+                        FrameLayout.LayoutParams(w, h),
+                    )
+                    if (idx == thumbs.lastIndex) {
+                        // En yeni: köşede yüzey renginde halkalı minik vurgu noktası;
+                        // resmin rengi ne olursa olsun seçiliyor ama bağırmıyor.
+                        val dot = dp(6)
+                        cell.addView(
+                            View(service).apply {
+                                background = GradientDrawable().apply {
+                                    shape = GradientDrawable.OVAL
+                                    setColor(p.accent)
+                                    setStroke(maxOf(1, dp(1)), p.surface)
+                                }
+                                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                            },
+                            FrameLayout.LayoutParams(dot, dot, Gravity.TOP or Gravity.END).apply {
+                                topMargin = dp(4)
+                                marginEnd = dp(4)
+                            },
+                        )
+                    }
+                    strip.addView(
+                        cell,
+                        LinearLayout.LayoutParams(w, h).apply { if (idx > 0) marginStart = dp(6) },
+                    )
+                }
+                onStripLoaded?.invoke()
             }
         }.start()
     }
@@ -824,17 +933,6 @@ internal object ClipboardPanel {
         }
         return out
     }
-
-    private fun loadThumb(context: Context, uri: Uri): Bitmap? = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            context.contentResolver.loadThumbnail(uri, android.util.Size(240, 240), null)
-        } else {
-            context.contentResolver.openInputStream(uri)?.use { stream ->
-                val opts = BitmapFactory.Options().apply { inSampleSize = 4 }
-                BitmapFactory.decodeStream(stream, null, opts)
-            }
-        }
-    }.getOrNull()
 
     private fun pasteImageAndClose(service: AccessibilityService, uri: Uri) {
         val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager

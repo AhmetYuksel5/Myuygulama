@@ -115,6 +115,37 @@ object ClipboardStore {
         return sum % 10 == 0
     }
 
+    /**
+     * Görselin baytları yazıya çevrilmiş mi? Bir uygulama resmi panoya koyunca
+     * Android onu metne zorlayabiliyor; geçmişte "����.ExifMM*…" gibi okunmaz
+     * satırlar çıkıyordu (kullanıcı 2026-12-13). Yalnız baştaki 2000 harfe
+     * bakılır: ikili veri hep en baştan bozuk başlıyor, her açılışta 150 kaydı
+     * baştan sona taramak da gereksiz olurdu.
+     */
+    fun looksLikeBinaryJunk(text: String): Boolean {
+        val head = if (text.length > 2_000) text.substring(0, 2_000) else text
+        if (head.isEmpty()) return false
+        var replacement = 0
+        var control = 0
+        for (ch in head) {
+            when {
+                ch == '\uFFFD' -> replacement++
+                ch == '\n' || ch == '\r' || ch == '\t' -> Unit
+                ch.code < 0x20 || ch.code in 0x7F..0x9F -> control++
+            }
+        }
+        val bad = replacement + control
+        // Düzgün metinde tek tük bozuk harf olabilir (yanlış kodlanmış bir
+        // ad gibi); birkaç tane birden ya da oranca yüksekse ikili veridir.
+        if (replacement >= 4 || control >= 4) return true
+        if (bad >= 2 && bad * 20 > head.length) return true
+        // Resim dosyası imzası yanında tek bir bozuk harf bile yeterli kanıt.
+        val magic = BINARY_MAGIC.any { head.contains(it) }
+        return magic && bad >= 1
+    }
+
+    private val BINARY_MAGIC = listOf("Exif", "JFIF", "PNG\r\n", "IHDR", "IDAT", "GIF89a", "GIF87a", "WEBPVP8", "ftypheic", "ftypmif1")
+
     /** Metindeki telefon, IBAN, bağlantı ve adres etiketlerini çıkarır. */
     fun detectTags(text: String): List<ClipboardTag> {
         val clean = text.trim()
@@ -176,7 +207,11 @@ object ClipboardStore {
 
     fun items(context: Context, nowMs: Long = System.currentTimeMillis()): List<ClipboardItem> = synchronized(lock) {
         val state = readState(context)
-        val active = state.items.filter { it.expiresAt == 0L || it.expiresAt > nowMs }
+        // Önceki sürümlerin kaydettiği görsel çöpü de burada temizleniyor;
+        // ayrı bir "bir kerelik" bayrağa gerek yok, tarama ucuz.
+        val active = state.items.filter {
+            (it.expiresAt == 0L || it.expiresAt > nowMs) && !looksLikeBinaryJunk(it.text)
+        }
         if (active.size != state.items.size) {
             writeState(context, state.copy(items = active))
         }
@@ -199,6 +234,7 @@ object ClipboardStore {
         if (shouldIgnore(sourcePkg, isPasswordField, isSensitiveExtra)) return false
         val text = rawText.trim().take(MAX_TEXT_CHARS)
         if (text.isEmpty()) return false
+        if (looksLikeBinaryJunk(text)) return false
 
         val state = readState(context)
         val active = state.items.filter { it.expiresAt == 0L || it.expiresAt > nowMs }.toMutableList()

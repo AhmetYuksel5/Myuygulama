@@ -54,4 +54,19 @@ class ClipboardStoreTest {
             filled,
         )
     }
+
+    @Test
+    fun binaryImageBytesCoercedToTextAreJunk() {
+        // Ekran görüntüsündeki gerçek örnek: JPEG/EXIF baytları metne dökülmüş.
+        val exif = "\uFFFD\uFFFD\uFFFD\uFFFD.ExifMM\u0000*\uFFFDJ \\\uFFFDiRALI-NX1\uFFFD\uFFFD\uFFFD\uFFFD044\uFFFD\uFFFD\uFFFD %Ȓ\uFFFD20"
+        assertTrue(ClipboardStore.looksLikeBinaryJunk(exif))
+        assertTrue(ClipboardStore.looksLikeBinaryJunk("\u0089PNG\r\n\u001A\n\u0000\u0000\u0000\rIHDR"))
+        assertTrue(ClipboardStore.looksLikeBinaryJunk("\uFFFDJFIF\u0000\u0001 bozuk"))
+
+        assertFalse(ClipboardStore.looksLikeBinaryJunk("Merhaba, yarın 10:00'da Kadıköy'deyiz.\nGörüşmek üzere 🙂"))
+        assertFalse(ClipboardStore.looksLikeBinaryJunk("Exif verisi nedir? Fotoğrafın çekim bilgileri."))
+        // Uzun metinde tek bir bozuk harf kaydı silmemeli.
+        assertFalse(ClipboardStore.looksLikeBinaryJunk("Ahmet Y\uFFFDksel ile görüşme notları: teklif hazırlanacak."))
+        assertFalse(ClipboardStore.looksLikeBinaryJunk("Sütun1\tSütun2\r\nA\tB"))
+    }
 }

@@ -205,7 +205,16 @@ internal object ClipboardWatcher {
             clip.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
         }
 
-        val text = runCatching { clip.getItemAt(0)?.coerceToText(context)?.toString() }
+        val item = runCatching { clip.getItemAt(0) }.getOrNull() ?: return
+        // Görsel kopyası metin geçmişine girmesin: coerceToText adresteki
+        // dosyayı "metin" diye okuyup EXIF/JPEG baytlarını yazıya döküyordu
+        // (kullanıcı 2026-12-13). Görseller panelin üstündeki şeritten geliyor.
+        if (item.text.isNullOrEmpty() && item.htmlText.isNullOrEmpty() && item.uri != null &&
+            !isTextUri(context, clip.description, item.uri)
+        ) {
+            return
+        }
+        val text = runCatching { item.coerceToText(context)?.toString() }
             .getOrNull().orEmpty().trim()
         if (text.isEmpty()) return
 
@@ -228,6 +237,19 @@ internal object ClipboardWatcher {
                 )
             }
         }
+    }
+
+    /**
+     * Yalnız adresi olan bir kopya ancak gerçekten yazıysa okunur. Hem
+     * kopyanın beyan ettiği türe hem dosyanın kendi türüne bakılıyor: bazı
+     * uygulamalar resmi "text/plain" diye de beyan ediyor.
+     */
+    private fun isTextUri(context: Context, desc: ClipDescription?, uri: android.net.Uri): Boolean {
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+        if (type.startsWith("image/") || type.startsWith("video/") || type.startsWith("audio/")) return false
+        if (type.startsWith("text/")) return true
+        return desc != null && (0 until desc.mimeTypeCount).any { desc.getMimeType(it).startsWith("text/") } &&
+            (0 until desc.mimeTypeCount).none { desc.getMimeType(it).startsWith("image/") }
     }
 
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
