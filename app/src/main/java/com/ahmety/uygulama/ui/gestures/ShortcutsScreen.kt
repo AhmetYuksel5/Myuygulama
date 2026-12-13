@@ -49,6 +49,10 @@ import com.ahmety.uygulama.core.designsystem.SheetAction
 import com.ahmety.uygulama.core.designsystem.SheetSection
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.settingsGroup
+import kotlin.math.roundToInt
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.SettingsActionRow
+import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.Shortcut
 import com.ahmety.uygulama.feature.gestures.ShortcutKind
@@ -73,6 +77,7 @@ fun ShortcutsScreen(
     val snackbar = rememberMerkezSnackbar()
     val store = remember { ShortcutStore(context) }
     var list by remember { mutableStateOf(store.items) }
+    var iconSize by remember { androidx.compose.runtime.mutableIntStateOf(store.iconSizeDp) }
     var adding by remember { mutableStateOf(false) }
     var pickingApp by remember { mutableStateOf(false) }
     var pickingSystem by remember { mutableStateOf(false) }
@@ -131,6 +136,35 @@ fun ShortcutsScreen(
         // Yüzen butonun kendi aç/kapa ve görünüm ayarları (kullanıcı 2026-12-10).
         settingsGroup(key = "button", title = "Görünüm") {
             FloatingButtonControls()
+        }
+        // Panelde kısayollar elle taşınıyor (basılı tut, sürükle); burada
+        // yalnız boyut ve yerleri baştan dizme (kullanıcı 2026-12-13).
+        settingsGroup(key = "panel", title = "Kısayollar") {
+            SettingsSliderRow(
+                title = "Simge boyutu",
+                value = iconSize.toFloat(),
+                onValueChange = { iconSize = it.roundToInt() },
+                onValueChangeFinished = { store.iconSizeDp = iconSize },
+                valueRange = ShortcutStore.ICON_MIN.toFloat()..ShortcutStore.ICON_MAX.toFloat(),
+                step = 2f,
+                valueLabel = { MerkezFormat.word(it.roundToInt(), ShortcutStore.ICON_MIN..ShortcutStore.ICON_MAX, SIMGE_SOZLERI) },
+                startLabel = "Küçük",
+                endLabel = "Büyük",
+            )
+            SettingsActionRow(
+                title = "Yerleri sıfırla",
+                icon = MerkezIcons.Refresh,
+                onClick = {
+                    val before = store.positions()
+                    store.clearPositions()
+                    snackbar.showUndo(
+                        message = "Yerler sıfırlandı",
+                        onUndo = {
+                            store.items.forEach { item -> before[item.id]?.let { store.setPosition(item, it) } }
+                        },
+                    )
+                },
+            )
         }
         item(key = "intro") {
             Text(
@@ -387,3 +421,5 @@ private fun readContact(context: Context, uri: Uri): Pair<String, String>? = run
         if (number.isBlank()) null else name.ifBlank { number } to number
     }
 }.getOrNull()
+
+private val SIMGE_SOZLERI = listOf("Çok küçük", "Küçük", "Orta", "Büyük", "Çok büyük")

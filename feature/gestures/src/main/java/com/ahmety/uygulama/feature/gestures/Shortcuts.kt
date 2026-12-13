@@ -20,7 +20,10 @@ enum class ShortcutKind { APP, CALL, WHATSAPP, SYSTEM }
  * WhatsApp'ta telefon numarası, sistemde eylemin adı. Tek alanda
  * tutuluyor çünkü üçü de bir metin ve ayrı alanlar boş kalırdı.
  */
-data class Shortcut(val kind: ShortcutKind, val value: String, val label: String)
+data class Shortcut(val kind: ShortcutKind, val value: String, val label: String) {
+    /** Yer kaydının anahtarı: ad değişse de aynı kısayol aynı yerde kalsın. */
+    val id: String get() = "${kind.name}:$value"
+}
 
 /**
  * Kısayolların kaydı.
@@ -45,7 +48,45 @@ class ShortcutStore(context: Context) {
     }
 
     fun removeAt(index: Int) {
+        val removed = items.getOrNull(index)
         items = items.filterIndexed { i, _ -> i != index }
+        removed?.let { gone -> if (items.none { it.id == gone.id }) setPosition(gone, null) }
+    }
+
+    /**
+     * Paneldeki simge boyutu (dp). Kullanıcı 2026-12-13: "boyutlar
+     * özelleştirilebilir olmalı".
+     */
+    var iconSizeDp: Int
+        get() = prefs.getInt(KEY_ICON, ICON_DEFAULT).coerceIn(ICON_MIN, ICON_MAX)
+        set(value) {
+            prefs.edit().putInt(KEY_ICON, value.coerceIn(ICON_MIN, ICON_MAX)).apply()
+        }
+
+    /**
+     * Elle taşınan kısayolların yerleri (kullanıcı 2026-12-13: "elle serbest
+     * taşıyabilmeliyim, otomatik sıralama olmasın"). Yer, panelin sağ alt
+     * köşesine uzaklık: sağ elin başparmağı oradan dönüyor ve ekran eni
+     * değişse de simge köşeye göre aynı yerde kalıyor.
+     */
+    fun positions(): Map<String, FreePlacement.Spot> = runCatching {
+        val json = JSONObject(prefs.getString(KEY_SPOTS, null) ?: return emptyMap())
+        json.keys().asSequence().mapNotNull { key ->
+            val pair = json.optJSONArray(key) ?: return@mapNotNull null
+            if (pair.length() < 2) return@mapNotNull null
+            key to FreePlacement.Spot(pair.optInt(0), pair.optInt(1))
+        }.toMap()
+    }.getOrDefault(emptyMap())
+
+    fun setPosition(item: Shortcut, spot: FreePlacement.Spot?) {
+        val json = runCatching { JSONObject(prefs.getString(KEY_SPOTS, null) ?: "{}") }.getOrDefault(JSONObject())
+        if (spot == null) json.remove(item.id) else json.put(item.id, JSONArray().put(spot.right).put(spot.bottom))
+        prefs.edit().putString(KEY_SPOTS, json.toString()).apply()
+    }
+
+    /** Bütün yerleri unutur; kısayollar yeniden sağ alttan dizilir. */
+    fun clearPositions() {
+        prefs.edit().remove(KEY_SPOTS).apply()
     }
 
     /** Sırayı değiştirir; çubukta soldan sağa bu sırayla diziliyorlar. */
@@ -86,6 +127,11 @@ class ShortcutStore(context: Context) {
 
     companion object {
         const val KEY = "shortcuts"
+        private const val KEY_ICON = "kisayol_simge"
+        private const val KEY_SPOTS = "kisayol_yerleri"
+        const val ICON_MIN = 36
+        const val ICON_MAX = 64
+        const val ICON_DEFAULT = 48
 
         /** Sistem kısayolları: saklanan ad → ekranda görünen ad. */
         val SYSTEM: Map<String, String> = linkedMapOf(

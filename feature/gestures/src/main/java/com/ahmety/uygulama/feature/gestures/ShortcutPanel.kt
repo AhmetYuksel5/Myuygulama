@@ -17,6 +17,7 @@ import androidx.annotation.DrawableRes
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
 import com.ahmety.uygulama.core.designsystem.R
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
+import kotlin.math.roundToInt
 
 /**
  * Diğer uygulamaların üstünde açılan kısayol çubuğu.
@@ -179,14 +180,44 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 },
             )
         } else {
-            // Izgara yerine sağ başparmağın yayı (kullanıcı 2026-12-13: "sağ ele
-            // uygun, ergonomiye uygun dizilsin"): kısayollar sağ alt köşe
-            // çevresindeki iç içe yaylarda; köşeden uzaklık başparmağın
-            // uzanabildiği yerler.
-            val arc = ThumbArcLayout(service, cellW = dp(CELL_W), cellH = dp(CELL_H), firstRadius = dp(FIRST_RADIUS), ring = dp(RING_GAP), minStep = dp(MIN_STEP))
-            items.forEach { item -> arc.addView(itemView(item, p)) }
+            // Serbest yerleşim (kullanıcı 2026-12-13: "elle serbest
+            // taşıyabilmeliyim, otomatik sıralama olmasın"): basılı tutup
+            // sürükleyince istenen yere bırakılıyor, yer saklanıyor.
+            val store = ShortcutStore(service)
+            val icon = store.iconSizeDp
+            val density = service.resources.displayMetrics.density
+            val saved = store.positions()
+            val free = FreeShortcutLayout(
+                service,
+                cellW = dp(icon + CELL_EXTRA_W),
+                cellH = dp(icon + CELL_EXTRA_H),
+                gap = dp(CELL_GAP),
+                maxDragHeight = (service.resources.displayMetrics.heightPixels * DRAG_SHARE).toInt(),
+            )
+            items.forEach { item ->
+                val spot = saved[item.id]?.let {
+                    FreePlacement.Spot((it.right * density).roundToInt(), (it.bottom * density).roundToInt())
+                }
+                free.addCell(
+                    view = itemView(item, p, icon),
+                    spot = spot,
+                    onTap = {
+                        // Önce kapanıyor: açılan uygulama panelin altında kalmasın.
+                        hide()
+                        val ok = runShortcut(service, item)
+                        GestureFeedback.vibrateOnce(service, if (ok) 15L else 8L)
+                    },
+                    onLift = { GestureFeedback.vibrateOnce(service, 25L) },
+                    onDrop = { all ->
+                        all.forEachIndexed { i, px ->
+                            val shortcut = items.getOrNull(i) ?: return@forEachIndexed
+                            store.setPosition(shortcut, FreePlacement.Spot((px.right / density).roundToInt(), (px.bottom / density).roundToInt()))
+                        }
+                    },
+                )
+            }
             card.addView(
-                arc,
+                free,
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -245,7 +276,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
     }
 
     /** Tek kısayol: yuvarlak bir simge ve altında adı. */
-    private fun itemView(item: Shortcut, p: OverlayStyle.Palette): View {
+    private fun itemView(item: Shortcut, p: OverlayStyle.Palette, iconDp: Int): View {
         fun dp(v: Number) = OverlayStyle.dp(service, v)
         val cell = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
@@ -254,16 +285,10 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             isFocusable = true
             background = OverlayStyle.ripple(p, dp(OverlayStyle.Radius.BUBBLE).toFloat())
             contentDescription = item.label
-            setOnClickListener {
-                // Önce kapanıyor: açılan uygulama panelin altında kalmasın.
-                hide()
-                val ok = runShortcut(service, item)
-                GestureFeedback.vibrateOnce(service, if (ok) 15L else 8L)
-            }
             setPadding(0, dp(8), 0, dp(4))
         }
 
-        val size = dp(48)
+        val size = dp(iconDp)
         val icon = if (item.kind == ShortcutKind.APP) AppIcons.get(service, item.value) else null
         if (icon != null) {
             cell.addView(
@@ -287,7 +312,8 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                     setImageResource(iconFor(item))
                     imageTintList = ColorStateList.valueOf(tint)
                     scaleType = ImageView.ScaleType.FIT_CENTER
-                    val pad = (size - dp(OverlayStyle.Size.ICON_LARGE)) / 2
+                    // Çizgi simge dairenin boyuyla birlikte büyüsün.
+                    val pad = (size - dp(OverlayStyle.Size.ICON_LARGE) * size / dp(48)) / 2
                     setPadding(pad, pad, pad, pad)
                     background = GradientDrawable().apply {
                         shape = GradientDrawable.OVAL
@@ -309,7 +335,6 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
-        cell.layoutParams = ViewGroup.LayoutParams(dp(CELL_W), dp(CELL_H))
         return cell
     }
 
@@ -338,11 +363,12 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
     }
 
     private companion object {
-        const val CELL_W = 72
-        const val CELL_H = 80
-        const val FIRST_RADIUS = 120
-        const val RING_GAP = 84
-        const val MIN_STEP = 80
+        /** Hücre simgeden bu kadar geniş/uzun: ad ve dokunma payı. */
+        const val CELL_EXTRA_W = 24
+        const val CELL_EXTRA_H = 34
+        const val CELL_GAP = 2
+        /** Sürüklerken alan ekranın bu kadarına kadar yükselebiliyor. */
+        const val DRAG_SHARE = 0.55f
         const val NUMBERS_IN_PANEL = 3
     }
 }
