@@ -374,15 +374,30 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private fun hideMic() {
         bubble.hide()
-        button?.let { view -> runCatching { windowManager.removeView(view) } }
+        button?.let { fadeAway(it) }
         button = null
         params = null
     }
 
     private fun hideClip() {
-        clipButton?.let { view -> runCatching { windowManager.removeView(view) } }
+        clipButton?.let { fadeAway(it) }
         clipButton = null
         clipParams = null
+    }
+
+    /**
+     * Düğme solarak gidiyor (kullanıcı 2026-12-13). Kısa tutuldu: Android
+     * klavyenin kapandığını zaten kayma bittikten sonra bildiriyor, uzun bir
+     * solma gecikmeyi daha da uzatırdı. Görünüm hemen bırakılıyor; yeniden
+     * gösterilirken yeni bir düğme kuruluyor, solan eskisi kendini kaldırıyor.
+     */
+    private fun fadeAway(view: View) {
+        view.animate().cancel()
+        view.animate()
+            .alpha(0f)
+            .setDuration(DISAPPEAR_FADE_MS)
+            .withEndAction { runCatching { windowManager.removeView(view) } }
+            .start()
     }
 
     /**
@@ -893,6 +908,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val STABLE_CHECKS = 2
         private const val MAX_CHECKS = 12
         private const val APPEAR_FADE_MS = 1_000L
+        private const val DISAPPEAR_FADE_MS = 150L
         private const val LONG_MS = 600L
         private const val MIN_MS = 500L
 
