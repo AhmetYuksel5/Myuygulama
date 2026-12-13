@@ -220,6 +220,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                         }
                     },
                     onMenu = { cell -> showMenu(frame, cell, p, item) },
+                    onMenuCancel = { closeMenu() },
                 )
             }
             card.addView(

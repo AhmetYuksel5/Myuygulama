@@ -46,12 +46,13 @@ internal class FreeShortcutLayout(
         onLift: () -> Unit,
         onDrop: (List<FreePlacement.Spot>) -> Unit,
         onMenu: (View) -> Unit = {},
+        onMenuCancel: () -> Unit = {},
     ) {
         addView(view)
         spots += spot
         // Erişilebilirlik hizmeti dokunmayı tıklama olarak yapıyor.
         view.setOnClickListener { onTap() }
-        attachDrag(view, onTap, onLift, onDrop, onMenu)
+        attachDrag(view, onTap, onLift, onDrop, onMenu, onMenuCancel)
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -85,6 +86,7 @@ internal class FreeShortcutLayout(
         onLift: () -> Unit,
         onDrop: (List<FreePlacement.Spot>) -> Unit,
         onMenu: (View) -> Unit,
+        onMenuCancel: () -> Unit,
     ) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         val longMs = ViewConfiguration.getLongPressTimeout().toLong()
@@ -96,10 +98,13 @@ internal class FreeShortcutLayout(
         // kıpırdatmadan bırakmak menüyü açıyor (kullanıcı 2026-12-13:
         // "ayarlara girmeden silebileyim").
         var dragged = false
+        // Basılı tutunca menü hemen açılıyor (telefonların ana ekranı gibi);
+        // parmak kayarsa menü kapanıp taşımaya geçiliyor.
         val lift = Runnable {
             lifted = true
             beginDrag(view)
             onLift()
+            onMenu(view)
         }
         view.setOnTouchListener { v, e ->
             when (e.actionMasked) {
@@ -116,7 +121,10 @@ internal class FreeShortcutLayout(
                     val dx = e.rawX - downX
                     val dy = e.rawY - downY
                     if (lifted) {
-                        if (!dragged && hypot(dx, dy) > slop) dragged = true
+                        if (!dragged && hypot(dx, dy) > slop) {
+                            dragged = true
+                            onMenuCancel()
+                        }
                         if (dragged) follow(v, dx, dy)
                     } else if (!moved && hypot(dx, dy) > slop) {
                         // Basılı tutmadan kayan parmak taşımıyor da dokunmuyor da.
@@ -129,8 +137,8 @@ internal class FreeShortcutLayout(
                     v.removeCallbacks(lift)
                     v.isPressed = false
                     if (lifted && !dragged) {
+                        // Menü açık kalıyor; simge yerine dönüyor.
                         cancelDrag(v)
-                        onMenu(v)
                     } else if (lifted) {
                         endDrag(v, onDrop)
                     } else if (!moved) {

@@ -138,12 +138,12 @@ class ShortcutStore(context: Context) {
 
     companion object {
         const val KEY = "shortcuts"
-        private const val KEY_ICON = "kisayol_simge"
-        private const val KEY_SPOTS = "kisayol_yerleri"
+        const val KEY_ICON = "kisayol_simge"
+        const val KEY_SPOTS = "kisayol_yerleri"
         const val ICON_MIN = 36
         const val ICON_MAX = 64
         const val ICON_DEFAULT = 48
-        private const val KEY_GAP = "kisayol_aralik"
+        const val KEY_GAP = "kisayol_aralik"
         const val GAP_MIN = 0
         const val GAP_MAX = 24
         const val GAP_DEFAULT = 2

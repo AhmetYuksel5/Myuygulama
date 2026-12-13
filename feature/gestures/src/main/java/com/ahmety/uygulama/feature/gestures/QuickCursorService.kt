@@ -100,7 +100,10 @@ class QuickCursorService : EdgeGestureService() {
             "opacity" -> handler.post { applyHandleOpacity() }
             // Kısayol listesi katmanı ilgilendirmiyor; panel açılırken
             // zaten yeniden okunuyor.
-            ShortcutStore.KEY -> Unit
+            // Kısayol yeri, simge boyutu ve aralığı da öyle: panelde simge
+            // bırakılınca yer yazılıyor ve katman baştan kurulunca açık panel
+            // kapanıyordu (kullanıcı 2026-12-14: "bir şey gözüküp gidiyor").
+            ShortcutStore.KEY, ShortcutStore.KEY_SPOTS, ShortcutStore.KEY_ICON, ShortcutStore.KEY_GAP -> Unit
             else -> handler.post { rebuild() }
         }
     }
