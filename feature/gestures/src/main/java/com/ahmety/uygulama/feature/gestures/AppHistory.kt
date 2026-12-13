@@ -87,6 +87,7 @@ internal object AppHistory {
         // açıyordu. Pencerenin sınıfı o paketin bir etkinliği mi diye
         // sormak bunların hepsini bir seferde eliyor.
         if (!isActivity(context, name, window)) return null
+        if (isSystemTool(name)) return null
         if (name in keyboards(context)) return null
         // Ana ekran uygulaması (Smart Launcher vb.) sayılmıyor: sayılınca
         // geçiş, bulunduğun uygulamayla ana ekran arasında gidip geliyordu.
@@ -348,9 +349,24 @@ internal object AppHistory {
             }.getOrNull() ?: return@getOrPut true
             val overlay = windowFlag(context, name, info, android.R.attr.windowIsFloating)
             if (overlay) return@getOrPut false
-            if (info.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS == 0) return@getOrPut true
-            !windowFlag(context, name, info, android.R.attr.windowIsTranslucent)
+            // Sistemin kendi son uygulamalar ekranında görünmeyen pencere bu
+            // listede de yok (kullanıcı 2026-12-13: ekran görüntüsü alınca
+            // "Kaydırmalı ekran görüntüsü" önceki uygulama olup çıkıyordu).
+            info.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS == 0
         }
+
+    /**
+     * Ekran görüntüsü, ekran kaydı, el feneri gibi sistem araçları. Bazıları
+     * kendini son uygulamalardan gizlemiyor ve açılabilir görünüyor; adından
+     * tanınıyor. Ayarlar gibi gerçek sistem uygulamaları etkilenmiyor.
+     */
+    private fun isSystemTool(name: String): Boolean =
+        name == "com.android.systemui" || SYSTEM_TOOL_WORDS.any { it in name.lowercase() }
+
+    private val SYSTEM_TOOL_WORDS = listOf(
+        "screenshot", "scrollshot", "longshot", "screenrecord", "screencapture",
+        "screenrecorder", "flashlight", "torch",
+    )
 
     private fun windowFlag(context: Context, name: String, info: ActivityInfo, attr: Int): Boolean = runCatching {
         val theme = info.themeResource.takeIf { it != 0 } ?: info.applicationInfo.theme
@@ -417,7 +433,7 @@ internal object AppHistory {
         val skip = keyboards(context) + launchers(context)
         prefs(context).getString(KEY, "").orEmpty()
             .split('\n')
-            .filter { it.isNotBlank() && it !in skip }
+            .filter { it.isNotBlank() && it !in skip && !isSystemTool(it) }
             .forEach { if (it !in recent) recent.add(it) }
     }
 
