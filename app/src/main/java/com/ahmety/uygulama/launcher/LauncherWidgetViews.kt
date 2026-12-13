@@ -42,12 +42,16 @@ import kotlin.math.roundToInt
 /**
  * Ana sayfadaki widget kutusu. Basılı tutup bırakınca menü (Boyutlandır,
  * Kaldır), basılı tutup sürükleyince taşıma; öbür bütün dokunuşlar widget'ın.
+ * [reportW]/[reportH] sağlayıcıya bildirilen kayıtlı boy: boyutlandırırken
+ * çerçeve anında değişiyor ama sağlayıcıya yalnız parmak kalkınca gidiyor.
  */
 @Composable
 internal fun HomeWidgetBox(
     widget: HomeWidget,
     info: AppWidgetProviderInfo?,
     frame: WidgetSizing.Frame,
+    reportW: Int,
+    reportH: Int,
     areaW: Int,
     areaH: Int,
     onDropAt: (leftPx: Float, topPx: Float) -> Unit,
@@ -95,7 +99,7 @@ internal fun HomeWidgetBox(
             ),
     ) {
         if (info != null) {
-            HostedWidget(widget, info, frame.w, frame.h)
+            HostedWidget(widget, info, frame.w, frame.h, reportW, reportH)
         } else {
             // Sağlayıcı şu an yanıt vermiyor (güncelleniyor olabilir): yer korunuyor.
             Box(

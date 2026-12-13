@@ -262,8 +262,14 @@ private fun HomePage(
         val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
         val widgets = state.widgets
         val manager = remember { LauncherWidgets.manager(context) }
-        // Sağlayıcı bilgisi bir kez okunuyor (sisteme gidip gelme); liste değişince tazeleniyor.
-        val infos = remember(widgets.map { it.id }) {
+        // Sağlayıcı bilgisi bir kez okunuyor (sisteme gidip gelme); liste
+        // değişince ve her öne gelişte (arada uygulama güncellenmiş olabilir) tazeleniyor.
+        var resumed by remember { mutableStateOf(0) }
+        LifecycleResumeEffect(Unit) {
+            resumed++
+            onPauseOrDispose { }
+        }
+        val infos = remember(widgets.map { it.id }, resumed) {
             widgets.associate { it.id to runCatching { manager.getAppWidgetInfo(it.id) }.getOrNull() }
         }
         val widgetSizes = widgets.map { WidgetSizing.fit(it.widthDp, it.heightDp, widthDp, heightDp) }
@@ -331,6 +337,8 @@ private fun HomePage(
                     widget = widget,
                     info = infos[widget.id],
                     frame = frame,
+                    reportW = w0,
+                    reportH = h0,
                     areaW = widthDp,
                     areaH = heightDp,
                     onDropAt = { leftPx, topPx ->

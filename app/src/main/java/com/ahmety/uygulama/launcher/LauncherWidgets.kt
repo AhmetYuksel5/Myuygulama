@@ -324,7 +324,15 @@ object LauncherWidgets {
  * kaydırma ve düğmeler sağlayıcının kendi davranışıyla çalışıyor.
  */
 @Composable
-fun HostedWidget(widget: HomeWidget, info: AppWidgetProviderInfo, wDp: Int, hDp: Int, modifier: Modifier = Modifier) {
+fun HostedWidget(
+    widget: HomeWidget,
+    info: AppWidgetProviderInfo,
+    wDp: Int,
+    hDp: Int,
+    reportW: Int = wDp,
+    reportH: Int = hDp,
+    modifier: Modifier = Modifier,
+) {
     AndroidView(
         modifier = modifier.size(wDp.dp, hDp.dp),
         factory = { ctx ->
@@ -333,7 +341,7 @@ fun HostedWidget(widget: HomeWidget, info: AppWidgetProviderInfo, wDp: Int, hDp:
                 setPadding(0, 0, 0, 0)
             }
         },
-        update = { view -> LauncherWidgets.applySize(view, wDp, hDp) },
+        update = { view -> LauncherWidgets.applySize(view, reportW, reportH) },
     )
 }
 
