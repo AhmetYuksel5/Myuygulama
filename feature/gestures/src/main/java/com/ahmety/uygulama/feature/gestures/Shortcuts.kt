@@ -273,7 +273,7 @@ internal fun switchToLastApp(service: AccessibilityService): Boolean {
     // pencereyi değil uygulamanın ana ekranını getiriyordu.
     val previous = AppHistory.snapshot(service, 2).getOrNull(1)
     val ok = if (target == previous && QuickCursorSettings(service).systemQuickSwitch) {
-        quickSwitch(service)
+        quickSwitch(service, target)
     } else {
         launchPackage(service, target)
     }
@@ -311,20 +311,31 @@ internal fun launchPackage(
 }
 
 /** Son uygulamalar tuşuna hızlıca iki kez basmak: sistemin önceki uygulamaya geçişi. */
-private fun quickSwitch(service: AccessibilityService): Boolean {
+private fun quickSwitch(service: AccessibilityService, target: String): Boolean {
     val opened = runCatching {
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
     }.getOrDefault(false)
     if (!opened) return false
+    val main = Handler(Looper.getMainLooper())
     // Ekran açılmadan ikinci basış gelirse sistem onu ilkinin parçası
     // sayıp kapatıyor; kısa bir bekleme gerekiyor.
-    Handler(Looper.getMainLooper()).postDelayed({
+    main.postDelayed({
         runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS) }
     }, QUICK_SWITCH_DELAY_MS)
+    // Bazı telefonlarda (Honor/MagicOS) ikinci basış işlemiyor: son
+    // uygulamalar ekranı açık kalıp "havada" duruyordu (kullanıcı
+    // 2026-12-14). Biraz sonra hâlâ hedefte değilsek uygulama doğrudan açılıyor.
+    main.postDelayed({
+        val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        // Okunamıyorsa (ekranını gizleyen banka uygulaması) son uygulamalar
+        // ekranı değildir; boşuna yeniden açılmıyor.
+        if (front != null && front != target) launchPackage(service, target)
+    }, QUICK_SWITCH_DELAY_MS + QUICK_SWITCH_CHECK_MS)
     return true
 }
 
 private const val QUICK_SWITCH_DELAY_MS = 280L
+private const val QUICK_SWITCH_CHECK_MS = 650L
 
 private fun start(service: AccessibilityService, intent: Intent): Boolean {
     intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
