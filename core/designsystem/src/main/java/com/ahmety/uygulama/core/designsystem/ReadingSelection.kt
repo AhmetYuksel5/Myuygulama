@@ -3,7 +3,6 @@ package com.ahmety.uygulama.core.designsystem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -54,14 +53,11 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
     internal val slots = HashMap<Int, ParagraphSlot>()
 
     /**
-     * Tutamak sürüklenirken alt boşluğu verilmiş paragraflar.
-     *
-     * Boşluk yalnız tutamak taşıyan paragrafa veriliyordu; uç bir sonraki
-     * paragrafa geçince aradaki paragraf boşluğunu kaybediyor ve hedef
-     * paragrafın metni parmağın altında yukarı kayıyordu. Sürükleme
-     * bitene kadar verilen boşluk geri alınmıyor.
+     * Seçim değişince önizlemeyi güncelleyen geri çağırma. Tutamak
+     * sürüklemesi artık paragrafta değil listenin üstünde
+     * ([selectionHandles]) yakalanıyor; önizlemeyi paragraflar veriyor.
      */
-    internal val paddedWhileDragging = mutableStateMapOf<Int, Boolean>()
+    internal var onPreview: ((String?) -> Unit)? = null
 
     /**
      * Kutuya en son gönderilen seçimin ya da açılan işaretin yeri.
@@ -74,6 +70,7 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
 
     private var marksKey: Map<String, HighlightColor>? = null
     private var placesKey: Map<String, List<DocRange>>? = null
+    private var placeColorsKey: Map<String, Map<DocRange, HighlightColor>>? = null
     private var marksValue: List<List<MarkSpan<HighlightColor>>> = emptyList()
 
     /** Seçim var mı. */
@@ -83,11 +80,13 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
     internal fun marks(
         colors: Map<String, HighlightColor>,
         places: Map<String, List<DocRange>>,
+        placeColors: Map<String, Map<DocRange, HighlightColor>> = emptyMap(),
     ): List<List<MarkSpan<HighlightColor>>> {
-        if (marksKey !== colors || placesKey !== places) {
-            marksValue = markRanges(texts, colors, places)
+        if (marksKey !== colors || placesKey !== places || placeColorsKey !== placeColors) {
+            marksValue = markRanges(texts, colors, places, placeColors)
             marksKey = colors
             placesKey = places
+            placeColorsKey = placeColors
         }
         return marksValue
     }
@@ -155,7 +154,6 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
         handles = false
         pending = null
         dragLine = null
-        paddedWhileDragging.clear()
         return had
     }
 
@@ -184,6 +182,17 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
         val c = slot.coords ?: return null
         val layout = slot.layout ?: return null
         val local = root - c.localToRoot(Offset.Zero)
+        // Metnin son paragrafının altına (PDF metin görünümünde sayfanın
+        // sonuna) inen parmak seçimi metnin sonunda bırakıyor; ilk
+        // paragrafın üstü de başında. Seçim bir sayfadan ötekine geçmiyor:
+        // eskiden son satırda parmağın x'ine göre rastgele bir kelimede kalıyordu.
+        val text = texts.getOrNull(index)
+        if (text != null) {
+            val lastText = texts.indexOfLast { it != null }
+            val firstText = texts.indexOfFirst { it != null }
+            if (index == lastText && local.y > c.size.height) return DocPos(index, text.length)
+            if (index == firstText && local.y < 0f) return DocPos(index, 0)
+        }
         val line = dragLine?.takeIf { it.first == index }?.second
         val (offset, newLine) = stickyOffset(layout, local, line)
         dragLine = index to newLine

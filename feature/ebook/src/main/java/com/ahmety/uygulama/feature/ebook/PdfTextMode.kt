@@ -30,6 +30,7 @@ import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
+import com.ahmety.uygulama.core.designsystem.selectionHandles
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 /**
@@ -42,7 +43,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  * Liste sayfa başına bir öğe; sayfa görünümüyle aynı liste durumu
  * kullanıldığı için iki görünüm arasında geçince aynı sayfada kalınıyor.
  * Seçim ve işaretleme kitaptakinin aynısı (paragraflar arası seçim dahil,
- * sayfa içinde); işaretin yeri sayfa numarası ve paragrafla saklanıyor.
+ * sayfa içinde: her sayfa ayrı yükleniyor, seçim sayfa sınırını geçmiyor,
+ * sayfanın sonunda duruyor); işaretin yeri sayfa numarası ve paragrafla
+ * saklanıyor.
  */
 @Composable
 internal fun PdfTextPages(
@@ -115,14 +118,20 @@ private fun PdfTextPage(
     onPreview: (String?) -> Unit,
 ) {
     val selection = rememberReadingSelection(paragraphs)
-    val (colors, places) = remember(marks, page) { pdfTextMarksFor(marks, page) }
-    Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md)) {
+    val pageMarks = remember(marks, page) { pdfTextMarksFor(marks, page) }
+    // Seçim sayfa içinde kalıyor (her sayfanın kendi seçimi); parmak sayfanın
+    // sonunu geçince seçim sayfanın son kelimesinde duruyor.
+    Column(
+        modifier = Modifier.selectionHandles(selection),
+        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+    ) {
         paragraphs.indices.forEach { index ->
             HighlightableParagraph(
                 index = index,
                 selection = selection,
-                colors = colors,
-                places = places,
+                colors = pageMarks.colors,
+                places = pageMarks.places,
+                placeColors = pageMarks.placeColors,
                 textColor = MaterialTheme.colorScheme.onSurface,
                 fontSizeSp = fontSizeSp,
                 onZoneTap = { onToggleChrome() },

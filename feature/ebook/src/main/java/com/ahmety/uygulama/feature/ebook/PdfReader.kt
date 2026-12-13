@@ -6,9 +6,10 @@ import com.ahmety.uygulama.core.designsystem.PendingHighlight
 import com.ahmety.uygulama.core.designsystem.DocRange
 import com.ahmety.uygulama.core.designsystem.encodePlace
 import com.ahmety.uygulama.core.designsystem.decodePlace
-import com.ahmety.uygulama.core.designsystem.sameHighlight
+import com.ahmety.uygulama.core.designsystem.findHighlight
 import com.ahmety.uygulama.core.designsystem.SelectionPreview
 import com.ahmety.uygulama.core.designsystem.placesInChapter
+import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
 import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.lookup.SelectionDialogs
 import androidx.compose.ui.input.pointer.pointerInput
@@ -156,8 +157,22 @@ data class PdfTextMark(
     val spotPage: Int?,
 )
 
-/** Metin görünümünde [page] sayfasının renkleri ve yerleri. */
-fun pdfTextMarksFor(marks: List<PdfTextMark>, page: Int): Pair<Map<String, HighlightColor>, Map<String, List<DocRange>>> {
+/** Metin görünümünde bir sayfanın renkleri, yerleri ve kendi rengi olan yerleri. */
+data class PdfTextPageMarks(
+    val colors: Map<String, HighlightColor>,
+    val places: Map<String, List<DocRange>>,
+    val placeColors: Map<String, Map<DocRange, HighlightColor>> = emptyMap(),
+)
+
+/**
+ * Metin görünümünde [page] sayfasının boyaması.
+ *
+ * Kural [pdfTextCurrent] ve HighlightRef.sourceAfterRemoving ile aynı:
+ * sayfa görünümü işaretinin sayfasında metin yeri yoksa işaret o sayfada
+ * metne göre boyanıyor ve oradan açılıp kaldırılabiliyor; metin yeri varsa
+ * o sayfada yalnız metin yerleri. Başka sayfalarda yalnız metin yerleri.
+ */
+fun pdfTextMarksFor(marks: List<PdfTextMark>, page: Int): PdfTextPageMarks {
     val colors = marks.associate { it.key to it.color }
     val places = HashMap<String, List<DocRange>>()
     marks.forEach { mark ->
@@ -170,22 +185,29 @@ fun pdfTextMarksFor(marks: List<PdfTextMark>, page: Int): Pair<Map<String, Highl
             mark.spotPage != null && mark.spotPage != page -> places[mark.key] = emptyList()
         }
     }
-    return colors to places
+    val placeColors = placeColorsInChapter(marks.associate { it.key to it.places }, page)
+    return PdfTextPageMarks(colors, places, placeColors)
 }
 
 /**
  * Metin görünümündeki kutunun "şu anki rengi": seçilen yer gerçekten
- * işaretliyse. Yalnız sayfa görünümünde konmuş işaret yalnız kendi
- * sayfasında işaretli sayılıyor; başka sayfadaki aynı kelime kutuda o
- * renkle görünüp "kaldır"la sayfadaki işareti silmesin.
+ * işaretliyse ([pdfTextMarksFor] ile aynı kural). Yalnız sayfa görünümünde
+ * konmuş işaret yalnız kendi sayfasında işaretli sayılıyor; başka sayfadaki
+ * aynı kelime kutuda o renkle görünüp "kaldır"la sayfadaki işareti silmesin.
+ * Hem sayfa işareti hem başka sayfada metin yeri olan kayıt, sayfa
+ * işaretinin sayfasında boyalı görünüp kutuda işaretsiz çıkıyordu.
  */
 fun pdfTextCurrent(marks: List<PdfTextMark>, word: String, place: String?): HighlightColor? {
-    val mark = marks.firstOrNull { sameHighlight(it.key, word) } ?: return null
+    val mark = marks.findHighlight(word) { it.key } ?: return null
     if (place == null) return mark.color
+    val body = HighlightRef.placeBody(place)
+    mark.places.firstOrNull { HighlightRef.placeBody(it) == body }?.let { return HighlightRef.placeColor(it) ?: mark.color }
+    val page = decodePlace(place)?.first
     return when {
-        mark.places.isNotEmpty() -> mark.color.takeIf { place in mark.places }
-        mark.spotPage != null -> mark.color.takeIf { decodePlace(place)?.first == mark.spotPage }
-        else -> mark.color
+        mark.spotPage != null ->
+            mark.color.takeIf { page == mark.spotPage && mark.places.none { decodePlace(it)?.first == page } }
+        mark.places.isEmpty() -> mark.color
+        else -> null
     }
 }
 
@@ -332,9 +354,10 @@ class PdfReaderViewModel @Inject constructor(
         }
     }
 
+    /** Sayfa görünümündeki işareti kaldırır; metin görünümündeki yerler kalıyor. */
     fun removeMark(word: String) {
         viewModelScope.launch {
-            repository.removeHighlight(bookId, word)
+            repository.removePdfSpot(bookId, word)
             refreshMarks()
         }
     }

@@ -199,7 +199,8 @@ object HighlightRef {
     /** [source]'un yerlerini [places] yapar (boşsa alanı kaldırır). */
     fun withPlaces(source: String, places: List<String>): String {
         val rest = source.split(';').filterNot { it.startsWith("$PLACE_KEY=") }.joinToString(";")
-        val clean = places.filter { it.isNotBlank() && '|' !in it && ';' !in it }.distinct()
+        val clean = places.filter { it.isNotBlank() && '|' !in it && ';' !in it }
+            .distinctBy(::placeBody)
         return if (clean.isEmpty()) rest else "$rest;$PLACE_KEY=" + clean.joinToString("|")
     }
 
@@ -209,21 +210,185 @@ object HighlightRef {
      *
      * Aynı kelimenin işaretsiz bir geçişinde "kaldır"a basılınca kayıt
      * bütünüyle siliniyor, başka yerdeki gerçek işaret gidiyordu. Artık
-     * kayıtlı yerlerde olmayan bir yer hiçbir şeyi silmiyor. Yalnız sayfa
-     * görünümünde konmuş PDF işareti (yeri yok, sayfası var) yalnız kendi
-     * sayfasından kaldırılabiliyor. Yer verilmeden (listeden, sayfa
-     * görünümünden) kaldırmak kaydı siler.
+     * kayıtlı yerlerde olmayan bir yer hiçbir şeyi silmiyor. Sayfa
+     * görünümünde konmuş PDF işareti (sayfası var) metin görünümünde kendi
+     * sayfasında metne göre boyanıyor; o sayfada metin yeri yoksa oraya
+     * dokunup kaldırmak yalnız sayfa işaretini kaldırıyor, öteki sayfalardaki
+     * metin yerleri kalıyor (eskiden boyalı görünüp kaldırılamıyordu). Yer
+     * verilmeden (listeden) kaldırmak kaydı siler.
      */
     fun sourceAfterRemoving(source: String?, place: String?): String? {
         if (place == null || source == null) return null
+        val body = placeBody(place)
         val known = places(source)
-        if (known.isNotEmpty()) {
-            if (place !in known) return source
-            return if (known.size > 1) withPlaces(source, known - place) else null
+        val bodies = known.map(::placeBody)
+        if (body in bodies) {
+            val rest = known.filterIndexed { i, _ -> bodies[i] != body }
+            val left = withPlaces(source, rest)
+            // O sayfadaki son metin yeri gidince sayfa işareti metin
+            // görünümünde metne göre boyanmaya başlıyordu: kaldırılan kelime
+            // boyalı kalıyor, sayfadaki öteki geçişleri de boyanıyordu. Metin
+            // görünümünde o sayfada görünen işaret artık hiç kalmamalı; sayfa
+            // işareti de onunla gidiyor.
+            if (spotShownAt(left, body)) return sourceAfterRemovingSpot(left)
+            if (rest.isEmpty() && spot(source) == null) return null
+            return normalized(left)
         }
-        val spotPage = spot(source)?.page ?: return null
-        val placePage = place.substringBefore(':', "").toIntOrNull()
-        return if (placePage != null && placePage != spotPage) source else null
+        val spotPage = spot(source)?.page
+        if (spotPage == null) return if (known.isEmpty()) null else source
+        if (!spotShownAt(source, body)) return source
+        return sourceAfterRemovingSpot(source)
+    }
+
+    /**
+     * Sayfa görünümündeki işareti kaldırır: metin görünümünde konmuş yerler
+     * varsa kayıt onlarla kalıyor (eskiden kayıt bütünüyle siliniyor, başka
+     * sayfadaki metin işaretleri de gidiyordu), yoksa kayıt silinir (null).
+     */
+    fun sourceAfterRemovingSpot(source: String?): String? {
+        if (source == null) return null
+        if (places(source).isEmpty()) return null
+        val rest = source.split(';').filterNot { it.startsWith("$SPOT_KEY=") }.joinToString(";")
+        return normalized(rest)
+    }
+
+    /**
+     * Sayfa işareti metin görünümünde [place]'in sayfasında görünüyor mu:
+     * sayfası aynıysa ve o sayfada metin yeri yoksa (metin yeri varsa o
+     * sayfada yalnız metin yerleri boyanıyor).
+     */
+    fun spotShownAt(source: String?, place: String): Boolean {
+        val spotPage = spot(source)?.page ?: return false
+        val page = placePage(place) ?: return false
+        return page == spotPage && places(source).none { placePage(it) == spotPage }
+    }
+
+    private fun placePage(place: String): Int? = placeBody(place).substringBefore(':', "").toIntOrNull()
+
+    // --- Yer başına renk ---
+
+    /**
+     * Yerin kendi rengi: `0:3.12-3.20@BLUE`.
+     *
+     * Kayıt metin başına bir tane (kelime kartı da bir tane) ama aynı metin
+     * iki yerde iki ayrı renkle işaretlenebilmeli; eskiden renk metne bağlıydı
+     * ve ikinci yeri başka renge boyamak ilkini de boyuyordu. Kaydın rengiyle
+     * aynı olan yer eki taşımıyor; eksiz (eski) yerler kaydın rengini alıyor.
+     */
+    private const val PLACE_COLOR_MARK = '@'
+
+    /** Yerin renk eki atılmış hâli (karşılaştırma ve konum için). */
+    fun placeBody(place: String): String = place.substringBefore(PLACE_COLOR_MARK)
+
+    /** Yerin kendi rengi; eki yoksa null (kaydın rengi geçerli). */
+    fun placeColor(place: String): HighlightColor? =
+        place.substringAfter(PLACE_COLOR_MARK, "").takeIf { it.isNotEmpty() }
+            ?.let { raw -> runCatching { HighlightColor.valueOf(raw) }.getOrNull() }
+
+    /** Kaydın [place] yerindeki rengi; yer kayıtta yoksa null. */
+    fun colorAt(source: String?, place: String): HighlightColor? {
+        val body = placeBody(place)
+        val raw = places(source).firstOrNull { placeBody(it) == body } ?: return null
+        return placeColor(raw) ?: color(source)
+    }
+
+    private fun tagged(body: String, color: HighlightColor?, entry: HighlightColor?): String =
+        if (color == null || color == entry) body else "$body$PLACE_COLOR_MARK${color.name}"
+
+    private fun withColor(source: String, color: HighlightColor): String =
+        if (source.split(';').any { it.startsWith("color=") }) {
+            source.split(';').joinToString(";") { if (it.startsWith("color=")) "color=${color.name}" else it }
+        } else {
+            "$source;color=${color.name}"
+        }
+
+    /**
+     * Kaydın rengini [color] yapar; yerlerin gördüğü renk değişmiyor (eksiz
+     * yerler eski rengi ek olarak alıyor). Sayfa işareti kaydın rengini taşır.
+     */
+    fun recolored(source: String, color: HighlightColor): String {
+        val old = color(source)
+        val known = places(source).map { placeBody(it) to (placeColor(it) ?: old) }
+        return withPlaces(withColor(source, color), known.map { (b, c) -> tagged(b, c, color) })
+    }
+
+    /**
+     * Kelime çalışmasına giden renkler (mavi "bilmediğim kelime", kırmızı
+     * ifade); kelime çalışması kaydın rengine bakıyor.
+     */
+    val STUDIED_COLORS = setOf(HighlightColor.BLUE, HighlightColor.RED)
+
+    /**
+     * Yerleri [visible] renklerde görünen kaydın rengi: [preferred] (son seçilen
+     * ya da şimdiki renk) görünüyorsa o; ama görünen bir mavi/kırmızı yer
+     * varken kayıt çalışılmayan bir renge geçmiyor. Eskiden kayıt son seçilen
+     * rengi alıyordu: mavi işaretli kelimenin başka yeri sarıya boyanınca
+     * kelime, mavi işaret ekranda dururken kelime çalışmasından düşüyordu;
+     * bir yer kaldırılınca da kayıt hiçbir yerde görünmeyen bir renkte
+     * kalabiliyordu.
+     */
+    private fun entryColorFor(
+        visible: List<HighlightColor>,
+        preferred: HighlightColor?,
+        current: HighlightColor? = null,
+    ): HighlightColor? {
+        if (visible.isEmpty()) return preferred
+        val studied = visible.filter { it in STUDIED_COLORS }
+        fun fits(c: HighlightColor?) = c in visible && (c in STUDIED_COLORS || studied.isEmpty())
+        if (fits(preferred)) return preferred
+        // Son seçilen uymuyorsa kaydın şimdiki rengi uyuyorsa kalıyor: mavi
+        // kayıtta sarı bir yer eklemek kaydı görünen kırmızı yere çevirip
+        // kelimeyi ifade kartına dönüştürüyordu.
+        if (fits(current)) return current
+        return studied.lastOrNull() ?: visible.last()
+    }
+
+    /**
+     * Sayfa işareti yoksa kaydın rengi görünen renklerden biri olur
+     * ([entryColorFor]); hepsi tek renkteyse ekler düşer: kelime kartının
+     * rengi görünen renkle aynı kalsın.
+     */
+    private fun normalized(source: String): String {
+        if (spot(source) != null) return source
+        val entry = color(source)
+        val effective = places(source).mapNotNull { placeColor(it) ?: entry }
+        val target = entryColorFor(effective.distinct(), entry) ?: return source
+        val tagged = places(source).any { placeColor(it) != null }
+        if (target == entry && (effective.distinct().size > 1 || !tagged)) return source
+        return recolored(source, target)
+    }
+
+    /**
+     * Var olan kayıtta [place] yerini [color] ile işaretler; yeni kaynağı verir.
+     *
+     * - Yer zaten kayıtlıysa yalnız onun rengi değişiyor; başka yerler aynı.
+     * - Yeni yer kendi rengiyle ekleniyor: aynı metnin ikinci geçişini başka
+     *   renge boyamak ilkini değiştirmiyor.
+     * - Yeri olmayan eski kayıt her yerde boyandığı için yer eklenmiyor,
+     *   rengi değişiyor (eski davranış).
+     * - Sayfa görünümü işaretinin metin görünümünde göründüğü sayfadaki bir
+     *   yer o işaretin kendisi: rengi sayfa işaretiyle birlikte değişiyor.
+     * - [place] yoksa (listeden) bütün yerler bu renge geçiyor.
+     */
+    fun sourceAfterMarking(source: String, place: String?, color: HighlightColor): String {
+        val spot = spot(source)
+        val known = places(source)
+        if (place == null || (known.isEmpty() && spot == null)) {
+            return withPlaces(withColor(source, color), known.map(::placeBody))
+        }
+        val body = placeBody(place)
+        if (known.none { placeBody(it) == body } && spotShownAt(source, body)) {
+            return recolored(source, color)
+        }
+        val entry = color(source)
+        val effective = known.map { placeBody(it) to (placeColor(it) ?: entry) }.toMutableList()
+        val at = effective.indexOfFirst { it.first == body }
+        if (at >= 0) effective[at] = body to color else effective += body to color
+        // Sayfa işareti kaydın rengini taşıyor, o değişmesin; yoksa kayıt
+        // görünen renklerden birini alıyor, önce son seçileni ([entryColorFor]).
+        val newEntry = if (spot != null) entry ?: color else entryColorFor(effective.mapNotNull { it.second }.distinct(), color, entry) ?: color
+        val rebuilt = withPlaces(withColor(source, newEntry), effective.map { (b, c) -> tagged(b, c, newEntry) })
+        return normalized(rebuilt)
     }
 
     private const val PLACE_KEY = "konum"

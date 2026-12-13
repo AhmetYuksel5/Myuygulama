@@ -94,6 +94,9 @@ import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
 import com.ahmety.uygulama.core.designsystem.placesInChapter
+import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
+import com.ahmety.uygulama.core.designsystem.selectionHandles
+import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.core.designsystem.encodePlace
 import com.ahmety.uygulama.core.designsystem.markForPlace
 import com.ahmety.uygulama.core.designsystem.InlineProgress
@@ -1087,6 +1090,9 @@ fun BookReaderRoute(
                 val chapterPlaces = remember(state.highlightPlaces, state.chapterIndex) {
                     placesInChapter(state.highlightPlaces, state.chapterIndex)
                 }
+                val chapterPlaceColors = remember(state.highlightPlaces, state.chapterIndex) {
+                    placeColorsInChapter(state.highlightPlaces, state.chapterIndex)
+                }
                 LaunchedEffect(selection) { preview = null }
 
                 ReaderChrome(
@@ -1136,7 +1142,7 @@ fun BookReaderRoute(
                         ) {
                             LazyColumn(
                                 state = listState,
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().selectionHandles(selection),
                                 contentPadding = PaddingValues(
                                     start = marginDp.dp,
                                     end = marginDp.dp,
@@ -1162,6 +1168,7 @@ fun BookReaderRoute(
                                             selection = selection,
                                             colors = state.highlightColors,
                                             places = chapterPlaces,
+                                            placeColors = chapterPlaceColors,
                                             textColor = MaterialTheme.colorScheme.onSurface,
                                             fontSizeSp = fontSize,
                                             onZoneTap = { toggleChrome() },
@@ -1251,7 +1258,7 @@ fun BookReaderRoute(
             request = pending,
             // Yalnız seçilen yer işaretliyse: aynı kelimenin işaretsiz ikinci
             // geçişi kutuda ilkinin rengiyle görünmesin.
-            current = pending?.let { markForPlace(state.highlightColors, state.highlightPlaces, it.word, pendingPlace) },
+            current = pending?.let { markForPlace(state.highlightColors, state.highlightPlaces, it.word, pendingPlace, HighlightRef::placeColor) },
             lookup = viewModel.words,
             onPick = { color, keepContext ->
                 pending?.let { request ->

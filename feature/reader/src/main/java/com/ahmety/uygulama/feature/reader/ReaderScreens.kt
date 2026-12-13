@@ -61,9 +61,11 @@ import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
 import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
 import com.ahmety.uygulama.core.designsystem.placesInChapter
+import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
+import com.ahmety.uygulama.core.designsystem.selectionHandles
 import com.ahmety.uygulama.core.designsystem.encodePlace
 import com.ahmety.uygulama.core.designsystem.markForPlace
-import com.ahmety.uygulama.core.designsystem.sameHighlight
+import com.ahmety.uygulama.core.designsystem.findHighlight
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
@@ -332,7 +334,7 @@ class ArticleViewModel @Inject constructor(
         viewModelScope.launch {
             val marks = marks()
             // Boyamayla aynı eşleştirme kuralı: boyalı görünen işaret burada da bulunsun.
-            val existing = marks.firstOrNull { sameHighlight(it.title, trimmed) }
+            val existing = marks.findHighlight(trimmed) { it.title }
             val base = HighlightRef.encode(HighlightRef.KIND_ARTICLE, articleId, color)
             val sentence = contextSentence.trim()
 
@@ -344,10 +346,14 @@ class ArticleViewModel @Inject constructor(
                     source = HighlightRef.withPlaces(base, listOfNotNull(place)),
                 )
             } else {
-                // Yeri olmayan eski kayıt eskisi gibi her yerde boyanıyor.
-                val knownPlaces = HighlightRef.places(existing.source)
-                val placesNow = if (knownPlaces.isEmpty()) knownPlaces else knownPlaces + listOfNotNull(place)
-                val source = HighlightRef.withPlaces(base, placesNow)
+                // Kitaptakiyle aynı kural: renk yer başına (ikinci geçişi başka
+                // renge boyamak ilkini değiştirmiyor), yeri olmayan eski kayıt
+                // eskisi gibi her yerde.
+                val source = HighlightRef.sourceAfterMarking(
+                    existing.source?.takeIf { HighlightRef.color(it) != null } ?: base,
+                    place,
+                    color,
+                )
                 if (source != existing.source) {
                     entryRepository.updateSource(existing.id, source)
                 }
@@ -367,7 +373,7 @@ class ArticleViewModel @Inject constructor(
     fun removeHighlight(word: String, place: String? = null) {
         val trimmed = word.trim()
         viewModelScope.launch {
-            val existing = marks().firstOrNull { sameHighlight(it.title, trimmed) }
+            val existing = marks().findHighlight(trimmed) { it.title }
             if (existing != null) {
                 // Kayıtlı yerlerde olmayan bir yer (aynı kelimenin işaretsiz
                 // geçişi) hiçbir şeyi silmiyor.
@@ -463,6 +469,7 @@ fun ArticleRoute(
     var pendingPlace by remember { mutableStateOf<String?>(null) }
     val places by viewModel.places.collectAsStateWithLifecycle()
     val articlePlaces = remember(places) { placesInChapter(places, 0) }
+    val articlePlaceColors = remember(places) { placeColorsInChapter(places, 0) }
 
     val listState = rememberLazyListState()
 
@@ -588,7 +595,7 @@ fun ArticleRoute(
                 else -> Box(Modifier.fillMaxSize()) {
                     LazyColumn(
                         state = listState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier.fillMaxSize().selectionHandles(selection),
                         // Üstte ve altta çubukların boyu kadar boşluk: başlık
                         // ve son satır açık çubukların arkasında kalmasın.
                         contentPadding = PaddingValues(
@@ -639,6 +646,7 @@ fun ArticleRoute(
                                 selection = selection,
                                 colors = colors,
                                 places = articlePlaces,
+                                placeColors = articlePlaceColors,
                                 textColor = theme.text,
                                 fontSizeSp = fontSize,
                                 // Metne tek dokunuş çubukları açıp kapatıyor.
@@ -704,7 +712,7 @@ fun ArticleRoute(
             request = pending,
             // Yalnız seçilen yer işaretliyse: aynı kelimenin işaretsiz ikinci
             // geçişi kutuda ilkinin rengiyle görünmesin.
-            current = pending?.let { markForPlace(colors, places, it.word, pendingPlace) },
+            current = pending?.let { markForPlace(colors, places, it.word, pendingPlace, HighlightRef::placeColor) },
             lookup = viewModel.words,
             onPick = { color, keepContext ->
                 pending?.let { request ->

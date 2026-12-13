@@ -1,5 +1,8 @@
 package com.ahmety.uygulama.core.designsystem
 
+import com.ahmety.uygulama.core.model.HighlightColor
+import com.ahmety.uygulama.core.model.HighlightRef
+
 /**
  * Okuma metninde seçimin tek doğru kaynağı.
  *
@@ -98,7 +101,8 @@ private val OPEN_TO_CLOSE = mapOf(
 )
 private val CLOSE_TO_OPEN = OPEN_TO_CLOSE.entries.associate { (o, c) -> c to o }
 private const val SYMMETRIC = "\"'"
-private const val TERMINALS = ".!?…"
+/** Cümle sonu: Arapça soru işareti (؟) ve Urduca nokta (۔) da; harekeli metinde cümle onlarla bitiyor. */
+private const val TERMINALS = ".!?…؟۔"
 
 /**
  * [i]'deki karakterin tırnak/parantez rolü: 1 açılış, -1 kapanış, 0 değil.
@@ -199,11 +203,15 @@ fun punctuate(text: String, range: IntRange): IntRange {
     if (range.isEmpty()) return range
     var s = range.first
     var e = range.last + 1
+    // Boşluk ve tırnaklar her sırayla atlanıyor: «“Gel.” Sonra gitti.»de
+    // önce kapanış tırnağı, sonra nokta geliyor; eskiden yalnız açılış
+    // tırnağı atlandığı için ikinci cümle "başlamıyor" sayılıp sonundaki
+    // nokta düşüyordu. Cümle sonu [sentenceAt] ile aynı kuralla okunuyor
+    // (kısaltma noktası ve küçük harfle süren "?"/"!" cümle bitirmiyor).
     val startsSentence = run {
         var i = s - 1
-        while (i >= 0 && (text[i] in OPEN_TO_CLOSE || text[i] in SYMMETRIC)) i--
-        while (i >= 0 && text[i] == ' ') i--
-        i < 0 || text[i] in TERMINALS || text[i] == '\n' || text[i] == ':'
+        while (i >= 0 && (text[i] == ' ' || text[i] in OPEN_TO_CLOSE || text[i] in CLOSE_TO_OPEN || text[i] in SYMMETRIC)) i--
+        i < 0 || text[i] == '\n' || text[i] == ':' || sentenceEndAfter(text, i) != null
     }
     var guard = 0
     outer@ while (guard++ < 64) {
@@ -250,14 +258,32 @@ fun punctuate(text: String, range: IntRange): IntRange {
 }
 
 /**
- * Nokta ile biten kısaltmalar; küçük harfle (Türkçe kurala göre) yazılı.
- * Üçlü dokunuş "Prof. Dr. Kahneman …" cümlesini "Kahneman"dan başlatıyordu.
+ * Hiçbir zaman cümle bitirmeyen kısaltmalar (unvan ve atıf); hiçbiri
+ * sıradan bir kelime değil. Üçlü dokunuş "Prof. Dr. Kahneman …" cümlesini
+ * "Kahneman"dan başlatıyordu. Liste bilerek dar: "der", "gör", "av", "no",
+ * "s" gibi sıradan kelimeler de listedeydi ve onlarla biten cümle sonraki
+ * cümleyle birleşiyordu.
  */
 private val ABBREVIATIONS = setOf(
-    "prof", "dr", "doç", "yrd", "öğr", "gör", "av", "müh", "op", "uzm", "arş",
-    "vb", "vs", "bkz", "ör", "örn", "s", "sf", "ss", "c", "no", "yy", "krş", "çev", "haz", "der", "ed",
-    "mr", "mrs", "ms", "st", "vol", "pp", "etc", "jr", "sr", "fig",
+    "prof", "dr", "doç", "yrd", "öğr", "müh", "uzm", "arş", "bkz", "krş", "örn", "çev", "yy",
+    "mr", "mrs", "ms", "hz", "cad", "mah", "ltd",
 )
+
+/**
+ * Yalnız büyük harfle yazılınca kısaltma: "Av. Ayşe", "Op. Dr.", "Öğr. Gör.",
+ * "Haz. Ali", "Der. Ali"; küçük harfle sıradan kelime ("av", "gör", "der").
+ */
+private val CAPITALIZED_ABBREVIATIONS = setOf("av", "op", "gör", "haz", "der", "ör", "sn", "st", "gen", "sok")
+
+/** Yalnız ardından sayı gelince kısaltma: "s. 45", "No. 3", "c. 2", "pp. 12". */
+private val NUMBER_ABBREVIATIONS = setOf("s", "sf", "ss", "no", "nr", "c", "vol", "pp", "fig")
+
+/** [i]'den geriye boşluk ve açılış tırnağı atlanınca orası cümle başı mı. */
+private fun sentenceStartBefore(text: String, i: Int): Boolean {
+    var k = i
+    while (k >= 0 && (text[k] == ' ' || text[k] in OPEN_TO_CLOSE || text[k] in SYMMETRIC)) k--
+    return k < 0 || text[k] == '\n' || text[k] in TERMINALS
+}
 
 /** [i]'deki nokta bir kısaltmanın ya da baş harfin noktası mı (cümleyi bitirmiyor). */
 private fun isAbbreviationDot(text: String, i: Int): Boolean {
@@ -265,14 +291,104 @@ private fun isAbbreviationDot(text: String, i: Int): Boolean {
     var j = i - 1
     while (j >= 0 && text[j].isLetter()) j--
     val token = text.substring(j + 1, i)
-    if (token.isEmpty()) return false
-    // "A. Tversky" gibi baş harf.
-    if (token.length == 1 && token[0].isUpperCase()) return true
-    if (foldText(token) in ABBREVIATIONS || token.lowercase() in ABBREVIATIONS) return true
-    // Ardından küçük harfle devam ediyorsa cümle bitmemiş ("vb. şeyler").
     var k = i + 1
     while (k < text.length && text[k] == ' ') k++
-    return k < text.length && text[k].isLetter() && text[k].isLowerCase()
+    val next = text.getOrNull(k)
+    if (token.isEmpty()) {
+        return next != null && next.isLetter() && next.isUpperCase() && isOrdinalBefore(text, i, token)
+    }
+    val folded = foldText(token)
+    if (folded in ABBREVIATIONS) return true
+    if (folded in CAPITALIZED_ABBREVIATIONS && token[0].isUpperCase()) return true
+    if (folded in NUMBER_ABBREVIATIONS && next?.isDigit() == true) return true
+    val nextUpper = next != null && next.isLetter() && next.isUpperCase()
+    // Sıra sayısı: "1. Dünya Savaşı", "II. Abdülhamid", "XIV. Louis". Türkçede
+    // büyük harfli kelimeden önce sayıdan sonra gelen nokta sıra sayısının
+    // noktası; eskiden cümle bitiyor sayılıyor, üçlü dokunuş ve kart bağlamı
+    // "Dünya Savaşı'nda…"dan başlıyordu. "Bölüm 2. Sonra", "Ek II. Sonra"
+    // gibi etiket adından sonra gelen sayı sıra sayısı değil; dört haneli
+    // sayı da (yıl: "Yıl 1990. Sonra") cümleyi bitirebiliyor.
+    if (nextUpper && isOrdinalBefore(text, i, token)) return true
+    // Ardından küçük harfle devam ediyorsa cümle bitmemiş ("vb. şeyler").
+    if (next != null && next.isLetter() && next.isLowerCase()) return true
+    // Tek büyük harf büyük harfli bir ad önünde baş harf: "A. Tversky",
+    // "John F. Kennedy", "Ali B. Yılmaz". Yalnız etiket adından sonra
+    // ("Plan B. Sonra", "Ek A. Bitti") harf bir seçenek adı, cümle bitebilir.
+    // Eskiden cümlenin ilk kelimesinden sonraki harf de cümle sonu sayılıyor,
+    // "John F. Kennedy was shot." üçlü dokunuşta "Kennedy was shot." oluyordu.
+    if (token.length == 1 && token[0].isUpperCase() && nextUpper) {
+        return previousWord(text, j)?.let { foldText(it) } !in LABEL_NOUNS
+    }
+    return false
+}
+
+/**
+ * Ardından numara ya da tek harf gelen etiket adları ("Plan B", "Bölüm 2",
+ * "Ek II", "Şekil 3"): oradaki nokta sıra sayısının ya da baş harfin değil,
+ * cümlenin noktası olabilir.
+ */
+private val LABEL_NOUNS = setOf(
+    "plan", "ek", "şekil", "tablo", "bölüm", "kısım", "madde", "sayfa", "tip", "grup", "blok",
+    "kat", "sınıf", "model", "seçenek", "kapı", "salon", "oda", "hat", "numara", "vitamin", "adım",
+    "chapter", "page", "part", "section", "figure", "table", "appendix", "option", "type", "class",
+    "step", "room", "gate", "level", "grade", "vol",
+)
+
+/** [end]'den (dahil) geriye boşluk atlanınca biten kelime; yoksa null. */
+private fun previousWord(text: String, end: Int): String? {
+    var p = end
+    while (p >= 0 && text[p] == ' ') p--
+    if (p < 0 || !text[p].isLetter()) return null
+    var w = p
+    while (w > 0 && text[w - 1].isLetter()) w--
+    return text.substring(w, p + 1)
+}
+
+/**
+ * [i]'deki noktanın önü bir sıra sayısı mı: en çok üç haneli tek başına sayı
+ * ("1.", "21.") ya da Roma rakamı ("II.", "XIV."), önünde etiket adı yok.
+ * Tek harfli Roma rakamı ("V.") baş harf kuralına bırakılıyor.
+ */
+private fun isOrdinalBefore(text: String, i: Int, letters: String): Boolean {
+    val start: Int
+    if (letters.isEmpty()) {
+        var d = i - 1
+        while (d >= 0 && text[d].isDigit()) d--
+        val digits = i - 1 - d
+        if (digits !in 1..3) return false
+        val before = text.getOrNull(d)
+        if (before != null && !(before == ' ' || before == '\n' || before in OPEN_TO_CLOSE || before in SYMMETRIC)) return false
+        start = d
+    } else {
+        if (letters.length < 2 || letters.any { it !in "IVXLCDM" }) return false
+        start = i - letters.length - 1
+        val before = text.getOrNull(start)
+        if (before != null && before.isLetterOrDigit()) return false
+    }
+    return previousWord(text, start)?.let { foldText(it) } !in LABEL_NOUNS
+}
+
+/**
+ * [i]'deki işaret cümleyi bitiriyorsa cümlenin bittiği yer (ardından gelen
+ * kapanış tırnağı/parantezi dahil), bitirmiyorsa null.
+ *
+ * Ardından küçük harfle devam eden "?", "!" ve "…" cümleyi bitirmiyor:
+ * «“Nereye gidiyorsun?” diye sordu.», «“Gel!” dedi.» ve «Belki… belki de»
+ * tek cümle; eskiden üçlü dokunuş "diye sordu"yu tek başına seçiyordu.
+ */
+private fun sentenceEndAfter(text: String, i: Int): Int? {
+    if (i < 0 || i >= text.length) return null
+    if (text[i] !in TERMINALS || inWordAt(text, i)) return null
+    if (isAbbreviationDot(text, i)) return null
+    var j = i + 1
+    while (j < text.length && text[j] in TERMINALS) j++
+    while (j < text.length && (text[j] in CLOSE_TO_OPEN || text[j] in SYMMETRIC)) j++
+    if (j < text.length && !text[j].isWhitespace()) return null
+    var k = j
+    while (k < text.length && text[k] == ' ') k++
+    val next = text.getOrNull(k)
+    if (next != null && next.isLetter() && next.isLowerCase()) return null
+    return j
 }
 
 /**
@@ -286,14 +402,7 @@ private fun isAbbreviationDot(text: String, i: Int): Boolean {
 fun sentenceAt(text: String, offset: Int): IntRange? {
     if (text.isEmpty()) return null
     val index = offset.coerceIn(0, text.length - 1)
-    fun endAfter(i: Int): Int? {
-        if (text[i] !in TERMINALS || inWordAt(text, i)) return null
-        if (isAbbreviationDot(text, i)) return null
-        var j = i + 1
-        while (j < text.length && text[j] in TERMINALS) j++
-        while (j < text.length && (text[j] in CLOSE_TO_OPEN || text[j] in SYMMETRIC)) j++
-        return if (j >= text.length || text[j].isWhitespace()) j else null
-    }
+    fun endAfter(i: Int): Int? = sentenceEndAfter(text, i)
     var start = 0
     var i = index - 1
     while (i >= 0) {
@@ -462,7 +571,8 @@ fun docTextWithin(texts: List<String?>, range: DocRange): Triple<String, Int, In
  * Türkçede i ile ı ayrı harf: "dış" ile "diş", "kir" ile "Kır" ayrı
  * kelimeler. Bu yüzden İ → i, ı → ı kalıyor; noktasız büyük I ise hem
  * Türkçe "Işık"taki ı hem İngilizce "It"teki i olabildiği için olduğu gibi
- * ('I') bırakılıyor ve karşılaştırmada ([sameFolded]) ikisine de uyuyor.
+ * ('I') bırakılıyor ve karşılaştırmada ([sameFolded]) ikisine de uyuyor;
+ * bütünü büyük harfli kelimede ise [foldText] onu ı yapıyor.
  */
 fun foldChar(c: Char): Char = when {
     c == 'İ' -> 'i'
@@ -471,7 +581,25 @@ fun foldChar(c: Char): Char = when {
     else -> c.lowercaseChar()
 }
 
-fun foldText(text: String): String = buildString(text.length) { text.forEach { append(foldChar(it)) } }
+fun foldText(text: String): String {
+    val out = CharArray(text.length) { foldChar(text[it]) }
+    // Bütünü büyük harfle yazılmış kelimede (en az iki harf) I noktasız ı:
+    // Türkçe büyük yazıda i için İ kullanılıyor. «DIŞ» başlığı «diş» kaydına
+    // ekleniyor, kart başlığı kutudakinden başka bir kelime oluyordu.
+    // Baş harfteki I ("Işık", "In") belirsiz kalıyor. Bedeli: İngilizce büyük
+    // harfli "DISH" artık "dish" ile eşleşmiyor (yanlış birleşme yerine ayrı kayıt).
+    var i = 0
+    while (i < text.length) {
+        if (!text[i].isLetter()) { i++; continue }
+        var j = i
+        while (j < text.length && text[j].isLetter()) j++
+        if (j - i >= 2 && (i until j).all { text[it].isUpperCase() }) {
+            for (k in i until j) if (text[k] == 'I') out[k] = 'ı'
+        }
+        i = j
+    }
+    return String(out)
+}
 
 /** Katlanmış iki harf aynı mı: 'I' hem i hem ı ile eşleşir, i ile ı birbiriyle eşleşmez. */
 private fun foldedEq(a: Char, b: Char): Boolean =
@@ -496,6 +624,20 @@ fun sameFolded(a: String, b: String): Boolean = a.length == b.length && matchesA
  * kaldırılamıyor, rengi değişince ikinci kayıt açılıyordu.
  */
 fun sameHighlight(a: String, b: String): Boolean = sameFolded(highlightKey(a), highlightKey(b))
+
+/**
+ * Depoda [title]'ın kaydı: önce anahtarı birebir aynı olan, sonra I'yı
+ * Türkçe okuyunca (ı) birebir olan, en son [sameHighlight] kuralıyla ilk
+ * uyan. Baş harfteki I iki kayda birden uyabiliyor ("Işık" hem "ışık" hem
+ * "işık"); hangisine ekleneceği liste sırasına kalmasın.
+ */
+fun <T> Iterable<T>.findHighlight(title: String, titleOf: (T) -> String): T? {
+    val key = highlightKey(title)
+    val dotless = key.replace('I', 'ı')
+    return firstOrNull { highlightKey(titleOf(it)) == key }
+        ?: firstOrNull { highlightKey(titleOf(it)) == dotless }
+        ?: firstOrNull { sameHighlight(titleOf(it), title) }
+}
 
 /** Renk haritasında [word]'ün kaydı; anahtar birebir değilse [sameHighlight] kuralıyla. */
 fun <T> Map<String, T>.markFor(word: String): T? {
@@ -598,6 +740,8 @@ fun <T> markRanges(
     texts: List<String?>,
     marks: Map<String, T>,
     places: Map<String, List<DocRange>> = emptyMap(),
+    /** Kendi rengi olan yerler ([placeColorsInChapter]); yoksa kaydın rengi. */
+    placeColors: Map<String, Map<DocRange, T>> = emptyMap(),
 ): List<List<MarkSpan<T>>> {
     val out = List(texts.size) { mutableListOf<MarkSpan<T>>() }
     if (marks.isEmpty()) return out
@@ -632,7 +776,8 @@ fun <T> markRanges(
                 all.filter { it.start.para == place.start.para }
                     .minByOrNull { kotlin.math.abs(it.start.offset - place.start.offset) }
             }
-            hit?.let { paint(it, value, key, place) }
+            val own = placeColors[rawKey]?.get(place) ?: placeColors[key]?.get(place) ?: value
+            hit?.let { paint(it, own, key, place) }
         }
     }
     return out.map { list -> list.distinct().sortedByDescending { it.key.length } }
@@ -647,8 +792,18 @@ fun <T> markRanges(
  * hemen sonunda biten işaret alınıyor (seçimin üstüne dokunma da öyle).
  */
 fun <T> markAt(spans: List<MarkSpan<T>>, offset: Int): MarkSpan<T>? =
-    spans.filter { offset in it.range }.minByOrNull { it.key.length }
-        ?: spans.filter { offset == it.range.last + 1 }.minByOrNull { it.key.length }
+    topmostShortest(spans.filter { offset in it.range })
+        ?: topmostShortest(spans.filter { offset == it.range.last + 1 })
+
+/**
+ * En kısa işaret; eşit uzunluktakilerden listede sonraki. Boyama listedeki
+ * sırayla ekleniyor, sonraki üstte görünüyor; eskiden ilki (alttaki) seçilip
+ * kesişen iki eşit uzun işarette görünen renk yerine alttaki açılıyordu.
+ */
+private fun <T> topmostShortest(spans: List<MarkSpan<T>>): MarkSpan<T>? {
+    val shortest = spans.minOfOrNull { it.key.length } ?: return null
+    return spans.last { it.key.length == shortest }
+}
 
 /**
  * Kutudaki "şu anki renk": seçilen yer gerçekten bu renkle işaretliyse.
@@ -664,11 +819,16 @@ fun <T> markForPlace(
     places: Map<String, List<String>>,
     word: String,
     place: String?,
+    /** Yerin kendi rengi (ham yerden, [HighlightRef.placeColor]); yoksa kaydın rengi. */
+    placeColor: (String) -> T? = { null },
 ): T? {
     val value = colors.markFor(word) ?: return null
     if (place == null) return value
     val stored = places.markFor(word).orEmpty()
-    return if (stored.isEmpty() || place in stored) value else null
+    if (stored.isEmpty()) return value
+    val body = HighlightRef.placeBody(place)
+    val raw = stored.firstOrNull { HighlightRef.placeBody(it) == body } ?: return null
+    return placeColor(raw) ?: value
 }
 
 /**
@@ -683,8 +843,10 @@ fun encodePlace(chapter: Int, range: DocRange): String =
 
 /** [encodePlace]'in tersi; bozuk kayıtta null. */
 fun decodePlace(raw: String): Pair<Int, DocRange>? {
-    val chapter = raw.substringBefore(':', "").toIntOrNull() ?: return null
-    val body = raw.substringAfter(':')
+    // Yerin kendi rengi ekli olabilir ("…@BLUE", HighlightRef.placeColor).
+    val bare = HighlightRef.placeBody(raw)
+    val chapter = bare.substringBefore(':', "").toIntOrNull() ?: return null
+    val body = bare.substringAfter(':')
     fun pos(s: String): DocPos? {
         val p = s.substringBefore('.', "").toIntOrNull() ?: return null
         val o = s.substringAfter('.').toIntOrNull() ?: return null
@@ -704,8 +866,22 @@ fun decodePlace(raw: String): Pair<Int, DocRange>? {
  */
 fun placesInChapter(byKey: Map<String, List<String>>, chapter: Int): Map<String, List<DocRange>> =
     byKey.filterValues { it.isNotEmpty() }.mapValues { (_, raws) ->
-        raws.mapNotNull(::decodePlace).filter { it.first == chapter }.map { it.second }
+        raws.mapNotNull(::decodePlace).filter { it.first == chapter }.map { it.second }.distinct()
     }
+
+/**
+ * Kendi rengi olan yerler: anahtar → (yer → renk). Eki olmayan yer haritada
+ * yok; o yer kaydın rengiyle boyanıyor. Aynı metin iki yerde iki renkle
+ * işaretlenebilsin diye ([HighlightRef.placeColor]).
+ */
+fun placeColorsInChapter(byKey: Map<String, List<String>>, chapter: Int): Map<String, Map<DocRange, HighlightColor>> =
+    byKey.mapValues { (_, raws) ->
+        raws.mapNotNull { raw ->
+            val color = HighlightRef.placeColor(raw) ?: return@mapNotNull null
+            val (ch, range) = decodePlace(raw) ?: return@mapNotNull null
+            if (ch == chapter) range to color else null
+        }.toMap()
+    }.filterValues { it.isNotEmpty() }
 
 /**
  * Uzun metnin ortasını kısaltır: iki ucu da görünsün.

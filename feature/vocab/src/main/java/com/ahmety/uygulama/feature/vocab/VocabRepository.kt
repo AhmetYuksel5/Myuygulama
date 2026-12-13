@@ -398,7 +398,7 @@ class VocabRepository @Inject constructor(
 
     private companion object {
         /** Kelime destesine düşen işaretleme renkleri. */
-        val STUDIED_COLORS = setOf(HighlightColor.BLUE, HighlightColor.RED)
+        val STUDIED_COLORS = HighlightRef.STUDIED_COLORS
     }
 }
 

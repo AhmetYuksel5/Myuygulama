@@ -102,26 +102,30 @@ class VerifierTextStorageV2Test {
     }
 
     /**
-     * Aynı metnin iki yeri iki farklı renkle işaretlenemiyor: kayıt metin
-     * başına bir tane, renk kaynağın içinde tek. İkinci yeri MAVİ yapınca
-     * birinci (SARI) yer de mavi boyanıyor.
+     * Aynı metnin iki yeri iki farklı renkle: ikinci yeri MAVİ yapmak birinci
+     * (SARI) yeri değiştirmiyor. (Eskiden bu test hatayı belgeliyordu: renk
+     * metne bağlıydı ve ilk yer de mavi boyanıyordu.)
      */
     @Test
-    fun hata_tekrarlananKelime_ikinciRenkIlkYeriDeBoyar() {
+    fun tekrarlananKelime_ikinciRenkIlkYeriDegistirmez() {
         val p = "o geldi, o gitti."
         val t = listOf<String?>(p)
         val a = DocRange(DocPos(0, 0), DocPos(0, 1))
         val bStart = at(p, "o gitti", 0)
         val b = DocRange(DocPos(0, bStart), DocPos(0, bStart + 1))
-        // BookRepository.setHighlight'ın yaptığı: base yeni renkle, yerler birleşiyor.
+        // BookRepository.setHighlight'ın yaptığı.
         val first = HighlightRef.withPlaces(HighlightRef.encode(HighlightRef.KIND_BOOK, 1, HighlightColor.YELLOW), listOf(encodePlace(0, a)))
-        val second = HighlightRef.withPlaces(
-            HighlightRef.encode(HighlightRef.KIND_BOOK, 1, HighlightColor.BLUE),
-            HighlightRef.places(first) + encodePlace(0, b),
-        )
+        val second = HighlightRef.sourceAfterMarking(first, encodePlace(0, b), HighlightColor.BLUE)
         val key = highlightKey("o")
-        val marks = markRanges(t, mapOf(key to HighlightRef.color(second)!!), placesInChapter(mapOf(key to HighlightRef.places(second)), 0))[0]
-        assertEquals(HighlightColor.BLUE, markAt(marks, 0)!!.value) // kullanıcı SARI bırakmıştı
+        val raw = mapOf(key to HighlightRef.places(second))
+        val marks = markRanges(
+            t,
+            mapOf(key to HighlightRef.color(second)!!),
+            placesInChapter(raw, 0),
+            com.ahmety.uygulama.core.designsystem.placeColorsInChapter(raw, 0),
+        )[0]
+        assertEquals(HighlightColor.YELLOW, markAt(marks, 0)!!.value)
+        assertEquals(HighlightColor.BLUE, markAt(marks, bStart)!!.value)
     }
 
     @Test
@@ -171,16 +175,19 @@ class VerifierTextStorageV2Test {
         val r = shown(listOf(p), DocPos(0, i), DocPos(0, i + 1))
         assertEquals("الكِتَابُ", docText(listOf(p), r))
         val two = shown(listOf(p), DocPos(0, at(p, "أَيْنَ", 1)), DocPos(0, i))
-        // ؟ kapanıştan önce: saran çift kuralı uymuyor, "hiçbiri" (dengeli).
-        assertEquals("أَيْنَ الكِتَابُ", saveAndRedraw(listOf(p), two, HighlightColor.BLUE))
+        // ؟ artık cümle sonu: seçim tırnağın içindeki cümlenin başından
+        // başladığı için soru işareti alınıyor, ardından saran tırnak çifti
+        // ("ikisi ya da hiçbiri"; Latin yazıdaki “Where is the book?” ile aynı).
+        // Eskiden ؟ cümle sonu sayılmadığı için beklenti tırnaksızdı.
+        assertEquals("«أَيْنَ الكِتَابُ؟»", saveAndRedraw(listOf(p), two, HighlightColor.BLUE))
     }
 
-    /** Arapça soru işareti (؟) cümle sonu sayılmıyor: üçlü dokunuş iki cümleyi birden alıyor. */
+    /** Arapça soru işareti (؟) cümle sonu (eskiden bu test hatayı belgeliyordu). */
     @Test
-    fun hata_arapcaSoruIsareti_cumleyiBitirmiyor() {
+    fun arapcaSoruIsareti_cumleyiBitirir() {
         val p = "ما اسمك؟ اسمي أحمد."
         val s = sentenceAt(p, 1)!!
-        assertEquals(p, p.substring(s.first, s.last + 1)) // beklenen: "ما اسمك؟"
+        assertEquals("ما اسمك؟", p.substring(s.first, s.last + 1))
     }
 
     /**
@@ -189,7 +196,7 @@ class VerifierTextStorageV2Test {
      * kutu onu işaretsiz sayıyor ve "kaldır" hiçbir şey silmiyor.
      */
     @Test
-    fun hata_pdfSayfaIsareti_metinGorunumundeBoyaliAmaKutudaIsaretsiz() {
+    fun pdfSayfaIsareti_metinGorunumundeBoyaliVeKaldirilabilir() {
         val page3 = "Bu sayfada kelime geçiyor."
         val mark = PdfTextMark(
             key = highlightKey("kelime"),
@@ -203,20 +210,24 @@ class VerifierTextStorageV2Test {
         assertNotNull("3. sayfada boyalı", tapped)
         // openMark: anchor null → lastPlace = whole.
         val place = encodePlace(3, tapped!!.anchor ?: tapped.whole)
-        assertNull(pdfTextCurrent(listOf(mark), "kelime", place)) // kutu: işaretsiz
+        // Eskiden kutu işaretsiz gösteriyor, kaldır hiçbir şey yapmıyordu.
+        assertEquals(HighlightColor.RED, pdfTextCurrent(listOf(mark), "kelime", place))
         val source = HighlightRef.withPlaces(
             HighlightRef.encodeSpot(HighlightRef.encode(HighlightRef.KIND_BOOK, 1, HighlightColor.RED), 3, 0f, 0f, 1f, 1f),
             mark.places,
         )
-        assertEquals(source, HighlightRef.sourceAfterRemoving(source, place)) // kaldır: değişiklik yok
+        val after = HighlightRef.sourceAfterRemoving(source, place)!!
+        assertNull(HighlightRef.spot(after)) // sayfa işareti gitti
+        assertEquals(mark.places, HighlightRef.places(after)) // 5. sayfadaki metin yeri kaldı
     }
 
     /**
-     * Kısaltma listesinde sık Türkçe kelimeler var ("der", "gör", "av", "no",
-     * "s", "c"): bu kelimeyle biten cümlede üçlü dokunuş sonraki cümleyi de alıyor.
+     * Sıradan kelimeler ("der", "gör", "av") ve "Plan B." cümleyi bitiriyor
+     * (eskiden bu test hatayı belgeliyordu: kısaltma sayılıp sonraki cümle
+     * de alınıyordu).
      */
     @Test
-    fun hata_kisaltmaListesi_derGorAv_cumleyiBitirmiyor() {
+    fun kisaltmaListesi_derGorAv_cumleyiBitirir() {
         listOf(
             "Herkes böyle der. Ben inanmam.",
             "Gidip kendin gör. Sonra konuşuruz.",
@@ -224,7 +235,7 @@ class VerifierTextStorageV2Test {
             "Plan B. Sonra ne olacak?",
         ).forEach { p ->
             val s = sentenceAt(p, 1)!!
-            assertEquals(p, p.substring(s.first, s.last + 1)) // beklenen: ilk cümle
+            assertEquals(p.substring(0, p.indexOf(". ") + 1), p.substring(s.first, s.last + 1))
         }
     }
 }
