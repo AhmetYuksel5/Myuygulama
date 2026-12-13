@@ -453,9 +453,7 @@ class VerifierV3GesturesTest {
             val occ = DocRange(DocPos(0, t.indexOf("kelime")), DocPos(0, t.indexOf("kelime") + 6))
             // Metin görünümünde 5. sayfada.
             repo.mark("kelime", textColor, encodePlace(5, occ))
-            val marks = repo.entries.map { e ->
-                PdfTextMark(highlightKey(e.title), HighlightRef.color(e.source)!!, HighlightRef.places(e.source), HighlightRef.spot(e.source)?.page)
-            }
+            val marks = repo.entries.mapNotNull { e -> pdfTextMarkOf(e.title, e.source) }
             for (page in listOf(3, 5, 6)) {
                 val pm = pdfTextMarksFor(marks, page)
                 val s = Sel(pageText)

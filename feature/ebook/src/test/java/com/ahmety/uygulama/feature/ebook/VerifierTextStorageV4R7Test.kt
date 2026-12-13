@@ -301,16 +301,14 @@ class VerifierTextStorageV4R7Test {
         val before = paint(sel, repo).flatten().size
         // setPassage(word, passage = false) birebir:
         val e = repo.entries.single()
-        val kind = HighlightRef.kind(e.source) ?: HighlightRef.KIND_BOOK
-        val sourceId = HighlightRef.sourceId(e.source)!!
-        e.source = HighlightRef.encode(kind, sourceId, HighlightColor.BLUE)
+        e.source = HighlightRef.withPen(e.source, HighlightColor.BLUE)
         val after = paint(sel, repo).flatten()
         val problems = mutableListOf<String>()
         if (before != 1) problems += "önce $before yer boyalı «$text»"
         if (after.size != 1) problems += "kart rengi değişince ${after.size} yer boyanıyor (yalnız seçilen 1 yer olmalı): ${after.map { it.whole }}"
         // PDF sayfa işareti de düşüyor.
         val pdf = HighlightRef.encodeSpot(HighlightRef.encode(HighlightRef.KIND_BOOK, 3, HighlightColor.BLUE), 4, 0.1f, 0.1f, 0.2f, 0.2f)
-        val rewritten = HighlightRef.encode(HighlightRef.kind(pdf)!!, HighlightRef.sourceId(pdf)!!, HighlightColor.RED)
+        val rewritten = HighlightRef.withPen(pdf, HighlightColor.RED)
         if (HighlightRef.spot(rewritten) == null) problems += "PDF sayfa işareti setPassage sonrası kayboluyor"
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
@@ -323,9 +321,13 @@ class VerifierTextStorageV4R7Test {
     @Test
     fun kelimeModulu_iVeI_birlesmemeli() {
         val problems = mutableListOf<String>()
-        if ("diş".trim().equals("dış", ignoreCase = true)) problems += "deleteWord(\"dış\") \"diş\" kaydını da siliyor (equals ignoreCase)"
-        if ("kir".equals("Kır", ignoreCase = true)) problems += "deleteWord(\"Kır\") \"kir\" kaydını da siliyor"
-        if ("DIŞ".lowercase() == "diş") problems += "deleteWords/kart listesi: \"DIŞ\" (dış) ile \"diş\" aynı anahtar (lowercase)"
+        // VocabRepository kart işlemleri (deleteWord/setPassage/renameWord/addWord)
+        // sameCardKey, deleteWords ve kart listesi highlightKey ile eşleştiriyor.
+        val same: (String, String) -> Boolean = { a, b -> com.ahmety.uygulama.core.designsystem.sameCardKey(a, b) }
+        if (same("diş", "dış")) problems += "deleteWord(\"dış\") \"diş\" kaydını da siliyor"
+        if (same("kir", "Kır")) problems += "deleteWord(\"Kır\") \"kir\" kaydını da siliyor"
+        if (highlightKey("DIŞ") == highlightKey("diş")) problems += "deleteWords/kart listesi: \"DIŞ\" (dış) ile \"diş\" aynı anahtar"
+        if (!same("DIŞ", "dış") || !same("KIR", "kır") || !same("İstanbul", "istanbul")) problems += "aynı kelimenin büyük yazımı ayrı kart"
         // Okuyucunun kuralı ayırıyor:
         if (com.ahmety.uygulama.core.designsystem.sameHighlight("dış", "diş")) problems += "okuyucu da birleştiriyor"
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
@@ -346,7 +348,7 @@ class VerifierTextStorageV4R7Test {
         // setPdfHighlight: var olan kayıtta yerler kendi renkleriyle korunuyor.
         val spot = HighlightRef.encodeSpot(HighlightRef.encode(HighlightRef.KIND_BOOK, 3, HighlightColor.BLUE), 3, 0.1f, 0.1f, 0.2f, 0.2f)
         src = HighlightRef.withPlaces(spot, HighlightRef.places(HighlightRef.recolored(src!!, HighlightColor.BLUE)))
-        val marks = listOf(PdfTextMark(highlightKey("kelime"), HighlightRef.color(src)!!, HighlightRef.places(src), HighlightRef.spot(src)?.page))
+        val marks = listOfNotNull(pdfTextMarkOf("kelime", src))
         val pm = pdfTextMarksFor(marks, 3)
         val spans = com.ahmety.uygulama.core.designsystem.markRanges(page, pm.colors, pm.places, pm.placeColors)[0]
         val problems = mutableListOf<String>()

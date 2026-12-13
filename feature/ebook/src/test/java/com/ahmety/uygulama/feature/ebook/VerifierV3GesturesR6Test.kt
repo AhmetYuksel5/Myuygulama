@@ -344,10 +344,22 @@ class VerifierV3GesturesR6Test {
         val painted = markRanges(page, pm.colors, pm.places, pm.placeColors).flatten().map { it.whole }
         val first = DocRange(DocPos(0, 0), DocPos(0, 5))
         val problems = mutableListOf<String>()
-        if (first !in painted) problems += "sayfa görünümünde işaretli baştaki 'Kitap' metin görünümünde boyasız: $painted"
+        // Metin görünümü sayfa görünümü işaretinin hangi geçişte olduğunu
+        // bilmiyor (metin yeri bağlı değil); o sayfada metin yeri varken
+        // bütün geçişleri boyamak hiç işaretlenmemiş kelimeleri boyardı
+        // (VerifierTextStorageV4R7Test.pdf_metinYeriKaldirinca_…: yalnız sarı).
+        // Yalnız metin yeri boyalı; sayfa işareti sayfa görünümünde.
+        if (painted != listOf(bottom)) problems += "metin görünümünde yalnız metin yeri boyalı olmalı: $painted"
+        if (first in painted) problems += "bilinmeyen geçiş boyandı"
         // 3) Sondakini kaldır: sayfa görünümündeki baştaki işaret kalmalı.
         val after = HighlightRef.sourceAfterRemoving(src, textPlace)
         if (after == null || HighlightRef.spot(after) == null) problems += "metin yeri kaldırılınca sayfa görünümü işareti de silindi: $after"
+        // Kaldırılan sondaki "kitap" metin görünümünde boyalı kalmıyor.
+        after?.let { a ->
+            val pm2 = pdfTextMarksFor(listOfNotNull(pdfTextMarkOf("Kitap", a)), 3)
+            val left = markRanges(page, pm2.colors, pm2.places, pm2.placeColors).flatten()
+            if (left.isNotEmpty()) problems += "kaldırınca boyalı kalan: ${left.map { it.whole }}"
+        }
         if (problems.isNotEmpty()) fail(problems.joinToString("\n"))
     }
 

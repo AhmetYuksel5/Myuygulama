@@ -49,6 +49,22 @@ data class PdfSpot(
     val right: Float,
     val bottom: Float,
     val lines: List<PdfRect> = listOf(PdfRect(left, top, right, bottom)),
+    /** İşaretin kendi rengi; null ise kaydın rengi. */
+    val color: HighlightColor? = null,
+    /**
+     * Metin görünümünde aynı sayfadaki bir metin yeri kaldırılınca işaret
+     * metin görünümünde artık metne göre boyanmıyor (sayfa görünümünde
+     * duruyor). Yoksa kaldırılan kelime ve sayfadaki öteki geçişler boyalı
+     * kalıyordu.
+     */
+    val textHidden: Boolean = false,
+    /**
+     * Sayfa görünümünde işaretlenen kelimenin metin görünümündeki yeri
+     * (biliniyorsa; [HighlightRef.placeBody] biçiminde). Aynı yer kaydın
+     * yerlerinde de duruyor: metin görünümünde o geçiş boyanıyor, oradan
+     * kaldırılınca sayfa işareti de gidiyor.
+     */
+    val link: String? = null,
 ) {
     fun contains(x: Float, y: Float): Boolean = lines.any { it.contains(x, y) }
     val area: Float get() = lines.sumOf { it.area.toDouble() }.toFloat()
@@ -153,12 +169,33 @@ object HighlightRef {
     fun encodeSpot(source: String, page: Int, lines: List<PdfRect>): String =
         "$source;$SPOT_KEY=$page:" + lines.joinToString("|") { "${it.left},${it.top},${it.right},${it.bottom}" }
 
-    /** Sayfa numarası ve dikdörtgen; işaret PDF'ten değilse null. */
-    fun spot(source: String?): PdfSpot? {
-        val raw = source?.substringAfter("$SPOT_KEY=", "")
-            ?.substringBefore(';')
-            ?.takeIf { it.isNotBlank() }
-            ?: return null
+    /** İlk sayfa işareti; işaret PDF'ten değilse null. */
+    fun spot(source: String?): PdfSpot? = spots(source).firstOrNull()
+
+    /**
+     * Kaydın bütün sayfa işaretleri (`yer=` alanları).
+     *
+     * Kayıt metin başına bir tane ama aynı kelime PDF'in birkaç sayfasında
+     * sayfa görünümünde işaretlenebiliyor; eskiden tek `yer=` vardı ve ikinci
+     * sayfadaki işaret birincisini sessizce siliyordu. Biçim:
+     * `yer=<sayfa>:<l,t,r,b|…>[@RENK][~<metin yeri>][!]` (`!` metin
+     * görünümünde gizli, [PdfSpot.textHidden]).
+     */
+    fun spots(source: String?): List<PdfSpot> =
+        source?.split(';')
+            ?.filter { it.startsWith("$SPOT_KEY=") }
+            ?.mapNotNull { parseSpot(it.removePrefix("$SPOT_KEY=")) }
+            .orEmpty()
+
+    private fun parseSpot(field: String): PdfSpot? {
+        var raw = field.takeIf { it.isNotBlank() } ?: return null
+        val hidden = raw.endsWith('!')
+        if (hidden) raw = raw.dropLast(1)
+        val link = raw.substringAfter('~', "").takeIf { it.isNotEmpty() }
+        raw = raw.substringBefore('~')
+        val color = raw.substringAfter('@', "").takeIf { it.isNotEmpty() }
+            ?.let { runCatching { HighlightColor.valueOf(it) }.getOrNull() }
+        raw = raw.substringBefore('@')
         val page = raw.substringBefore(':').toIntOrNull() ?: return null
         // Eski kayıtlarda tek dikdörtgen var; yenilerde "|" ile satırlar.
         val lines = raw.substringAfter(':').split('|').map { rect ->
@@ -175,7 +212,102 @@ object HighlightRef {
             lines.maxOf { it.right },
             lines.maxOf { it.bottom },
             lines,
+            color,
+            hidden,
+            link,
         )
+    }
+
+    private fun spotField(spot: PdfSpot): String = buildString {
+        append(SPOT_KEY).append('=').append(spot.page).append(':')
+        append(spot.lines.joinToString("|") { "${it.left},${it.top},${it.right},${it.bottom}" })
+        spot.color?.let { append('@').append(it.name) }
+        spot.link?.let { append('~').append(placeBody(it)) }
+        if (spot.textHidden) append('!')
+    }
+
+    /** [source]'un sayfa işaretlerini [spots] yapar (boşsa alan kalmaz). */
+    fun withSpots(source: String, spots: List<PdfSpot>): String {
+        val rest = source.split(';').filterNot { it.startsWith("$SPOT_KEY=") }.joinToString(";")
+        return (listOf(rest) + spots.map(::spotField)).joinToString(";")
+    }
+
+    /** Sayfa işaretinin görünen rengi: kendi rengi, yoksa kaydın rengi. */
+    fun spotColor(source: String?, spot: PdfSpot): HighlightColor? = spot.color ?: color(source)
+
+    /**
+     * Metin görünümünde metne göre boyanan sayfa işaretleri: sayfa → renk.
+     * Metin yeri bilinen ([PdfSpot.link]) işaret o yerle boyanıyor, gizlenmiş
+     * olan hiç boyanmıyor; ikisi de burada yok.
+     */
+    fun textSpotPages(source: String?): Map<Int, HighlightColor> {
+        val out = LinkedHashMap<Int, HighlightColor>()
+        spots(source).filter { it.link == null && !it.textHidden }.forEach { spot ->
+            spotColor(source, spot)?.let { out.putIfAbsent(spot.page, it) }
+        }
+        return out
+    }
+
+    /**
+     * Sayfa görünümünde işaretleme sonrası kaynak: [base] yeni rengi ve
+     * türünü taşıyor (`book:12;color=BLUE`), [existing] var olan kayıt.
+     *
+     * Var olan yerler ve öteki sayfa işaretleri görünen renkleriyle kalıyor;
+     * eskiden yeni işaret kaynağı baştan yazıyor, başka sayfadaki sayfa
+     * işareti sessizce düşüyordu. Aynı işarete yeniden basmak (aynı sayfa,
+     * örtüşen dikdörtgen ya da aynı metin yeri) onu yeniliyor, ikinci bir
+     * işaret açmıyor. [link] kelimenin metin görünümündeki yeri (biliniyorsa).
+     */
+    fun sourceAfterMarkingSpot(
+        existing: String?,
+        base: String,
+        page: Int,
+        lines: List<PdfRect>,
+        link: String? = null,
+    ): String {
+        val color = color(base) ?: return base
+        val linkBody = link?.let(::placeBody)
+        val fresh = PdfSpot(
+            page,
+            lines.minOf { it.left },
+            lines.minOf { it.top },
+            lines.maxOf { it.right },
+            lines.maxOf { it.bottom },
+            lines,
+            link = linkBody,
+        )
+        val old = existing?.takeIf { color(it) != null }
+        if (old == null) {
+            val s = withSpots(base, listOf(fresh))
+            return if (linkBody == null) s else withPlaces(s, listOf(linkBody))
+        }
+        val replaced = spots(old).filter { sameSpot(it, fresh) }
+        val recolored = recolored(old, color)
+        val kept = spots(recolored).filterNot { sameSpot(it, fresh) }
+        // Yenilenen işaretin metin yeri artık başka yerdeyse eskisi gidiyor.
+        val staleLinks = replaced.mapNotNull { it.link }.filter { it != linkBody }.toSet()
+        val placesLeft = places(recolored).filterNot { placeBody(it) in staleLinks || placeBody(it) == linkBody }
+        val newPlaces = if (linkBody == null) placesLeft else placesLeft + linkBody
+        val marked = withSpots(withPlaces(recolored, newPlaces), kept + fresh)
+        // Kaydın rengi görünen renklerden seçiliyor: başka sayfada mavi işaret
+        // dururken buraya sarı koymak kelimeyi çalışmadan düşürüyordu.
+        val target = entryColorFor(visibleColors(marked), color, color(old)) ?: color
+        return if (target == color) marked else recolored(marked, target)
+    }
+
+    /** Aynı sayfa işareti mi: aynı metin yeri ya da aynı sayfada örtüşen satırlar. */
+    private fun sameSpot(a: PdfSpot, b: PdfSpot): Boolean {
+        if (a.page != b.page) return false
+        if (a.link != null && a.link == b.link) return true
+        return a.lines.any { x -> b.lines.any { y -> overlapsMostly(x, y) } }
+    }
+
+    private fun overlapsMostly(a: PdfRect, b: PdfRect): Boolean {
+        val w = minOf(a.right, b.right) - maxOf(a.left, b.left)
+        val h = minOf(a.bottom, b.bottom) - maxOf(a.top, b.top)
+        if (w <= 0f || h <= 0f) return false
+        val smaller = minOf(a.area, b.area)
+        return smaller <= 0f || w * h >= smaller / 2
     }
 
     private const val SPOT_KEY = "yer"
@@ -222,45 +354,75 @@ object HighlightRef {
         val body = placeBody(place)
         val known = places(source)
         val bodies = known.map(::placeBody)
+        val spots = spots(source)
         if (body in bodies) {
             val rest = known.filterIndexed { i, _ -> bodies[i] != body }
-            val left = withPlaces(source, rest)
-            // O sayfadaki son metin yeri gidince sayfa işareti metin
-            // görünümünde metne göre boyanmaya başlıyordu: kaldırılan kelime
-            // boyalı kalıyor, sayfadaki öteki geçişleri de boyanıyordu. Metin
-            // görünümünde o sayfada görünen işaret artık hiç kalmamalı; sayfa
-            // işareti de onunla gidiyor.
-            if (spotShownAt(left, body)) return sourceAfterRemovingSpot(left)
-            if (rest.isEmpty() && spot(source) == null) return null
-            return normalized(left)
+            val page = placePage(body)
+            // Bu yerin kendisi olan sayfa işareti (metin yeri biliniyor) onunla
+            // gidiyor. Aynı sayfadaki öteki sayfa işaretleri başka bir geçişte
+            // olabilir: kalıyorlar, ama o sayfada metin yeri kalmadıysa metin
+            // görünümünde metne göre boyanmıyorlar (kaldırılan kelime boyalı
+            // kalmasın). Eskiden kayıt ya da sayfa işareti bütünüyle siliniyor,
+            // sayfa görünümündeki başka bir kelimenin işareti ve kartı gidiyordu.
+            var kept = spots.filterNot { it.link != null && placeBody(it.link) == body }
+            if (rest.none { placePage(it) == page }) {
+                kept = kept.map { if (it.page == page && it.link == null) it.copy(textHidden = true) else it }
+            }
+            if (rest.isEmpty() && kept.isEmpty()) return null
+            return normalized(withSpots(withPlaces(source, rest), kept))
         }
-        val spotPage = spot(source)?.page
-        if (spotPage == null) return if (known.isEmpty()) null else source
+        if (spots.isEmpty()) return if (known.isEmpty()) null else source
         if (!spotShownAt(source, body)) return source
-        return sourceAfterRemovingSpot(source)
+        // Metin görünümünde metne göre boyanan sayfa işaretine dokunup
+        // kaldırmak: o sayfadaki o işaret(ler) gidiyor, başka sayfadakiler ve
+        // metin yerleri kalıyor.
+        val page = placePage(body)
+        val kept = spots.filterNot { it.page == page && it.link == null && !it.textHidden }
+        if (known.isEmpty() && kept.isEmpty()) return null
+        return normalized(withSpots(source, kept))
     }
 
     /**
-     * Sayfa görünümündeki işareti kaldırır: metin görünümünde konmuş yerler
-     * varsa kayıt onlarla kalıyor (eskiden kayıt bütünüyle siliniyor, başka
-     * sayfadaki metin işaretleri de gidiyordu), yoksa kayıt silinir (null).
+     * Bütün sayfa işaretlerini (ve metin yeri onlara bağlı olanları) kaldırır:
+     * metin görünümünde konmuş yerler varsa kayıt onlarla kalıyor, yoksa
+     * kayıt silinir (null).
      */
     fun sourceAfterRemovingSpot(source: String?): String? {
         if (source == null) return null
-        if (places(source).isEmpty()) return null
-        val rest = source.split(';').filterNot { it.startsWith("$SPOT_KEY=") }.joinToString(";")
-        return normalized(rest)
+        return withoutSpots(source, spots(source))
     }
 
     /**
-     * Sayfa işareti metin görünümünde [place]'in sayfasında görünüyor mu:
-     * sayfası aynıysa ve o sayfada metin yeri yoksa (metin yeri varsa o
-     * sayfada yalnız metin yerleri boyanıyor).
+     * Sayfa görünümünde dokunulan işareti ([page] sayfasında, [lines]
+     * satırlarıyla örtüşen) kaldırır; başka sayfalardaki işaretler ve metin
+     * yerleri kalıyor. Eşleşen işaret yoksa kaynak aynen döner.
+     */
+    fun sourceAfterRemovingSpot(source: String?, page: Int, lines: List<PdfRect>): String? {
+        if (source == null) return null
+        if (lines.isEmpty()) return source
+        val probe = PdfSpot(page, 0f, 0f, 0f, 0f, lines)
+        val gone = spots(source).filter { sameSpot(it, probe) }
+        if (gone.isEmpty()) return source
+        return withoutSpots(source, gone)
+    }
+
+    private fun withoutSpots(source: String, gone: List<PdfSpot>): String? {
+        val links = gone.mapNotNull { it.link }.toSet()
+        val kept = spots(source).filterNot { it in gone }
+        val placesLeft = places(source).filterNot { placeBody(it) in links }
+        if (placesLeft.isEmpty() && kept.isEmpty()) return null
+        return normalized(withSpots(withPlaces(source, placesLeft), kept))
+    }
+
+    /**
+     * Sayfa işareti metin görünümünde [place]'in sayfasında metne göre
+     * görünüyor mu: o sayfada metin yeri bilinmeyen, gizlenmemiş bir sayfa
+     * işareti var ve o sayfada metin yeri yok (metin yeri varsa o sayfada
+     * yalnız metin yerleri boyanıyor).
      */
     fun spotShownAt(source: String?, place: String): Boolean {
-        val spotPage = spot(source)?.page ?: return false
         val page = placePage(place) ?: return false
-        return page == spotPage && places(source).none { placePage(it) == spotPage }
+        return page in textSpotPages(source) && places(source).none { placePage(it) == page }
     }
 
     private fun placePage(place: String): Int? = placeBody(place).substringBefore(':', "").toIntOrNull()
@@ -309,7 +471,29 @@ object HighlightRef {
     fun recolored(source: String, color: HighlightColor): String {
         val old = color(source)
         val known = places(source).map { placeBody(it) to (placeColor(it) ?: old) }
-        return withPlaces(withColor(source, color), known.map { (b, c) -> tagged(b, c, color) })
+        // Sayfa işaretleri de gördükleri renkte kalıyor (eksizler eski rengi ek olarak alıyor).
+        val spots = spots(source).map { it.copy(color = (it.color ?: old).takeIf { c -> c != color }) }
+        val placed = withPlaces(withColor(source, color), known.map { (b, c) -> tagged(b, c, color) })
+        return if (spots.isEmpty()) placed else withSpots(placed, spots)
+    }
+
+    /**
+     * Kalemi (mavi kelime / kırmızı ifade) [color] yapar; kelime kartının
+     * "bu bir ifade / bu bir kelime" düğmesi.
+     *
+     * Yalnız kalemin değiştirdiği değişiyor: kaydın rengi ve mavi/kırmızı
+     * görünen yerlerle sayfa işaretleri. Sarı/yeşil yerler, kayıtlı yerler ve
+     * PDF sayfa işaretleri olduğu gibi kalıyor. Eskiden kaynak
+     * `encode(tür, kimlik, renk)` ile baştan yazılıyordu: yerler düşüyor,
+     * kitaptaki işaret kelimenin her geçişine yayılıyordu.
+     */
+    fun withPen(source: String, color: HighlightColor): String {
+        val old = color(source)
+        fun pen(c: HighlightColor?) = if (c in STUDIED_COLORS) color else c
+        val known = places(source).map { placeBody(it) to pen(placeColor(it) ?: old) }
+        val spots = spots(source).map { it.copy(color = pen(it.color ?: old).takeIf { c -> c != color }) }
+        val placed = withPlaces(withColor(source, color), known.map { (b, c) -> tagged(b, c, color) })
+        return if (spots.isEmpty()) placed else withSpots(placed, spots)
     }
 
     /**
@@ -349,13 +533,22 @@ object HighlightRef {
      * rengi görünen renkle aynı kalsın.
      */
     private fun normalized(source: String): String {
-        if (spot(source) != null) return source
         val entry = color(source)
-        val effective = places(source).mapNotNull { placeColor(it) ?: entry }
-        val target = entryColorFor(effective.distinct(), entry) ?: return source
-        val tagged = places(source).any { placeColor(it) != null }
-        if (target == entry && (effective.distinct().size > 1 || !tagged)) return source
+        val target = entryColorFor(visibleColors(source), entry) ?: return source
+        if (target == entry) return source
         return recolored(source, target)
+    }
+
+    /**
+     * Kaydın göründüğü renkler: yerler ve sayfa işaretleri (metin görünümünde
+     * gizli olan da sayfa görünümünde duruyor). Sayfa işaretleri de sayılıyor:
+     * bir kayıt artık birkaç sayfada ayrı renkli işaret taşıyabiliyor ve kelime
+     * kartı en son konan işaretin rengini alırsa ekrandaki maviyle çelişiyordu.
+     */
+    private fun visibleColors(source: String): List<HighlightColor> {
+        val entry = color(source)
+        return (places(source).mapNotNull { placeColor(it) ?: entry } +
+            spots(source).mapNotNull { it.color ?: entry }).distinct()
     }
 
     /**
@@ -371,23 +564,41 @@ object HighlightRef {
      * - [place] yoksa (listeden) bütün yerler bu renge geçiyor.
      */
     fun sourceAfterMarking(source: String, place: String?, color: HighlightColor): String {
-        val spot = spot(source)
+        val spots = spots(source)
+        val spot = spots.firstOrNull()
         val known = places(source)
         if (place == null || (known.isEmpty() && spot == null)) {
-            return withPlaces(withColor(source, color), known.map(::placeBody))
+            val all = withPlaces(withColor(source, color), known.map(::placeBody))
+            return if (spots.isEmpty()) all else withSpots(all, spots.map { it.copy(color = null) })
         }
         val body = placeBody(place)
-        if (known.none { placeBody(it) == body } && spotShownAt(source, body)) {
-            return recolored(source, color)
-        }
         val entry = color(source)
+        if (known.none { placeBody(it) == body } && spotShownAt(source, body)) {
+            // Metin görünümünde metne göre boyanan sayfa işareti: yalnız o
+            // sayfadakinin rengi değişiyor, öteki sayfalardakiler kalıyor.
+            val page = placePage(body)
+            val r = recolored(source, color)
+            val repainted = withSpots(r, spots(r).map { if (it.page == page && it.link == null && !it.textHidden) it.copy(color = null) else it })
+            val target = entryColorFor(visibleColors(repainted), color, entry) ?: color
+            return if (target == color) repainted else recolored(repainted, target)
+        }
         val effective = known.map { placeBody(it) to (placeColor(it) ?: entry) }.toMutableList()
         val at = effective.indexOfFirst { it.first == body }
         if (at >= 0) effective[at] = body to color else effective += body to color
-        // Sayfa işareti kaydın rengini taşıyor, o değişmesin; yoksa kayıt
-        // görünen renklerden birini alıyor, önce son seçileni ([entryColorFor]).
-        val newEntry = if (spot != null) entry ?: color else entryColorFor(effective.mapNotNull { it.second }.distinct(), color, entry) ?: color
-        val rebuilt = withPlaces(withColor(source, newEntry), effective.map { (b, c) -> tagged(b, c, newEntry) })
+        // Metin yeri bilinen sayfa işareti bu yerin kendisi: rengi onunla
+        // değişiyor; öteki sayfa işaretleri gördükleri renkte kalıyor.
+        val spotColors = spots.map { if (it.link == body) color else (it.color ?: entry) }
+        // Kayıt, yerler ve sayfa işaretleri dahil görünen renklerden birini
+        // alıyor, önce son seçileni ([entryColorFor]). Eskiden sayfa işareti
+        // olan kayıt eski rengini koruyordu: tek mavi işaret metinde sarıya
+        // boyanınca kelime hiçbir yerde mavi görünmeden çalışmada kalıyordu.
+        val visible = (effective.mapNotNull { it.second } + spotColors.filterNotNull()).distinct()
+        val newEntry = entryColorFor(visible, color, entry) ?: color
+        val placed = withPlaces(withColor(source, newEntry), effective.map { (b, c) -> tagged(b, c, newEntry) })
+        val rebuilt = if (spots.isEmpty()) placed else withSpots(
+            placed,
+            spots.mapIndexed { i, s -> s.copy(color = spotColors[i]?.takeIf { c -> c != newEntry }) },
+        )
         return normalized(rebuilt)
     }
 

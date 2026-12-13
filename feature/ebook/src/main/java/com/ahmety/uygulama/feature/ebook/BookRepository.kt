@@ -482,23 +482,18 @@ class BookRepository @Inject constructor(
         right: Float,
         bottom: Float,
         lines: List<PdfRect> = emptyList(),
+        /** Kelimenin metin görünümündeki yeri, biliniyorsa. */
+        link: String? = null,
     ) {
         val trimmed = word.trim()
         if (trimmed.isEmpty()) return
         val base = HighlightRef.encode(HighlightRef.KIND_BOOK, bookId, color)
-        val source = if (lines.isNotEmpty()) {
-            HighlightRef.encodeSpot(base, page, lines)
-        } else {
-            HighlightRef.encodeSpot(
-                source = base,
-                page = page,
-                left = left,
-                top = top,
-                right = right,
-                bottom = bottom,
-            )
-        }
+        val rects = lines.ifEmpty { listOf(PdfRect(left, top, right, bottom)) }
         val existing = highlightsFor(bookId).findHighlight(trimmed) { it.title }
+        // Kural HighlightRef.sourceAfterMarkingSpot'ta: metin görünümünde
+        // kaydedilmiş yerler ve başka sayfalardaki sayfa işaretleri kendi
+        // renkleriyle korunuyor; eskiden ikinci sayfadaki işaret ilkini siliyordu.
+        val source = HighlightRef.sourceAfterMarkingSpot(existing?.source, base, page, rects, link)
         if (existing == null) {
             entryRepository.createEntry(
                 type = EntryType.HIGHLIGHT,
@@ -506,11 +501,8 @@ class BookRepository @Inject constructor(
                 body = context.trim(),
                 source = source,
             )
-        } else {
-            // Metin görünümünde kaydedilmiş yerler korunuyor; kendi renkleriyle
-            // (sayfadaki işaretin rengi değişince onlar boyanmasın).
-            val kept = existing.source?.let { HighlightRef.places(HighlightRef.recolored(it, color)) }.orEmpty()
-            entryRepository.updateSource(existing.id, HighlightRef.withPlaces(source, kept))
+        } else if (source != existing.source) {
+            entryRepository.updateSource(existing.id, source)
         }
     }
 
@@ -535,10 +527,11 @@ class BookRepository @Inject constructor(
      * de işaretliyse kayıt o yerlerle kalıyor; eskiden kayıt bütünüyle
      * siliniyor, metin görünümündeki işaretler de gidiyordu.
      */
-    suspend fun removePdfSpot(bookId: Long, word: String) {
+    suspend fun removePdfSpot(bookId: Long, word: String, page: Int, lines: List<PdfRect>) {
         val trimmed = word.trim()
         val existing = highlightsFor(bookId).findHighlight(trimmed) { it.title } ?: return
-        when (val next = HighlightRef.sourceAfterRemovingSpot(existing.source)) {
+        // Yalnız dokunulan sayfa işareti; kelimenin başka sayfalardaki işaretleri kalıyor.
+        when (val next = HighlightRef.sourceAfterRemovingSpot(existing.source, page, lines)) {
             null -> entryRepository.deleteEntry(existing.id)
             existing.source -> Unit
             else -> entryRepository.updateSource(existing.id, next)

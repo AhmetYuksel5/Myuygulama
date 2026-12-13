@@ -7,6 +7,7 @@ import com.ahmety.uygulama.core.ai.AiSettings
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WordInfo
 import com.ahmety.uygulama.core.database.repository.EntryRepository
+import com.ahmety.uygulama.core.designsystem.sameCardKey
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
@@ -242,7 +243,8 @@ class TextActionViewModel @Inject constructor(
         viewModelScope.launch {
             withContext(NonCancellable) {
                 val existing = entryRepository.observeByType(EntryType.HIGHLIGHT).first()
-                val already = existing.any { it.title.trim().equals(text, ignoreCase = true) }
+                // Türkçe ı/i ayrı ("dış" varken "diş" de eklenir); kart listesiyle aynı anahtar.
+                val already = existing.any { sameCardKey(it.title, text) }
                 if (!already) {
                     entryRepository.createEntry(
                         type = EntryType.HIGHLIGHT,

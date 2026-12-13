@@ -8,6 +8,8 @@ import com.ahmety.uygulama.core.database.repository.EntryRepository
 import com.ahmety.uygulama.core.database.repository.VocabProgressRepository
 import com.ahmety.uygulama.core.database.sync.ChangeRecorder
 import com.ahmety.uygulama.core.database.sync.Now
+import com.ahmety.uygulama.core.designsystem.highlightKey
+import com.ahmety.uygulama.core.designsystem.sameCardKey
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
@@ -116,7 +118,8 @@ class VocabRepository @Inject constructor(
                     isPassage = passage,
                 )
             }
-            .distinctBy { it.word.lowercase() }
+            // Türkçe ı/i ayrı: "dış" ile "diş" iki kart (lowercase ikisini birleştiriyordu).
+            .distinctBy { highlightKey(it.word) }
     }
 
     /**
@@ -136,7 +139,7 @@ class VocabRepository @Inject constructor(
     suspend fun deleteWord(word: VocabWord) {
         val target = word.word.trim()
         entryRepository.listByType(EntryType.HIGHLIGHT)
-            .filter { it.title.trim().equals(target, ignoreCase = true) }
+            .filter { sameCardKey(it.title, target) }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
             .forEach { entryRepository.deleteEntry(it.id) }
         forgetProgress(target)
@@ -156,7 +159,7 @@ class VocabRepository @Inject constructor(
         if (target.isBlank()) return false
 
         val already = entryRepository.listByType(EntryType.HIGHLIGHT)
-            .any { it.title.trim().equals(target, ignoreCase = true) }
+            .any { sameCardKey(it.title, target) }
         if (already) return false
 
         entryRepository.createEntry(
@@ -184,12 +187,12 @@ class VocabRepository @Inject constructor(
     suspend fun deleteWords(words: Collection<VocabWord>): Int {
         val targets = words.map { it.word.trim() }
             .filter { it.isNotBlank() }
-            .map { it.lowercase() }
+            .map { highlightKey(it) }
             .toSet()
         if (targets.isEmpty()) return 0
 
         entryRepository.listByType(EntryType.HIGHLIGHT)
-            .filter { it.title.trim().lowercase() in targets }
+            .filter { highlightKey(it.title) in targets }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
             .forEach { entryRepository.deleteEntry(it.id) }
 
@@ -208,10 +211,12 @@ class VocabRepository @Inject constructor(
     suspend fun renameWord(old: VocabWord, newText: String): Boolean {
         val target = newText.trim()
         val previous = old.word.trim()
-        if (target.isBlank() || target.equals(previous, ignoreCase = true)) return false
+        // Aynı kart anahtarı ("paris" → "Paris") değişiklik sayılmıyor; eskiden
+        // ignoreCase "dış" → "diş" düzeltmesini de değişiklik yok sayıyordu.
+        if (target.isBlank() || sameCardKey(target, previous)) return false
 
         entryRepository.listByType(EntryType.HIGHLIGHT)
-            .filter { it.title.trim().equals(previous, ignoreCase = true) }
+            .filter { sameCardKey(it.title, previous) }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
             .forEach { entryRepository.updateEntry(it.id, target, it.body) }
 
@@ -233,15 +238,16 @@ class VocabRepository @Inject constructor(
         val target = word.word.trim()
         val color = if (passage) HighlightColor.RED else HighlightColor.BLUE
         entryRepository.listByType(EntryType.HIGHLIGHT)
-            .filter { it.title.trim().equals(target, ignoreCase = true) }
+            .filter { sameCardKey(it.title, target) }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
             .forEach { entry ->
-                val kind = HighlightRef.kind(entry.source) ?: HighlightRef.KIND_BOOK
-                val sourceId = HighlightRef.sourceId(entry.source) ?: return@forEach
-                entryRepository.updateSource(
-                    entry.id,
-                    HighlightRef.encode(kind, sourceId, color),
-                )
+                // Yalnız kalem değişiyor; kayıtlı yerler, yer renkleri ve PDF
+                // sayfa işaretleri kalıyor. Eskiden kaynak baştan yazılıyordu:
+                // yerler düşüyor, kitaptaki işaret kelimenin her geçişine
+                // yayılıyordu.
+                val source = entry.source ?: return@forEach
+                val next = HighlightRef.withPen(source, color)
+                if (next != source) entryRepository.updateSource(entry.id, next)
             }
         enrichment.forget(target)
     }

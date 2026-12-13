@@ -369,7 +369,7 @@ class VerifierTextStorageV4Test {
                 val page5 = listOf<String?>("bir kelime ve bir kelime daha.")
                 val place5 = encodePlace(5, DocRange(DocPos(0, 4), DocPos(0, 10)))
                 source = HighlightRef.sourceAfterMarking(source, place5, textColor)
-                fun marks() = listOf(PdfTextMark(highlightKey("kelime"), HighlightRef.color(source)!!, HighlightRef.places(source), HighlightRef.spot(source)?.page))
+                fun marks() = listOfNotNull(pdfTextMarkOf("kelime", source))
                 // Sayfa 5: yalnız ilk "kelime", textColor.
                 val pm5 = pdfTextMarksFor(marks(), 5)
                 val sp5 = markRanges(page5, pm5.colors, pm5.places, pm5.placeColors)[0]

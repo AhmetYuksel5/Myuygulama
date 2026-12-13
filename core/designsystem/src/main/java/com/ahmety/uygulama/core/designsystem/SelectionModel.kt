@@ -148,7 +148,11 @@ private fun roleAt(text: String, i: Int): Int {
  * yalnız birkaç kelime içinde ve araya virgül girmeden aranıyordu; bulunamayınca
  * kutuya tek tırnak ya da tek parantez gidiyordu.
  */
-private fun partnerOf(text: String, i: Int): Int? {
+private fun partnerOf(text: String, i: Int, acrossParagraphs: Boolean = false): Int? {
+    // Paragraf sınırı yalnız tek paragraflı aramada duvar. İki paragraflı
+    // seçimde («Önce “bir⏎⏎iki”») eş öteki paragrafta kalıyor, açılış tek
+    // başına kutuya gidiyordu.
+    fun stop(j: Int) = !acrossParagraphs && text[j] == '\n'
     val role = roleAt(text, i)
     if (role == 0) return null
     val c = text[i]
@@ -157,7 +161,7 @@ private fun partnerOf(text: String, i: Int): Int? {
     var depth = 0
     if (role == 1) {
         var j = i + 1
-        while (j < text.length && text[j] != '\n') {
+        while (j < text.length && !stop(j)) {
             val r = roleAt(text, j)
             if (text[j] == open && r == 1) depth++
             else if (text[j] == close && r == -1) {
@@ -168,7 +172,7 @@ private fun partnerOf(text: String, i: Int): Int? {
         }
     } else {
         var j = i - 1
-        while (j >= 0 && text[j] != '\n') {
+        while (j >= 0 && !stop(j)) {
             val r = roleAt(text, j)
             if (text[j] == close && r == -1) depth++
             else if (text[j] == open && r == 1) {
@@ -199,7 +203,7 @@ private fun partnerOf(text: String, i: Int): Int? {
  * Boya, kutu ve kayıt hep bu aralıktan okunuyor; sonradan yalnız metne
  * uygulanan bir düzeltme yok.
  */
-fun punctuate(text: String, range: IntRange): IntRange {
+fun punctuate(text: String, range: IntRange, acrossParagraphs: Boolean = false): IntRange {
     if (range.isEmpty()) return range
     var s = range.first
     var e = range.last + 1
@@ -218,7 +222,7 @@ fun punctuate(text: String, range: IntRange): IntRange {
         // 1. İçerideki eşsiz tırnak/parantez.
         for (i in s until e) {
             if (roleAt(text, i) == 0) continue
-            val p = partnerOf(text, i)
+            val p = partnerOf(text, i, acrossParagraphs)
             if (p != null && p in s until e) continue
             if (p != null) {
                 if (p < s) s = p else e = p + 1
@@ -238,7 +242,7 @@ fun punctuate(text: String, range: IntRange): IntRange {
             }
         }
         // 2. İki yandan saran eş çift.
-        if (s > 0 && e < text.length && roleAt(text, s - 1) == 1 && partnerOf(text, s - 1) == e) {
+        if (s > 0 && e < text.length && roleAt(text, s - 1) == 1 && partnerOf(text, s - 1, acrossParagraphs) == e) {
             s--; e++; continue
         }
         // 3. Cümle sonu.
@@ -317,7 +321,13 @@ private fun isAbbreviationDot(text: String, i: Int): Boolean {
     // Eskiden cümlenin ilk kelimesinden sonraki harf de cümle sonu sayılıyor,
     // "John F. Kennedy was shot." üçlü dokunuşta "Kennedy was shot." oluyordu.
     if (token.length == 1 && token[0].isUpperCase() && nextUpper) {
-        return isInitial(text, j, k)
+        // Tek harfli Roma rakamı sıra sayısıyla anılan addan önce sıra sayısı:
+        // "Dedem I. Dünya Savaşı'nda". Baş harf kuralı artık önünde ad
+        // istediği için bu ayrıca tutuluyor.
+        if (romanValue(token) != null && isOrdinalNoun(foldText(wordAt(text, k)))) {
+            return previousWord(text, j)?.let { foldText(it) } !in LABEL_NOUNS
+        }
+        return isInitial(text, j, k, token)
     }
     return false
 }
@@ -330,11 +340,23 @@ private fun isAbbreviationDot(text: String, i: Int): Boolean {
  * Ayırt eden: ardından gelen kelime sık bir cümle başı değil, önünde etiket
  * adı ya da tanımlık ("an A", "bir B") yok.
  */
-private fun isInitial(text: String, beforeLetter: Int, nextStart: Int): Boolean {
-    val previous = previousWord(text, beforeLetter)?.let { foldText(it) }
+private fun isInitial(text: String, beforeLetter: Int, nextStart: Int, letter: String): Boolean {
+    // Tek "I" İngilizcede zamir ya da rakam ("So did I.", "World War I."); baş
+    // harf olarak nadir, cümle sonu olarak sık.
+    if (letter == "I") return false
+    if (foldText(wordAt(text, nextStart)) in SENTENCE_STARTERS) return false
+    val raw = previousWord(text, beforeLetter) ?: return true
+    val previous = foldText(raw)
     if (previous in LABEL_NOUNS || previous in ARTICLES) return false
-    return foldText(wordAt(text, nextStart)) !in SENTENCE_STARTERS
+    // Baş harften önce ya bir ad ("John F. Kennedy") ya da adları bağlayan
+    // bir kelime ("Tversky ve D. Kahneman") durur. Küçük harfli başka bir
+    // kelimeden sonra ("The answer is B.", "My grade was A.") harf bir cevap
+    // ya da not: eskiden ardındaki cümleyle birleşiyordu.
+    return raw[0].isUpperCase() || previous in NAME_JOINERS
 }
+
+/** İki adı bağlayan kelimeler: ardından gelen tek harf yine baş harf olabilir. */
+private val NAME_JOINERS = setOf("ve", "ile", "veya", "and", "or", "by")
 
 /** [start]'tan başlayan harf dizisi (kelimenin ilk harfi). */
 private fun wordAt(text: String, start: Int): String {
@@ -354,7 +376,7 @@ private val SENTENCE_STARTERS = setOf(
     "the", "then", "this", "that", "these", "those", "there", "it", "he", "she", "we", "they", "ı", "i",
     "you", "but", "and", "so", "a", "an", "in", "on", "at", "after", "before", "when", "while", "if",
     "my", "his", "her", "our", "their", "nothing", "no", "yes", "now", "later", "finally", "however",
-    "also", "what", "why", "how", "where", "who", "peace", "everyone", "nobody", "one",
+    "also", "what", "why", "how", "where", "who", "everyone", "nobody",
     "sonra", "bu", "şu", "o", "ben", "sen", "biz", "siz", "onlar", "ama", "fakat", "ve", "ancak",
     "çünkü", "ardından", "daha", "şimdi", "bitti", "hemen", "yine", "ertesi", "her", "hiç", "evet",
     "hayır", "peki", "oysa", "bunu", "bunun", "onu", "onun", "ne", "neden", "nasıl", "herkes", "kimse",
@@ -408,7 +430,7 @@ private fun isOrdinalBefore(text: String, i: Int, letters: String): Boolean {
         if (digits !in 1..3) return false
         val before = text.getOrNull(d)
         if (before != null && !(before == ' ' || before == '\n' || before in OPEN_TO_CLOSE || before in SYMMETRIC)) return false
-        if (!isOrdinalNoun(next, text.getOrNull(k + next.length))) return false
+        if (!isOrdinalNoun(next)) return false
         start = d
     } else {
         val value = romanValue(letters) ?: return false
@@ -424,6 +446,8 @@ private fun isOrdinalBefore(text: String, i: Int, letters: String): Boolean {
             val capitalised = word[0].isUpperCase()
             val firstOfSentence = sentenceStartBefore(text, previous - 1)
             if (capitalised && !firstOfSentence && folded !in ROMAN_TITLES) return false
+            // Tanımlıktan sonra harf dizisi kısaltma ya da ad: "an IV", "a CD".
+            if (folded in ARTICLES) return false
         }
     }
     return previousWord(text, start)?.let { foldText(it) } !in LABEL_NOUNS
@@ -473,7 +497,7 @@ private fun toRoman(value: Int): String {
  * ek almış hâli de sayılıyor. Kısa adlarda ("kat", "lig", "yıl") yalnız
  * kesme işareti ya da bilinen bir ek: "Kate" "kat" değil.
  */
-private fun isOrdinalNoun(word: String, after: Char?): Boolean {
+private fun isOrdinalNoun(word: String): Boolean {
     if (word.isEmpty()) return false
     return ORDINAL_NOUNS.any { noun ->
         when {
@@ -482,10 +506,10 @@ private fun isOrdinalNoun(word: String, after: Char?): Boolean {
             noun.length >= 4 -> true
             else -> word.substring(noun.length) in SHORT_SUFFIXES
         }
-    } || (after == '\'' || after == '’') && word in ORDINAL_NOUNS
+    }
 }
 
-private val SHORT_SUFFIXES = setOf("ta", "te", "da", "de", "ı", "i", "u", "ü", "ın", "in", "ında", "inde", "ki", "a", "ı")
+private val SHORT_SUFFIXES = setOf("ta", "te", "da", "de", "ı", "i", "u", "ü", "ın", "in", "ında", "inde", "ki")
 
 /** Türkçede sıra sayısıyla anılan adlar (katlanmış). */
 private val ORDINAL_NOUNS = setOf(
@@ -493,7 +517,7 @@ private val ORDINAL_NOUNS = setOf(
     "lig", "kolordu", "tümen", "alay", "tabur", "tugay", "filo", "fırka", "kısım", "cilt", "baskı",
     "sezon", "hafta", "yıl", "etap", "tur", "ünite", "ders", "kitap", "cumhurbaşkan", "meclis", "dönem",
     "kurultay", "kongre", "olimpiyat", "festival", "sıra", "derece", "nesil", "kuşak", "şube", "daire",
-    "blok", "bulvar", "perde", "sahne", "fasıl", "kademe", "basamak", "seviye", "takım", "devre", "ünite",
+    "blok", "bulvar", "perde", "sahne", "fasıl", "kademe", "basamak", "seviye", "takım", "devre",
     "murat", "mehmet", "mehmed", "selim", "mahmut", "mahmud", "abdülhamid", "abdülhamit", "bayezid", "beyazıt",
 )
 
@@ -672,7 +696,7 @@ fun snapDocSelection(texts: List<String?>, a: DocPos, b: DocPos): SnappedSelecti
     if (joined.paras.isEmpty()) return null
     val words = snapWords(joined.text, joined.toJoined(from), joined.toJoined(to))
     if (words.isEmpty()) return null
-    val shown = if (isSingleWord(joined.text, words)) words else punctuate(joined.text, words)
+    val shown = if (isSingleWord(joined.text, words)) words else punctuate(joined.text, words, acrossParagraphs = from.para != to.para)
     fun range(r: IntRange) = DocRange(joined.startPos(r.first), joined.endPos(r.last + 1))
     return SnappedSelection(range(words), range(shown))
 }
@@ -759,6 +783,18 @@ fun sameFolded(a: String, b: String): Boolean = a.length == b.length && matchesA
  * kaldırılamıyor, rengi değişince ikinci kayıt açılıyordu.
  */
 fun sameHighlight(a: String, b: String): Boolean = sameFolded(highlightKey(a), highlightKey(b))
+
+/**
+ * Kelime listesindeki bir kartın kaydı mı: anahtarları birebir aynı.
+ *
+ * Kelime modülü kayıtları `equals(ignoreCase)` ve `lowercase()` ile
+ * eşleştiriyordu; Türkçede ı/i birleşiyordu: "dış" kartını silmek kitaptaki
+ * "diş" işaretini de siliyor, "DIŞ" ile "diş" tek kart oluyordu. Kart listesi
+ * kayıtları bu anahtarla tekilleştirdiği için kart işlemleri de aynı anahtara
+ * bakıyor; [sameHighlight]'taki "baş harfteki I ikisine de uyar" gevşekliği
+ * burada yok, yoksa "Işık" kartı hem "ışık" hem "işık" kaydını silerdi.
+ */
+fun sameCardKey(a: String, b: String): Boolean = highlightKey(a) == highlightKey(b)
 
 /**
  * Depoda [title]'ın kaydı: önce anahtarı birebir aynı olan, sonra I'yı

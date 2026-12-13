@@ -11,6 +11,8 @@ import com.ahmety.uygulama.core.designsystem.SelectionPreview
 import com.ahmety.uygulama.core.designsystem.placesInChapter
 import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
 import com.ahmety.uygulama.core.designsystem.highlightKey
+import com.ahmety.uygulama.core.designsystem.markRanges
+import com.ahmety.uygulama.core.model.PdfRect
 import com.ahmety.uygulama.core.lookup.SelectionDialogs
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
@@ -146,16 +148,34 @@ data class PdfUiState(
 /**
  * Metin görünümünde boyanacak bir işaret.
  *
- * [places]: metin görünümünde seçildiği yerler (sayfa = bölüm). Yalnız
- * sayfa görünümünde konmuş işaretin metinde yeri yok; o yalnız kendi
- * sayfasında ([spotPage]) metne göre boyanıyor, bütün belgede değil.
+ * [places]: metin görünümünde seçildiği yerler (sayfa = bölüm). Sayfa
+ * görünümünde konmuş, metinde yeri bilinmeyen işaret yalnız kendi sayfasında
+ * ([spotColors]: sayfa → renk) metne göre boyanıyor, bütün belgede değil.
+ * [hasSpots]: kaydın sayfa işareti var (metin görünümünde gizlenmiş olsa da);
+ * öyle bir kayıt yersiz eski kayıt gibi her yerde boyanmıyor.
  */
 data class PdfTextMark(
     val key: String,
     val color: HighlightColor,
     val places: List<String>,
     val spotPage: Int?,
+    val spotColors: Map<Int, HighlightColor> = spotPage?.let { mapOf(it to color) }.orEmpty(),
+    val hasSpots: Boolean = spotColors.isNotEmpty(),
 )
+
+/** Kaydın metin görünümündeki işareti ([PdfReaderViewModel] de bunu kullanıyor). */
+fun pdfTextMarkOf(title: String, source: String?): PdfTextMark? {
+    val color = HighlightRef.color(source) ?: return null
+    val shown = HighlightRef.textSpotPages(source)
+    return PdfTextMark(
+        key = highlightKey(title),
+        color = color,
+        places = HighlightRef.places(source),
+        spotPage = shown.keys.firstOrNull(),
+        spotColors = shown,
+        hasSpots = HighlightRef.spots(source).isNotEmpty(),
+    )
+}
 
 /** Metin görünümünde bir sayfanın renkleri, yerleri ve kendi rengi olan yerleri. */
 data class PdfTextPageMarks(
@@ -169,20 +189,23 @@ data class PdfTextPageMarks(
  *
  * Kural [pdfTextCurrent] ve HighlightRef.sourceAfterRemoving ile aynı:
  * sayfa görünümü işaretinin sayfasında metin yeri yoksa işaret o sayfada
- * metne göre boyanıyor ve oradan açılıp kaldırılabiliyor; metin yeri varsa
- * o sayfada yalnız metin yerleri. Başka sayfalarda yalnız metin yerleri.
+ * metne göre (kendi rengiyle) boyanıyor ve oradan açılıp kaldırılabiliyor;
+ * metin yeri varsa o sayfada yalnız metin yerleri. Başka sayfalarda yalnız
+ * metin yerleri.
  */
 fun pdfTextMarksFor(marks: List<PdfTextMark>, page: Int): PdfTextPageMarks {
-    val colors = marks.associate { it.key to it.color }
+    val colors = HashMap<String, HighlightColor>()
     val places = HashMap<String, List<DocRange>>()
     marks.forEach { mark ->
+        val here = placesInChapter(mapOf(mark.key to mark.places), page)[mark.key].orEmpty()
+        // Sayfa görünümü işareti bu sayfada metne göre yalnız sayfada metin
+        // yeri yokken boyanıyor; o zaman kendi rengiyle, yoksa yerler kaydın
+        // rengini alıyor (sayfa işaretinin renginde boyanıyorlardı).
+        val spotShown = page in mark.spotColors && here.isEmpty()
+        colors[mark.key] = if (spotShown) mark.spotColors.getValue(page) else mark.color
         when {
-            mark.places.isNotEmpty() -> {
-                val here = placesInChapter(mapOf(mark.key to mark.places), page)[mark.key].orEmpty()
-                // Sayfa görünümünde de konmuşsa kendi sayfasında metne göre.
-                if (mark.spotPage != page || here.isNotEmpty()) places[mark.key] = here
-            }
-            mark.spotPage != null && mark.spotPage != page -> places[mark.key] = emptyList()
+            spotShown -> Unit
+            mark.places.isNotEmpty() || mark.hasSpots -> places[mark.key] = here
         }
     }
     val placeColors = placeColorsInChapter(marks.associate { it.key to it.places }, page)
@@ -204,11 +227,23 @@ fun pdfTextCurrent(marks: List<PdfTextMark>, word: String, place: String?): High
     mark.places.firstOrNull { HighlightRef.placeBody(it) == body }?.let { return HighlightRef.placeColor(it) ?: mark.color }
     val page = decodePlace(place)?.first
     return when {
-        mark.spotPage != null ->
-            mark.color.takeIf { page == mark.spotPage && mark.places.none { decodePlace(it)?.first == page } }
+        mark.hasSpots ->
+            mark.spotColors[page]?.takeIf { mark.places.none { decodePlace(it)?.first == page } }
         mark.places.isEmpty() -> mark.color
         else -> null
     }
+}
+
+/**
+ * Sayfa görünümünde işaretlenen kelimenin metin görünümündeki yeri: kelime
+ * sayfanın metninde tek kez geçiyorsa o geçiş, yoksa null (hangisi olduğu
+ * bilinmiyor).
+ */
+fun pdfTextLink(paragraphs: List<String>, page: Int, word: String): String? {
+    val key = highlightKey(word)
+    if (key.isBlank() || paragraphs.isEmpty()) return null
+    val hits = markRanges(paragraphs, mapOf(key to Unit)).flatten().filter { it.key == key }.map { it.whole }.distinct()
+    return hits.singleOrNull()?.let { encodePlace(page, it) }
 }
 
 /** Sayfaya çizilecek bir işaret. */
@@ -320,6 +355,11 @@ class PdfReaderViewModel @Inject constructor(
     /** Kelimeyi işaretler ve sayfaya çizer. */
     fun mark(word: PdfWord, page: Int, color: HighlightColor) {
         viewModelScope.launch {
+            // Kelime sayfanın metninde tek kez geçiyorsa metin görünümündeki
+            // yeri belli: işaret orada boyanıyor, oradan kaldırılınca sayfa
+            // işareti de gidiyor. Birden çok geçişte hangisi olduğu
+            // bilinmiyor; işaret o sayfada metne göre boyanıyor.
+            val link = pdfTextLink(pageText(page), page, word.text)
             repository.setPdfHighlight(
                 bookId = bookId,
                 word = word.text,
@@ -331,6 +371,7 @@ class PdfReaderViewModel @Inject constructor(
                 right = word.right,
                 bottom = word.bottom,
                 lines = word.rects,
+                link = link,
             )
             refreshMarks()
         }
@@ -354,30 +395,26 @@ class PdfReaderViewModel @Inject constructor(
         }
     }
 
-    /** Sayfa görünümündeki işareti kaldırır; metin görünümündeki yerler kalıyor. */
-    fun removeMark(word: String) {
+    /**
+     * Sayfa görünümünde dokunulan işareti ([page], [lines]) kaldırır; başka
+     * sayfalardaki işaretler ve metin görünümündeki yerler kalıyor.
+     */
+    fun removeMark(word: String, page: Int, lines: List<PdfRect>) {
         viewModelScope.launch {
-            repository.removePdfSpot(bookId, word)
+            repository.removePdfSpot(bookId, word, page, lines)
             refreshMarks()
         }
     }
 
     private suspend fun refreshMarks() {
         val entries = repository.highlightsFor(bookId)
-        val textMarks = entries.mapNotNull { entry ->
-            val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
-            PdfTextMark(
-                key = highlightKey(entry.title),
-                color = color,
-                places = HighlightRef.places(entry.source),
-                spotPage = HighlightRef.spot(entry.source)?.page,
-            )
-        }
+        val textMarks = entries.mapNotNull { entry -> pdfTextMarkOf(entry.title, entry.source) }
         val grouped = entries
-            .mapNotNull { entry ->
-                val spot = HighlightRef.spot(entry.source) ?: return@mapNotNull null
-                val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
-                PdfMark(entry.title, spot, color, entry.body)
+            .flatMap { entry ->
+                HighlightRef.spots(entry.source).mapNotNull { spot ->
+                    val color = HighlightRef.spotColor(entry.source, spot) ?: return@mapNotNull null
+                    PdfMark(entry.title, spot, color, entry.body)
+                }
             }
             .groupBy { it.spot.page }
         _state.value = _state.value.copy(marks = grouped, textMarks = textMarks)
@@ -772,7 +809,7 @@ fun PdfReaderRoute(
                 picking = null
             },
             onRemove = {
-                picking?.let { viewModel.removeMark(it.word.text) }
+                picking?.let { viewModel.removeMark(it.word.text, it.page, it.word.rects) }
                 picking = null
             },
             onDismiss = { picking = null },

@@ -3,6 +3,7 @@ package com.ahmety.uygulama.feature.vocab
 import android.content.Context
 import android.net.Uri
 import com.ahmety.uygulama.core.database.repository.EntryRepository
+import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.core.model.penFor
@@ -118,13 +119,14 @@ class WordListRepository @Inject constructor(
         // aynı yazımı tek satır gösteriyor, ikinci kayıt görünmeyen bir
         // artık olarak kalırdı.
         val existing = entryRepository.listByType(EntryType.HIGHLIGHT)
-            .map { it.title.trim().lowercase() }
+            // Kart listesiyle aynı anahtar: lowercase "DIŞ"ı "diş" sayıyordu.
+            .map { highlightKey(it.title) }
             .toSet()
 
         var added = 0
         var skipped = 0
         list.entries.forEach { entry ->
-            if (entry.lowercase() in existing) {
+            if (highlightKey(entry) in existing) {
                 skipped++
                 return@forEach
             }

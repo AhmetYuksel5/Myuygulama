@@ -104,11 +104,8 @@ class SelectionRound6Test {
     private val lines = listOf(PdfRect(0.1f, 0.1f, 0.2f, 0.12f))
     private val page = listOf<String?>("Kitap okumak güzel. Kitap yine kitap.")
 
-    private fun marks(source: String) = listOfNotNull(
-        HighlightRef.color(source)?.let { c ->
-            PdfTextMark(highlightKey("Kitap"), c, HighlightRef.places(source), HighlightRef.spot(source)?.page)
-        },
-    )
+    /** PdfReaderViewModel.refreshMarks birebir. */
+    private fun marks(source: String) = listOfNotNull(pdfTextMarkOf("Kitap", source))
 
     private fun painted(source: String?, pg: Int): List<MarkSpan<HighlightColor>> {
         if (source == null) return emptyList()
@@ -128,8 +125,25 @@ class SelectionRound6Test {
         val after = HighlightRef.sourceAfterRemoving(spot, place)
         // Kaldırılan kelime ve sayfadaki öteki geçişler boyasız.
         assertTrue(painted(after, 0).isEmpty())
-        // Başka kayıt kalmadığı için kayıt da gidiyor.
-        assertNull(after)
+        // Sayfa işaretinin metindeki yeri bilinmiyor (başka bir geçişte de
+        // olabilir, VerifierV3GesturesR6Test): sayfa görünümünde kalıyor,
+        // metin görünümünde boyanmıyor. Eskiden kayıt bütünüyle siliniyordu.
+        assertEquals(0, HighlightRef.spot(after)?.page)
+        assertTrue(HighlightRef.spot(after)!!.textHidden)
+        assertTrue(HighlightRef.places(after).isEmpty())
+    }
+
+    @Test
+    fun pdf_sayfaIsaretininMetinYeriBiliniyorsa_kaldirincaKayitGider() {
+        val first = DocRange(DocPos(0, 0), DocPos(0, 5))
+        val place = encodePlace(0, first)
+        val base = HighlightRef.encode(HighlightRef.KIND_BOOK, 7, YELLOW)
+        // Sayfa görünümünde işaretlendi, kelimenin metin yeri biliniyor.
+        val src = HighlightRef.sourceAfterMarkingSpot(null, base, 0, lines, link = place)
+        assertEquals(listOf(first), painted(src, 0).map { it.whole })
+        assertNull(HighlightRef.sourceAfterRemoving(src, place))
+        // Sayfa görünümünden kaldırmak metin yerini de kaldırıyor.
+        assertNull(HighlightRef.sourceAfterRemovingSpot(src, 0, lines))
     }
 
     @Test
@@ -141,7 +155,8 @@ class SelectionRound6Test {
         val after = HighlightRef.sourceAfterRemoving(source, here)!!
         assertTrue(painted(after, 0).isEmpty())
         assertEquals(1, painted(after, 1).size)
-        assertNull(HighlightRef.spot(after))
+        // Sayfa işareti başka bir geçişte olabilir: kalıyor, metinde gizli.
+        assertTrue(HighlightRef.spot(after)!!.textHidden)
         assertEquals(1, HighlightRef.places(after).size)
     }
 

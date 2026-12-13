@@ -439,9 +439,8 @@ class VerifierV3GesturesR5Test {
                     2 -> {
                         val pg = rnd.nextInt(3)
                         val base = HighlightRef.encode(HighlightRef.KIND_BOOK, 7, color)
-                        val spot = HighlightRef.encodeSpot(base, pg, lines)
-                        val kept = source?.let { HighlightRef.places(HighlightRef.recolored(it, color)) }.orEmpty()
-                        source = HighlightRef.withPlaces(spot, kept)
+                        // BookRepository.setPdfHighlight birebir (sayfa başına işaretler korunuyor).
+                        source = HighlightRef.sourceAfterMarkingSpot(source, base, pg, lines)
                         log += "sayfa $pg $color"
                     }
                     else -> {
@@ -485,9 +484,6 @@ class VerifierV3GesturesR5Test {
         if (failures.isNotEmpty()) fail("${failures.size} hata (${kutu.size} boya/kutu):\n" + (kutu.take(6) + failures.distinct().take(4)).joinToString("\n"))
     }
 
-    private fun textMarks(title: String, source: String) = listOfNotNull(
-        HighlightRef.color(source)?.let { c ->
-            PdfTextMark(highlightKey(title), c, HighlightRef.places(source), HighlightRef.spot(source)?.page)
-        },
-    )
+    /** PdfReaderViewModel.refreshMarks birebir. */
+    private fun textMarks(title: String, source: String) = listOfNotNull(pdfTextMarkOf(title, source))
 }

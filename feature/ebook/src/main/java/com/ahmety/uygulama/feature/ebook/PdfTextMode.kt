@@ -18,8 +18,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +68,9 @@ internal fun PdfTextPages(
             .distinctUntilChanged()
             .collect { viewModel.rememberPage(it) }
     }
+    // Seçimi olan sayfa. Her sayfanın kendi seçimi var; yenisi başlayınca
+    // ötekiler bırakılıyor, yoksa iki sayfada aynı anda iki seçim duruyordu.
+    var selectedPage by remember { mutableStateOf<Int?>(null) }
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize(),
@@ -96,6 +101,8 @@ internal fun PdfTextPages(
                         page = page,
                         paragraphs = loaded,
                         marks = state.textMarks,
+                        selectedPage = selectedPage,
+                        onSelectionStart = { selectedPage = page },
                         fontSizeSp = fontSizeSp,
                         onToggleChrome = onToggleChrome,
                         onSelection = onSelection,
@@ -112,12 +119,20 @@ private fun PdfTextPage(
     page: Int,
     paragraphs: List<String>,
     marks: List<PdfTextMark>,
+    selectedPage: Int?,
+    onSelectionStart: () -> Unit,
     fontSizeSp: Int,
     onToggleChrome: () -> Unit,
     onSelection: (page: Int, text: String, context: String, place: DocRange?) -> Unit,
     onPreview: (String?) -> Unit,
 ) {
     val selection = rememberReadingSelection(paragraphs)
+    LaunchedEffect(selection) {
+        snapshotFlow { selection.active }.collect { if (it) onSelectionStart() }
+    }
+    LaunchedEffect(selectedPage) {
+        if (selectedPage != page) selection.clear()
+    }
     val pageMarks = remember(marks, page) { pdfTextMarksFor(marks, page) }
     // Seçim sayfa içinde kalıyor (her sayfanın kendi seçimi); parmak sayfanın
     // sonunu geçince seçim sayfanın son kelimesinde duruyor.
