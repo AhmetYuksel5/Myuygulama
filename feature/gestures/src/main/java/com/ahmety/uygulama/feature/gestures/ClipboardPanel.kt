@@ -282,10 +282,13 @@ internal object ClipboardPanel {
                         ).apply { setPadding(dp(6), dp(8), dp(6), dp(8)) },
                     )
                 } else {
-                    filtered.take(40).forEachIndexed { idx, item ->
-                        if (idx > 0) addDivider(service, p, contentHost)
+                    // Düzenlenen kopya tam genişlikte, ızgaranın üstünde.
+                    filtered.firstOrNull { it.id == editingId }?.let { item ->
                         contentHost.addView(buildHistoryRow(service, p, item, onRefresh = { render() }))
                     }
+                    contentHost.addView(
+                        buildHistoryGrid(service, p, filtered.take(40).filter { it.id != editingId }, onRefresh = { render() }),
+                    )
                 }
             } else {
                 if (addingSnippet) {
@@ -534,6 +537,118 @@ internal object ClipboardPanel {
             if (selected) GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(p.accentContainer) } else null,
             GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF000000.toInt()) },
         )
+    }
+
+    /**
+     * Google Keep görünümü (kullanıcı 2026-12-13): iki sütun, yuvarlak köşeli
+     * kutular. Her kutu metni kadar uzuyor; kutu sıradaki en kısa sütuna
+     * konuyor, böylece kısa metinlerin yanında boşluk kalmıyor. Sıra yine
+     * en yeniden eskiye, soldan sağa ve yukarıdan aşağı okunuyor.
+     */
+    private fun buildHistoryGrid(
+        service: AccessibilityService,
+        p: OverlayStyle.Palette,
+        items: List<ClipboardItem>,
+        onRefresh: () -> Unit,
+    ): View {
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val gap = dp(6)
+        val grid = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
+        val left = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val right = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        grid.addView(left, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        grid.addView(
+            right,
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = gap },
+        )
+        val column = ((panelContentWidth(service) - gap) / 2).coerceAtLeast(dp(80))
+        var leftH = 0
+        var rightH = 0
+        items.forEach { item ->
+            val card = buildHistoryCard(service, p, item, onRefresh)
+            card.measure(
+                View.MeasureSpec.makeMeasureSpec(column, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                .apply { bottomMargin = gap }
+            if (leftH <= rightH) {
+                left.addView(card, lp)
+                leftH += card.measuredHeight + gap
+            } else {
+                right.addView(card, lp)
+                rightH += card.measuredHeight + gap
+            }
+        }
+        return grid
+    }
+
+    /** Izgaradaki tek kutu: metin en çok 8 satır, sonu "…"; altta küçük zaman. */
+    private fun buildHistoryCard(
+        service: AccessibilityService,
+        p: OverlayStyle.Palette,
+        item: ClipboardItem,
+        onRefresh: () -> Unit,
+    ): View {
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val radius = dp(14).toFloat()
+        val shape = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(p.surfaceInner)
+            setStroke(maxOf(1, dp(1) / 2 + 1), (p.stroke and 0x00FFFFFF) or 0x55000000)
+        }
+        val mask = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(0xFFFFFFFF.toInt())
+        }
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            background = RippleDrawable(
+                android.content.res.ColorStateList.valueOf((p.onSurface and 0x00FFFFFF) or 0x1F000000),
+                shape,
+                mask,
+            )
+            setPadding(dp(10), dp(8), dp(10), dp(7))
+        }
+        card.addView(
+            TextView(service).apply {
+                text = item.text
+                setTextColor(p.onSurface)
+                textSize = 13.5f
+                maxLines = 8
+                ellipsize = TextUtils.TruncateAt.END
+                includeFontPadding = false
+                setLineSpacing(dp(2).toFloat(), 1f)
+            },
+        )
+        card.addView(
+            TextView(service).apply {
+                text = buildString {
+                    if (item.pinned) append("★ ")
+                    append(relativeTime(item.timestamp))
+                }
+                setTextColor(if (item.pinned) p.accent else p.muted)
+                textSize = 10.5f
+                includeFontPadding = false
+                alpha = if (item.pinned) 0.9f else 0.6f
+                maxLines = 1
+            },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(5)
+            },
+        )
+        attachTapAndLongPress(
+            view = card,
+            onTap = {
+                GestureFeedback.tick(service)
+                pasteAndClose(service, item.text)
+            },
+            onLongPress = {
+                GestureFeedback.vibrateOnce(service, 25L)
+                showHistoryActionPopup(service, p, card, item, onRefresh)
+            },
+        )
+        return card
     }
 
     private fun buildHistoryRow(
