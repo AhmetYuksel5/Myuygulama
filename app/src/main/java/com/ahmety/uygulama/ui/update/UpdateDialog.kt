@@ -29,6 +29,7 @@ import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
 
@@ -97,8 +98,10 @@ fun UpdateDialog(
                     state.checkFailed ->
                         ErrorState("Denetlenemedi. İnternet bağlantını kontrol et.", inline = true)
                     available == null && state.upToDate -> {
-                        StatusLine(
-                            text = buildString {
+                        // Yeşil zeminli kart: tek satırlık soluk yeşil yazı
+                        // gözden kaçıyordu (kullanıcı 2026-12-13).
+                        StatusCard(
+                            title = buildString {
                                 append("En güncel sürümü kullanıyorsun")
                                 if (state.currentVersion.isNotBlank()) append(" (${state.currentVersion})")
                             },
@@ -150,6 +153,9 @@ fun UpdateDialog(
                     Text("Yeniden dene")
                 }
 
+                // Güncelken denetlenecek bir şey yok: tek düğme Kapat.
+                state.upToDate -> TextButton(onClick = onDismiss) { Text("Kapat") }
+
                 else -> TextButton(onClick = { viewModel.check() }, enabled = !busy) {
                     Text("Denetle")
                 }
@@ -158,15 +164,19 @@ fun UpdateDialog(
         // Kapatma her durumda açık: indirme takılırsa pencereden çıkışın
         // hiçbir yolu kalmıyordu. İndirme görünüm modelinde sürdüğü için
         // pencereyi kapatmak indirmeyi iptal etmiyor.
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(
-                    when {
-                        downloading || state.installing -> "Arka planda devam et"
-                        available != null -> "Sonra"
-                        else -> "Kapat"
-                    },
-                )
+        dismissButton = if (available == null && state.upToDate && !state.checkFailed) {
+            null
+        } else {
+            {
+                TextButton(onClick = onDismiss) {
+                    Text(
+                        when {
+                            downloading || state.installing -> "Arka planda devam et"
+                            available != null -> "Sonra"
+                            else -> "Kapat"
+                        },
+                    )
+                }
             }
         },
     )
