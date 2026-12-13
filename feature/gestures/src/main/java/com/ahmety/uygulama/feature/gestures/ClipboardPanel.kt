@@ -352,7 +352,7 @@ internal object ClipboardPanel {
                 render()
             }
         }
-        snippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_text, "Hazır ifadeler") {
+        snippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_pin, "Hazır ifadeler") {
             if (activeTab != Tab.SNIPPETS) {
                 dismissActionPopup()
                 activeTab = Tab.SNIPPETS
@@ -401,13 +401,14 @@ internal object ClipboardPanel {
 
         val btnSize = dp(28)
         val gap = dp(2)
+        // Bütün düğmeler sağda: sağ elin başparmağına yakın (kullanıcı 2026-12-13).
+        toolbar.addView(View(service), LinearLayout.LayoutParams(0, 1, 1f))
         toolbar.addView(historyBtn, toolbarLp(btnSize, 0))
         toolbar.addView(snippetBtn, toolbarLp(btnSize, gap))
         toolbar.addView(imagesBtn, toolbarLp(btnSize, gap))
         toolbar.addView(searchBtn, toolbarLp(btnSize, gap))
         toolbar.addView(addSnippetBtn, toolbarLp(btnSize, gap))
-        toolbar.addView(View(service), LinearLayout.LayoutParams(0, 1, 1f))
-        toolbar.addView(manageBtn, toolbarLp(btnSize, 0))
+        toolbar.addView(manageBtn, toolbarLp(btnSize, dp(10)))
         toolbar.addView(closeBtn, toolbarLp(btnSize, gap))
         card.addView(toolbar)
 
@@ -859,9 +860,23 @@ internal object ClipboardPanel {
      */
     private fun loadImageStrip(service: AccessibilityService, p: OverlayStyle.Palette, strip: LinearLayout) {
         strip.removeAllViews()
-        strip.visibility = View.GONE
-        if (!hasMediaPermission(service)) return
         fun dp(v: Int) = OverlayStyle.dp(service, v)
+        // İzin yoksa şerit tamamen kaybolmasın: telefon sıfırlanınca izin
+        // gidiyor ve kullanıcı şeridi hiç bulamıyordu (kullanıcı 2026-12-13).
+        if (!hasMediaPermission(service)) {
+            strip.addView(
+                OverlayStyle.chip(service, p, "Görseller için izin ver", icon = R.drawable.mz_ic_image) {
+                    close(service, animated = false)
+                    launchIntent(
+                        service,
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", service.packageName, null)),
+                    )
+                },
+            )
+            strip.visibility = View.VISIBLE
+            onStripLoaded?.invoke()
+            return
+        }
         val gap = dp(STRIP_GAP)
         val w = ClipboardThumbs.stripCellWidth(panelContentWidth(service), gap, STRIP_VISIBLE)
         val h = dp(STRIP_THUMB_H)
@@ -915,6 +930,9 @@ internal object ClipboardPanel {
                         LinearLayout.LayoutParams(w, h).apply { if (idx > 0) marginStart = gap },
                     )
                 }
+                // Satır görünür olmalı: önceden başta gizlenip hiç açılmıyordu,
+                // resimler yüklendiği hâlde şerit görünmüyordu.
+                strip.visibility = View.VISIBLE
                 onStripLoaded?.invoke()
             }
         }.start()
