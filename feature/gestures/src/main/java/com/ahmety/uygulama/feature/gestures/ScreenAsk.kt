@@ -464,7 +464,11 @@ internal object ScreenAsk {
         frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         // Yazı girilen kart altta, başparmağın yanında; klavye açılınca onun üstüne çıkıyor.
         // Kutuya dokunulana kadar odak almıyor; bkz. OverlayStyle.focusOnTouch.
-        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = field == null)
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = field == null).apply {
+            // Altta ekranın %15'i kadar boşluk: soru kutusu en dipteyken sağ
+            // elin başparmağı oraya zor iniyordu (kullanıcı 2026-12-13).
+            y += (service.resources.displayMetrics.heightPixels * 0.15f).toInt()
+        }
         val added = runCatching { manager.addView(frame, params) }.isSuccess
         if (!added) return false
         root = frame
@@ -651,14 +655,30 @@ internal object ScreenAsk {
 
         // Hazır eylemler: ayardan seçilenler gösteriliyor.
         val enabledActions = ScreenAskSettings.enabledActions(service)
-        val actions = OverlayStyle.wrapRow(service).apply { verticalSpacing = 0 }
+        // Çipler sağda: sağ elin başparmağına yakın (kullanıcı 2026-12-13).
+        val actions = OverlayStyle.wrapRow(service).apply {
+            verticalSpacing = 0
+            gravity = Gravity.END
+        }
         enabledActions.forEachIndexed { index, action ->
-            val chip = OverlayStyle.chip(service, p, action.label) {
+            val isTranslate = action.label == "Çevir"
+            val chip = OverlayStyle.chip(
+                service, p, if (isTranslate) "" else action.label,
+                icon = if (isTranslate) DsR.drawable.mz_ic_translate else null,
+            ) {
                 historyPanel.visibility = View.GONE
                 selectChip(index)
                 if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) addToCalendar(service) else ask(service, action.prompt)
             }
             tighten(service, chip)
+            // Çevir yazısız, yalnız simge (kullanıcı 2026-12-13); ad ekran
+            // okuyucu için duruyor.
+            if (isTranslate) {
+                chip.contentDescription = action.label
+                chip.compoundDrawablePadding = 0
+                val side = OverlayStyle.dp(service, OverlayStyle.Space.SM)
+                chip.setPadding(side, chip.paddingTop, side, chip.paddingBottom)
+            }
             chipViews += chip
             actions.addView(chip)
         }
