@@ -898,7 +898,8 @@ private fun occurrences(texts: List<String?>, folded: List<String?>, order: List
  * Yeri kayıtlı işaret ([places] içinde anahtarı olan) yalnız o yerde
  * boyanıyor: ikinci "bir"i seçen kullanıcı paragraftaki bütün "bir"lerin
  * boyandığını görüyordu. Yerin metni değişmişse (kitap yeniden ayrıştırıldı)
- * aynı paragraftaki en yakın geçiş alınıyor. Anahtarı [places]'te olup bu
+ * en yakın boş geçiş alınıyor, önce aynı paragrafta; bir geçişi tek yer
+ * boyuyor. Anahtarı [places]'te olup bu
  * bölümde yeri olmayan işaret bu bölümde hiç boyanmıyor.
  *
  * Yeri kayıtlı olmayan (eski, listeden ya da elle gelen) işaret eskisi gibi
@@ -941,31 +942,43 @@ fun <T> markRanges(
             place.start <= place.end &&
             sameFolded(highlightKey(docText(texts, place)), key)
         val distinctPlaces = anchored.distinct()
-        // Yeri tam tutan öteki yerler: kaymış bir yer onların geçişine düşmesin,
-        // yoksa iki kayıtlı yer aynı yeri boyar ve "Kaldır" ilk seferde bir şey
-        // değiştirmiyormuş gibi görünürdü.
-        val claimed by lazy { distinctPlaces.filter(::exactAt).toSet() }
-        distinctPlaces.forEach { place ->
-            val exact = exactAt(place)
-            val hit = if (exact) {
-                place
-            } else {
-                all.filter { it.start.para == place.start.para }
-                    .minByOrNull { kotlin.math.abs(it.start.offset - place.start.offset) }
-                    // Paragrafı değişmiş metin (PDF sayfası başka bir yoldan
-                    // okunup paragraflara başka bölündü, kitap yeniden
-                    // ayrıştırıldı): yakın paragraflardaki en yakın geçiş.
-                    // Eskiden işaret o bölümde hiç görünmüyordu.
-                    ?: all.filter { kotlin.math.abs(it.start.para - place.start.para) <= PLACE_DRIFT && it !in claimed }
-                        .minWithOrNull(
-                            compareBy(
-                                { kotlin.math.abs(it.start.para - place.start.para) },
-                                { kotlin.math.abs(it.start.offset - place.start.offset) },
-                            ),
-                        )
+        val (exactPlaces, drifted) = distinctPlaces.partition(::exactAt)
+        val hits = LinkedHashMap<DocRange, DocRange>()
+        exactPlaces.forEach { hits[it] = it }
+        // Metni değişmiş yerler (kitap yeniden ayrıştırıldı, PDF sayfası başka
+        // bir yoldan okunup paragraflara başka bölündü) en yakın geçişe
+        // taşınıyor: önce aynı paragraf, sonra yakın paragraflar. Her geçiş
+        // tek yere veriliyor; tam tutan yerlerinkiler de dahil. Yoksa iki
+        // kayıtlı yer aynı geçişi boyuyor, dokununca biri açılıyor ve
+        // "Kaldır" o yeri silse de geçiş ötekiyle boyalı kalıyordu. Eşleme en
+        // yakın çiftten başlıyor ki sıradaki ilk yer ötekinin tam yanındaki
+        // geçişi kapmasın.
+        if (drifted.isNotEmpty()) {
+            // Tam tutan yer kayıtta boşlukla da saklanmış olabilir; geçişle
+            // birebir aynı olmasa da üstüne binen geçiş onun sayılıyor.
+            val taken = ArrayList<DocRange>(exactPlaces)
+            fun free(occurrence: DocRange) =
+                taken.none { it.start < occurrence.end && occurrence.start < it.end }
+            val pairs = drifted.flatMap { place ->
+                all.filter { kotlin.math.abs(it.start.para - place.start.para) <= PLACE_DRIFT && free(it) }
+                    .map { Triple(place, it, kotlin.math.abs(it.start.para - place.start.para)) }
+            }.sortedWith(
+                compareBy(
+                    { it.third },
+                    { kotlin.math.abs(it.second.start.offset - it.first.start.offset) },
+                ),
+            )
+            pairs.forEach { (place, occurrence, _) ->
+                if (place in hits || !free(occurrence)) return@forEach
+                hits[place] = occurrence
+                taken += occurrence
             }
+        }
+        // Kayıt sırasıyla boyanıyor: eşit uzun işaretlerde sonra gelen üstte.
+        distinctPlaces.forEach { place ->
+            val hit = hits[place] ?: return@forEach
             val own = placeColors[rawKey]?.get(place) ?: placeColors[key]?.get(place) ?: value
-            hit?.let { paint(it, own, key, place) }
+            paint(hit, own, key, place)
         }
     }
     return out.map { list -> list.distinct().sortedByDescending { it.key.length } }
@@ -999,6 +1012,17 @@ fun <T> markAt(spans: List<MarkSpan<T>>, offset: Int): MarkSpan<T>? =
  */
 fun <T> markAtTap(spans: List<MarkSpan<T>>, char: Int?): MarkSpan<T>? =
     char?.let { c -> topmostShortest(spans.filter { c in it.range }) }
+
+/**
+ * [chars] parmağın altındaki ve yakınındaki harfler, yakından uzağa
+ * (`charsUnder`): işaretli ilk harfin işareti. Tam altındaki harf işaretliyse
+ * o açılıyor; değilse (tek harflik işaretin yanındaki boşluk) parmağa yakın
+ * işaretli harf. Hiçbiri işaretli değilse null: dokunuş çubukları açıp kapatır.
+ */
+fun <T> markAtTap(spans: List<MarkSpan<T>>, chars: List<Int>): MarkSpan<T>? {
+    chars.forEach { c -> markAtTap(spans, c)?.let { return it } }
+    return null
+}
 
 /**
  * En kısa işaret; eşit uzunluktakilerden listede sonraki. Boyama listedeki

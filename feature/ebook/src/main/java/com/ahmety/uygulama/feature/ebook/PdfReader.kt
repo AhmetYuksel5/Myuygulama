@@ -1293,6 +1293,14 @@ private fun PdfPage(
     onSelected: (start: Offset, end: Offset) -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    // Algılayıcılar yalnız sayfa ya da kırpma değişince yeniden kuruluyor ve
+    // ilk dokunuşta yakaladıkları geri çağrıyı tutuyor. O geri çağrı da o
+    // anki işaret listesini görüyordu: yeni işaret dokununca açılmıyor,
+    // rengi değişen işaret kutuda eski rengiyle, kaldırılan işaret yine
+    // açılıyordu; seçimin uçları da eski kalıyordu. Hep son hâli okunuyor.
+    val tap by rememberUpdatedState(onTap)
+    val selectingNow by rememberUpdatedState(onSelecting)
+    val selectedNow by rememberUpdatedState(onSelected)
     // Seçim şeridi marka renginde; okuma şemasından geliyor.
     val selectionTint = MaterialTheme.colorScheme.primary
     val bitmap by produceState<ImageBitmap?>(null, index, widthPx, crop) {
@@ -1328,7 +1336,7 @@ private fun PdfPage(
                 detectTapGestures { offset ->
                     val boxWidth = scope.size.width.toFloat().coerceAtLeast(1f)
                     val boxHeight = scope.size.height.toFloat().coerceAtLeast(1f)
-                    onTap(
+                    tap(
                         Offset(
                             crop.left + (offset.x / boxWidth) * crop.width,
                             crop.top + (offset.y / boxHeight) * crop.height,
@@ -1368,21 +1376,21 @@ private fun PdfPage(
                         start = fractionOf(offset)
                         end = start
                         lens = offset
-                        onSelecting(start, end)
+                        selectingNow(start, end)
                     },
                     onDrag = { change, _ ->
                         end = fractionOf(change.position)
                         lens = change.position
-                        onSelecting(start, end)
+                        selectingNow(start, end)
                     },
                     onDragEnd = {
                         lens = Offset.Unspecified
-                        onSelected(start, end)
-                        onSelecting(null, null)
+                        selectedNow(start, end)
+                        selectingNow(null, null)
                     },
                     onDragCancel = {
                         lens = Offset.Unspecified
-                        onSelecting(null, null)
+                        selectingNow(null, null)
                     },
                 )
             },

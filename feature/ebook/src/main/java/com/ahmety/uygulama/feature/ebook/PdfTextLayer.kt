@@ -221,9 +221,11 @@ internal class PdfTextLayer(
                 // harf yüksekliği kabaca yazı boyunun yarısı ve harfe göre
                 // oynuyor; satır aralığı onunla ölçülünce her satır arası
                 // paragraf arası gibi görünüyordu.
-                val size = p.fontSizeInPt.takeIf { it > 0f && it.isFinite() }
-                    ?: p.heightDir.takeIf { it > 0f && it.isFinite() }?.times(1.4f)
-                    ?: return@forEach
+                val size = glyphSize(
+                    yScale = runCatching { p.yScale }.getOrDefault(Float.NaN),
+                    heightDir = p.heightDir,
+                    fontSizeInPt = p.fontSizeInPt,
+                ) ?: return@forEach
                 val x = p.xDirAdj
                 val y = p.yDirAdj
                 if (!x.isFinite() || !y.isFinite()) return@forEach
@@ -304,6 +306,31 @@ internal class PdfTextLayer(
         private const val MAX_CHARS = 120_000
 
         private val BOLD = Regex("bold|black|heavy|semibold|demi", RegexOption.IGNORE_CASE)
+
+        /**
+         * Harfin sayfada göründüğü yazı boyu, puan olarak; bulunamazsa null.
+         *
+         * Önce [yScale]: PDFBox'ın metin çizim matrisinin dikey ölçeği, yani
+         * yazı boyu × metin matrisi × sayfanın dönüşümü (CTM). `fontSizeInPt`
+         * yalnız yazı boyu × metin matrisi ve tamsayıya kırpılıyor; boyu CTM
+         * ile veren PDF'te (eski Ghostscript çıktısı: `0.1 0 0 0.1 cm` +
+         * `100 Tf`, ya da büyüten CTM + `1 Tf`) satırlar on kat büyük ya da
+         * küçük çıkıyor, satır aralığı ölçülemiyordu: paragraflar birbirine
+         * karışıyor ya da her satır ayrı paragraf oluyordu, sayfa numarası
+         * da kalıyordu. Ters çevrilmiş yazıda ölçek eksi olabiliyor.
+         * [heightDir] (harfin kutusu, yazı boyunun ~0.7'si) ikinci, kırpılmış
+         * `fontSizeInPt` son çare.
+         */
+        internal fun glyphSize(yScale: Float, heightDir: Float, fontSizeInPt: Float): Float? {
+            fun usable(v: Float) = v.isFinite() && v > 0.01f && v < 10_000f
+            val scale = kotlin.math.abs(yScale)
+            return when {
+                usable(scale) -> scale
+                usable(heightDir) -> heightDir * 1.4f
+                usable(fontSizeInPt) -> fontSizeInPt
+                else -> null
+            }
+        }
 
         private const val FALLBACK_FONT = "com/tom_roush/pdfbox/resources/ttf/LiberationSans-Regular.ttf"
 

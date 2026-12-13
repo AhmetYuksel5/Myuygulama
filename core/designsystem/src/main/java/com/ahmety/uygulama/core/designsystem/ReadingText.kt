@@ -165,28 +165,33 @@ fun HighlightableParagraph(
     // silinen işaretleri hiç görmezdi (öbek içindeki kelimeye uzun basınca
     // öbek değil kelime açılıyordu).
     val currentMarks by rememberUpdatedState(marks)
+    // Geri çağrılar da aynı sebeple hep son hâliyle: algılayıcı ilk
+    // kurulduğundaki geri çağrıyı tutsaydı ekranın eski durumunu görürdü.
+    val selectionNow by rememberUpdatedState(onSelection)
+    val zoneTapNow by rememberUpdatedState(onZoneTap)
+    val previewNow by rememberUpdatedState(onPreview)
     val shown = selection.range
     val part = shown?.paintIn(index, paragraph)
 
-    fun publish() = onPreview(selection.text().takeIf { it.isNotBlank() })
+    fun publish() = previewNow(selection.text().takeIf { it.isNotBlank() })
 
     fun confirm() {
         val text = selection.text()
         val context = selection.context()
         selection.lastPlace = selection.range
         selection.clear()
-        onPreview(null)
-        if (text.isNotBlank()) onSelection(text, context)
+        previewNow(null)
+        if (text.isNotBlank()) selectionNow(text, context)
     }
 
     fun openMark(mark: MarkSpan<HighlightColor>) {
         selection.clear()
-        onPreview(null)
+        previewNow(null)
         // Kayıttaki yer: kaldırırken ve kutudaki rengi bulurken kayıtla
         // birebir eşleşsin (metin kaymışsa boyanan yer ondan farklı olabilir).
         selection.lastPlace = mark.anchor ?: mark.whole
         val (joined, s, e) = docTextWithin(selection.texts, mark.whole)
-        onSelection(docText(selection.texts, mark.whole), contextAround(joined, s, e))
+        selectionNow(docText(selection.texts, mark.whole), contextAround(joined, s, e))
     }
 
     LaunchedEffect(selection.pending) {
@@ -258,7 +263,7 @@ fun HighlightableParagraph(
                         onDoubleTap = { position ->
                             if (selection.handles) {
                                 selection.clear()
-                                onPreview(null)
+                                previewNow(null)
                             }
                             val offset = offsetAt(position) ?: return@detectTapGestures
                             val word = wordRangeAt(paragraph, offset) ?: return@detectTapGestures
@@ -278,7 +283,7 @@ fun HighlightableParagraph(
                                     confirm()
                                 } else {
                                     selection.clear()
-                                    onPreview(null)
+                                    previewNow(null)
                                 }
                                 return@detectTapGestures
                             }
@@ -292,15 +297,15 @@ fun HighlightableParagraph(
                             // kuruluyor; renk haritası aynı kalıp yalnız yerler
                             // değişince (iki yerden biri kaldırıldı) eski
                             // işaretler görülüyor, kaldırılan yer açılıyordu.
-                            val char = layout?.let { charUnder(it, position, TAP_SLOP.toPx()) }
-                            val mark = markAtTap(currentMarks, char)
-                            if (mark != null) openMark(mark) else onZoneTap(position.x / size.width.toFloat())
+                            val chars = layout?.let { charsUnder(it, position, TAP_SLOP.toPx()) }.orEmpty()
+                            val mark = markAtTap(currentMarks, chars)
+                            if (mark != null) openMark(mark) else zoneTapNow(position.x / size.width.toFloat())
                         },
                     )
                 }
                 .pointerInput(selection, index, paragraph) {
                     var startOffset = 0
-                    var startChar: Int? = null
+                    var startChars = emptyList<Int>()
                     var moved = false
                     detectDragGesturesAfterLongPress(
                         onDragStart = { position ->
@@ -315,7 +320,7 @@ fun HighlightableParagraph(
                             selection.pending = null
                             selection.handles = false
                             startOffset = offset
-                            startChar = charUnder(result, position, TAP_SLOP.toPx())
+                            startChars = charsUnder(result, position, TAP_SLOP.toPx())
                             moved = false
                             val anchor = DocRange(DocPos(index, word.first), DocPos(index, word.last + 1))
                             selection.anchor = anchor
@@ -348,7 +353,7 @@ fun HighlightableParagraph(
                             when {
                                 words == null -> {
                                     selection.clear()
-                                    onPreview(null)
+                                    previewNow(null)
                                 }
                                 words == anchor -> {
                                     // Tek kelimeye uzun basıp bırakmak: işaretli
@@ -359,7 +364,7 @@ fun HighlightableParagraph(
                                     val mark = if (moved) {
                                         null
                                     } else {
-                                        markAtTap(currentMarks, startChar) ?: markAt(currentMarks, startOffset)
+                                        markAtTap(currentMarks, startChars) ?: markAt(currentMarks, startOffset)
                                     }
                                     if (mark != null) openMark(mark) else confirm()
                                 }
@@ -373,7 +378,7 @@ fun HighlightableParagraph(
                         onDragCancel = {
                             if (selection.anchor != null) {
                                 selection.clear()
-                                onPreview(null)
+                                previewNow(null)
                             }
                         },
                     )
@@ -471,36 +476,50 @@ fun HighlightableParagraph(
 }
 
 /**
- * Parmağın üstündeki harf; satırın dışında (satır sonundaki boşluk, satır
- * aralığından uzak) null. Harfin kutusundan [slop] kadar taşan dokunuş da
- * o harfe sayılıyor: tek harflik bir işarete parmakla tam isabet zor.
+ * Parmağın altındaki ve [slop] kadar yakınındaki harfler, yakından uzağa;
+ * satırın dışında (satır sonundaki boşluk, satır aralığından uzak) boş.
+ *
+ * Yalnız tam altındaki harf alınınca tek harflik bir işaretin ("o")
+ * yanındaki boşluğa düşen parmak boşluğu buluyor, işaret açılmıyordu;
+ * yakındaki harfler de sırayla veriliyor ki altındaki işaretsizse yanındaki
+ * işaretli harf sayılsın ([markAtTap]). Altındaki harf işaretliyse o kazanıyor:
+ * yan yana iki işarette dokunulan açılıyor.
  */
-internal fun charUnder(layout: TextLayoutResult, position: Offset, slop: Float): Int? {
+internal fun charsUnder(layout: TextLayoutResult, position: Offset, slop: Float): List<Int> {
     val length = layout.layoutInput.text.length
-    if (length == 0 || layout.lineCount == 0) return null
+    if (length == 0 || layout.lineCount == 0) return emptyList()
     val line = layout.getLineForVerticalPosition(position.y)
-    if (position.y < layout.getLineTop(line) - slop || position.y > layout.getLineBottom(line) + slop) return null
+    if (position.y < layout.getLineTop(line) - slop || position.y > layout.getLineBottom(line) + slop) return emptyList()
     val start = layout.getLineStart(line)
     val end = layout.getLineEnd(line, visibleEnd = true)
+    // İmleç harfin sağ yarısında bir sonraki konumu veriyor; iki yanındaki
+    // harfler de aday (dar bir boşluğun öte yanı da parmağa yakın olabilir).
     val caret = layout.getOffsetForPosition(position)
-    var best: Int? = null
-    var bestDistance = Float.MAX_VALUE
-    // İmleç harfin sağ yarısında bir sonraki konumu veriyor; iki aday da deneniyor.
-    for (i in caret - 1..caret) {
-        if (i < start || i >= end || i !in 0 until length) continue
-        val box = layout.getBoundingBox(i)
+    val candidates = (caret - 2..caret + 1).filter { it in start until end && it in 0 until length }
+    return nearestChars(position.x, candidates, slop) { i ->
+        layout.getBoundingBox(i).let { it.left to it.right }
+    }
+}
+
+/**
+ * [candidates] içinden yatayda [x]'e [slop] kadar yakın olanlar, yakından
+ * uzağa (eşitlerde verilen sırayla). [edges] harfin sol ve sağ kenarı.
+ */
+fun nearestChars(
+    x: Float,
+    candidates: Iterable<Int>,
+    slop: Float,
+    edges: (Int) -> Pair<Float, Float>,
+): List<Int> =
+    candidates.mapNotNull { i ->
+        val (left, right) = edges(i)
         val distance = when {
-            position.x < box.left -> box.left - position.x
-            position.x > box.right -> position.x - box.right
+            x < left -> left - x
+            x > right -> x - right
             else -> 0f
         }
-        if (distance <= slop && distance < bestDistance) {
-            best = i
-            bestDistance = distance
-        }
-    }
-    return best
-}
+        if (distance <= slop) i to distance else null
+    }.sortedBy { it.second }.map { it.first }
 
 /** Harfin kutusunun dışına bu kadar taşan dokunuş da o harfe sayılıyor. */
 private val TAP_SLOP = 4.dp

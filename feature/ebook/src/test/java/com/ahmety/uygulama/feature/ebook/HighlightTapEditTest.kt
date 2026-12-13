@@ -9,6 +9,7 @@ import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.designsystem.markAtTap
 import com.ahmety.uygulama.core.designsystem.markForPlace
 import com.ahmety.uygulama.core.designsystem.markRanges
+import com.ahmety.uygulama.core.designsystem.nearestChars
 import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
 import com.ahmety.uygulama.core.designsystem.placesInChapter
 import com.ahmety.uygulama.core.model.HighlightColor
@@ -22,6 +23,7 @@ import com.ahmety.uygulama.core.model.PdfSpot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -229,5 +231,101 @@ class HighlightTapEditTest {
         val removed = HighlightRef.sourceAfterRemovingSpot(source, 4, two)!!
         assertEquals(listOf(0), HighlightRef.spots(removed).map { it.page })
         assertNull(HighlightRef.sourceAfterRemovingSpot(removed, 0, one))
+    }
+
+    /**
+     * Parmağın yakınındaki harfler, ekrandaki `charsUnder` gibi: her harf
+     * 10 px, boşluklar 5 px; pay 4 px. İmleç adayları parmağın iki yanı.
+     */
+    private fun charsNear(text: String, x: Float, slop: Float = 4f): List<Int> {
+        val lefts = FloatArray(text.length + 1)
+        text.forEachIndexed { i, c -> lefts[i + 1] = lefts[i] + if (c == ' ') 5f else 10f }
+        val under = (0 until text.length).firstOrNull { x < lefts[it + 1] } ?: text.length
+        return nearestChars(x, (under - 2..under + 1).filter { it in text.indices }, slop) { lefts[it] to lefts[it + 1] }
+    }
+
+    @Test
+    fun tekHarfinYanindakiBosluk_payinIcindeyseHarfinIsaretiAcilir() {
+        val spans = paint(all)[0]
+        val text = texts[0]!!
+        val lefts = FloatArray(text.length + 1)
+        text.forEachIndexed { i, c -> lefts[i + 1] = lefts[i] + if (c == ' ') 5f else 10f }
+        val oLeft = lefts[17]
+        val oRight = lefts[18]
+        // "o"nun hemen solu ve sağı (boşlukta, 2 px): yine "o". Eskiden
+        // altındaki boşluk alınıyor, çubuklar açılıp kapanıyordu.
+        assertEquals(RED, markAtTap(spans, charsNear(text, oLeft - 2f))!!.value)
+        assertEquals(RED, markAtTap(spans, charsNear(text, oRight + 2f))!!.value)
+        assertEquals(RED, markAtTap(spans, charsNear(text, oLeft + 5f))!!.value)
+        // "o" ile "kapıyı" arasındaki dar boşlukta parmağa yakın olan açılıyor.
+        assertEquals(RED, markAtTap(spans, charsNear(text, oRight + 1f))!!.value)
+        assertEquals(YELLOW, markAtTap(spans, charsNear(text, lefts[19] - 1f))!!.value)
+        // İşaretsiz "n"nin ortası; "bir"in "b"si 10 px ötede, payın dışında.
+        assertNull(markAtTap(spans, charsNear(text, lefts[6] + 5f)))
+        // İki işaretsiz kelimenin arasındaki boşluk.
+        assertNull(markAtTap(spans, charsNear(text, lefts[3] + 2.5f)))
+        // İşaretsiz harfin ortası: işaret yok.
+        assertNull(markAtTap(spans, charsNear(text, 15f)))
+        // Satırın dışı (aday yok).
+        assertNull(markAtTap(spans, emptyList<Int>()))
+    }
+
+    @Test
+    fun bitisikIkiIsaret_altindakiHarfKazanir() {
+        val a = MarkSpan(0, 0..4, YELLOW, "aaaaa", place(0, 0, 5))
+        val b = MarkSpan(0, 5..9, BLUE, "bbbbb", place(0, 5, 10))
+        val text = "aaaaabbbbb"
+        // İlk işaretin son harfi, ikincinin ilk harfinin 1 px yanında.
+        assertEquals(YELLOW, markAtTap(listOf(a, b), charsNear(text, 49f))!!.value)
+        assertEquals(BLUE, markAtTap(listOf(a, b), charsNear(text, 51f))!!.value)
+        // Altındaki harf işaretli değilse en yakın işaretli harf.
+        val c = MarkSpan(0, 0..0, RED, "a", place(0, 0, 1))
+        assertEquals(listOf(1, 0), nearestChars(12f, listOf(0, 1, 2), 4f) { it * 10f to it * 10f + 10f })
+        assertEquals(RED, markAtTap(listOf(c), listOf(1, 0))!!.value)
+    }
+
+    /** Yerleri verilmiş tek kaydın boyanması: (aralık, yer) çiftleri. */
+    private fun painted(text: List<String?>, word: String, places: List<DocRange>): List<List<Pair<IntRange, DocRange?>>> {
+        val raws = mapOf(highlightKey(word) to places.map { encodePlace(chapter, it) })
+        return markRanges(text, mapOf(highlightKey(word) to BLUE), placesInChapter(raws, chapter))
+            .map { list -> list.map { it.range to it.anchor } }
+    }
+
+    @Test
+    fun kaymisYer_tamTutanYerinGecisineDusmez_kaldirmaGorunur() {
+        // 0. paragrafta iki "kitap"; biri yerini tam tutuyor, öteki kaymış
+        // (kayıt eski bölünmeden: "itap " gösteriyor) ve aynı paragrafta.
+        val text = listOf<String?>("Bu kitap ve şu kitap güzel.")
+        val exact = place(0, 3, 8)
+        val stale = place(0, 4, 9)
+        val spans = painted(text, "kitap", listOf(stale, exact))[0]
+        // İki yer iki ayrı geçişte; aynı geçiş iki kez boyanmıyor.
+        assertEquals(setOf(3..7 to exact, 15..19 to stale), spans.toSet())
+        // Dokunulan tam yer kaldırılınca boyalı geçiş bir azalıyor (eskiden iki
+        // yer aynı geçişi boyuyordu, ilk "Kaldır" hiçbir şey değiştirmiyordu).
+        // Kalan kaymış yerin gerçek yeri bilinmiyor; en yakın geçişe dönüyor.
+        val after = painted(text, "kitap", listOf(stale))[0]
+        assertEquals(listOf(3..7 to stale), after)
+        // Tek geçiş, iki yer: geçişi tam tutan alıyor, öteki boyanmıyor.
+        val one = listOf<String?>("Bu kitap güzel.")
+        assertEquals(listOf(3..7 to exact), painted(one, "kitap", listOf(stale, exact))[0])
+    }
+
+    @Test
+    fun ikiKaymisYer_yakinParagraflardaAyriGecislere_enYakinCiftOnce() {
+        // Kayıtlar eski bölünmede 0. paragrafta; metin artık 1. paragrafta.
+        val text = listOf<String?>("Başka bir giriş.", "kitap ve uzun bir aradan sonra yine kitap")
+        val a = place(0, 10, 15)
+        val b = place(0, 2, 7)
+        val spans = painted(text, "kitap", listOf(a, b)).flatten()
+        // Sıradaki ilk yer (a) en yakın geçişi (0) kapmıyor: b ona daha yakın.
+        assertEquals(setOf(0..4 to b, 36..40 to a), spans.toSet())
+        assertEquals(2, spans.map { it.first }.distinct().size)
+        // Tek geçiş varsa yalnız biri boyanıyor; çift boya yok.
+        val single = listOf<String?>("Başka bir giriş.", "kitap burada.")
+        val one = painted(single, "kitap", listOf(a, b)).flatten()
+        assertEquals(1, one.size)
+        assertEquals(b, one.single().second)
+        assertTrue(painted(single, "kitap", listOf(a)).flatten().single().second == a)
     }
 }
