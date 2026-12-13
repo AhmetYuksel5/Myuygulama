@@ -203,7 +203,7 @@ internal object AppCarousel {
             // Animasyon ölçeği 0 ise hiç kıpırdamadan görünür.
             if (OverlayStyle.animationScale(service) > 0f) {
                 card.alpha = 0f
-                card.animate().alpha(1f).setDuration(120).start()
+                card.animate().alpha(1f).setDuration(120).withLayer().start()
             }
         }
     }
@@ -242,7 +242,9 @@ internal object AppCarousel {
             hide()
             return
         }
-        view.animate().alpha(0f).setDuration(FADE_MS).withEndAction {
+        // Tek katmanda soluyor: katmansız solmada yarı saydam zemin ve
+        // simgeler ayrı ayrı saydamlaşıp titriyordu (kullanıcı 2026-12-13).
+        view.animate().alpha(0f).setDuration(FADE_MS).withLayer().withEndAction {
             if (root === view) hide()
         }.start()
     }
