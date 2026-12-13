@@ -106,7 +106,9 @@ class FeedFilterTest {
 
     @Test
     fun uzunlukSiniriTamMetinAkisinda() {
-        val fs = source("Farnam Street")
+        // Farnam Street listeden çıktı (akışı yalnız podcast); örnek yine
+        // tam metinli bir WordPress akışı olarak işe yarıyor.
+        val fs = FeedSource("Farnam Street", "https://fs.blog/feed/", "https://fs.blog", FeedCategory.DECISION)
         val raws = parse("wordpress_fs.xml", fs.site)
         val accepted = raws.mapNotNull { FeedFilter.accept(it, fs) }.map { it.title }
         // [Outliers] karalistede, Ryan Serhant 326 kelimelik video sayfası.
@@ -217,5 +219,31 @@ class FeedFilterTest {
         assertEquals("As I write this, darkness comes early.", FeedFilter.leadText(zen))
         val indigo = zen.copy(title = "Uykusuzluk neden olur?", bodyText = "Uykusuzluk neden olur? Uyku bozukluğu yaygın.")
         assertEquals("Uyku bozukluğu yaygın.", FeedFilter.leadText(indigo))
+    }
+
+    @Test
+    fun podcastYoluHerYerdeDuser() {
+        assertTrue(FeedFilter.urlBlocked("https://fs.blog/knowledge-project-podcast/ron-johnson/"))
+        assertTrue(FeedFilter.urlBlocked("https://example.com/podcasts/ep-12/"))
+        assertFalse(FeedFilter.urlBlocked("https://calnewport.com/on-the-value-of-slow-work/"))
+        val fs = FeedSource("Farnam Street", "https://fs.blog/feed/", "https://fs.blog", FeedCategory.DECISION)
+        val ep = RawFeedItem("Ron Johnson: Building Retail", "https://fs.blog/knowledge-project-podcast/ron-johnson/", now, null, "word ".repeat(2000), "", emptyList())
+        assertNull(FeedFilter.accept(ep, fs))
+    }
+
+    @Test
+    fun psycheAeonKunyesiAtilir() {
+        val psyche = "Research on mind wandering challenges the idea that a wandering mind is a failing mind - by Jennifer M Windt & Manuela Kirberg Read on Psyche"
+        assertEquals("Research on mind wandering challenges the idea that a wandering mind is a failing mind", FeedText.excerpt(psyche))
+        val aeon = "Why boredom may be the most useful feeling we have – by Jane Doe Read on Aeon"
+        assertEquals("Why boredom may be the most useful feeling we have", FeedText.excerpt(aeon))
+        assertEquals("Stand by me. Read on.", FeedText.excerpt("Stand by me. Read on."))
+    }
+
+    @Test
+    fun kaynakListesiTemiz() {
+        val urls = FeedSources.ALL.map { it.url }
+        assertFalse(urls.any { "fs.blog" in it || "channel/health" in it || "evrimagaci" in it })
+        assertEquals(urls.size, urls.toSet().size)
     }
 }

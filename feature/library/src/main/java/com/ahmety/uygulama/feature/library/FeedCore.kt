@@ -91,12 +91,10 @@ internal object FeedSources {
         FeedSource("Commoncog", "https://commoncog.com/rss/", "https://commoncog.com", FeedCategory.LEARNING),
         FeedSource("Henrik Karlsson", "https://www.henrikkarlsson.xyz/feed", "https://www.henrikkarlsson.xyz", FeedCategory.LEARNING),
         FeedSource("The Learning Scientists", "https://www.learningscientists.org/blog?format=rss", "https://www.learningscientists.org", FeedCategory.LEARNING, weight = 0.9),
-        FeedSource("Farnam Street", "https://fs.blog/feed/", "https://fs.blog", FeedCategory.DECISION, weight = 1.2),
         FeedSource("Annie Duke", "https://annieduke.substack.com/feed", "https://annieduke.substack.com", FeedCategory.DECISION),
         FeedSource("Morgan Housel", "https://collabfund.com/feed.xml", "https://collabfund.com", FeedCategory.DECISION, weight = 1.1),
         FeedSource("Psyche", "https://psyche.co/feed", "https://psyche.co", FeedCategory.PSYCHOLOGY, fullText = false, weight = 1.2),
         FeedSource("Experimental History", "https://www.experimental-history.com/feed", "https://www.experimental-history.com", FeedCategory.PSYCHOLOGY),
-        FeedSource("The Atlantic", "https://www.theatlantic.com/feed/channel/health/", "https://www.theatlantic.com", FeedCategory.PSYCHOLOGY, broad = true, weight = 0.8),
         FeedSource("Greater Good", "https://greatergood.berkeley.edu/site/rss/articles", "https://greatergood.berkeley.edu", FeedCategory.PSYCHOLOGY, broad = true, weight = 0.7),
         FeedSource("Brad Stulberg", "https://bradstulberg.substack.com/feed", "https://www.bradstulberg.org", FeedCategory.GROWTH, weight = 1.1, minWords = 450),
         FeedSource("Steve Magness", "https://stevemagness.substack.com/feed", "https://stevemagness.substack.com", FeedCategory.GROWTH),
@@ -110,12 +108,11 @@ internal object FeedSources {
         FeedSource("Dynomight", "https://dynomight.net/feed.xml", "https://dynomight.net", FeedCategory.IDEAS, weight = 0.9),
         FeedSource("The Atlantic", "https://www.theatlantic.com/feed/channel/ideas/", "https://www.theatlantic.com", FeedCategory.IDEAS, broad = true, weight = 0.8),
         FeedSource("One Useful Thing", "https://www.oneusefulthing.org/feed", "https://www.oneusefulthing.org", FeedCategory.WORK),
-        FeedSource("Derek Thompson", "https://www.derekthompson.org/feed", "https://www.derekthompson.org", FeedCategory.WORK, weight = 0.9),
+        FeedSource("Derek Thompson", "https://www.derekthompson.org/feed", "https://www.derekthompson.org", FeedCategory.WORK, broad = true, weight = 0.9),
         FeedSource("Adam Grant", "https://adamgrant.substack.com/feed", "https://adamgrant.substack.com", FeedCategory.WORK, minWords = 250),
         // HBR akışı bağlantıları göreli veriyor ("/2026/12/..."); site
         // adresi onları tamamlamak için.
-        FeedSource("Harvard Business Review", "https://feeds.hbr.org/harvardbusiness", "https://hbr.org", FeedCategory.WORK, fullText = false, broad = true, weight = 0.7),
-        FeedSource("Evrim Ağacı", "https://evrimagaci.org/rss.xml", "https://evrimagaci.org", FeedCategory.TURKISH, fullText = false, broad = true, weight = 0.6),
+        FeedSource("Harvard Business Review", "https://feeds.feedburner.com/harvardbusiness", "https://hbr.org", FeedCategory.WORK, fullText = false, broad = true, weight = 0.7),
         // Türkçe dergi yazıları İngilizcedekilerden kısa; 600'de sağlam
         // yazılar da gidiyordu.
         FeedSource("İndigo Dergisi", "https://www.indigodergisi.com/feed/", "https://www.indigodergisi.com", FeedCategory.TURKISH, broad = true, weight = 0.6, minWords = 450),
@@ -137,6 +134,9 @@ internal object FeedText {
     // WordPress özetin sonuna kendi künyesini ekliyor; özet satırında
     // "The post X appeared first on Y" görünmesin.
     private val WP_TRAILER = Regex("""The post .{1,300}? appeared first on .{1,120}?\.?\s*$""", RegexOption.DOT_MATCHES_ALL)
+    // Psyche ve Aeon özetin sonuna "- by Yazar Read on Psyche" ekliyor;
+    // giriş satırının son sözü künye olmasın.
+    private val READ_ON_TRAILER = Regex("""\s*[-–—]\s*by\s.{1,200}?\s+Read on (Psyche|Aeon)\.?\s*$|\s*Read on (Psyche|Aeon)\.?\s*$""", RegexOption.IGNORE_CASE)
     private val ELLIPSIS_TAIL = Regex("""\s*(\[(…|\.\.\.|&hellip;)\]|Read more|Continue reading.*)\s*$""", RegexOption.IGNORE_CASE)
 
     private val NAMED = mapOf(
@@ -182,6 +182,7 @@ internal object FeedText {
     /** Liste satırındaki iki-üç satırlık giriş. Sözcük ortasında kesilmiyor. */
     fun excerpt(text: String, maxChars: Int = 260): String {
         var t = WP_TRAILER.replace(text, "").replace('\n', ' ')
+        t = READ_ON_TRAILER.replace(t, "")
         t = ELLIPSIS_TAIL.replace(t, "").trim()
         if (t.length <= maxChars) return t
         val cut = t.lastIndexOf(' ', maxChars).takeIf { it > maxChars / 2 } ?: maxChars
@@ -384,11 +385,14 @@ internal object FeedFilter {
         "webinar", "(my|our|new|free|online) course", "course launch", "cohort", "\\benroll", "\\blaunch(ing)? (of|my|our)\\b", "pre-?order",
         "welcoming .* to", "why we'?re investing", "apply now", "innovation summit",
         "\\blaunches\\b", "(my|our|new|next) .*\\bclass\\b", "most popular", "^the $NUM most\\b",
+        "masterclass", "book tour", "live q ?& ?a", "\\bq ?& ?a\\b", "call for", "attractive single",
         "burç", "kampanya", "indirim", "çekiliş",
     ).map { Regex(it, RegexOption.IGNORE_CASE) }
 
     /** Video, film ve podcast sayfaları okunacak yazı değil. */
-    private val URL_BLACKLIST = Regex("""/(videos?|films?|podcasts?|portraits|episodes?|audio)/""", RegexOption.IGNORE_CASE)
+    // "podcast" yol parçasının herhangi bir yerinde olabilir: Farnam Street
+    // bölümleri "/knowledge-project-podcast/" altında geliyordu.
+    private val URL_BLACKLIST = Regex("""/(videos?|films?|portraits|episodes?|audio)/|/[^/?#]*podcast[^/?#]*/|/fla-|/shorts-\d+""", RegexOption.IGNORE_CASE)
 
     // Sözcük başında eşleşme: kök yeter ("productiv" → productivity,
     // "ertele" → erteleme). "time" ve "work" tek başına her yazıda geçtiği
@@ -415,6 +419,7 @@ internal object FeedFilter {
     private val TEASER_TAIL = Regex("""(read more|continue reading[^\n]*|\[…\]|\[\.\.\.\])\s*$""", RegexOption.IGNORE_CASE)
 
     // HBR'nin sponsorlu yazısı başlıkta değil, girişin ilk sözlerinde belli.
+    private val PROMO_LEAD = Regex("""masterclass|webinar|register (now|today)|book tour|live q ?& ?a|enroll(ment)? (now|is open)""", RegexOption.IGNORE_CASE)
     private val SPONSORED_LEAD = Regex("""^(sponsor(ed)? content|partner content|sponsored by|paid post)""", RegexOption.IGNORE_CASE)
 
     fun titleBlocked(title: String): Boolean = TITLE_BLACKLIST.any { it.containsMatchIn(title) }
@@ -452,6 +457,9 @@ internal object FeedFilter {
         }
         val lead = leadText(raw)
         if (SPONSORED_LEAD.containsMatchIn(lead.trim())) return null
+        // Özeti bir etkinlik/eğitim duyurusuyla başlayan yazı (HBR "Executive
+        // Masterclass…") tanıtım; başlığı masum görünse de alınmıyor.
+        if (PROMO_LEAD.containsMatchIn(lead.take(160))) return null
         if (src.broad && !onTopic(raw.title, lead, raw.categories)) return null
         return FeedItem(
             title = raw.title,
