@@ -576,6 +576,45 @@ class PdfPages private constructor(
         }
     }
 
+    /** Metin görünümü için okunmuş sayfalar; aynı sayfaya dönünce yeniden okunmasın. */
+    private val textCache = LinkedHashMap<Int, List<String>>()
+
+    /**
+     * Sayfanın metni, paragraf paragraf: metin görünümü için.
+     *
+     * Kullanıcı küçük yazılı PDF'i yakınlaştırmadan büyük okumak istedi
+     * (yakınlaştırınca satırlar ekrandan taşıyor, yana kaydırmak gerekiyor).
+     * Sayfanın metni kitap gibi akıtılıp okuyucunun yazı boyutuyla
+     * gösteriliyor. Önce PDF'in kendi metni; yoksa (taranmış sayfa ya da
+     * Android 15 öncesi) sayfanın görüntüsünden yazı tanıma.
+     */
+    suspend fun pageText(index: Int): List<String> {
+        synchronized(textCache) { textCache[index] }?.let { return it }
+        val fromText = if (textSupported) textLines(index) else emptyList()
+        val lines = fromText.ifEmpty {
+            groupLines(ocrWords(index).getOrDefault(emptyList())).map { row -> row.joinToString(" ") { it.text } }
+        }
+        val paragraphs = pdfParagraphs(lines)
+        synchronized(textCache) {
+            textCache[index] = paragraphs
+            while (textCache.size > TEXT_CACHE) textCache.remove(textCache.keys.first())
+        }
+        return paragraphs
+    }
+
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private suspend fun textLines(index: Int): List<String> = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                renderer.openPage(index).use { page ->
+                    // Her parçanın kendi satır sonları var; parça sonu da
+                    // satır sonu sayılıyor, paragrafı pdfParagraphs kuruyor.
+                    page.textContents.flatMap { it.text.split('\n') }
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+
     private suspend fun ocrBands(index: Int): List<PdfBand> =
         groupLines(ocrWords(index).getOrDefault(emptyList())).map { line ->
             PdfBand(
@@ -1049,6 +1088,7 @@ class PdfPages private constructor(
 
         /** Bellekte tutulacak tanınmış sayfa sayısı. */
         private const val OCR_CACHE = 8
+        private const val TEXT_CACHE = 24
 
         /** Bellekte tutulacak satır çerçevesi sayfası. */
         private const val BAND_CACHE = 8

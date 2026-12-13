@@ -11,6 +11,7 @@ import com.ahmety.uygulama.core.database.repository.EntryRepository
 import com.ahmety.uygulama.core.database.repository.VocabProgressRepository
 import com.ahmety.uygulama.core.model.Entry
 import com.ahmety.uygulama.core.model.EntryType
+import com.ahmety.uygulama.core.designsystem.sameHighlight
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.core.lookup.TextLanguage
@@ -421,13 +422,13 @@ class BookRepository @Inject constructor(
         word: String,
         contextSentence: String,
         color: HighlightColor,
+        place: String? = null,
     ) {
         val trimmed = word.trim()
         if (trimmed.isEmpty()) return
-        val existing = highlightsFor(bookId).firstOrNull {
-            it.title.equals(trimmed, ignoreCase = true)
-        }
-        val source = HighlightRef.encode(kindOf(bookId), bookId, color)
+        // Boyamayla aynı eşleştirme kuralı: boyalı görünen işaret burada da bulunsun.
+        val existing = highlightsFor(bookId).firstOrNull { sameHighlight(it.title, trimmed) }
+        val base = HighlightRef.encode(kindOf(bookId), bookId, color)
         val sentence = contextSentence.trim()
 
         if (existing == null) {
@@ -435,17 +436,28 @@ class BookRepository @Inject constructor(
                 type = EntryType.HIGHLIGHT,
                 title = trimmed,
                 body = sentence,
-                source = source,
+                source = HighlightRef.withPlaces(base, listOfNotNull(place)),
             )
             return
         }
 
-        if (HighlightRef.color(existing.source) != color) {
+        // Yeri olmayan eski kayıt eskisi gibi her yerde boyanmaya devam
+        // ediyor; yeri olan kayda yeni yer ekleniyor.
+        // PDF'te sayfa görünümünde konmuş işaretin sayfadaki yeri metin
+        // görünümünden renk değiştirince kaybolmasın.
+        val spot = HighlightRef.spot(existing.source)
+        // Sayfada konmuş işaret de her yerde boyanmıyor (yalnız kendi
+        // sayfasında); metin görünümünde başka yerde seçilince o yer eklenmeli.
+        val known = HighlightRef.places(existing.source)
+        val places = if (known.isEmpty() && spot == null) known else known + listOfNotNull(place)
+        val withSpot = if (spot != null) HighlightRef.encodeSpot(base, spot.page, spot.lines) else base
+        val source = HighlightRef.withPlaces(withSpot, places)
+        if (source != existing.source) {
             entryRepository.updateSource(existing.id, source)
         }
         // Yeni bir bağlam cümlesiyse alt alta ekle.
-        val known = existing.body.lineSequence().map { it.trim() }.toSet()
-        if (sentence.isNotBlank() && sentence !in known) {
+        val knownSentences = existing.body.lineSequence().map { it.trim() }.toSet()
+        if (sentence.isNotBlank() && sentence !in knownSentences) {
             val merged = listOf(existing.body, sentence)
                 .filter { it.isNotBlank() }
                 .joinToString("\n")
@@ -488,9 +500,7 @@ class BookRepository @Inject constructor(
                 bottom = bottom,
             )
         }
-        val existing = highlightsFor(bookId).firstOrNull {
-            it.title.equals(trimmed, ignoreCase = true)
-        }
+        val existing = highlightsFor(bookId).firstOrNull { sameHighlight(it.title, trimmed) }
         if (existing == null) {
             entryRepository.createEntry(
                 type = EntryType.HIGHLIGHT,
@@ -499,16 +509,25 @@ class BookRepository @Inject constructor(
                 source = source,
             )
         } else {
-            entryRepository.updateSource(existing.id, source)
+            // Metin görünümünde kaydedilmiş yerler korunuyor.
+            entryRepository.updateSource(existing.id, HighlightRef.withPlaces(source, HighlightRef.places(existing.source)))
         }
     }
 
-    /** İşareti tamamen kaldırır. */
-    suspend fun removeHighlight(bookId: Long, word: String) {
+    /**
+     * İşareti kaldırır. Kayıt birden çok yerde işaretliyse ve [place]
+     * verilmişse yalnız o yer gidiyor; kelime kartı öteki yerler için kalıyor.
+     */
+    suspend fun removeHighlight(bookId: Long, word: String, place: String? = null) {
         val trimmed = word.trim()
-        highlightsFor(bookId)
-            .firstOrNull { it.title.equals(trimmed, ignoreCase = true) }
-            ?.let { entryRepository.deleteEntry(it.id) }
+        val existing = highlightsFor(bookId).firstOrNull { sameHighlight(it.title, trimmed) } ?: return
+        // Kayıtlı yerlerde olmayan bir yer (aynı kelimenin işaretsiz geçişi)
+        // hiçbir şeyi silmiyor; kural HighlightRef.sourceAfterRemoving'de.
+        when (val next = HighlightRef.sourceAfterRemoving(existing.source, place)) {
+            null -> entryRepository.deleteEntry(existing.id)
+            existing.source -> Unit
+            else -> entryRepository.updateSource(existing.id, next)
+        }
     }
 
     /** Kitabın kapak dosyası; yoksa null. */

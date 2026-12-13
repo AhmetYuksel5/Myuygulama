@@ -60,6 +60,10 @@ import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
 import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
+import com.ahmety.uygulama.core.designsystem.placesInChapter
+import com.ahmety.uygulama.core.designsystem.encodePlace
+import com.ahmety.uygulama.core.designsystem.markForPlace
+import com.ahmety.uygulama.core.designsystem.sameHighlight
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
@@ -284,6 +288,10 @@ class ArticleViewModel @Inject constructor(
     private val _colors = MutableStateFlow<Map<String, HighlightColor>>(emptyMap())
     val colors: StateFlow<Map<String, HighlightColor>> = _colors.asStateFlow()
 
+    /** İşaretlerin kayıtlı yerleri (anahtar -> ham yerler); yeri olmayan işaret yok. */
+    private val _places = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val places: StateFlow<Map<String, List<String>>> = _places.asStateFlow()
+
     /** Yazının başındaki görsel; kaydederken indirilmişse. */
     private val _cover = MutableStateFlow<ImageBitmap?>(null)
     val cover: StateFlow<ImageBitmap?> = _cover.asStateFlow()
@@ -318,13 +326,14 @@ class ArticleViewModel @Inject constructor(
      * cümlede de işaretlenirse o cümle de saklanıyor, çünkü bir kelimenin
      * birden çok anlamı olabiliyor.
      */
-    fun highlight(word: String, contextSentence: String, color: HighlightColor) {
+    fun highlight(word: String, contextSentence: String, color: HighlightColor, place: String? = null) {
         val trimmed = word.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
             val marks = marks()
-            val existing = marks.firstOrNull { it.title.equals(trimmed, ignoreCase = true) }
-            val source = HighlightRef.encode(HighlightRef.KIND_ARTICLE, articleId, color)
+            // Boyamayla aynı eşleştirme kuralı: boyalı görünen işaret burada da bulunsun.
+            val existing = marks.firstOrNull { sameHighlight(it.title, trimmed) }
+            val base = HighlightRef.encode(HighlightRef.KIND_ARTICLE, articleId, color)
             val sentence = contextSentence.trim()
 
             if (existing == null) {
@@ -332,10 +341,14 @@ class ArticleViewModel @Inject constructor(
                     type = EntryType.HIGHLIGHT,
                     title = trimmed,
                     body = sentence,
-                    source = source,
+                    source = HighlightRef.withPlaces(base, listOfNotNull(place)),
                 )
             } else {
-                if (HighlightRef.color(existing.source) != color) {
+                // Yeri olmayan eski kayıt eskisi gibi her yerde boyanıyor.
+                val knownPlaces = HighlightRef.places(existing.source)
+                val placesNow = if (knownPlaces.isEmpty()) knownPlaces else knownPlaces + listOfNotNull(place)
+                val source = HighlightRef.withPlaces(base, placesNow)
+                if (source != existing.source) {
                     entryRepository.updateSource(existing.id, source)
                 }
                 val known = existing.body.lineSequence().map { it.trim() }.toSet()
@@ -350,12 +363,20 @@ class ArticleViewModel @Inject constructor(
         }
     }
 
-    fun removeHighlight(word: String) {
+    /** Birden çok yerde işaretli kayıtta yalnız [place] gidiyor; yoksa kayıt silinir. */
+    fun removeHighlight(word: String, place: String? = null) {
         val trimmed = word.trim()
         viewModelScope.launch {
-            marks()
-                .firstOrNull { it.title.equals(trimmed, ignoreCase = true) }
-                ?.let { entryRepository.deleteEntry(it.id) }
+            val existing = marks().firstOrNull { sameHighlight(it.title, trimmed) }
+            if (existing != null) {
+                // Kayıtlı yerlerde olmayan bir yer (aynı kelimenin işaretsiz
+                // geçişi) hiçbir şeyi silmiyor.
+                when (val next = HighlightRef.sourceAfterRemoving(existing.source, place)) {
+                    null -> entryRepository.deleteEntry(existing.id)
+                    existing.source -> Unit
+                    else -> entryRepository.updateSource(existing.id, next)
+                }
+            }
             refresh()
         }
     }
@@ -382,7 +403,13 @@ class ArticleViewModel @Inject constructor(
         }
 
     private suspend fun refresh() {
-        _colors.value = marks()
+        val all = marks()
+        _places.value = all
+            .mapNotNull { entry ->
+                HighlightRef.places(entry.source).takeIf { it.isNotEmpty() }?.let { highlightKey(entry.title) to it }
+            }
+            .toMap()
+        _colors.value = all
             .mapNotNull { entry ->
                 val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
                 // Katlama uzunluğu koruyor: "İ" içeren işaret de boyansın.
@@ -432,15 +459,10 @@ fun ArticleRoute(
     var chromeVisible by rememberSaveable { mutableStateOf(true) }
     var menuOpen by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var hintVisible by remember { mutableStateOf(!memory.hintDismissed) }
-
-    // İlk işaretten sonra ipucu bir daha gösterilmiyor: işi öğrenilmiş.
-    LaunchedEffect(colors.isNotEmpty()) {
-        if (colors.isNotEmpty() && hintVisible) {
-            hintVisible = false
-            memory.hintDismissed = true
-        }
-    }
+    // Kutudaki seçimin makaledeki yeri; işaret kaydedilince yalnız orada boyanıyor.
+    var pendingPlace by remember { mutableStateOf<String?>(null) }
+    val places by viewModel.places.collectAsStateWithLifecycle()
+    val articlePlaces = remember(places) { placesInChapter(places, 0) }
 
     val listState = rememberLazyListState()
 
@@ -609,27 +631,6 @@ fun ArticleRoute(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                if (hintVisible) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = "Kelimeye çift dokun: işaretle",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(onClick = {
-                                            hintVisible = false
-                                            memory.hintDismissed = true
-                                        }) {
-                                            Icon(
-                                                MerkezIcons.Close,
-                                                contentDescription = "İpucunu kapat",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(MerkezSizes.iconSmall),
-                                            )
-                                        }
-                                    }
-                                }
                             }
                         }
                         items(paragraphs.size) { index ->
@@ -637,12 +638,14 @@ fun ArticleRoute(
                                 index = index,
                                 selection = selection,
                                 colors = colors,
+                                places = articlePlaces,
                                 textColor = theme.text,
                                 fontSizeSp = fontSize,
                                 // Metne tek dokunuş çubukları açıp kapatıyor.
                                 onZoneTap = { chromeVisible = !chromeVisible },
                                 onSelection = { text, sentence ->
                                     pending = PendingHighlight(text, sentence)
+                                    pendingPlace = selection.lastPlace?.let { encodePlace(0, it) }
                                 },
                                 onPreview = { preview = it },
                             )
@@ -699,11 +702,14 @@ fun ArticleRoute(
         // Okuma temasının içinde: seçim kutusu ve kart da onu giyiyor.
         SelectionDialogs(
             request = pending,
-            current = pending?.let { colors[highlightKey(it.word)] },
+            // Yalnız seçilen yer işaretliyse: aynı kelimenin işaretsiz ikinci
+            // geçişi kutuda ilkinin rengiyle görünmesin.
+            current = pending?.let { markForPlace(colors, places, it.word, pendingPlace) },
             lookup = viewModel.words,
             onPick = { color, keepContext ->
                 pending?.let { request ->
                     viewModel.highlight(
+                        place = pendingPlace,
                         word = request.word,
                         contextSentence = if (keepContext) request.sentence else "",
                         color = color,
@@ -712,7 +718,7 @@ fun ArticleRoute(
                 pending = null
             },
             onRemove = {
-                pending?.let { viewModel.removeHighlight(it.word) }
+                pending?.let { viewModel.removeHighlight(it.word, pendingPlace) }
                 pending = null
             },
             onDismiss = { pending = null },
@@ -784,15 +790,11 @@ private fun shareArticle(context: Context, article: Entry) {
 }
 
 /**
- * Makale ekranının küçük hafızası: kaldığın yer ve ipucunun kapatıldığı.
+ * Makale ekranının küçük hafızası: kaldığın yer.
  * Okuma tercihleri ([ReaderPrefs]) kitapla ortak; bunlar yalnız makaleye ait.
  */
 private class ArticleMemory(context: Context) {
     private val prefs = context.getSharedPreferences("makale_okuyucu", Context.MODE_PRIVATE)
-
-    var hintDismissed: Boolean
-        get() = prefs.getBoolean(KEY_HINT, false)
-        set(value) = prefs.edit().putBoolean(KEY_HINT, value).apply()
 
     /** Liste öğesi sırası ve kaydırma payı; hiç okunmadıysa null. */
     fun position(id: Long): Pair<Int, Int>? {
@@ -812,7 +814,6 @@ private class ArticleMemory(context: Context) {
     }
 
     private companion object {
-        const val KEY_HINT = "ipucu_kapali"
         const val KEY_POSITION = "konum_"
     }
 }

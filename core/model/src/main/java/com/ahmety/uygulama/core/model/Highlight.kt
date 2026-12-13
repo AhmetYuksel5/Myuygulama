@@ -179,4 +179,52 @@ object HighlightRef {
     }
 
     private const val SPOT_KEY = "yer"
+
+    /**
+     * Kitapta ve makalede işaretin kayıtlı yerleri: `;konum=0:3.12-3.20|2:5.0-6.14`.
+     *
+     * Kayıt metne göre tutuluyordu ve aynı kelime paragrafın her yerinde
+     * boyanıyordu; seçilen ikinci "bir" bütün "bir"leri boyuyordu. Yerin
+     * biçimini okuyucu belirliyor (designsystem `encodePlace`); burada yalnız
+     * ham metin olarak saklanıyor. Kaynağın geri kalanı değişmiyor, eski
+     * kayıtlarda alan yok ve onlar eskisi gibi her yerde boyanıyor.
+     */
+    fun places(source: String?): List<String> =
+        source?.substringAfter("$PLACE_KEY=", "")
+            ?.substringBefore(';')
+            ?.split('|')
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+
+    /** [source]'un yerlerini [places] yapar (boşsa alanı kaldırır). */
+    fun withPlaces(source: String, places: List<String>): String {
+        val rest = source.split(';').filterNot { it.startsWith("$PLACE_KEY=") }.joinToString(";")
+        val clean = places.filter { it.isNotBlank() && '|' !in it && ';' !in it }.distinct()
+        return if (clean.isEmpty()) rest else "$rest;$PLACE_KEY=" + clean.joinToString("|")
+    }
+
+    /**
+     * İşareti [place] yerinden kaldırınca kaynağın ne olacağı: null ise kayıt
+     * silinir, [source]'un aynısıysa hiçbir şey yapılmaz, başkaysa yeni kaynak.
+     *
+     * Aynı kelimenin işaretsiz bir geçişinde "kaldır"a basılınca kayıt
+     * bütünüyle siliniyor, başka yerdeki gerçek işaret gidiyordu. Artık
+     * kayıtlı yerlerde olmayan bir yer hiçbir şeyi silmiyor. Yalnız sayfa
+     * görünümünde konmuş PDF işareti (yeri yok, sayfası var) yalnız kendi
+     * sayfasından kaldırılabiliyor. Yer verilmeden (listeden, sayfa
+     * görünümünden) kaldırmak kaydı siler.
+     */
+    fun sourceAfterRemoving(source: String?, place: String?): String? {
+        if (place == null || source == null) return null
+        val known = places(source)
+        if (known.isNotEmpty()) {
+            if (place !in known) return source
+            return if (known.size > 1) withPlaces(source, known - place) else null
+        }
+        val spotPage = spot(source)?.page ?: return null
+        val placePage = place.substringBefore(':', "").toIntOrNull()
+        return if (placePage != null && placePage != spotPage) source else null
+    }
+
+    private const val PLACE_KEY = "konum"
 }

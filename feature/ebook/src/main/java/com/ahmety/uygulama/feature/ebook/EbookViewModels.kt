@@ -450,6 +450,8 @@ data class ReaderUiState(
     val chapterIndex: Int = 0,
     /** Kelime/öbek (küçük harf) -> renk. Paragrafları boyamak için. */
     val highlightColors: Map<String, HighlightColor> = emptyMap(),
+    /** Anahtar -> kayıtlı yerler (ham, [encodePlace] biçiminde); yeri olmayan işaret yok. */
+    val highlightPlaces: Map<String, List<String>> = emptyMap(),
     val loading: Boolean = true,
     /** Kitabın başından bu bölüme kadarki karakter sayısı. */
     val charsBefore: Int = 0,
@@ -555,27 +557,34 @@ class BookReaderViewModel @Inject constructor(
         viewModelScope.launch { repository.saveReadingPercent(bookId, percent) }
     }
 
-    fun highlight(word: String, contextSentence: String, color: HighlightColor) {
+    /** [place]: seçimin bölümdeki yeri ([encodePlace]); işaret yalnız orada boyanıyor. */
+    fun highlight(word: String, contextSentence: String, color: HighlightColor, place: String? = null) {
         viewModelScope.launch {
-            repository.setHighlight(bookId, word, contextSentence, color)
+            repository.setHighlight(bookId, word, contextSentence, color, place)
             refreshHighlights()
         }
     }
 
-    fun removeHighlight(word: String) {
+    fun removeHighlight(word: String, place: String? = null) {
         viewModelScope.launch {
-            repository.removeHighlight(bookId, word)
+            repository.removeHighlight(bookId, word, place)
             refreshHighlights()
         }
     }
 
     private suspend fun refreshHighlights() {
-        val colors = repository.highlightsFor(bookId).mapNotNull { entry ->
+        val entries = repository.highlightsFor(bookId)
+        val colors = entries.mapNotNull { entry ->
             val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
             // Katlama uzunluğu koruyor; lowercase() "İ"yi iki karaktere
             // çevirip işareti hiç boyanmaz hâle getiriyordu.
             highlightKey(entry.title) to color
         }.toMap()
-        _state.value = _state.value.copy(highlightColors = colors)
+        val places = entries
+            .mapNotNull { entry ->
+                HighlightRef.places(entry.source).takeIf { it.isNotEmpty() }?.let { highlightKey(entry.title) to it }
+            }
+            .toMap()
+        _state.value = _state.value.copy(highlightColors = colors, highlightPlaces = places)
     }
 }

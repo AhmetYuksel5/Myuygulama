@@ -92,8 +92,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
-import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
+import com.ahmety.uygulama.core.designsystem.placesInChapter
+import com.ahmety.uygulama.core.designsystem.encodePlace
+import com.ahmety.uygulama.core.designsystem.markForPlace
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
@@ -1012,6 +1014,8 @@ fun BookReaderRoute(
     var marginDp by remember { mutableStateOf(prefs.marginDp) }
 
     var pending by remember { mutableStateOf<PendingHighlight?>(null) }
+    // Kutudaki seçimin bölümdeki yeri; işaret kaydedilince yalnız orada boyanıyor.
+    var pendingPlace by remember { mutableStateOf<String?>(null) }
     // Sürüklerken seçtiğin metin. Ekranın üstünde duruyor: parmağın altında
     // kalanı göremiyordun.
     var preview by remember { mutableStateOf<String?>(null) }
@@ -1080,6 +1084,9 @@ fun BookReaderRoute(
                     chapter?.paragraphs.orEmpty().map { if (EpubParser.imagePath(it) != null) null else it }
                 }
                 val selection = rememberReadingSelection(selectionTexts)
+                val chapterPlaces = remember(state.highlightPlaces, state.chapterIndex) {
+                    placesInChapter(state.highlightPlaces, state.chapterIndex)
+                }
                 LaunchedEffect(selection) { preview = null }
 
                 ReaderChrome(
@@ -1154,11 +1161,15 @@ fun BookReaderRoute(
                                             index = index,
                                             selection = selection,
                                             colors = state.highlightColors,
+                                            places = chapterPlaces,
                                             textColor = MaterialTheme.colorScheme.onSurface,
                                             fontSizeSp = fontSize,
                                             onZoneTap = { toggleChrome() },
                                             onSelection = { text, sentence ->
                                                 pending = PendingHighlight(text, sentence)
+                                                pendingPlace = selection.lastPlace?.let {
+                                                    encodePlace(state.chapterIndex, it)
+                                                }
                                             },
                                             onPreview = { preview = it },
                                         )
@@ -1238,7 +1249,9 @@ fun BookReaderRoute(
         // listesinde de aynısı. Okuma temasında açılsın diye tema veriliyor.
         SelectionDialogs(
             request = pending,
-            current = pending?.let { state.highlightColors[highlightKey(it.word)] },
+            // Yalnız seçilen yer işaretliyse: aynı kelimenin işaretsiz ikinci
+            // geçişi kutuda ilkinin rengiyle görünmesin.
+            current = pending?.let { markForPlace(state.highlightColors, state.highlightPlaces, it.word, pendingPlace) },
             lookup = viewModel.words,
             onPick = { color, keepContext ->
                 pending?.let { request ->
@@ -1246,12 +1259,13 @@ fun BookReaderRoute(
                         word = request.word,
                         contextSentence = if (keepContext) request.sentence else "",
                         color = color,
+                        place = pendingPlace,
                     )
                 }
                 pending = null
             },
             onRemove = {
-                pending?.let { viewModel.removeHighlight(it.word) }
+                pending?.let { viewModel.removeHighlight(it.word, pendingPlace) }
                 pending = null
             },
             onDismiss = { pending = null },

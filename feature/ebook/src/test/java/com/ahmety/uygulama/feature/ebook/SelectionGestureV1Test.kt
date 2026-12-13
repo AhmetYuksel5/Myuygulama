@@ -82,16 +82,16 @@ class SelectionGestureV1Test {
         val shown = sim.range
         assertNotNull(shown)
         val text = sim.text()
-        // Boyama ReadingText'te shown.partIn ile; metin docText(shown) ile.
+        // Boyama ReadingText'te shown.paintIn ile; metin docText(shown) ile.
         val painted = sim.texts.indices.mapNotNull { i ->
             val t = sim.texts[i] ?: return@mapNotNull null
-            shown!!.partIn(i, t.length)?.let { t.substring(it.first, it.last + 1) }
+            shown!!.paintIn(i, t)?.let { t.substring(it.first, it.last + 1) }
         }
-        assertEquals(text.split("\n\n"), painted)
+        assertEquals(text.split("\n\n").filter { it.isNotEmpty() }, painted)
         val marks = markRanges(sim.texts, mapOf(highlightKey(text) to color))
         sim.texts.forEachIndexed { i, t ->
             if (t == null) return@forEachIndexed
-            val part = shown!!.partIn(i, t.length) ?: return@forEachIndexed
+            val part = shown!!.paintIn(i, t) ?: return@forEachIndexed
             assertTrue(
                 "paragraf $i: $part boyanmadı; boyananlar ${marks[i].map { it.range }}",
                 marks[i].any { it.range == part && it.whole == shown },
@@ -218,9 +218,10 @@ class SelectionGestureV1Test {
         sim.longPress(0, t.lastIndexOf("bir") + 1)
         sim.dragTo(DocPos(0, t.lastIndexOf("kitap") + 2))
         assertEquals("bir kitap", sim.text())
-        val marks = markRanges(listOf<String?>(t), mapOf(highlightKey(sim.text()) to HighlightColor.YELLOW))
-        // Seçilen ikinci geçiş boyanıyor (birincisi de boyanıyor: kelime kartı tasarımı).
-        assertTrue(marks[0].any { it.range == sim.range!!.partIn(0, t.length) })
+        val key = highlightKey(sim.text())
+        val marks = markRanges(listOf<String?>(t), mapOf(key to HighlightColor.YELLOW), mapOf(key to listOf(sim.range!!)))
+        // Yer kaydedildiği için yalnız seçilen ikinci geçiş boyanıyor.
+        assertEquals(listOf(sim.range!!.partIn(0, t.length)), marks[0].map { it.range })
     }
 
     /** Makale gövdesi "\n\n" ile bölünüyor; arada boş paragraf kalabiliyor. */

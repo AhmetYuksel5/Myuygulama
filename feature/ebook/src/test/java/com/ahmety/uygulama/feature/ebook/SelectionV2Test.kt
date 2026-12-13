@@ -35,12 +35,22 @@ class SelectionV2Test {
     }
 
     /** Boyanan bütün parçalar, (paragraf, aralık) olarak. */
-    private fun painted(texts: List<String?>, title: String, color: HighlightColor): List<Pair<Int, IntRange>> =
-        markRanges(texts, mapOf(highlightKey(title) to color))
-            .flatMapIndexed { p, l -> l.filter { it.value == color }.map { p to it.range } }
+    /** [place]: kaydedilen yer (okuyucu artık seçimin yerini de saklıyor). */
+    private fun painted(
+        texts: List<String?>,
+        title: String,
+        color: HighlightColor,
+        place: DocRange? = null,
+    ): List<Pair<Int, IntRange>> =
+        markRanges(
+            texts,
+            mapOf(highlightKey(title) to color),
+            place?.let { mapOf(highlightKey(title) to listOf(it)) } ?: emptyMap(),
+        ).flatMapIndexed { p, l -> l.filter { it.value == color }.map { p to it.range } }
 
+    /** Seçim boyası ReadingText'te paintIn ile (paragraf kenarındaki boşluk hariç). */
     private fun expected(texts: List<String?>, r: DocRange): List<Pair<Int, IntRange>> =
-        texts.indices.mapNotNull { i -> texts[i]?.let { t -> r.partIn(i, t.length)?.let { i to it } } }
+        texts.indices.mapNotNull { i -> texts[i]?.let { t -> r.paintIn(i, t)?.let { i to it } } }
 
     private val shot = "Bu konu ikna literatürünün en çok yara alan alanı. 1990'larda yaşlılıkla ilgili " +
         "kelimeleri okuyan insanların koridorda daha yavaş yürüdüğü, para resmine bakanların daha " +
@@ -74,7 +84,9 @@ class SelectionV2Test {
         // "priming” (fark" : açılış “ seçimde yok, kapanış ” de olmamalı.
         val (r, t) = sel(texts, at(texts, 0, "priming", 2), at(texts, 0, "fark", 2))
         assertTrue("dengesiz tırnak: «$t»", !(t.contains('”') && !t.contains('“')))
-        assertTrue("dengesiz parantez: «$t»", !(t.contains('(') && !t.contains(')')))
+        // Tırnak ve parantez ikisi ya da hiçbiri: açılış tırnağı ve
+        // parantezin kapanışı (sekiz kelime ötede de olsa) seçime katılıyor.
+        assertEquals("“sosyal priming” (fark edilmeden zihne yerleştirilen bir kavramın davranışı değiştirmesi)", t)
         assertEquals(expected(texts, r), painted(texts, t, HighlightColor.BLUE))
     }
 
@@ -83,7 +95,7 @@ class SelectionV2Test {
         val texts = listOf<String?>("Bir gün bir adam bir kavram buldu.")
         val (r, t) = sel(texts, at(texts, 0, "bir", 1, nth = 1), at(texts, 0, "bir", 1, nth = 1))
         assertEquals("bir", t)
-        assertEquals("seçilen ikinci 'bir' dışındakiler de boyanıyor", expected(texts, r), painted(texts, t, HighlightColor.GREEN))
+        assertEquals("seçilen ikinci 'bir' dışındakiler de boyanıyor", expected(texts, r), painted(texts, t, HighlightColor.GREEN, r))
     }
 
     @Test
@@ -91,7 +103,7 @@ class SelectionV2Test {
         val texts = listOf<String?>("para resmine bakan, sonra yine para resmine bakan biri.")
         val (r, t) = sel(texts, at(texts, 0, "para", 0, nth = 1), at(texts, 0, "resmine", 3, nth = 1))
         assertEquals("para resmine", t)
-        assertEquals(expected(texts, r), painted(texts, t, HighlightColor.RED))
+        assertEquals(expected(texts, r), painted(texts, t, HighlightColor.RED, r))
     }
 
     @Test
@@ -159,8 +171,8 @@ class SelectionV2Test {
         val n = texts[0]!!.length
         val (_, t3) = sel(texts, DocPos(0, n - 1), DocPos(0, n))
         assertEquals("o", t3)
-        // Tek harflik "o" işareti yalnız seçilen "o"yu değil hepsini boyar (tasarım gereği?).
-        assertEquals(expected(texts, r1), painted(texts, t1, HighlightColor.YELLOW))
+        // Yeri kayıtlı tek harflik "o" yalnız seçildiği yerde boyanıyor.
+        assertEquals(expected(texts, r1), painted(texts, t1, HighlightColor.YELLOW, r1))
     }
 
     @Test

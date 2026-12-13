@@ -79,6 +79,11 @@ class ReaderPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_ZOOM_LOCK, false)
         set(value) = prefs.edit().putBoolean(KEY_ZOOM_LOCK, value).apply()
 
+    /** PDF'in metin görünümü açık mı (yazı okuyucunun boyutunda akıyor). */
+    var pdfTextMode: Boolean
+        get() = prefs.getBoolean(KEY_TEXT_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_TEXT_MODE, value).apply()
+
     companion object {
         const val MIN_ZOOM = 1f
         const val MAX_ZOOM = 5f
@@ -96,6 +101,7 @@ class ReaderPrefs(context: Context) {
         private const val KEY_MARGIN = "margin_dp"
         private const val KEY_ZOOM = "pdf_zoom"
         private const val KEY_ZOOM_LOCK = "pdf_zoom_kilit"
+        private const val KEY_TEXT_MODE = "pdf_metin_gorunumu"
         private const val KEY_CROP = "pdf_kirp"
     }
 }

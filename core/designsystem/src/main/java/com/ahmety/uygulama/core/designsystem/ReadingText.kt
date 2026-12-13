@@ -40,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,6 +122,8 @@ fun HighlightableParagraph(
     colors: Map<String, HighlightColor>,
     textColor: Color,
     fontSizeSp: Int,
+    /** Yeri kayıtlı işaretlerin bu bölümdeki yerleri ([placesInChapter]). */
+    places: Map<String, List<DocRange>> = emptyMap(),
     onZoneTap: (Float) -> Unit = {},
     onSelection: (text: String, context: String) -> Unit,
     onPreview: (String?) -> Unit,
@@ -137,15 +141,21 @@ fun HighlightableParagraph(
         onDispose { if (selection.slots[index] === slot) selection.slots.remove(index) }
     }
 
-    val marks = selection.marks(colors).getOrNull(index).orEmpty()
+    val marks = selection.marks(colors, places).getOrNull(index).orEmpty()
+    // Uzun basış algılayıcısı yalnız seçim ve sıra değişince yeniden
+    // kuruluyor; işaretleri doğrudan yakalasaydı sonradan eklenen ya da
+    // silinen işaretleri hiç görmezdi (öbek içindeki kelimeye uzun basınca
+    // öbek değil kelime açılıyordu).
+    val currentMarks by rememberUpdatedState(marks)
     val shown = selection.range
-    val part = shown?.partIn(index, paragraph.length)
+    val part = shown?.paintIn(index, paragraph)
 
     fun publish() = onPreview(selection.text().takeIf { it.isNotBlank() })
 
     fun confirm() {
         val text = selection.text()
         val context = selection.context()
+        selection.lastPlace = selection.range
         selection.clear()
         onPreview(null)
         if (text.isNotBlank()) onSelection(text, context)
@@ -154,8 +164,11 @@ fun HighlightableParagraph(
     fun openMark(mark: MarkSpan<HighlightColor>) {
         selection.clear()
         onPreview(null)
+        // Kayıttaki yer: kaldırırken ve kutudaki rengi bulurken kayıtla
+        // birebir eşleşsin (metin kaymışsa boyanan yer ondan farklı olabilir).
+        selection.lastPlace = mark.anchor ?: mark.whole
         val (joined, s, e) = docTextWithin(selection.texts, mark.whole)
-        onSelection(joined.substring(s, e), contextAround(joined, s, e))
+        onSelection(docText(selection.texts, mark.whole), contextAround(joined, s, e))
     }
 
     LaunchedEffect(selection.pending) {
@@ -195,6 +208,15 @@ fun HighlightableParagraph(
     val holdsStart = selection.handles && shown != null && shown.start.para == index
     val holdsEnd = selection.handles && shown != null && shown.end.para == index
 
+    // Sürükleme sürerken bir kez boşluk alan paragraf onu sürükleme bitene
+    // kadar tutuyor: yerleşim parmağın altında oynamasın.
+    val holdsHandle = holdsStart || holdsEnd
+    val dragging = selection.draggingHandle != null
+    if (dragging && holdsHandle && selection.paddedWhileDragging[index] != true) {
+        SideEffect { selection.paddedWhileDragging[index] = true }
+    }
+    val padded = holdsHandle || (dragging && selection.paddedWhileDragging[index] == true)
+
     fun offsetAt(position: Offset): Int? = layout?.getOffsetForPosition(position)
 
     /** Parmağın gösterdiği yer, hangi paragrafta olursa olsun. */
@@ -219,7 +241,7 @@ fun HighlightableParagraph(
                     coords = it
                     slot.coords = it
                 }
-                .pointerInput(selection, index, colors) {
+                .pointerInput(selection, index, colors, paragraph) {
                     detectTapGestures(
                         onLongPress = {},
                         onDoubleTap = { position ->
@@ -240,7 +262,7 @@ fun HighlightableParagraph(
                             if (selection.handles) {
                                 // Seçimin üstüne dokunmak kutuyu açar, başka
                                 // yere dokunmak seçimi bırakır.
-                                val mine = selection.range?.partIn(index, paragraph.length)
+                                val mine = selection.range?.paintIn(index, paragraph)
                                 if (mine != null && offset in mine.first..mine.last + 1) {
                                     confirm()
                                 } else {
@@ -250,12 +272,16 @@ fun HighlightableParagraph(
                                 return@detectTapGestures
                             }
                             if (selection.pending != null) return@detectTapGestures
-                            val mark = markAt(marks, offset)
+                            // Algılayıcı yalnız anahtarları değişince yeniden
+                            // kuruluyor; renk haritası aynı kalıp yalnız yerler
+                            // değişince (iki yerden biri kaldırıldı) eski
+                            // işaretler görülüyor, kaldırılan yer açılıyordu.
+                            val mark = markAt(currentMarks, offset)
                             if (mark != null) openMark(mark) else onZoneTap(position.x / size.width.toFloat())
                         },
                     )
                 }
-                .pointerInput(selection, index) {
+                .pointerInput(selection, index, paragraph) {
                     var startOffset = 0
                     var moved = false
                     detectDragGesturesAfterLongPress(
@@ -309,7 +335,7 @@ fun HighlightableParagraph(
                                     // Tek kelimeye uzun basıp bırakmak: işaretli
                                     // bir yerdeyse o işaret açılsın (rengi
                                     // değişsin, kaldırılabilsin), değilse kelime.
-                                    val mark = if (!moved) markAt(marks, startOffset) else null
+                                    val mark = if (!moved) markAt(currentMarks, startOffset) else null
                                     if (mark != null) openMark(mark) else confirm()
                                 }
                                 else -> {
@@ -330,33 +356,37 @@ fun HighlightableParagraph(
                 // Tutamak sürükleme ve üçüncü dokunuş. Zincirin en içinde:
                 // dokunuş önce buraya geliyor, tüketilirse diğer algılayıcılar
                 // onu görmüyor.
-                .pointerInput(selection, index) {
+                .pointerInput(selection, index, paragraph) {
                     val reach = HANDLE_TOUCH.toPx()
                     val radius = HANDLE_RADIUS.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         // Çift dokunuşun ardından inen parmak üçüncü dokunuştur:
                         // cümle seçiliyor.
-                        if (selection.pending != null && !selection.handles) {
+                        // Yalnız çift dokunulan paragrafta: başka paragrafa
+                        // inen parmak orada bir cümle seçmesin.
+                        val waiting = selection.pending
+                        if (waiting != null && waiting.start.para == index && !selection.handles) {
                             val result = layout ?: return@awaitEachGesture
                             down.consume()
                             selection.pending = null
-                            val bounds = sentenceBoundsAt(paragraph, result.getOffsetForPosition(down.position))
+                            val bounds = sentenceAt(paragraph, result.getOffsetForPosition(down.position))
                             if (bounds != null) {
-                                selection.select(DocPos(index, bounds.first), DocPos(index, bounds.second))
+                                selection.select(DocPos(index, bounds.first), DocPos(index, bounds.last + 1))
                             }
                             confirm()
                             return@awaitEachGesture
                         }
                         if (!selection.handles) return@awaitEachGesture
                         val result = layout ?: return@awaitEachGesture
-                        val range = selection.range?.partIn(index, paragraph.length) ?: return@awaitEachGesture
+                        val range = selection.range?.paintIn(index, paragraph) ?: return@awaitEachGesture
                         val now = selection.range ?: return@awaitEachGesture
                         val which = handleAt(
                             result, range, down.position, radius, reach, size.width.toFloat(),
                             hasStart = now.start.para == index, hasEnd = now.end.para == index,
                         ) ?: return@awaitEachGesture
                         down.consume()
+                        selection.paddedWhileDragging.clear()
                         selection.draggingHandle = which
                         // Parmak tutamakta, metnin altında; ucu tuttuğu yerin
                         // üstündeki satır belirliyor ki kelime görünür kalsın.
@@ -374,6 +404,7 @@ fun HighlightableParagraph(
                         }
                         selection.draggingHandle = null
                         selection.dragLine = null
+                        selection.paddedWhileDragging.clear()
                     }
                 }
                 .drawWithContent {
@@ -396,7 +427,7 @@ fun HighlightableParagraph(
                 }
                 // Tutamak paragrafın dışına taşmasın: taşan kısım alttaki
                 // paragrafın dokunuşu sayılıyordu.
-                .padding(bottom = if (holdsStart || holdsEnd) HANDLE_RADIUS * 2 else 0.dp),
+                .padding(bottom = if (padded) HANDLE_RADIUS * 2 else 0.dp),
         )
 
         // Seçimi açan düğme, seçimin bittiği paragrafta.
@@ -556,31 +587,6 @@ private data class SelectionToolbarPosition(
         val y = if (above >= 0) above else anchorBounds.top + bottom + gap
         return IntOffset(x, y)
     }
-}
-
-/**
- * Verilen konumdaki cümlenin sınırları.
- *
- * Cümle sonu ".", "!" ya da "?" — ama "Mr." gibi kısaltmalarda yanılmamak
- * için noktadan sonra boşluk arıyoruz.
- */
-internal fun sentenceBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
-    if (text.isEmpty()) return null
-    val index = offset.coerceIn(0, text.length - 1)
-    var start = index
-    while (start > 0) {
-        val char = text[start - 1]
-        if (char in ".!?" && (start >= text.length || text[start].isWhitespace())) break
-        start--
-    }
-    var end = index
-    while (end < text.length) {
-        val char = text[end]
-        end++
-        if (char in ".!?" && (end >= text.length || text[end].isWhitespace())) break
-    }
-    while (start < end && text[start].isWhitespace()) start++
-    return if (end - start < 2) null else start to end
 }
 
 /**

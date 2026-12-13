@@ -3,6 +3,13 @@ package com.ahmety.uygulama.feature.ebook
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import com.ahmety.uygulama.core.designsystem.PendingHighlight
+import com.ahmety.uygulama.core.designsystem.DocRange
+import com.ahmety.uygulama.core.designsystem.encodePlace
+import com.ahmety.uygulama.core.designsystem.decodePlace
+import com.ahmety.uygulama.core.designsystem.sameHighlight
+import com.ahmety.uygulama.core.designsystem.SelectionPreview
+import com.ahmety.uygulama.core.designsystem.placesInChapter
+import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.lookup.SelectionDialogs
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.geometry.Size
@@ -127,11 +134,60 @@ data class PdfUiState(
     val crop: PdfCrop = PdfCrop.FULL,
     /** Sayfa numarasına göre işaretler; sayfanın üstüne çiziliyorlar. */
     val marks: Map<Int, List<PdfMark>> = emptyMap(),
+    /** Metin görünümünde boyanacak işaretler. */
+    val textMarks: List<PdfTextMark> = emptyList(),
     /** Açılışta gidilecek sayfa; kaldığın yer. */
     val startPage: Int = 0,
     val loading: Boolean = true,
     val error: String? = null,
 )
+
+/**
+ * Metin görünümünde boyanacak bir işaret.
+ *
+ * [places]: metin görünümünde seçildiği yerler (sayfa = bölüm). Yalnız
+ * sayfa görünümünde konmuş işaretin metinde yeri yok; o yalnız kendi
+ * sayfasında ([spotPage]) metne göre boyanıyor, bütün belgede değil.
+ */
+data class PdfTextMark(
+    val key: String,
+    val color: HighlightColor,
+    val places: List<String>,
+    val spotPage: Int?,
+)
+
+/** Metin görünümünde [page] sayfasının renkleri ve yerleri. */
+fun pdfTextMarksFor(marks: List<PdfTextMark>, page: Int): Pair<Map<String, HighlightColor>, Map<String, List<DocRange>>> {
+    val colors = marks.associate { it.key to it.color }
+    val places = HashMap<String, List<DocRange>>()
+    marks.forEach { mark ->
+        when {
+            mark.places.isNotEmpty() -> {
+                val here = placesInChapter(mapOf(mark.key to mark.places), page)[mark.key].orEmpty()
+                // Sayfa görünümünde de konmuşsa kendi sayfasında metne göre.
+                if (mark.spotPage != page || here.isNotEmpty()) places[mark.key] = here
+            }
+            mark.spotPage != null && mark.spotPage != page -> places[mark.key] = emptyList()
+        }
+    }
+    return colors to places
+}
+
+/**
+ * Metin görünümündeki kutunun "şu anki rengi": seçilen yer gerçekten
+ * işaretliyse. Yalnız sayfa görünümünde konmuş işaret yalnız kendi
+ * sayfasında işaretli sayılıyor; başka sayfadaki aynı kelime kutuda o
+ * renkle görünüp "kaldır"la sayfadaki işareti silmesin.
+ */
+fun pdfTextCurrent(marks: List<PdfTextMark>, word: String, place: String?): HighlightColor? {
+    val mark = marks.firstOrNull { sameHighlight(it.key, word) } ?: return null
+    if (place == null) return mark.color
+    return when {
+        mark.places.isNotEmpty() -> mark.color.takeIf { place in mark.places }
+        mark.spotPage != null -> mark.color.takeIf { decodePlace(place)?.first == mark.spotPage }
+        else -> mark.color
+    }
+}
 
 /** Sayfaya çizilecek bir işaret. */
 data class PdfMark(
@@ -258,6 +314,24 @@ class PdfReaderViewModel @Inject constructor(
         }
     }
 
+    /** Metin görünümü için sayfanın paragrafları. */
+    suspend fun pageText(index: Int): List<String> = pages?.pageText(index).orEmpty()
+
+    /** Metin görünümünde seçileni işaretler; [place] seçimin sayfadaki yeri. */
+    fun markText(word: String, context: String, color: HighlightColor, place: String?) {
+        viewModelScope.launch {
+            repository.setHighlight(bookId, word, context, color, place)
+            refreshMarks()
+        }
+    }
+
+    fun removeTextMark(word: String, place: String?) {
+        viewModelScope.launch {
+            repository.removeHighlight(bookId, word, place)
+            refreshMarks()
+        }
+    }
+
     fun removeMark(word: String) {
         viewModelScope.launch {
             repository.removeHighlight(bookId, word)
@@ -266,14 +340,24 @@ class PdfReaderViewModel @Inject constructor(
     }
 
     private suspend fun refreshMarks() {
-        val grouped = repository.highlightsFor(bookId)
+        val entries = repository.highlightsFor(bookId)
+        val textMarks = entries.mapNotNull { entry ->
+            val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
+            PdfTextMark(
+                key = highlightKey(entry.title),
+                color = color,
+                places = HighlightRef.places(entry.source),
+                spotPage = HighlightRef.spot(entry.source)?.page,
+            )
+        }
+        val grouped = entries
             .mapNotNull { entry ->
                 val spot = HighlightRef.spot(entry.source) ?: return@mapNotNull null
                 val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
                 PdfMark(entry.title, spot, color, entry.body)
             }
             .groupBy { it.spot.page }
-        _state.value = _state.value.copy(marks = grouped)
+        _state.value = _state.value.copy(marks = grouped, textMarks = textMarks)
     }
 
     /** Kırpmayı açıp kapatır; kapalıyken çerçeve tam sayfaya dönüyor. */
@@ -350,6 +434,13 @@ fun PdfReaderRoute(
     // Tema burada da değiştirilebiliyor (Görünüm); okuma şeması ona bağlı.
     var theme by remember { mutableStateOf(prefs.theme) }
     var showDisplay by remember { mutableStateOf(false) }
+    // Metin görünümü: yazı yakınlaştırmadan, okuyucunun boyutunda.
+    var textMode by remember { mutableStateOf(prefs.pdfTextMode) }
+    var fontSize by remember { mutableStateOf(prefs.fontSizeSp) }
+    var marginDp by remember { mutableStateOf(prefs.marginDp) }
+    var textPending by remember { mutableStateOf<PendingHighlight?>(null) }
+    var textPlace by remember { mutableStateOf<String?>(null) }
+    var textPreview by remember { mutableStateOf<String?>(null) }
     var showGoTo by remember { mutableStateOf(false) }
     // Parmak basılıyken seçilen aralık; sayfanın üstünde canlı gösteriliyor.
     var dragging by remember { mutableStateOf<DragBox?>(null) }
@@ -475,6 +566,16 @@ fun PdfReaderRoute(
                         // başına bir şey anlatmıyordu.
                         startActions = {
                             ReaderBarButton(
+                                icon = MerkezIcons.ListLines,
+                                label = "Metin",
+                                checked = textMode,
+                                onClick = {
+                                    textMode = !textMode
+                                    prefs.pdfTextMode = textMode
+                                    textPreview = null
+                                },
+                            )
+                            if (!textMode) ReaderBarButton(
                                 icon = MerkezIcons.Crop,
                                 label = "Kenar",
                                 checked = cropOn,
@@ -484,7 +585,7 @@ fun PdfReaderRoute(
                                     viewModel.setCrop(cropOn)
                                 },
                             )
-                            ReaderBarButton(
+                            if (!textMode) ReaderBarButton(
                                 icon = if (zoomLocked) MerkezIcons.Lock else MerkezIcons.LockOpen,
                                 label = "Kilit",
                                 checked = zoomLocked,
@@ -518,6 +619,23 @@ fun PdfReaderRoute(
                         actionLabel = "Geri dön",
                         onAction = onBack,
                         modifier = Modifier.align(Alignment.Center),
+                    )
+
+                    textMode -> PdfTextPages(
+                        state = state,
+                        listState = listState,
+                        viewModel = viewModel,
+                        fontSizeSp = fontSize,
+                        margin = marginDp.dp,
+                        topPadding = MerkezSizes.rowOneLine + MerkezSpacing.sm,
+                        bottomPadding = MerkezSizes.readerBar +
+                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + MerkezSpacing.md,
+                        onToggleChrome = { chromeVisible = !chromeVisible },
+                        onSelection = { page, text, context, place ->
+                            textPending = PendingHighlight(text, context)
+                            textPlace = place?.let { encodePlace(page, it) }
+                        },
+                        onPreview = { textPreview = it },
                     )
 
                     else -> PdfPages(
@@ -566,6 +684,16 @@ fun PdfReaderRoute(
                         pageLabel = "Sayfa $page / ${state.sizes.size}",
                         showLabel = !chromeVisible,
                         bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                    )
+                }
+
+                textPreview?.takeIf { textMode }?.let { text ->
+                    SelectionPreview(
+                        text = text,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = MerkezSpacing.lg)
+                            .padding(top = if (chromeVisible) MerkezSizes.rowOneLine + MerkezSpacing.sm else MerkezSpacing.lg),
                     )
                 }
 
@@ -627,17 +755,41 @@ fun PdfReaderRoute(
             onDismiss = { picking = null },
         )
 
-        // PDF'te yazı boyutu ve kenar yok (sayfa bir resim); yalnız zemin.
+        // Metin görünümündeki seçimin kutusu; kitaptakinin aynısı.
+        SelectionDialogs(
+            request = textPending,
+            current = textPending?.let { pending -> pdfTextCurrent(state.textMarks, pending.word, textPlace) },
+            lookup = viewModel.words,
+            onPick = { color, keepContext ->
+                textPending?.let { request ->
+                    viewModel.markText(
+                        word = request.word,
+                        context = if (keepContext) request.sentence else "",
+                        color = color,
+                        place = textPlace,
+                    )
+                }
+                textPending = null
+            },
+            onRemove = {
+                textPending?.let { viewModel.removeTextMark(it.word, textPlace) }
+                textPending = null
+            },
+            onDismiss = { textPending = null },
+        )
+
+        // Sayfa görünümünde yazı boyutu ve kenar yok (sayfa bir resim);
+        // metin görünümünde kitaptaki gibi ikisi de var.
         if (showDisplay) {
             ReaderDisplayDialog(
                 theme = theme,
-                fontSizeSp = prefs.fontSizeSp,
-                marginDp = prefs.marginDp,
+                fontSizeSp = fontSize,
+                marginDp = marginDp,
                 onTheme = { theme = it; prefs.theme = it },
-                onFontSize = { prefs.fontSizeSp = it },
-                onMargin = { prefs.marginDp = it },
+                onFontSize = { fontSize = it; prefs.fontSizeSp = it },
+                onMargin = { marginDp = it; prefs.marginDp = it },
                 onDismiss = { showDisplay = false },
-                themeOnly = true,
+                themeOnly = !textMode,
             )
         }
 

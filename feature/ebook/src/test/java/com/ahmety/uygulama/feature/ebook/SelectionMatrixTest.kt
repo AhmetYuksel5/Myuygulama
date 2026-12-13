@@ -59,7 +59,7 @@ class SelectionMatrixTest {
         val text = docText(texts, shown)
         val marks = markRanges(texts, mapOf(highlightKey(text) to color))
         texts.forEachIndexed { i, t ->
-            val part = shown.partIn(i, t!!.length)
+            val part = shown.paintIn(i, t!!)
             if (part != null) {
                 assertTrue(
                     "paragraf $i: $part boyanmadı, boyananlar ${marks[i].map { it.range }}",

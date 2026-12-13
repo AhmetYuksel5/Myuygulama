@@ -3,6 +3,7 @@ package com.ahmety.uygulama.core.designsystem
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,17 +53,41 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
 
     internal val slots = HashMap<Int, ParagraphSlot>()
 
+    /**
+     * Tutamak sürüklenirken alt boşluğu verilmiş paragraflar.
+     *
+     * Boşluk yalnız tutamak taşıyan paragrafa veriliyordu; uç bir sonraki
+     * paragrafa geçince aradaki paragraf boşluğunu kaybediyor ve hedef
+     * paragrafın metni parmağın altında yukarı kayıyordu. Sürükleme
+     * bitene kadar verilen boşluk geri alınmıyor.
+     */
+    internal val paddedWhileDragging = mutableStateMapOf<Int, Boolean>()
+
+    /**
+     * Kutuya en son gönderilen seçimin ya da açılan işaretin yeri.
+     *
+     * Ekran bunu kaydın yanına koyuyor; işaret sonra yalnız orada boyanıyor.
+     * Geri çağırmanın imzası değişmesin diye ayrı bir alan.
+     */
+    var lastPlace: DocRange? = null
+        internal set
+
     private var marksKey: Map<String, HighlightColor>? = null
+    private var placesKey: Map<String, List<DocRange>>? = null
     private var marksValue: List<List<MarkSpan<HighlightColor>>> = emptyList()
 
     /** Seçim var mı. */
     val active: Boolean get() = range != null
 
-    /** Kaydedilmiş işaretlerin paragraflardaki yerleri; renk haritası değişmedikçe bir kez. */
-    internal fun marks(colors: Map<String, HighlightColor>): List<List<MarkSpan<HighlightColor>>> {
-        if (marksKey !== colors) {
-            marksValue = markRanges(texts, colors)
+    /** Kaydedilmiş işaretlerin paragraflardaki yerleri; haritalar değişmedikçe bir kez. */
+    internal fun marks(
+        colors: Map<String, HighlightColor>,
+        places: Map<String, List<DocRange>>,
+    ): List<List<MarkSpan<HighlightColor>>> {
+        if (marksKey !== colors || placesKey !== places) {
+            marksValue = markRanges(texts, colors, places)
             marksKey = colors
+            placesKey = places
         }
         return marksValue
     }
@@ -130,6 +155,7 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
         handles = false
         pending = null
         dragLine = null
+        paddedWhileDragging.clear()
         return had
     }
 
@@ -167,8 +193,15 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
 
 /**
  * Bölümün ya da makalenin seçim durumu. Paragraflar değişince (bölüm
- * değişti) seçim de sıfırlanıyor. Resim gibi metin olmayan öğeler null.
+ * değişti) seçim de sıfırlanıyor. Resim gibi metin olmayan öğeler null;
+ * boş paragraflar da (makalede fazladan boş satır) null sayılıyor ve
+ * çizilmiyor: iki paragraflık bir işaret aradaki boş paragraf yüzünden
+ * yeniden bulunamıyordu.
  */
 @Composable
 fun rememberReadingSelection(paragraphs: List<String?>): ReadingSelectionState =
-    remember(paragraphs) { ReadingSelectionState(paragraphs.map { raw -> raw?.let(::extractItalics) }) }
+    remember(paragraphs) {
+        ReadingSelectionState(
+            paragraphs.map { raw -> raw?.takeIf { it.isNotBlank() }?.let(::extractItalics) },
+        )
+    }
