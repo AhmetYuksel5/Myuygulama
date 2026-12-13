@@ -406,6 +406,41 @@ object HighlightRef {
         return withoutSpots(source, gone)
     }
 
+    /**
+     * [colors] renklerinde görünen yerleri ve sayfa işaretlerini kaldırır;
+     * geri kalan (başka renkteki) işaretlerle kayıt sürüyor, hiçbir şey
+     * kalmazsa null (kayıt silinir). Bir yerle ona bağlı sayfa işareti
+     * birlikte gidiyor.
+     *
+     * Kelime kartını silmek ya da düzeltmek yalnız çalışılan renklere
+     * dokunmalı: kayıt artık birkaç renkte yer taşıyabiliyor ve kaydın
+     * bütünü silinince aynı metnin sarı/yeşil işaretleri de gidiyordu.
+     * Yeri ve sayfa işareti olmayan eski kayıt tek renk: o renk
+     * [colors]'taysa kayıt silinir.
+     */
+    fun sourceWithoutColors(source: String?, colors: Set<HighlightColor>): String? {
+        if (source == null) return null
+        val entry = color(source)
+        val known = places(source)
+        val spots = spots(source)
+        if (known.isEmpty() && spots.isEmpty()) return if (entry in colors) null else source
+        val goneBodies = known.filter { (placeColor(it) ?: entry) in colors }.map(::placeBody).toSet()
+        val goneSpots = spots.filter { (it.color ?: entry) in colors || (it.link != null && placeBody(it.link) in goneBodies) }
+        val goneLinks = goneSpots.mapNotNull { it.link?.let(::placeBody) }.toSet()
+        val placesLeft = known.filterNot { placeBody(it) in goneBodies || placeBody(it) in goneLinks }
+        if (placesLeft.isEmpty() && spots.none { it !in goneSpots }) return null
+        if (goneBodies.isEmpty() && goneSpots.isEmpty() && goneLinks.isEmpty()) return source
+        // Metin yeri kalmayan sayfada metne göre boyanmayan sayfa işareti öyle
+        // kalıyor ([sourceAfterRemoving] gibi): yoksa silinen mavi geçiş metin
+        // görünümünde bu kez sarı boyanırdı.
+        val emptied = (known - placesLeft.toSet()).mapNotNull(::placePage).toSet()
+            .filter { page -> placesLeft.none { placePage(it) == page } }
+            .toSet()
+        val spotsLeft = spots.filterNot { it in goneSpots }
+            .map { if (it.page in emptied && it.link == null) it.copy(textHidden = true) else it }
+        return normalized(withSpots(withPlaces(source, placesLeft), spotsLeft))
+    }
+
     private fun withoutSpots(source: String, gone: List<PdfSpot>): String? {
         val links = gone.mapNotNull { it.link }.toSet()
         val kept = spots(source).filterNot { it in gone }

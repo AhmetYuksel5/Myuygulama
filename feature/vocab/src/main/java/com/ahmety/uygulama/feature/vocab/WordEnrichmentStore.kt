@@ -32,14 +32,26 @@ class WordEnrichmentStore @Inject constructor(
     private val cache = ConcurrentHashMap<String, VocabWord>()
     private val missing = ConcurrentHashMap.newKeySet<String>()
 
-    fun get(word: String): VocabWord? {
-        val key = word.lowercase()
+    /**
+     * [shared]: eski anahtarı başka bir kartla ortak olabilir mi
+     * ([WordStoreKey.legacy]). Kart listesi elde değilse I içeren kelimede
+     * temkinli davranılıyor.
+     */
+    fun get(word: String, shared: Boolean = 'I' in word): VocabWord? {
+        val key = WordStoreKey.of(word)
         cache[key]?.let { return it }
-        if (key in missing) return null
-        val raw = prefs.getString(key, null)
+        val probe = key + "|" + WordStoreKey.legacy(word, shared).orEmpty()
+        if (probe in missing) return null
+        val found = WordStoreKey.find(word, shared) { prefs.getString(it, null) }
+        val raw = found.raw
         if (raw == null) {
-            missing.add(key)
+            missing.add(probe)
             return null
+        }
+        found.movedFrom?.let { old ->
+            // Eski anahtardaki bilgi bu kartın: yeni anahtara taşınıyor ki bir
+            // daha başka kartla karışmasın.
+            prefs.edit().putString(key, raw).remove(old).apply()
         }
         return runCatching {
             val json = JSONObject(raw)
@@ -93,9 +105,9 @@ class WordEnrichmentStore @Inject constructor(
                 },
             )
         }
-        val key = info.word.lowercase()
+        val key = WordStoreKey.of(info.word)
         prefs.edit().putString(key, json.toString()).apply()
-        missing.remove(key)
+        missing.removeAll { it.startsWith("$key|") }
         cache[key] = VocabWord(
             word = info.word,
             meaning = info.meaning,
@@ -114,14 +126,25 @@ class WordEnrichmentStore @Inject constructor(
         )
     }
 
-    fun has(word: String): Boolean = prefs.contains(word.lowercase())
+    fun has(word: String): Boolean =
+        WordStoreKey.find(word, 'I' in word) { prefs.getString(it, null) }.raw != null
 
-    /** Kelime düzeltilince eski yazımın bilgisi ortada kalmasın. */
+    /**
+     * Kelime düzeltilince eski yazımın bilgisi ortada kalmasın.
+     *
+     * Eski anahtarda bilgi kalmış olabilir; yeni anahtara boş değer
+     * yazılıyor ki get oraya düşüp silinen bilgiyi geri getirmesin. Eski
+     * anahtar yalnız bu kartınsa o da siliniyor; başka kartla ortak
+     * olabiliyorsa («DIŞ» → «diş») dokunulmuyor.
+     */
     fun forget(word: String) {
-        val key = word.lowercase()
-        prefs.edit().remove(key).apply()
+        val key = WordStoreKey.of(word)
+        val edit = prefs.edit()
+        if (word.lowercase() != key) edit.putString(key, "") else edit.remove(key)
+        WordStoreKey.legacy(word)?.let { edit.remove(it) }
+        edit.apply()
         cache.remove(key)
-        missing.add(key)
+        missing.removeAll { it.startsWith("$key|") }
     }
 
     private fun JSONArray?.toCollocations(): List<Collocation> {

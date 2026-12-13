@@ -47,9 +47,10 @@ object WordListFile {
 
         val name = lines.first()
         // Aynı madde iki kez geçerse bir kez alınıyor; büyük/küçük harf farkı
-        // ayrı madde saymıyor.
+        // ayrı madde saymıyor. Anahtar kartınki: lowercase «dış» ile «diş»i
+        // tek madde sayıp birini atıyordu.
         val seen = HashSet<String>()
-        val entries = lines.drop(1).filter { seen.add(it.lowercase()) }
+        val entries = lines.drop(1).filter { seen.add(WordStoreKey.of(it)) }
         return if (entries.isEmpty()) null else ParsedWordList(name, entries)
     }
 

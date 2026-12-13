@@ -30,7 +30,20 @@ class WordImageStore @Inject constructor(
     }
 
     /** Kelimenin görseli varsa dosyası, yoksa null. */
-    fun fileFor(word: String): File? = pathFor(word).takeIf { it.exists() }
+    fun fileFor(word: String): File? {
+        val file = pathFor(word)
+        if (file.exists()) return file
+        // Eski (lowercase) adla kaydedilmiş görsel. Yalnız bu karta aitse yeni
+        // ada taşınıyor. I'lı kelimede («It», «I wish…») eski ad başka kartla
+        // ortak olabilir: taşınmıyor, yalnız gösteriliyor. Hiç bakılmasaydı
+        // İngilizce kitaplardaki pek çok kartın resmi kaybolmuş görünürdü;
+        // ortaklık yalnız «DIŞ»/«diş» gibi nadir çiftlerde, eski davranış da buydu.
+        val trimmed = word.trim()
+        val old = WordStoreKey.legacyImageKey(trimmed)?.let(::fileNamed) ?: return null
+        if (!old.exists()) return null
+        if (WordStoreKey.legacy(trimmed) == null) return old
+        return if (runCatching { old.renameTo(file) }.getOrDefault(false)) file else old
+    }
 
     fun load(word: String): Bitmap? {
         val file = fileFor(word) ?: return null
@@ -56,6 +69,7 @@ class WordImageStore @Inject constructor(
 
     fun delete(word: String) {
         runCatching { pathFor(word).delete() }
+        WordStoreKey.legacy(word.trim())?.let { runCatching { fileNamed(it).delete() } }
     }
 
     private fun downscale(source: Bitmap): Bitmap {
@@ -74,8 +88,13 @@ class WordImageStore @Inject constructor(
      * Dosya adı. Kelimenin kendisi dosya adı olamıyor (boşluk, eğik çizgi,
      * Arap harfleri); okunur bir önek ve kararlı bir sayı birleştiriliyor.
      */
-    private fun pathFor(word: String): File {
-        val key = word.trim().lowercase()
+    private fun pathFor(word: String): File = fileNamed(WordStoreKey.of(word))
+
+    /**
+     * Anahtar kartınki ([WordStoreKey]); lowercase I'yı i yapıyordu, «DIŞ»
+     * kartı «diş» kartının görselini gösteriyordu.
+     */
+    private fun fileNamed(key: String): File {
         val slug = key.map { if (it in 'a'..'z' || it in '0'..'9') it else '_' }
             .joinToString("")
             .take(24)

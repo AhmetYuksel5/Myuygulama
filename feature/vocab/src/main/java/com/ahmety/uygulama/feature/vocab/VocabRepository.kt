@@ -75,10 +75,16 @@ class VocabRepository @Inject constructor(
             // İkisi de çalışılacak; kartta farklı davranıyorlar.
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
             .filter { it.title.isNotBlank() }
-            .map { entry ->
+            .let { studied ->
+                // Kart listesi elde: eski (lowercase) bilgi anahtarını başka
+                // kartla paylaşmayan I'lı kelimenin bilgisi de yeni anahtara taşınabiliyor.
+                val shared = WordStoreKey.sharedLegacy(studied.map { it.title.trim() })
+                studied.map { it to (WordStoreKey.of(it.title) in shared) }
+            }
+            .map { (entry, legacyShared) ->
                 val word = entry.title.trim()
                 // Daha önce yapay zekâyla doldurulduysa onu kullan.
-                val filled = enrichment.get(word)
+                val filled = enrichment.get(word, legacyShared)
                 val kind = HighlightRef.kind(entry.source)
                 val documentId = HighlightRef.sourceId(entry.source)
                 val passage = HighlightRef.color(entry.source) == HighlightColor.RED
@@ -130,7 +136,9 @@ class VocabRepository @Inject constructor(
      *
      * Yalnızca çalışılan renkler siliniyor: sarı ya da yeşil işaretlediğin
      * bir yer kelime listesine hiç düşmüyor, dolayısıyla buradan silinmesi
-     * de gerekmiyor.
+     * de gerekmiyor. Kayıt aynı metnin başka geçişlerinde sarı/yeşil yer
+     * taşıyabiliyor; kayıt bütünüyle silinince onlar da gidiyordu, artık
+     * yalnız mavi/kırmızı yerler kalkıyor ([removeStudied]).
      *
      * Tekrar programındaki satır da temizleniyor. Olmasaydı kelimeyi
      * yeniden işaretlediğinde eski "öğrendim" damgasıyla geri gelir ve
@@ -141,7 +149,10 @@ class VocabRepository @Inject constructor(
         entryRepository.listByType(EntryType.HIGHLIGHT)
             .filter { sameCardKey(it.title, target) }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
-            .forEach { entryRepository.deleteEntry(it.id) }
+            .forEach { removeStudied(it.id, it.source) }
+        // Kartın bilgisi de gidiyor: kalsaydı «diş» silinince bilgisi «DIŞ»
+        // kartının eski anahtarıyla çakışıp ona taşınabiliyordu.
+        enrichment.forget(target)
         forgetProgress(target)
     }
 
@@ -194,8 +205,9 @@ class VocabRepository @Inject constructor(
         entryRepository.listByType(EntryType.HIGHLIGHT)
             .filter { highlightKey(it.title) in targets }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
-            .forEach { entryRepository.deleteEntry(it.id) }
+            .forEach { removeStudied(it.id, it.source) }
 
+        words.forEach { enrichment.forget(it.word.trim()) }
         progressStore.forgetAll(words.map { it.word.trim() })
         return targets.size
     }
@@ -218,7 +230,19 @@ class VocabRepository @Inject constructor(
         entryRepository.listByType(EntryType.HIGHLIGHT)
             .filter { sameCardKey(it.title, previous) }
             .filter { HighlightRef.color(it.source) in STUDIED_COLORS }
-            .forEach { entryRepository.updateEntry(it.id, target, it.body) }
+            .forEach { entry ->
+                // Düzeltme yalnız kartın (mavi/kırmızı) işaretlerine: aynı
+                // kayıttaki sarı/yeşil yerler kitaptaki eski yazımın işaretleri,
+                // onlar eski başlıkla kalıyor. Eskiden kaydın bütünü yeni
+                // başlığa geçiyordu.
+                val split = splitStudied(entry.source)
+                if (split == null) {
+                    entryRepository.updateEntry(entry.id, target, entry.body)
+                } else {
+                    entryRepository.updateSource(entry.id, split.rest)
+                    entryRepository.createEntry(EntryType.HIGHLIGHT, target, entry.body, split.studied)
+                }
+            }
 
         enrichment.forget(previous)
         forgetProgress(previous)
@@ -250,6 +274,18 @@ class VocabRepository @Inject constructor(
                 if (next != source) entryRepository.updateSource(entry.id, next)
             }
         enrichment.forget(target)
+    }
+
+    /**
+     * Kaydın mavi/kırmızı yerlerini ve sayfa işaretlerini kaldırır; başka
+     * renkte işaret kalırsa kayıt onlarla sürüyor, kalmazsa siliniyor.
+     */
+    private suspend fun removeStudied(id: Long, source: String?) {
+        val rest = HighlightRef.sourceWithoutColors(source, STUDIED_COLORS)
+        when {
+            rest == null -> entryRepository.deleteEntry(id)
+            rest != source -> entryRepository.updateSource(id, rest)
+        }
     }
 
     /** Tekrar programındaki satırı siler; senkronda karşı tarafa da geçiyor. */
@@ -300,6 +336,8 @@ class VocabRepository @Inject constructor(
      * yazıldığında kendiliğinden güncellenmiyor.
      */
     fun applyEnrichment(words: List<VocabWord>): List<VocabWord> = words.map { word ->
+        // Liste bir süzgecin parçası olabilir; eski anahtarın paylaşıldığı
+        // buradan anlaşılmıyor, taşıma kart listesini gören observeBookWords'te.
         val filled = enrichment.get(word.word) ?: return@map word
         word.copy(
             meaning = filled.meaning,
@@ -406,6 +444,22 @@ class VocabRepository @Inject constructor(
         /** Kelime destesine düşen işaretleme renkleri. */
         val STUDIED_COLORS = HighlightRef.STUDIED_COLORS
     }
+}
+
+/** Bir kaydın kart (mavi/kırmızı) kısmı ile geri kalanı. */
+internal data class StudiedSplit(val studied: String, val rest: String)
+
+/**
+ * Kayıt hem çalışılan hem başka renkte işaret taşıyorsa ikiye ayırır; hepsi
+ * çalışılan renkteyse (ya da kaynak yoksa) null: kayıt olduğu gibi kalır.
+ */
+internal fun splitStudied(source: String?): StudiedSplit? {
+    if (source == null) return null
+    val rest = HighlightRef.sourceWithoutColors(source, HighlightRef.STUDIED_COLORS) ?: return null
+    val others = HighlightColor.values().toSet() - HighlightRef.STUDIED_COLORS
+    val studied = HighlightRef.sourceWithoutColors(source, others) ?: return null
+    if (rest == source || studied == source) return null
+    return StudiedSplit(studied, rest)
 }
 
 /** Veritabanı satırını zamanlama mantığının anladığı saf hâle çevirir. */
