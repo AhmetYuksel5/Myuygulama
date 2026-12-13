@@ -79,6 +79,12 @@ object LauncherStore {
         if (s.items.any { it.pkg == pkg }) s else s.copy(items = s.items + HomeItem(pkg))
     }
 
+    /** Kişi kısayolu da ilk boş yere; aynı kişi-numara ikinci kez eklenmiyor. */
+    fun addContact(contact: ContactShortcut) = save { s ->
+        val item = HomeItem.ofContact(contact)
+        if (s.items.any { it.pkg == item.pkg }) s else s.copy(items = s.items + item)
+    }
+
     fun remove(pkg: String) = save { s -> s.copy(items = s.items.filterNot { it.pkg == pkg }) }
 
     /**
@@ -148,11 +154,15 @@ object LauncherStore {
         )
     }
 
-    /** Kaldırılmış uygulamaların simgeleri sessizce düşüyor. */
+    /**
+     * Kaldırılmış uygulamaların simgeleri sessizce düşüyor. Kişi kısayolları
+     * dokunulmadan kalıyor: kişi rehberden silinse de saklı numarayla çalışıyor.
+     */
     fun prune(installed: Set<String>) {
         if (installed.isEmpty()) return
+        val keep = { item: HomeItem -> item.contact != null || item.pkg in installed }
         val items = _state.value.items
-        if (items.all { it.pkg in installed }) return
-        save { s -> s.copy(items = s.items.filter { it.pkg in installed }) }
+        if (items.all(keep)) return
+        save { s -> s.copy(items = s.items.filter(keep)) }
     }
 }

@@ -27,7 +27,7 @@ import kotlinx.coroutines.withContext
 
 data class LauncherApp(val pkg: String, val label: String)
 
-data class LauncherContact(val name: String, val number: String)
+data class LauncherContact(val name: String, val number: String, val contactId: Long = 0, val lookupKey: String = "")
 
 /** Başlatıcının telefona dokunan işleri: uygulama listesi, simgeler, niyetler, rehber. */
 object LauncherPlatform {
@@ -73,7 +73,8 @@ object LauncherPlatform {
         return icon
     }
 
-    fun run(context: Context, action: IconAction) {
+    /** [hint]: simge bir kişi kısayoluysa o kişi; WhatsApp onun satırıyla açılıyor. */
+    fun run(context: Context, action: IconAction, hint: ContactShortcut? = null) {
         when (action) {
             IconAction.None -> Unit
             is IconAction.App -> {
@@ -81,7 +82,7 @@ object LauncherPlatform {
                 if (intent == null) toast(context, "Uygulama bulunamadı") else start(context, intent)
             }
             is IconAction.Call -> call(context, action.number)
-            is IconAction.WhatsApp -> whatsApp(context, action.number)
+            is IconAction.WhatsApp -> whatsApp(context, action.number, hint)
             is IconAction.Web -> {
                 val url = action.url.trim().let { if (it.contains("://")) it else "https://$it" }
                 start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -96,15 +97,14 @@ object LauncherPlatform {
         start(context, Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, uri))
     }
 
-    /** wa.me Türkiye numarasını 90'lı ister; başı 0 olanı çeviriyoruz. */
-    fun whatsApp(context: Context, number: String) {
-        var d = LauncherSearch.digits(number)
-        if (d.startsWith("00")) d = d.drop(2)
-        if (d.startsWith("0")) d = "90" + d.drop(1)
-        if (d.length == 10 && d.startsWith("5")) d = "90$d"
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$d"))
-        if (context.packageManager.getLaunchIntentForPackage("com.whatsapp") != null) intent.setPackage("com.whatsapp")
-        start(context, intent)
+    /**
+     * Sohbet doğrudan açılıyor (rehber satırı, yoksa whatsapp://send);
+     * ikisi de olmazsa (WhatsApp kurulu değil) son çare wa.me.
+     */
+    fun whatsApp(context: Context, number: String, hint: ContactShortcut? = null) {
+        if (ContactLinks.openWhatsApp(context, number, hint)) return
+        val d = PhoneNumbers.e164Digits(number) ?: LauncherSearch.digits(number)
+        start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$d")))
     }
 
     private fun start(context: Context, intent: Intent) {
@@ -127,6 +127,8 @@ object LauncherPlatform {
                 arrayOf(
                     ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
                     ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                    ContactsContract.CommonDataKinds.Phone.LOOKUP_KEY,
                 ),
                 null,
                 null,
@@ -135,7 +137,7 @@ object LauncherPlatform {
                 while (c.moveToNext()) {
                     val name = c.getString(0) ?: continue
                     val number = c.getString(1) ?: continue
-                    out += LauncherContact(name, number)
+                    out += LauncherContact(name, number, c.getLong(2), c.getString(3).orEmpty())
                 }
             }
             // Aynı kişinin aynı numarası farklı yazımla birden çok satırda olabiliyor.

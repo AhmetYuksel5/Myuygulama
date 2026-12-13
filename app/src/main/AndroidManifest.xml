@@ -39,6 +39,12 @@
     -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
+    <!--
+        Başlatıcıdaki kişi kısayolu çift dokunuşta doğrudan arasın diye;
+        kişi eklenirken sorulur, verilmezse numara yazılı arama ekranı açılır.
+    -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 

@@ -75,23 +75,44 @@ sealed interface IconAction {
  * (kısayol panelindeki serbest yerleşimle aynı model); null ise ilk boş yer.
  * [actions] yalnız atanmış hareketleri tutar; dokunma atanmamışsa simgenin
  * kendi uygulaması açılır.
+ *
+ * [pkg] simgenin kimliği: uygulamada paket adı, kişi kısayolunda
+ * [ContactShortcut.itemId] ("kisi:" önekli). Yerleşim, kaldırma ve hareket
+ * düzenleme hep bu kimlikle çalıştığı için ayrı bir alan açılmadı.
  */
 data class HomeItem(
     val pkg: String,
     val spot: FreePlacement.Spot? = null,
     val actions: Map<IconGesture, IconAction> = emptyMap(),
+    val contact: ContactShortcut? = null,
 ) {
     fun actionFor(gesture: IconGesture): IconAction =
-        actions[gesture] ?: if (gesture == IconGesture.TAP) IconAction.App(pkg) else IconAction.None
+        actions[gesture] ?: if (gesture == IconGesture.TAP) defaultTap() else IconAction.None
+
+    private fun defaultTap(): IconAction = contact?.let { IconAction.WhatsApp(it.number) } ?: IconAction.App(pkg)
 
     /** Çift dokunma atanmamışsa tek dokunma beklemeden çalışmalı. */
     val hasDoubleTap: Boolean get() = actionFor(IconGesture.DOUBLE) != IconAction.None
+
+    companion object {
+        /** Kişi kısayolu: dokununca WhatsApp sohbeti, çift dokununca arama. */
+        fun ofContact(contact: ContactShortcut): HomeItem = HomeItem(
+            pkg = contact.itemId,
+            actions = mapOf(
+                IconGesture.TAP to IconAction.WhatsApp(contact.number),
+                IconGesture.DOUBLE to IconAction.Call(contact.number),
+            ),
+            contact = contact,
+        )
+    }
 }
 
 /**
  * Kayıt biçimi: her simge bir satır, alanlar sekmeyle ayrık. org.json
  * kullanılmadı: Android'in sürümü bilgisayardaki testte çalışmıyor.
  * Satır: paket, sağ, alt (boşsa yer yok), sonra "hareket=iş" alanları.
+ * Kişi kısayolunda bir de "k=kişi" alanı var; eski sürüm onu tanımadığı
+ * hareket sayıp atlıyor.
  */
 object HomeCodec {
 
@@ -101,6 +122,8 @@ object HomeCodec {
             add(item.spot?.right?.toString().orEmpty())
             add(item.spot?.bottom?.toString().orEmpty())
             item.actions.forEach { (g, a) -> if (keeps(g, a)) add(g.key + "=" + escape(a.encode())) }
+            // Kişi alanı kendi kaçışını yapıyor (sekme/satır sonu dahil); ikinci kez kaçırılmıyor.
+            item.contact?.let { add(CONTACT_KEY + "=" + it.encode()) }
         }.joinToString("\t")
     }
 
@@ -113,9 +136,19 @@ object HomeCodec {
             val right = parts.getOrNull(1)?.toIntOrNull()
             val bottom = parts.getOrNull(2)?.toIntOrNull()
             val spot = if (right != null && bottom != null) FreePlacement.Spot(right, bottom) else null
+            val contact = if (!pkg.startsWith(ContactShortcut.PREFIX)) {
+                null
+            } else {
+                parts.drop(3).firstOrNull { it.startsWith("$CONTACT_KEY=") }
+                    ?.let { ContactShortcut.decode(it.substring(CONTACT_KEY.length + 1)) }
+            }
+            // Paket adında ':' olmaz; önekli kimlik ileride eklenecek bir tür ya da
+            // bozuk kişi kaydı demek. Çalıştırılamayacağı için sessizce düşüyor.
+            if (pkg.contains(':') && contact == null) return@mapNotNull null
             val actions = parts.drop(3).mapNotNull { field ->
                 val eq = field.indexOf('=')
                 if (eq <= 0) return@mapNotNull null
+                if (field.substring(0, eq) == CONTACT_KEY) return@mapNotNull null
                 val gesture = IconGesture.of(field.substring(0, eq)) ?: return@mapNotNull null
                 val text = unescape(field.substring(eq + 1))
                 val action = IconAction.decode(text)
@@ -123,9 +156,11 @@ object HomeCodec {
                 if (action == IconAction.None && text != IconAction.None.encode()) null
                 else if (keeps(gesture, action)) gesture to action else null
             }.toMap()
-            HomeItem(pkg, spot, actions)
+            HomeItem(pkg, spot, actions, contact)
         }.distinctBy { it.pkg }
     }
+
+    private const val CONTACT_KEY = "k"
 
     /** Hiçbiri yalnız dokunmada anlamlı; öbür hareketlerde zaten varsayılan. */
     fun keeps(gesture: IconGesture, action: IconAction): Boolean =

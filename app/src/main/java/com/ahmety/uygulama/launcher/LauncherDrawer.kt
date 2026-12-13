@@ -76,11 +76,11 @@ import kotlinx.coroutines.launch
  * yarısında duran harf çubuğu.
  */
 
-private val Zemin = Color(0xF2101114)
-private val Kart = Color.White.copy(alpha = 0.07f)
-private val Yazi = Color.White
-private val SolukYazi = Color.White.copy(alpha = 0.62f)
-private val Vurgu = Color(0xFFFFB59A)
+internal val Zemin = Color(0xF2101114)
+internal val Kart = Color.White.copy(alpha = 0.07f)
+internal val Yazi = Color.White
+internal val SolukYazi = Color.White.copy(alpha = 0.62f)
+internal val Vurgu = Color(0xFFFFB59A)
 
 /** Harf başlıklarına bölme; Android'e bağlı değil, bilgisayarda sınanıyor. */
 object AppIndex {
@@ -148,7 +148,7 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?)
 }
 
 @Composable
-private fun SearchBox(
+internal fun SearchBox(
     query: String,
     onQuery: (String) -> Unit,
     onClose: () -> Unit,

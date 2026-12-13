@@ -103,7 +103,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** Ana sayfada üstte açık kalan katman. */
-private enum class Layer { NONE, DRAWER, SEARCH, SETTINGS, WIDGETS }
+private enum class Layer { NONE, DRAWER, SEARCH, SETTINGS, WIDGETS, CONTACTS }
 
 @Composable
 fun LauncherScreen(homeTick: Int) {
@@ -151,18 +151,35 @@ fun LauncherScreen(homeTick: Int) {
     }
     BackHandler(enabled = layer != Layer.NONE) { layer = Layer.NONE }
 
+    // Seçilen kişi; hem WhatsApp hem Business açabiliyorsa hangisi olacağı soruluyor.
+    var pendingContact by remember { mutableStateOf<ContactShortcut?>(null) }
+    var waChoices by remember { mutableStateOf<List<String>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    val askCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    val addContact = { c: ContactShortcut ->
+        LauncherStore.addContact(c)
+        pendingContact = null
+        waChoices = emptyList()
+        // Çift dokunuş aramayı doğrudan yapsın; izin yoksa arama ekranı açılır.
+        if (context.checkSelfPermission(Manifest.permission.CALL_PHONE) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            runCatching { askCall.launch(Manifest.permission.CALL_PHONE) }
+        }
+    }
+
     val labels = remember(apps) { apps.orEmpty().associate { it.pkg to it.label } }
     val installed = remember(apps) { apps?.mapTo(HashSet()) { it.pkg } }
     // Liste yüklenene kadar kayıttakiler olduğu gibi; sonra yalnız kurulu olanlar.
-    val visible = state.items.filter { installed == null || it.pkg in installed }
+    val visible = state.items.filter { it.contact != null || installed == null || it.pkg in installed }
+    val labelOfItem = { item: HomeItem -> item.contact?.label ?: labels[item.pkg] ?: "" }
 
     CompositionLocalProvider(LocalMerkezSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
             HomePage(
                 items = visible,
                 state = state,
-                labelOf = { labels[it] ?: "" },
+                labelOf = labelOfItem,
                 onOpenDrawer = { layer = Layer.DRAWER },
+                onOpenContacts = { layer = Layer.CONTACTS },
                 onOpenSearch = { layer = Layer.SEARCH },
                 onOpenSettings = { layer = Layer.SETTINGS },
                 onOpenWidgets = { layer = Layer.WIDGETS },
@@ -195,6 +212,21 @@ fun LauncherScreen(homeTick: Int) {
                         }
                     },
                 )
+                Layer.CONTACTS -> ContactPickerCards(
+                    onClose = { layer = Layer.NONE },
+                    onPick = { c ->
+                        layer = Layer.NONE
+                        scope.launch {
+                            val options = ContactLinks.choices(context, c)
+                            if (options.size > 1) {
+                                waChoices = options
+                                pendingContact = c
+                            } else {
+                                addContact(c.copy(waPackage = options.firstOrNull().orEmpty()))
+                            }
+                        }
+                    },
+                )
                 Layer.SETTINGS -> MerkezSheet(onDismiss = { layer = Layer.NONE }, title = "Başlatıcı", edgeToEdge = true) {
                     LauncherSettingsContent()
                 }
@@ -209,7 +241,28 @@ fun LauncherScreen(homeTick: Int) {
         }
         val target = editing?.let { pkg -> visible.firstOrNull { it.pkg == pkg } }
         if (target != null) {
-            GestureEditorSheet(item = target, labelOf = { labels[it] ?: it }, onDismiss = { editing = null })
+            GestureEditorSheet(
+                item = target,
+                title = labelOfItem(target).ifBlank { target.pkg },
+                labelOf = { labels[it] ?: it },
+                onDismiss = { editing = null },
+            )
+        }
+        val pending = pendingContact
+        if (pending != null && waChoices.size > 1) {
+            MerkezChoiceSheet(
+                title = pending.label,
+                choices = waChoices.map { Choice(it, if (it == WhatsAppRoute.BUSINESS) "WhatsApp Business" else "WhatsApp") },
+                selected = null,
+                onSelect = { pkg -> addContact(pending.copy(waPackage = pkg)) },
+                // Kapanış haberi seçimden önce geliyor (düzenleyicideki gibi); bir tur sonra temizleniyor.
+                onDismiss = {
+                    scope.launch {
+                        pendingContact = null
+                        waChoices = emptyList()
+                    }
+                },
+            )
         }
     }
 }
@@ -218,8 +271,9 @@ fun LauncherScreen(homeTick: Int) {
 private fun HomePage(
     items: List<HomeItem>,
     state: LauncherState,
-    labelOf: (String) -> String,
+    labelOf: (HomeItem) -> String,
     onOpenDrawer: () -> Unit,
+    onOpenContacts: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenWidgets: () -> Unit,
@@ -307,14 +361,14 @@ private fun HomePage(
             androidx.compose.runtime.key(item.pkg) {
                 HomeIcon(
                     item = item,
-                    label = labelOf(item.pkg),
+                    label = labelOf(item),
                     iconDp = state.iconDp,
                     labels = state.labels,
                     cellW = cellW,
                     cellH = cellH,
                     left = widthDp - spot.right - cellW,
                     top = heightDp - spot.bottom - cellH,
-                    onRun = { gesture -> LauncherPlatform.run(context, item.actionFor(gesture)) },
+                    onRun = { gesture -> LauncherPlatform.run(context, item.actionFor(gesture), item.contact) },
                     onDropAt = { leftPx, topPx ->
                         val mine = with(density) {
                             HomeLayout.dropSpot(
@@ -392,6 +446,14 @@ private fun HomePage(
                         onClick = {
                             menuAt = null
                             onOpenDrawer()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Kişi ekle") },
+                        leadingIcon = { Icon(MerkezIcons.Phone, null) },
+                        onClick = {
+                            menuAt = null
+                            onOpenContacts()
                         },
                     )
                     DropdownMenuItem(
@@ -489,7 +551,8 @@ private fun HomeIcon(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Box {
-                AppIcon(item.pkg, iconDp)
+                val contact = item.contact
+                if (contact != null) ContactAvatar(contact, iconDp) else AppIcon(item.pkg, iconDp)
                 val badge = DoubleTapBadge.of(item)
                 if (badge != DoubleTapBadge.None) {
                     BadgeView(badge, iconDp, Modifier.align(Alignment.BottomStart))
@@ -739,13 +802,13 @@ private fun describe(action: IconAction, labelOf: (String) -> String): String = 
 }
 
 @Composable
-private fun GestureEditorSheet(item: HomeItem, labelOf: (String) -> String, onDismiss: () -> Unit) {
+private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) -> String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var gesture by remember { mutableStateOf<IconGesture?>(null) }
     var kind by remember { mutableStateOf<ActionKind?>(null) }
     var pickerApps by remember { mutableStateOf<List<PickerApp>?>(null) }
     val scope = rememberCoroutineScope()
-    MerkezSheet(onDismiss = onDismiss, title = labelOf(item.pkg), edgeToEdge = true) {
+    MerkezSheet(onDismiss = onDismiss, title = title, edgeToEdge = true) {
         IconGesture.entries.forEach { g ->
             SettingsNavRow(
                 title = g.label,
@@ -803,6 +866,9 @@ private fun GestureEditorSheet(item: HomeItem, labelOf: (String) -> String, onDi
                     is IconAction.WhatsApp -> if (k == ActionKind.WHATSAPP) current.number else ""
                     is IconAction.Web -> if (k == ActionKind.WEB) current.url else ""
                     else -> ""
+                }.ifEmpty {
+                    // Kişi kısayolunda arama/WhatsApp kutusu kişinin numarasıyla dolu gelsin.
+                    if (k == ActionKind.WEB) "" else item.contact?.number.orEmpty()
                 },
             )
         }
