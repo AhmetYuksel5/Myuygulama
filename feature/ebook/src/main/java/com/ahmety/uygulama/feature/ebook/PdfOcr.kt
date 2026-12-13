@@ -25,6 +25,14 @@ data class OcrWord(
     val bottom: Float,
     /** Kelimenin geçtiği satırın tamamı; kelime kartındaki bağlam için. */
     val line: String,
+    /**
+     * Tanımanın kurduğu blok ve satır sırası. Metin görünümü satırları
+     * bunlarla kuruyor: iki sütunlu taranmış sayfada aynı hizadaki iki
+     * sütunun kelimeleri yüksekliğe bakılarak tek satıra toplanınca satırlar
+     * birbirine karışıyordu.
+     */
+    val block: Int = 0,
+    val row: Int = 0,
 )
 
 /**
@@ -53,9 +61,11 @@ class PdfOcr : Closeable {
         val recognized = recognize(bitmap)
         val width = bitmap.width.toFloat().coerceAtLeast(1f)
         val height = bitmap.height.toFloat().coerceAtLeast(1f)
+        var rowIndex = 0
         return buildList {
-            recognized.textBlocks.forEach { block ->
+            recognized.textBlocks.forEachIndexed { blockIndex, block ->
                 block.lines.forEach { line ->
+                    val row = rowIndex++
                     line.elements.forEach { element ->
                         val box = element.boundingBox ?: return@forEach
                         add(
@@ -66,6 +76,8 @@ class PdfOcr : Closeable {
                                 right = box.right / width,
                                 bottom = box.bottom / height,
                                 line = line.text,
+                                block = blockIndex,
+                                row = row,
                             ),
                         )
                     }

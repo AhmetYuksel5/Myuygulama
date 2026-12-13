@@ -1,5 +1,12 @@
 package com.ahmety.uygulama.core.designsystem
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
@@ -276,17 +283,24 @@ fun HighlightableParagraph(
                                 return@detectTapGestures
                             }
                             if (selection.pending != null) return@detectTapGestures
+                            // İşaretli yere tek dokunuş işareti açar: rengi
+                            // değişir ya da kaldırılır. Harfin kendisine
+                            // bakılıyor ([markAtTap]); yan yana iki işarette
+                            // dokunulan açılıyor, satır sonundaki boşluk
+                            // çubukları açıp kapatıyor.
                             // Algılayıcı yalnız anahtarları değişince yeniden
                             // kuruluyor; renk haritası aynı kalıp yalnız yerler
                             // değişince (iki yerden biri kaldırıldı) eski
                             // işaretler görülüyor, kaldırılan yer açılıyordu.
-                            val mark = markAt(currentMarks, offset)
+                            val char = layout?.let { charUnder(it, position, TAP_SLOP.toPx()) }
+                            val mark = markAtTap(currentMarks, char)
                             if (mark != null) openMark(mark) else onZoneTap(position.x / size.width.toFloat())
                         },
                     )
                 }
                 .pointerInput(selection, index, paragraph) {
                     var startOffset = 0
+                    var startChar: Int? = null
                     var moved = false
                     detectDragGesturesAfterLongPress(
                         onDragStart = { position ->
@@ -301,6 +315,7 @@ fun HighlightableParagraph(
                             selection.pending = null
                             selection.handles = false
                             startOffset = offset
+                            startChar = charUnder(result, position, TAP_SLOP.toPx())
                             moved = false
                             val anchor = DocRange(DocPos(index, word.first), DocPos(index, word.last + 1))
                             selection.anchor = anchor
@@ -339,7 +354,13 @@ fun HighlightableParagraph(
                                     // Tek kelimeye uzun basıp bırakmak: işaretli
                                     // bir yerdeyse o işaret açılsın (rengi
                                     // değişsin, kaldırılabilsin), değilse kelime.
-                                    val mark = if (!moved) markAt(currentMarks, startOffset) else null
+                                    // Tek dokunuştaki kuralla aynı harf; harf
+                                    // bilinmiyorsa (boşluğa uzun basış) imleç.
+                                    val mark = if (moved) {
+                                        null
+                                    } else {
+                                        markAtTap(currentMarks, startChar) ?: markAt(currentMarks, startOffset)
+                                    }
                                     if (mark != null) openMark(mark) else confirm()
                                 }
                                 else -> {
@@ -448,6 +469,41 @@ fun HighlightableParagraph(
         }
     }
 }
+
+/**
+ * Parmağın üstündeki harf; satırın dışında (satır sonundaki boşluk, satır
+ * aralığından uzak) null. Harfin kutusundan [slop] kadar taşan dokunuş da
+ * o harfe sayılıyor: tek harflik bir işarete parmakla tam isabet zor.
+ */
+internal fun charUnder(layout: TextLayoutResult, position: Offset, slop: Float): Int? {
+    val length = layout.layoutInput.text.length
+    if (length == 0 || layout.lineCount == 0) return null
+    val line = layout.getLineForVerticalPosition(position.y)
+    if (position.y < layout.getLineTop(line) - slop || position.y > layout.getLineBottom(line) + slop) return null
+    val start = layout.getLineStart(line)
+    val end = layout.getLineEnd(line, visibleEnd = true)
+    val caret = layout.getOffsetForPosition(position)
+    var best: Int? = null
+    var bestDistance = Float.MAX_VALUE
+    // İmleç harfin sağ yarısında bir sonraki konumu veriyor; iki aday da deneniyor.
+    for (i in caret - 1..caret) {
+        if (i < start || i >= end || i !in 0 until length) continue
+        val box = layout.getBoundingBox(i)
+        val distance = when {
+            position.x < box.left -> box.left - position.x
+            position.x > box.right -> position.x - box.right
+            else -> 0f
+        }
+        if (distance <= slop && distance < bestDistance) {
+            best = i
+            bestDistance = distance
+        }
+    }
+    return best
+}
+
+/** Harfin kutusunun dışına bu kadar taşan dokunuş da o harfe sayılıyor. */
+private val TAP_SLOP = 4.dp
 
 /** Seçimin iki ucu. */
 internal enum class SelectionHandle { Start, End }
@@ -740,7 +796,11 @@ fun ColorPickerDialog(
         // Her noktanın altında kısa adı var: renk tek başına anlam
         // taşımasın, ekran okuyucu da adını söylesin. Seçili
         // renge yeniden dokunmak bir şey yapmıyor; işareti yanlışlıkla
-        // silmek kolaydı, kaldırmak artık yalnız aşağıdaki düğmeyle.
+        // silmek kolaydı, kaldırmak yalnız "Kaldır"la.
+        //
+        // İşaretli yere dokunup açılan kutuda "Kaldır" renklerin hemen
+        // yanında: eskiden kutunun en altındaydı, anlam ve soru satırları
+        // uzayınca ekranın dışında kalıyor ve silme imkânı yok sanılıyordu.
         val entries = HighlightColor.entries
         ColorSwatchRow(
             swatches = entries.map {
@@ -752,6 +812,11 @@ fun ColorPickerDialog(
                 if (color != current) onPick(color, keepContext)
             },
             showCaptions = true,
+            trailing = if (current != null) {
+                { RemoveMarkButton(onRemove) }
+            } else {
+                null
+            },
         )
 
         if (onDetail != null || onAsk != null) {
@@ -831,20 +896,51 @@ fun ColorPickerDialog(
             }
         }
 
-        // Kaldırma ayrık ve hata renginde, solda; kapatma sağda.
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (current != null) {
-                TextButton(
-                    onClick = onRemove,
-                    colors = ButtonDefaults.textButtonColors(contentColor = colors.error),
-                ) { Text("İşareti kaldır") }
-            }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { close {} }) { Text("Kapat") }
         }
+    }
+}
+
+/**
+ * İşareti kaldırma: renk noktalarıyla aynı boyda ve aynı sırada, hata
+ * renginde çöp kutusu ve altında "Kaldır". Her okuyucuda (kitap, makale,
+ * PDF'in iki görünümü) aynı kutudan geliyor.
+ */
+@Composable
+private fun RemoveMarkButton(onRemove: () -> Unit) {
+    val error = MaterialTheme.colorScheme.error
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .widthIn(min = MerkezSizes.touch)
+            .clickable(role = Role.Button, onClick = onRemove)
+            .semantics(mergeDescendants = true) { contentDescription = "İşareti kaldır" },
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(maxOf(MerkezSizes.touch, MerkezSizes.swatch + 8.dp)),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(MerkezSizes.swatch)
+                    .border(BorderStroke(1.5.dp, error), CircleShape),
+            ) {
+                Icon(MerkezIcons.Trash, contentDescription = null, tint = error, modifier = Modifier.size(18.dp))
+            }
+        }
+        Text(
+            "Kaldır",
+            style = MaterialTheme.typography.labelMedium,
+            color = error,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
     }
 }
 

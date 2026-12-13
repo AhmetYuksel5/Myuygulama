@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -187,7 +188,15 @@ class BookRepository @Inject constructor(
             ?: return@withContext null
         val file = File(path)
         if (!file.exists()) return@withContext null
-        PdfPages.open(file)
+        // Metin katmanının ölçü ve kodlama dosyaları uygulamanın içinde
+        // (assets); PDFBox onlara bu bağlamla ulaşıyor.
+        val layerReady = runCatching { PDFBoxResourceLoader.init(context) }.isSuccess
+        // Geçici dosyalar her açılışta temizleniyor: süreç öldürülürse
+        // PDFBox'ın bıraktıkları birikmesin. Açık bir belgenin dosyası
+        // silinse de (Linux) okumaya devam ediyor.
+        val temp = File(context.cacheDir, "pdf_metin")
+        runCatching { temp.listFiles()?.forEach { it.delete() } }
+        PdfPages.open(file, textTemp = temp.takeIf { layerReady })
     }
 
     /** Kaydın başlığı; PDF okuyucusu üst çubuğa yazıyor. */

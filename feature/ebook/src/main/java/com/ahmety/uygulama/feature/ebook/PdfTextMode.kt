@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.ebook
 
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,16 +16,23 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.DocRange
@@ -33,7 +41,48 @@ import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
 import com.ahmety.uygulama.core.designsystem.selectionHandles
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.roundToInt
+
+/**
+ * Okunan yer: sayfa ve sayfanın içinde ne kadar aşağıda olunduğu (0..1).
+ *
+ * Metin görünümüyle sayfa görünümü aynı listeyi (sayfa başına bir öğe)
+ * paylaşıyor ama öğelerin boyu başka: sayfanın resmi ile sayfanın metni.
+ * Piksel kaydırması olduğu gibi kalınca kısa öğede bir sonraki sayfaya
+ * taşılıyordu; yazı boyu küçülünce de aynısı. Yer oran olarak tutulup yeni
+ * yerleşimde geri kuruluyor. [serial] aynı yere ikinci kez dönmeyi de
+ * yeni bir istek yapıyor.
+ */
+internal data class PageAnchor(val page: Int, val fraction: Float, val serial: Long)
+
+/** Listenin şu anki yeri; görünüm ya da yazı boyu değişmeden hemen önce okunuyor. */
+internal fun LazyListState.anchor(serial: Long): PageAnchor {
+    val page = firstVisibleItemIndex
+    val size = layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size ?: 0
+    val fraction = if (size > 0) firstVisibleItemScrollOffset.toFloat() / size else 0f
+    return PageAnchor(page, fraction.coerceIn(0f, 0.999f), serial)
+}
+
+/**
+ * [anchor]'a döner: önce sayfa, yeni yerleşim ölçülünce sayfanın içindeki
+ * oran. İki kare bekleniyor: ilkinde öğe yeni içeriğiyle kuruluyor,
+ * ikincisinde ölçülmüş oluyor.
+ */
+internal suspend fun LazyListState.restore(anchor: PageAnchor, total: Int) {
+    if (total <= 0) return
+    val page = anchor.page.coerceIn(0, total - 1)
+    if (firstVisibleItemIndex != page) scrollToItem(page)
+    if (anchor.fraction <= 0f) {
+        scrollToItem(page)
+        return
+    }
+    withFrameNanos {}
+    withFrameNanos {}
+    val size = layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size ?: return
+    scrollToItem(page, (anchor.fraction * size).roundToInt().coerceAtLeast(0))
+}
 
 /**
  * PDF'in metin görünümü: sayfaların yazısı kitap gibi akıyor ve okuyucunun
@@ -41,7 +90,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
  *
  * Kullanıcı küçük yazılı PDF'te yazıyı yakınlaştırmadan büyütmek istedi:
  * yakınlaştırınca satır ekrana sığmıyor, her satırda yana kaydırmak
- * gerekiyor. Burada satırlar ekran genişliğine göre yeniden kırılıyor.
+ * gerekiyor. Burada satırlar ekran genişliğine göre yeniden kırılıyor;
+ * Görünüm'de yazı boyu ya da kenar değişince yerleşim hemen yenileniyor ve
+ * okunan yer korunuyor ([restoreTo]).
  * Liste sayfa başına bir öğe; sayfa görünümüyle aynı liste durumu
  * kullanıldığı için iki görünüm arasında geçince aynı sayfada kalınıyor.
  * Seçim ve işaretleme kitaptakinin aynısı (paragraflar arası seçim dahil,
@@ -58,27 +109,61 @@ internal fun PdfTextPages(
     margin: Dp,
     topPadding: Dp,
     bottomPadding: Dp,
+    /** Dönülecek yer (görünüm ya da yazı boyu değişti); yoksa null. */
+    restoreTo: PageAnchor?,
     onToggleChrome: () -> Unit,
     onSelection: (page: Int, text: String, context: String, place: DocRange?) -> Unit,
     onPreview: (String?) -> Unit,
 ) {
-    // Kaldığın sayfa metin görünümünde de saklanıyor.
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex }
-            .distinctUntilChanged()
-            .collect { viewModel.rememberPage(it) }
+    val total = state.sizes.size
+    // Yazısı gelmiş sayfalar: yere dönmek sayfanın kendi boyunu bekliyor.
+    val loaded = remember { mutableStateMapOf<Int, Boolean>() }
+    LaunchedEffect(restoreTo) {
+        val target = restoreTo ?: return@LaunchedEffect
+        if (total <= 0) return@LaunchedEffect
+        val page = target.page.coerceIn(0, total - 1)
+        if (listState.firstVisibleItemIndex != page) listState.scrollToItem(page)
+        // Sayfa yazı tanımayla okunuyorsa birkaç saniye sürebiliyor; o arada
+        // okuyucu kaydırdıysa onun yerine dokunulmuyor.
+        withTimeoutOrNull(RESTORE_WAIT_MS) { snapshotFlow { loaded[page] == true }.first { it } }
+            ?: return@LaunchedEffect
+        if (listState.firstVisibleItemIndex != page) return@LaunchedEffect
+        listState.restore(target.copy(page = page), total)
     }
     // Seçimi olan sayfa. Her sayfanın kendi seçimi var; yenisi başlayınca
     // ötekiler bırakılıyor, yoksa iki sayfada aynı anda iki seçim duruyordu.
     var selectedPage by remember { mutableStateOf<Int?>(null) }
+    val toggleChrome by rememberUpdatedState(onToggleChrome)
+    val preview by rememberUpdatedState(onPreview)
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            // Paragrafların dışına (sayfa numarası, paragraf arası) dokunmak:
+            // seçim varsa bırakır, yoksa çubukları açıp kapatır. Paragrafa
+            // dokunuşu paragraf kendisi tüketiyor, buraya gelmiyor.
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (selectedPage != null) {
+                        selectedPage = null
+                        preview(null)
+                    } else {
+                        toggleChrome()
+                    }
+                }
+            },
         contentPadding = PaddingValues(start = margin, end = margin, top = topPadding, bottom = bottomPadding),
     ) {
-        items(state.sizes.size) { page ->
-            val paragraphs by produceState<List<String>?>(null, page) { value = viewModel.pageText(page) }
-            val loaded = paragraphs
+        items(total) { page ->
+            var attempt by remember { mutableIntStateOf(0) }
+            val text by produceState<PdfPageText?>(null, page, attempt) {
+                loaded[page] = false
+                value = null
+                value = viewModel.pageText(page)
+                loaded[page] = true
+            }
+            DisposableEffect(page) { onDispose { loaded.remove(page) } }
+            val shown = text
             Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md)) {
                 if (page > 0) HorizontalDivider(Modifier.padding(vertical = MerkezSpacing.sm))
                 Text(
@@ -88,10 +173,21 @@ internal fun PdfTextPages(
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
                 when {
-                    loaded == null -> Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) {
+                    shown == null -> Box(Modifier.fillMaxWidth().height(160.dp), Alignment.Center) {
                         CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(MerkezSizes.progressInline))
                     }
-                    loaded.isEmpty() -> Text(
+                    shown.failed -> Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "Yazı okunamadı",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        TextButton(onClick = { attempt++ }) { Text("Yeniden dene") }
+                    }
+                    shown.paragraphs.isEmpty() -> Text(
                         text = "Bu sayfada yazı yok",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -99,10 +195,16 @@ internal fun PdfTextPages(
                     )
                     else -> PdfTextPage(
                         page = page,
-                        paragraphs = loaded,
+                        paragraphs = shown.paragraphs,
                         marks = state.textMarks,
                         selectedPage = selectedPage,
-                        onSelectionStart = { selectedPage = page },
+                        onSelectionChange = { active ->
+                            if (active) {
+                                selectedPage = page
+                            } else if (selectedPage == page) {
+                                selectedPage = null
+                            }
+                        },
                         fontSizeSp = fontSizeSp,
                         onToggleChrome = onToggleChrome,
                         onSelection = onSelection,
@@ -120,15 +222,16 @@ private fun PdfTextPage(
     paragraphs: List<String>,
     marks: List<PdfTextMark>,
     selectedPage: Int?,
-    onSelectionStart: () -> Unit,
+    onSelectionChange: (Boolean) -> Unit,
     fontSizeSp: Int,
     onToggleChrome: () -> Unit,
     onSelection: (page: Int, text: String, context: String, place: DocRange?) -> Unit,
     onPreview: (String?) -> Unit,
 ) {
     val selection = rememberReadingSelection(paragraphs)
+    val change by rememberUpdatedState(onSelectionChange)
     LaunchedEffect(selection) {
-        snapshotFlow { selection.active }.collect { if (it) onSelectionStart() }
+        snapshotFlow { selection.active }.collect { change(it) }
     }
     LaunchedEffect(selectedPage) {
         if (selectedPage != page) selection.clear()
@@ -156,3 +259,6 @@ private fun PdfTextPage(
         }
     }
 }
+
+/** Yere dönerken sayfanın yazısını bekleme süresi. */
+private const val RESTORE_WAIT_MS = 15_000L

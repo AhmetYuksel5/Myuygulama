@@ -15,10 +15,22 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import java.io.Closeable
 import java.io.File
 
@@ -224,9 +236,26 @@ sealed interface OcrOutcome {
 class PdfPages private constructor(
     private val descriptor: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
+    /** PDF'in metin katmanı (PDFBox); Android 15 öncesinde metnin asıl kaynağı. */
+    private val textLayer: PdfTextLayer?,
 ) : Closeable {
 
     private val mutex = Mutex()
+
+    /**
+     * Metin katmanının kilidi; PDFBox aynı anda tek sayfa okuyabiliyor.
+     * Sayfa çizmenin kilidinden ayrı: belge açılırken ya da ağır bir sayfa
+     * okunurken sayfalar çizilmeye devam etsin.
+     */
+    private val layerMutex = Mutex()
+
+    /**
+     * Metin katmanı okumaları burada çalışıyor, çağıranın içinde değil:
+     * PDFBox'ın okuması kesilemeyen bir iş. Çağıran süresi dolunca
+     * beklemeyi bırakıyor (sayfa yazı tanımaya geçiyor), okuma arkada
+     * kendi sınırına kadar sürüyor. Belge kapanınca hepsi bırakılıyor.
+     */
+    private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * OCR'ın kendi kilidi. Sayfa çizmenin kilidiyle aynı olamaz: tanıma
@@ -253,13 +282,19 @@ class PdfPages private constructor(
      */
     suspend fun sizes(): List<PdfPageSize> = mutex.withLock {
         withContext(Dispatchers.IO) {
-            runCatching {
-                (0 until renderer.pageCount).map { index ->
-                    renderer.openPage(index).use { page ->
-                        PdfPageSize(page.width, page.height)
-                    }
-                }
-            }.getOrDefault(emptyList())
+            val count = runCatching { renderer.pageCount }.getOrDefault(0)
+            var last = PdfPageSize(595, 842)
+            // Sayfa sayfa: bozuk tek bir sayfa eskiden bütün listeyi boşaltıyor,
+            // belge hiç sayfası yokmuş gibi açılıyordu. Açılamayan sayfa
+            // önceki sayfanın ölçüsünü alıyor.
+            (0 until count).map { index ->
+                runCatching {
+                    renderer.openPage(index).use { page -> PdfPageSize(page.width, page.height) }
+                }.getOrNull()
+                    ?.takeIf { it.width > 0 && it.height > 0 }
+                    ?.also { last = it }
+                    ?: last
+            }
         }
     }
 
@@ -536,7 +571,12 @@ class PdfPages private constructor(
      * oluyor, ondan sonrası metnin kendisi.
      */
     suspend fun textSample(maxPages: Int = 6, maxChars: Int = 8000): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return ""
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            // Android 15 öncesinde metin katmanından; o da yoksa boş (dil
+            // kararı eskisi gibi verilmiyor).
+            val layer = textLayer ?: return ""
+            return layerCall(SAMPLE_WAIT_MS) { stop -> layer.sample(maxPages, maxChars, stop) }.orEmpty()
+        }
         return mutex.withLock {
             withContext(Dispatchers.IO) {
                 buildString {
@@ -577,7 +617,7 @@ class PdfPages private constructor(
     }
 
     /** Metin görünümü için okunmuş sayfalar; aynı sayfaya dönünce yeniden okunmasın. */
-    private val textCache = LinkedHashMap<Int, List<String>>()
+    private val textCache = LinkedHashMap<Int, PdfPageText>()
 
     /**
      * Sayfanın metni, paragraf paragraf: metin görünümü için.
@@ -585,33 +625,129 @@ class PdfPages private constructor(
      * Kullanıcı küçük yazılı PDF'i yakınlaştırmadan büyük okumak istedi
      * (yakınlaştırınca satırlar ekrandan taşıyor, yana kaydırmak gerekiyor).
      * Sayfanın metni kitap gibi akıtılıp okuyucunun yazı boyutuyla
-     * gösteriliyor. Önce PDF'in kendi metni; yoksa (taranmış sayfa ya da
-     * Android 15 öncesi) sayfanın görüntüsünden yazı tanıma.
+     * gösteriliyor.
+     *
+     * Üç kaynak, sırayla: Android 15'in kendi metni, PDF'in metin katmanı
+     * (PDFBox; Android 15 öncesinde asıl yol), en son sayfanın görüntüsünden
+     * yazı tanıma (taranmış sayfa). Hiçbir yol hata fırlatmıyor; okunamayan
+     * sayfa [PdfPageText.failed] ile dönüyor ve ön belleğe girmiyor, sonra
+     * yeniden denenebiliyor.
      */
-    suspend fun pageText(index: Int): List<String> {
+    suspend fun pageText(index: Int): PdfPageText {
         synchronized(textCache) { textCache[index] }?.let { return it }
-        val fromText = if (textSupported) textLines(index) else emptyList()
-        val lines = fromText.ifEmpty {
-            groupLines(ocrWords(index).getOrDefault(emptyList())).map { row -> row.joinToString(" ") { it.text } }
+        // Son güvence: bozuk bir sayfa ya da kapanmış belge (okuyucudan
+        // çıkılırken) uygulamayı düşürmesin, sayfa "okunamadı" olsun.
+        // Paragraf kurmak ana iş parçacığında yapılmıyor: çağıran (metin
+        // görünümünün sayfası) ana iş parçacığında, binlerce satırlık bir
+        // sayfa okuyucuyu bir an dondurabilirdi.
+        val result = try {
+            withContext(Dispatchers.Default) { readPageText(index) }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            PdfPageText(emptyList(), failed = true)
         }
-        val paragraphs = pdfParagraphs(lines)
-        synchronized(textCache) {
-            textCache[index] = paragraphs
-            while (textCache.size > TEXT_CACHE) textCache.remove(textCache.keys.first())
+        if (!result.failed) {
+            synchronized(textCache) {
+                textCache[index] = result
+                while (textCache.size > TEXT_CACHE) textCache.remove(textCache.keys.first())
+            }
         }
-        return paragraphs
+        return result
     }
 
-    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
-    private suspend fun textLines(index: Int): List<String> = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            runCatching {
-                renderer.openPage(index).use { page ->
-                    // Her parçanın kendi satır sonları var; parça sonu da
-                    // satır sonu sayılıyor, paragrafı pdfParagraphs kuruyor.
-                    page.textContents.flatMap { it.text.split('\n') }
+    private suspend fun readPageText(index: Int): PdfPageText {
+        if (index !in 0 until pageCount) return PdfPageText(emptyList())
+        // Bozuk görünen metin yine de saklanıyor: yazı tanıma çalışmazsa
+        // hiç yoktan iyi.
+        var garbled: List<String>? = null
+        if (textSupported) {
+            val paragraphs = pdfParagraphsOf(textLines(index), PdfLineSource.PLATFORM)
+            if (paragraphs.hasReadableText()) {
+                if (!looksGarbled(paragraphs)) return PdfPageText(paragraphs)
+                garbled = paragraphs
+            }
+        }
+        val layer = textLayer
+        if (layer != null && !layer.unusable) {
+            val lines = layerCall(PAGE_WAIT_MS) { stop -> layer.lines(index, stop) }
+            if (lines != null) {
+                val paragraphs = pdfParagraphsOf(lines, PdfLineSource.LAYER)
+                if (paragraphs.hasReadableText()) {
+                    if (!looksGarbled(paragraphs)) return PdfPageText(paragraphs)
+                    garbled = garbled ?: paragraphs
                 }
-            }.getOrDefault(emptyList())
+            }
+        }
+        // Metin katmanı yok, boş ya da bozuk: taranmış sayfa gibi görüntüden okunuyor.
+        val words = ocrWords(index).getOrElse {
+            return garbled?.let { PdfPageText(it) } ?: PdfPageText(emptyList(), failed = true)
+        }
+        val recognized = pdfParagraphsOf(ocrLines(words), PdfLineSource.OCR)
+        return PdfPageText(if (recognized.hasReadableText() || garbled == null) recognized else garbled)
+    }
+
+    /**
+     * Metin katmanında bir iş: [PdfTextLayer] kilidin altında, [work]
+     * içinde çalışıyor; çağıran en çok [waitMs] bekliyor. Çağıran iptal
+     * edilirse (sayfa ekrandan çıktı) iş de bırakılıyor: PDFBox her birkaç
+     * işlemde bir [stop]'a bakıyor.
+     */
+    private suspend fun <T> layerCall(waitMs: Long, block: (stop: () -> Boolean) -> T): T? {
+        val job = work.async {
+            layerMutex.withLock {
+                val scope = this
+                block { !scope.isActive }
+            }
+        }
+        return try {
+            withTimeoutOrNull(waitMs) { job.await() }.also { if (it == null) job.cancel() }
+        } catch (cancelled: CancellationException) {
+            job.cancel()
+            // Çağıran iptal edildiyse iptal yukarı gidiyor; işin kendi
+            // hatası (belge kapandı) boş sonuç sayılıyor.
+            if (!coroutineContext.isActive) throw cancelled
+            null
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
+    /**
+     * Android 15'in kendi metninden satırlar. Her parçanın satırları ve satır
+     * çerçeveleri ayrı geliyor; sayıları tutuyorsa satırın yeri de biliniyor,
+     * tutmuyorsa paragraf yalnız metne bakılarak kuruluyor.
+     */
+    private suspend fun textLines(index: Int): List<PdfLine> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return emptyList()
+        return mutex.withLock {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    renderer.openPage(index).use { page ->
+                        val width = page.width.toFloat().coerceAtLeast(1f)
+                        val height = page.height.toFloat().coerceAtLeast(1f)
+                        page.textContents.flatMap { content ->
+                            val parts = content.text.split('\n')
+                            val bounds = content.bounds
+                            if (parts.size == bounds.size) {
+                                parts.mapIndexed { i, part ->
+                                    val r = bounds[i]
+                                    PdfLine(
+                                        text = part,
+                                        left = r.left / width,
+                                        top = r.top / height,
+                                        right = r.right / width,
+                                        bottom = r.bottom / height,
+                                        size = (r.bottom - r.top) / height,
+                                    )
+                                }
+                            } else {
+                                parts.map { PdfLine(it) }
+                            }
+                        }
+                    }
+                }.getOrDefault(emptyList())
+            }
         }
     }
 
@@ -684,7 +820,20 @@ class PdfPages private constructor(
         // Bitmap elle geri verilmiyor: tanıma iptal edilirse ML Kit onu
         // hâlâ okuyor olabiliyor ve geri verilmiş bir bitmap'e dokunmak
         // uygulamayı düşürüyor. Çöp toplayıcı zaten alıyor.
-        val found = runCatching { ocr.words(bitmap) }
+        //
+        // Süre sınırı: model inmemişken ya da Play Hizmetleri meşgulken
+        // tanıma hiç dönmeyebiliyor ve metin görünümünde sayfa sonsuza dek
+        // dönen bir halkayla kalıyordu. Çağıranın kendi iptali (sayfa
+        // ekrandan çıktı) hata sayılmıyor, yukarı gidiyor.
+        val found = try {
+            Result.success(withTimeout(OCR_TIMEOUT_MS) { ocr.words(bitmap) })
+        } catch (timeout: TimeoutCancellationException) {
+            Result.failure(IllegalStateException("Yazı tanıma yanıt vermedi."))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (t: Throwable) {
+            Result.failure(t)
+        }
 
         found.onSuccess { list ->
             ocrCache[index] = list
@@ -1037,6 +1186,16 @@ class PdfPages private constructor(
     }
 
     override fun close() {
+        // Metin katmanı ana iş parçacığında kapatılmıyor: o sırada bir sayfa
+        // okunuyor olabilir ve kapanmak okumanın bitmesini beklemek demek.
+        // Okuma durduruluyor, belge kilit boşalınca arkada kapanıyor.
+        textLayer?.let { layer ->
+            layer.stop()
+            CoroutineScope(Dispatchers.IO).launch(NonCancellable) {
+                layerMutex.withLock { layer.close() }
+            }
+        }
+        work.cancel()
         runCatching { ocr.close() }
         runCatching { renderer.close() }
         runCatching { descriptor.close() }
@@ -1090,6 +1249,18 @@ class PdfPages private constructor(
         private const val OCR_CACHE = 8
         private const val TEXT_CACHE = 24
 
+        /** Yazı tanımanın en uzun süresi; sonra sayfa "okunamadı" oluyor. */
+        private const val OCR_TIMEOUT_MS = 25_000L
+
+        /**
+         * Metin katmanından bir sayfayı bekleme süresi. İlk sayfada belgenin
+         * açılması da bunun içinde; aşılırsa sayfa yazı tanımaya geçiyor.
+         */
+        private const val PAGE_WAIT_MS = 12_000L
+
+        /** Dil kararı için ilk sayfaları bekleme süresi. */
+        private const val SAMPLE_WAIT_MS = 15_000L
+
         /** Bellekte tutulacak satır çerçevesi sayfası. */
         private const val BAND_CACHE = 8
 
@@ -1112,13 +1283,23 @@ class PdfPages private constructor(
         /** Bir kelimenin en çok kaç parçadan oluşabileceği (her yön için). */
         private const val MAX_MERGE = 4
 
-        fun open(file: File): PdfPages? = runCatching {
-            val descriptor = ParcelFileDescriptor.open(
-                file,
-                ParcelFileDescriptor.MODE_READ_ONLY,
-            )
-            PdfPages(descriptor, PdfRenderer(descriptor))
-        }.getOrNull()
+        /**
+         * PDF'i açar. [textTemp]: metin katmanının geçici dosyaları için
+         * klasör; null ise metin katmanı kullanılmıyor (yalnız Android 15
+         * metni ve yazı tanıma).
+         */
+        fun open(file: File, textTemp: File? = null): PdfPages? {
+            val descriptor = runCatching {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+            }.getOrNull() ?: return null
+            return runCatching {
+                PdfPages(descriptor, PdfRenderer(descriptor), textTemp?.let { PdfTextLayer(file, it) })
+            }.getOrElse {
+                // PdfRenderer açamadı (bozuk, parolalı): dosya tutamağı açık kalmasın.
+                runCatching { descriptor.close() }
+                null
+            }
+        }
 
         /** Dosya gerçekten PDF mi — uzantıya değil, ilk baytlara bakıyoruz. */
         fun isPdf(file: File): Boolean = runCatching {

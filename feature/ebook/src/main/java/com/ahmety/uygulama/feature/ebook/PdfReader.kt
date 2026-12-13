@@ -65,6 +65,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import kotlin.math.roundToInt
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -246,6 +247,31 @@ fun pdfTextLink(paragraphs: List<String>, page: Int, word: String): String? {
     return hits.singleOrNull()?.let { encodePlace(page, it) }
 }
 
+/**
+ * Sayfa görünümünde dokunulan işaret: noktayı içine alan satır
+ * dikdörtgenlerinden en küçüğü (iç içe işaretlerde üstte görünen); hiçbiri
+ * içine almıyorsa [slop] kadar yakınındaki en yakın işaret. Tek harflik ya
+ * da ince bir satırın işaretine parmakla tam isabet zor; eskiden kıl payı
+ * ıskalayan dokunuş işareti açmak yerine çubukları açıp kapatıyordu.
+ * Nokta ve pay sayfanın oranı olarak.
+ */
+fun pdfMarkAt(marks: List<PdfMark>, x: Float, y: Float, slop: Float = PDF_TAP_SLOP): PdfMark? {
+    marks.filter { it.spot.contains(x, y) }.minByOrNull { it.spot.area }?.let { return it }
+    fun distance(rect: PdfRect): Float {
+        val dx = maxOf(rect.left - x, 0f, x - rect.right)
+        val dy = maxOf(rect.top - y, 0f, y - rect.bottom)
+        return maxOf(dx, dy)
+    }
+    return marks
+        .map { mark -> mark to (mark.spot.lines.minOfOrNull { distance(it) } ?: Float.MAX_VALUE) }
+        .filter { it.second <= slop }
+        .minWithOrNull(compareBy<Pair<PdfMark, Float>>({ it.second }, { it.first.spot.area }))
+        ?.first
+}
+
+/** Sayfa görünümünde işarete dokunurken bırakılan pay, sayfanın oranı olarak (A4'te 2 mm kadar). */
+const val PDF_TAP_SLOP = 0.008f
+
 /** Sayfaya çizilecek bir işaret. */
 data class PdfMark(
     val word: String,
@@ -286,27 +312,31 @@ class PdfReaderViewModel @Inject constructor(
                 return@launch
             }
             pages = opened
-            // Dil PDF başına bir kez belirleniyor. Metni okunamayan
-            // belgede (taranmış, ya da Android 15 öncesi) örnek kısa
-            // kalıyor; o zaman karar saklanmıyor, karşılık eskisi gibi
-            // gösteriliyor — her açılışta yalnız o birkaç sayfa okunuyor.
-            var language = repository.pdfLanguage(id)
-            if (language.isEmpty()) {
-                val sample = opened.textSample()
-                if (sample.isNotBlank()) {
-                    language = TextLanguage.decide(null, sample)
-                    if (TextLanguage.enoughToDecide(sample)) {
-                        repository.savePdfLanguage(id, language)
-                    }
-                }
-            }
-            words.autoGloss = language != TextLanguage.TURKISH
             _state.value = PdfUiState(
                 title = title,
                 sizes = opened.sizes(),
                 startPage = repository.lastPage(id),
                 loading = false,
             )
+            // Dil PDF başına bir kez belirleniyor. Sayfalar göründükten
+            // sonra: Android 15 öncesinde örnek metin katmanından okunuyor
+            // ve büyük belgede bir iki saniye sürebiliyor, açılış onu
+            // beklemesin. Metni okunamayan belgede (taranmış) örnek kısa
+            // kalıyor; o zaman karar saklanmıyor, karşılık eskisi gibi
+            // gösteriliyor.
+            viewModelScope.launch {
+                var language = repository.pdfLanguage(id)
+                if (language.isEmpty()) {
+                    val sample = runCatching { opened.textSample() }.getOrDefault("")
+                    if (sample.isNotBlank()) {
+                        language = TextLanguage.decide(null, sample)
+                        if (TextLanguage.enoughToDecide(sample)) {
+                            repository.savePdfLanguage(id, language)
+                        }
+                    }
+                }
+                words.autoGloss = language != TextLanguage.TURKISH
+            }
             // Çerçeve sayfalar göründükten sonra hesaplanıyor: birkaç
             // sayfa çizmek yarım saniye sürebiliyor ve okumanın önünde
             // beklemek anlamsız.
@@ -359,7 +389,7 @@ class PdfReaderViewModel @Inject constructor(
             // yeri belli: işaret orada boyanıyor, oradan kaldırılınca sayfa
             // işareti de gidiyor. Birden çok geçişte hangisi olduğu
             // bilinmiyor; işaret o sayfada metne göre boyanıyor.
-            val link = pdfTextLink(pageText(page), page, word.text)
+            val link = pdfTextLink(pageText(page).paragraphs, page, word.text)
             repository.setPdfHighlight(
                 bookId = bookId,
                 word = word.text,
@@ -378,7 +408,7 @@ class PdfReaderViewModel @Inject constructor(
     }
 
     /** Metin görünümü için sayfanın paragrafları. */
-    suspend fun pageText(index: Int): List<String> = pages?.pageText(index).orEmpty()
+    suspend fun pageText(index: Int): PdfPageText = pages?.pageText(index) ?: PdfPageText(emptyList())
 
     /** Metin görünümünde seçileni işaretler; [place] seçimin sayfadaki yeri. */
     fun markText(word: String, context: String, color: HighlightColor, place: String?) {
@@ -502,6 +532,9 @@ fun PdfReaderRoute(
     var textPlace by remember { mutableStateOf<String?>(null) }
     var textPreview by remember { mutableStateOf<String?>(null) }
     var showGoTo by remember { mutableStateOf(false) }
+    // Görünüm (Metin/sayfa) ya da yazı boyu değişince dönülecek yer.
+    var readingPlace by remember { mutableStateOf<PageAnchor?>(null) }
+    var placeSerial by remember { mutableLongStateOf(0L) }
     // Parmak basılıyken seçilen aralık; sayfanın üstünde canlı gösteriliyor.
     var dragging by remember { mutableStateOf<DragBox?>(null) }
     // Seçimin çizileceği satır çerçeveleri. Sürükleme başlayınca yükleniyor:
@@ -600,6 +633,32 @@ fun PdfReaderRoute(
     val listState = rememberLazyListState()
     val ready = !state.loading && state.error == null
 
+    // Kaldığın sayfaya bir kez gidiliyor; ölçüler geldikten sonra, yoksa
+    // liste henüz boşken atlama kayboluyor. İki görünümün dışında: eskiden
+    // sayfa görünümüne her dönüşte açılıştaki sayfaya atlanıyordu, metin
+    // görünümünde açılan PDF ise hiç atlamayıp kaldığın yeri ilk sayfayla
+    // eziyordu. Süreç yeniden kurulunca liste kendi yerini hatırlıyor.
+    var restored by rememberSaveable(bookId) { mutableStateOf(false) }
+    LaunchedEffect(ready, state.sizes.size) {
+        if (!ready || restored || state.sizes.isEmpty()) return@LaunchedEffect
+        if (state.startPage > 0) {
+            listState.scrollToItem(state.startPage.coerceAtMost(state.sizes.lastIndex))
+        }
+        restored = true
+    }
+    // Görünen sayfa değiştikçe saklanıyor. Uygulamayı kapatınca değil
+    // anında: telefon uygulamayı arka planda öldürürse kaldığın yer
+    // kaybolmasın. Kaldığın yere dönülmeden saklanmıyor.
+    LaunchedEffect(listState, restored) {
+        if (!restored) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex }
+            .distinctUntilChanged()
+            .collect { viewModel.rememberPage(it) }
+    }
+    val keepPlace = {
+        readingPlace = listState.anchor(++placeSerial)
+    }
+
     ReaderThemeProvider(theme) {
         ReaderChrome(
             // Yüklenirken ya da hata varken çubuklar hep açık: geri dönmenin
@@ -630,6 +689,7 @@ fun PdfReaderRoute(
                                 label = "Metin",
                                 checked = textMode,
                                 onClick = {
+                                    keepPlace()
                                     textMode = !textMode
                                     prefs.pdfTextMode = textMode
                                     textPreview = null
@@ -690,6 +750,7 @@ fun PdfReaderRoute(
                         topPadding = MerkezSizes.rowOneLine + MerkezSpacing.sm,
                         bottomPadding = MerkezSizes.readerBar +
                             WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + MerkezSpacing.md,
+                        restoreTo = readingPlace,
                         onToggleChrome = { chromeVisible = !chromeVisible },
                         onSelection = { page, text, context, place ->
                             textPending = PendingHighlight(text, context)
@@ -702,6 +763,7 @@ fun PdfReaderRoute(
                         state = state,
                         listState = listState,
                         viewModel = viewModel,
+                        restoreTo = readingPlace,
                         zoom = zoom,
                         zoomLocked = zoomLocked,
                         onZoom = { zoom = it },
@@ -846,8 +908,17 @@ fun PdfReaderRoute(
                 fontSizeSp = fontSize,
                 marginDp = marginDp,
                 onTheme = { theme = it; prefs.theme = it },
-                onFontSize = { fontSize = it; prefs.fontSizeSp = it },
-                onMargin = { marginDp = it; prefs.marginDp = it },
+                // Metin yeni boya göre yeniden diziliyor; okunan yer korunuyor.
+                onFontSize = {
+                    if (textMode) keepPlace()
+                    fontSize = it
+                    prefs.fontSizeSp = it
+                },
+                onMargin = {
+                    if (textMode) keepPlace()
+                    marginDp = it
+                    prefs.marginDp = it
+                },
                 onDismiss = { showDisplay = false },
                 themeOnly = !textMode,
             )
@@ -882,6 +953,7 @@ private fun PdfPages(
     state: PdfUiState,
     listState: LazyListState,
     viewModel: PdfReaderViewModel,
+    restoreTo: PageAnchor?,
     zoom: Float,
     zoomLocked: Boolean,
     onZoom: (Float) -> Unit,
@@ -902,27 +974,20 @@ private fun PdfPages(
     val horizontal = rememberScrollState()
     // Güncel yakınlaştırma; yakınlaştırma hareketinin içinden okunuyor.
     val zoomNow by rememberUpdatedState(zoom)
-    // Kaldığın sayfaya bir kez gidiliyor; ölçüler geldikten
-    // sonra, yoksa liste henüz boşken atlama kayboluyor.
-    LaunchedEffect(state.sizes.size, state.startPage) {
-        if (state.sizes.isNotEmpty() && state.startPage > 0) {
-            listState.scrollToItem(state.startPage.coerceAtMost(state.sizes.lastIndex))
-        }
+    // Metin görünümünden dönünce okunan yere (sayfa ve sayfanın içindeki oran).
+    LaunchedEffect(restoreTo) {
+        val target = restoreTo ?: return@LaunchedEffect
+        listState.restore(target, state.sizes.size)
     }
-    // Görünen sayfa değiştikçe saklanıyor. Uygulamayı kapatınca
-    // değil anında: telefon uygulamayı arka planda öldürürse
-    // kaldığın yer kaybolmasın.
+    // Satır çerçeveleri görünen sayfa için, daha parmak değmeden
+    // hazırlanıyor. Sürükleme başlayınca yüklemek geç kalıyordu: taranmış
+    // sayfada yazı tanıma bir saniye sürüyor ve seçimin ilk saniyesi boş
+    // geçiyordu. Sayfa değişirse yarıda kalan tanıma bırakılıyor. (Kaldığın
+    // sayfa okuyucunun kendisinde saklanıyor, iki görünüm için de.)
     LaunchedEffect(listState, state.sizes.size) {
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
-            // Satır çerçeveleri de burada, daha parmak
-            // değmeden hazırlanıyor. Sürükleme başlayınca
-            // yüklemek geç kalıyordu: taranmış sayfada yazı
-            // tanıma bir saniye sürüyor ve seçimin ilk saniyesi
-            // boş geçiyordu. Sayfa değişirse yarıda kalan
-            // tanıma bırakılıyor.
             .collectLatest { page ->
-                viewModel.rememberPage(page)
                 val loaded = viewModel.lines(page)
                 onBands(page, loaded)
             }
@@ -1016,10 +1081,7 @@ private fun PdfPages(
                         // açıp kapatmaya devam ediyor.
                         // Yalnız satır dikdörtgenlerinin içi sayılıyor; iç
                         // içe işaretlerde en küçüğü (üstte görünen) açılıyor.
-                        val hit = state.marks[index]
-                            .orEmpty()
-                            .filter { mark -> mark.spot.contains(spot.x, spot.y) }
-                            .minByOrNull { it.spot.area }
+                        val hit = pdfMarkAt(state.marks[index].orEmpty(), spot.x, spot.y)
                         if (hit == null) {
                             onToggleChrome()
                         } else {

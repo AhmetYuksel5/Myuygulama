@@ -1787,6 +1787,8 @@ fun ColorSwatchRow(
     modifier: Modifier = Modifier,
     showCaptions: Boolean = false,
     swatchSize: Dp = MerkezSizes.swatch,
+    /** Renklerin sonunda aynı sırada duran bir denetim (işaret kutusunda "Kaldır"). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
     val ring = MaterialTheme.colorScheme.onSurface
@@ -1844,6 +1846,7 @@ fun ColorSwatchRow(
                 }
             }
         }
+        trailing?.invoke()
     }
 }
 
