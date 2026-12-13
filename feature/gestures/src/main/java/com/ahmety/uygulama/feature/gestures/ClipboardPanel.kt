@@ -319,21 +319,26 @@ internal object ClipboardPanel {
                         ).apply { setPadding(dp(6), dp(8), dp(6), dp(8)) },
                     )
                 } else {
-                    filtered.forEachIndexed { idx, snippet ->
-                        if (idx > 0 || addingSnippet) addDivider(service, p, contentHost)
+                    // Hazır ifadeler de kutulu (kullanıcı 2026-12-13); düzenlenen
+                    // ifadenin formu tam genişlikte, ızgaranın üstünde.
+                    filtered.firstOrNull { it.id == editingSnippetId }?.let { snippet ->
                         contentHost.addView(
-                            buildSnippetRow(
-                                service = service,
-                                p = p,
-                                snippet = snippet,
-                                onFill = {
-                                    fillingSnippet = snippet
-                                    render()
-                                },
-                                onRefresh = { render() },
-                            ),
+                            buildSnippetRow(service, p, snippet, onFill = {}, onRefresh = { render() }),
                         )
                     }
+                    val cards = filtered.filter { it.id != editingSnippetId }.map { snippet ->
+                        buildSnippetCard(
+                            service = service,
+                            p = p,
+                            snippet = snippet,
+                            onFill = {
+                                fillingSnippet = snippet
+                                render()
+                            },
+                            onRefresh = { render() },
+                        )
+                    }
+                    contentHost.addView(masonry(service, cards))
                 }
             }
         }
@@ -550,7 +555,10 @@ internal object ClipboardPanel {
         p: OverlayStyle.Palette,
         items: List<ClipboardItem>,
         onRefresh: () -> Unit,
-    ): View {
+    ): View = masonry(service, items.map { buildHistoryCard(service, p, it, onRefresh) })
+
+    /** Kutuları iki sütuna dizer; her kutu o an daha kısa olan sütuna gider. */
+    private fun masonry(service: AccessibilityService, cards: List<View>): View {
         fun dp(v: Int) = OverlayStyle.dp(service, v)
         val gap = dp(6)
         val grid = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
@@ -564,8 +572,7 @@ internal object ClipboardPanel {
         val column = ((panelContentWidth(service) - gap) / 2).coerceAtLeast(dp(80))
         var leftH = 0
         var rightH = 0
-        items.forEach { item ->
-            val card = buildHistoryCard(service, p, item, onRefresh)
+        cards.forEach { card ->
             card.measure(
                 View.MeasureSpec.makeMeasureSpec(column, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
@@ -583,6 +590,81 @@ internal object ClipboardPanel {
         return grid
     }
 
+    /** Kutunun yuvarlak köşeli zemini ve dokunuş dalgası. */
+    private fun cardBackground(service: AccessibilityService, p: OverlayStyle.Palette): android.graphics.drawable.Drawable {
+        val radius = OverlayStyle.dp(service, 14).toFloat()
+        val shape = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(p.surfaceInner)
+            setStroke(maxOf(1, OverlayStyle.dp(service, 1) / 2 + 1), (p.stroke and 0x00FFFFFF) or 0x55000000)
+        }
+        val mask = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(0xFFFFFFFF.toInt())
+        }
+        return RippleDrawable(
+            android.content.res.ColorStateList.valueOf((p.onSurface and 0x00FFFFFF) or 0x1F000000),
+            shape,
+            mask,
+        )
+    }
+
+    /** Hazır ifade kutusu: başlık kalın, altında metnin ilk satırları. */
+    private fun buildSnippetCard(
+        service: AccessibilityService,
+        p: OverlayStyle.Palette,
+        snippet: ClipboardSnippet,
+        onFill: () -> Unit,
+        onRefresh: () -> Unit,
+    ): View {
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val placeholders = ClipboardStore.extractPlaceholders(snippet.body)
+        val card = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBackground(service, p)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        card.addView(
+            TextView(service).apply {
+                text = snippet.title
+                setTextColor(p.onSurface)
+                textSize = 13.5f
+                setTypeface(typeface, android.graphics.Typeface.BOLD)
+                includeFontPadding = false
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            },
+        )
+        if (snippet.body.isNotBlank()) {
+            card.addView(
+                TextView(service).apply {
+                    text = snippet.body
+                    setTextColor(p.muted)
+                    textSize = 12.5f
+                    includeFontPadding = false
+                    maxLines = 6
+                    ellipsize = TextUtils.TruncateAt.END
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(4)
+                },
+            )
+        }
+        attachTapAndLongPress(
+            view = card,
+            onTap = {
+                GestureFeedback.tick(service)
+                if (placeholders.isEmpty()) pasteAndClose(service, snippet.body) else onFill()
+            },
+            onLongPress = {
+                GestureFeedback.vibrateOnce(service, 25L)
+                showSnippetActionPopup(service, p, card, snippet, onRefresh)
+            },
+        )
+        return card
+    }
+
     /** Izgaradaki tek kutu: metin en çok 8 satır, sonu "…"; altta küçük zaman. */
     private fun buildHistoryCard(
         service: AccessibilityService,
@@ -591,23 +673,9 @@ internal object ClipboardPanel {
         onRefresh: () -> Unit,
     ): View {
         fun dp(v: Int) = OverlayStyle.dp(service, v)
-        val radius = dp(14).toFloat()
-        val shape = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(p.surfaceInner)
-            setStroke(maxOf(1, dp(1) / 2 + 1), (p.stroke and 0x00FFFFFF) or 0x55000000)
-        }
-        val mask = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(0xFFFFFFFF.toInt())
-        }
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
-            background = RippleDrawable(
-                android.content.res.ColorStateList.valueOf((p.onSurface and 0x00FFFFFF) or 0x1F000000),
-                shape,
-                mask,
-            )
+            background = cardBackground(service, p)
             setPadding(dp(10), dp(8), dp(10), dp(7))
         }
         card.addView(
