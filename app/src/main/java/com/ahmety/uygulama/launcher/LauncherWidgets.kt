@@ -276,6 +276,11 @@ object LauncherWidgets {
         val collator = Collator.getInstance(Locale.forLanguageTag("tr")).apply { strength = Collator.SECONDARY }
         runCatching {
             manager(context).installedProviders
+                // Yalnız kendi uygulamasının içinden eklenmek isteyenler listede yok.
+                .filter {
+                    Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                        it.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_HIDE_FROM_PICKER == 0
+                }
                 .groupBy { it.provider.packageName }
                 .map { (pkg, infos) ->
                     val label = runCatching { pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString() }
