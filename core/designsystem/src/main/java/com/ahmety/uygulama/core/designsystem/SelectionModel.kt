@@ -317,10 +317,48 @@ private fun isAbbreviationDot(text: String, i: Int): Boolean {
     // Eskiden cümlenin ilk kelimesinden sonraki harf de cümle sonu sayılıyor,
     // "John F. Kennedy was shot." üçlü dokunuşta "Kennedy was shot." oluyordu.
     if (token.length == 1 && token[0].isUpperCase() && nextUpper) {
-        return previousWord(text, j)?.let { foldText(it) } !in LABEL_NOUNS
+        return isInitial(text, j, k)
     }
     return false
 }
+
+/**
+ * Tek büyük harf + nokta + büyük harfli kelime baş harf mi ("John F. Kennedy",
+ * "A. Tversky ve D. Kahneman"). Notta ya da seçenekte harf cümleyi bitirir:
+ * "He got an A. Then", "Plan B. Sonra", "Vitamin C. Bitti". Eskiden her büyük
+ * harfli kelimeden önceki tek harf baş harf sayılıyor, cümleler birleşiyordu.
+ * Ayırt eden: ardından gelen kelime sık bir cümle başı değil, önünde etiket
+ * adı ya da tanımlık ("an A", "bir B") yok.
+ */
+private fun isInitial(text: String, beforeLetter: Int, nextStart: Int): Boolean {
+    val previous = previousWord(text, beforeLetter)?.let { foldText(it) }
+    if (previous in LABEL_NOUNS || previous in ARTICLES) return false
+    return foldText(wordAt(text, nextStart)) !in SENTENCE_STARTERS
+}
+
+/** [start]'tan başlayan harf dizisi (kelimenin ilk harfi). */
+private fun wordAt(text: String, start: Int): String {
+    var e = start
+    while (e < text.length && text[e].isLetter()) e++
+    return text.substring(start, e)
+}
+
+/** Ardından tek harf gelince o harfin not ya da ad olduğunu gösteren tanımlıklar. */
+private val ARTICLES = setOf("a", "an", "the", "bir")
+
+/**
+ * Cümlenin en sık başladığı kelimeler: sıra sayısından, Roma rakamından ya da
+ * baş harften sonra gelirse o nokta büyük olasılıkla cümlenin sonu.
+ */
+private val SENTENCE_STARTERS = setOf(
+    "the", "then", "this", "that", "these", "those", "there", "it", "he", "she", "we", "they", "ı", "i",
+    "you", "but", "and", "so", "a", "an", "in", "on", "at", "after", "before", "when", "while", "if",
+    "my", "his", "her", "our", "their", "nothing", "no", "yes", "now", "later", "finally", "however",
+    "also", "what", "why", "how", "where", "who", "peace", "everyone", "nobody", "one",
+    "sonra", "bu", "şu", "o", "ben", "sen", "biz", "siz", "onlar", "ama", "fakat", "ve", "ancak",
+    "çünkü", "ardından", "daha", "şimdi", "bitti", "hemen", "yine", "ertesi", "her", "hiç", "evet",
+    "hayır", "peki", "oysa", "bunu", "bunun", "onu", "onun", "ne", "neden", "nasıl", "herkes", "kimse",
+)
 
 /**
  * Ardından numara ya da tek harf gelen etiket adları ("Plan B", "Bölüm 2",
@@ -345,11 +383,23 @@ private fun previousWord(text: String, end: Int): String? {
 }
 
 /**
- * [i]'deki noktanın önü bir sıra sayısı mı: en çok üç haneli tek başına sayı
- * ("1.", "21.") ya da Roma rakamı ("II.", "XIV."), önünde etiket adı yok.
+ * [i]'deki noktanın önü bir sıra sayısı mı ("1. Dünya Savaşı", "II. Abdülhamid",
+ * "XIV. Louis"); önünde etiket adı yok.
+ *
+ * Kural bilerek dar: geniş tutulunca gerçek cümle sonları birleşiyordu
+ * ("She was 25. He was 30.", "sonra 90. Ertesi gün", "I bought a CD. Then",
+ * "World War II. Peace came."). Sayı yalnız ardından sıra sayısıyla anılan
+ * bir ad gelince (Dünya, Bölüm, Sınıf, Yüzyıl…) sıra sayısı. Roma rakamı
+ * gerçekten Roma rakamıysa (II–XXX; "CD", "DC", "MIX" değil), ardındaki
+ * kelime sık bir cümle başı değilse ve rakam bir adın sonunda durmuyorsa
+ * ("World War II." gibi İngilizce sondaki rakam cümleyi bitirebilir):
+ * önünde cümle başı, küçük harfli kelime ya da unvan ("Sultan II. Mehmed").
  * Tek harfli Roma rakamı ("V.") baş harf kuralına bırakılıyor.
  */
 private fun isOrdinalBefore(text: String, i: Int, letters: String): Boolean {
+    var k = i + 1
+    while (k < text.length && text[k] == ' ') k++
+    val next = foldText(wordAt(text, k))
     val start: Int
     if (letters.isEmpty()) {
         var d = i - 1
@@ -358,15 +408,100 @@ private fun isOrdinalBefore(text: String, i: Int, letters: String): Boolean {
         if (digits !in 1..3) return false
         val before = text.getOrNull(d)
         if (before != null && !(before == ' ' || before == '\n' || before in OPEN_TO_CLOSE || before in SYMMETRIC)) return false
+        if (!isOrdinalNoun(next, text.getOrNull(k + next.length))) return false
         start = d
     } else {
-        if (letters.length < 2 || letters.any { it !in "IVXLCDM" }) return false
+        val value = romanValue(letters) ?: return false
+        if (letters.length < 2 || value > 30) return false
         start = i - letters.length - 1
         val before = text.getOrNull(start)
         if (before != null && before.isLetterOrDigit()) return false
+        if (next in SENTENCE_STARTERS) return false
+        val previous = previousWordStart(text, start)
+        if (previous != null) {
+            val word = text.substring(previous, wordAt(text, previous).length + previous)
+            val folded = foldText(word)
+            val capitalised = word[0].isUpperCase()
+            val firstOfSentence = sentenceStartBefore(text, previous - 1)
+            if (capitalised && !firstOfSentence && folded !in ROMAN_TITLES) return false
+        }
     }
     return previousWord(text, start)?.let { foldText(it) } !in LABEL_NOUNS
 }
+
+/** [end]'den (dahil) geriye boşluk atlanınca biten kelimenin başı; yoksa null. */
+private fun previousWordStart(text: String, end: Int): Int? {
+    var p = end
+    while (p >= 0 && text[p] == ' ') p--
+    if (p < 0 || !text[p].isLetter()) return null
+    while (p > 0 && text[p - 1].isLetter()) p--
+    return p
+}
+
+/** Geçerli bir Roma rakamının değeri ("XIV" → 14); değilse null ("IIII", "CD" de geçerli: 400). */
+internal fun romanValue(letters: String): Int? {
+    if (letters.isEmpty()) return null
+    val values = letters.map {
+        when (it) {
+            'I' -> 1; 'V' -> 5; 'X' -> 10; 'L' -> 50; 'C' -> 100; 'D' -> 500; 'M' -> 1000
+            else -> return null
+        }
+    }
+    var total = 0
+    for (n in values.indices) {
+        val v = values[n]
+        total += if (n + 1 < values.size && values[n + 1] > v) -v else v
+    }
+    // Biçimi bozuk yazımlar ("IIII", "VX") Roma rakamı sayılmıyor.
+    return total.takeIf { toRoman(it) == letters }
+}
+
+private fun toRoman(value: Int): String {
+    if (value <= 0) return ""
+    val table = listOf(
+        1000 to "M", 900 to "CM", 500 to "D", 400 to "CD", 100 to "C", 90 to "XC",
+        50 to "L", 40 to "XL", 10 to "X", 9 to "IX", 5 to "V", 4 to "IV", 1 to "I",
+    )
+    var rest = value
+    return buildString {
+        for ((n, s) in table) while (rest >= n) { append(s); rest -= n }
+    }
+}
+
+/**
+ * Sıra sayısından sonra gelen ad ("1. Dünya", "2. Bölüm'de", "3. Sınıfta"):
+ * ek almış hâli de sayılıyor. Kısa adlarda ("kat", "lig", "yıl") yalnız
+ * kesme işareti ya da bilinen bir ek: "Kate" "kat" değil.
+ */
+private fun isOrdinalNoun(word: String, after: Char?): Boolean {
+    if (word.isEmpty()) return false
+    return ORDINAL_NOUNS.any { noun ->
+        when {
+            word == noun -> true
+            !word.startsWith(noun) -> false
+            noun.length >= 4 -> true
+            else -> word.substring(noun.length) in SHORT_SUFFIXES
+        }
+    } || (after == '\'' || after == '’') && word in ORDINAL_NOUNS
+}
+
+private val SHORT_SUFFIXES = setOf("ta", "te", "da", "de", "ı", "i", "u", "ü", "ın", "in", "ında", "inde", "ki", "a", "ı")
+
+/** Türkçede sıra sayısıyla anılan adlar (katlanmış). */
+private val ORDINAL_NOUNS = setOf(
+    "dünya", "bölüm", "sınıf", "kat", "madde", "yüzyıl", "asır", "cadde", "sokak", "mahalle", "ordu",
+    "lig", "kolordu", "tümen", "alay", "tabur", "tugay", "filo", "fırka", "kısım", "cilt", "baskı",
+    "sezon", "hafta", "yıl", "etap", "tur", "ünite", "ders", "kitap", "cumhurbaşkan", "meclis", "dönem",
+    "kurultay", "kongre", "olimpiyat", "festival", "sıra", "derece", "nesil", "kuşak", "şube", "daire",
+    "blok", "bulvar", "perde", "sahne", "fasıl", "kademe", "basamak", "seviye", "takım", "devre", "ünite",
+    "murat", "mehmet", "mehmed", "selim", "mahmut", "mahmud", "abdülhamid", "abdülhamit", "bayezid", "beyazıt",
+)
+
+/** Önünde Roma rakamı (sıra sayısı) duran unvanlar: "Sultan II. Mehmed". */
+private val ROMAN_TITLES = setOf(
+    "sultan", "kral", "kraliçe", "papa", "padişah", "şah", "çar", "imparator", "imparatoriçe", "prens",
+    "prenses", "dük", "han", "hakan",
+)
 
 /**
  * [i]'deki işaret cümleyi bitiriyorsa cümlenin bittiği yer (ardından gelen
