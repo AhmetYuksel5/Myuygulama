@@ -179,7 +179,6 @@ class VerifierV7PdfR2Test {
      * HATA (V7-pdf R2): `exactAt` → `docText` → `DocRange.paintIn` uzunluğa
      * kırpmıyor: StringIndexOutOfBoundsException.
      */
-    @Ignore("V7-pdf R2: kaymış yer paragraftan taşınca markRanges çöküyor")
     @Test
     fun metinGorunumu_kaymisYerParagraftanTasiyor_cokmez() {
         val page = 7

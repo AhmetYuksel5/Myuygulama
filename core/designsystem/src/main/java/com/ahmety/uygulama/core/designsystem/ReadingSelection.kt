@@ -83,7 +83,11 @@ class ReadingSelectionState internal constructor(internal val items: List<Italic
         placeColors: Map<String, Map<DocRange, HighlightColor>> = emptyMap(),
     ): List<List<MarkSpan<HighlightColor>>> {
         if (marksKey !== colors || placesKey !== places || placeColorsKey !== placeColors) {
-            marksValue = markRanges(texts, colors, places, placeColors)
+            // Son güvence: bu hesap çizim sırasında yapılıyor; kayıtlı bir
+            // yerdeki beklenmedik bir tutarsızlık sayfayı her açılışta
+            // çökertmesin, en kötü işaretler boyanmadan görünsün.
+            marksValue = runCatching { markRanges(texts, colors, places, placeColors) }
+                .getOrElse { if (it is Error) throw it else emptyList() }
             marksKey = colors
             placesKey = places
             placeColorsKey = placeColors

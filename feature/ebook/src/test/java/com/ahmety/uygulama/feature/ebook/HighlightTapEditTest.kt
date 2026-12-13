@@ -328,4 +328,19 @@ class HighlightTapEditTest {
         assertEquals(b, one.single().second)
         assertTrue(painted(single, "kitap", listOf(a)).flatten().single().second == a)
     }
+
+    @Test
+    fun paragraftanTasanYer_cokmez_enYakinGeciseTasinir() {
+        // Metin görünümünde sayfa bir oturum tek uzun paragraf, sonra kısa
+        // paragraflar olarak okunursa kayıtlı yer paragrafın sonunu aşıyor.
+        val texts = listOf("Birinci Bölüm", "Bu kısa paragrafta kitap kelimesi tam bir kez geçiyor burada.")
+        val far = DocRange(DocPos(1, 151), DocPos(1, 156))
+        assertEquals(null, far.partIn(1, texts[1].length))
+        assertEquals("", docText(texts, far))
+        val half = DocRange(DocPos(1, 55), DocPos(1, 400))
+        assertEquals(55 until texts[1].length, half.partIn(1, texts[1].length))
+        val spans = markRanges(texts, mapOf("kitap" to RED), mapOf("kitap" to listOf(far))).flatten()
+        assertEquals(1, spans.size)
+        assertEquals("kitap", texts[1].substring(spans.single().range.first, spans.single().range.last + 1))
+    }
 }

@@ -610,8 +610,12 @@ data class DocRange(val start: DocPos, val end: DocPos) {
     /** Bu aralığın [index]. paragrafa düşen kısmı; düşmüyorsa null. */
     fun partIn(index: Int, length: Int): IntRange? {
         if (index < start.para || index > end.para) return null
-        val s = if (index == start.para) start.offset else 0
-        val e = if (index == end.para) end.offset else length
+        // Kayıtlı yer, metni sonradan kısalmış bir paragrafı gösterebilir (PDF
+        // sayfası bir oturum OCR'la, sonrakinde PDFBox'la okundu; kitap yeniden
+        // ayrıştırıldı). Sınırlanmazsa boyama sırasında taşan indeks uygulamayı
+        // çökertiyor ve o sayfa her açılışta yeniden çöküyordu.
+        val s = (if (index == start.para) start.offset else 0).coerceIn(0, length)
+        val e = (if (index == end.para) end.offset else length).coerceIn(0, length)
         return if (e > s) s until e else null
     }
 
@@ -938,8 +942,12 @@ fun <T> markRanges(
         }
         if (anchored.isEmpty()) return@forEach
         val all by lazy { occurrences(texts, folded, order, key) }
+        // Paragrafın dışına taşan uç tam tutmuş sayılmıyor: kırpılmış metin
+        // tesadüfen anahtara uysa bile yer artık o paragrafı göstermiyor.
         fun exactAt(place: DocRange) = place.start.para in texts.indices && place.end.para in texts.indices &&
-            place.start <= place.end &&
+            place.start <= place.end && place.start.offset >= 0 &&
+            place.start.offset <= (texts[place.start.para]?.length ?: 0) &&
+            place.end.offset <= (texts[place.end.para]?.length ?: 0) &&
             sameFolded(highlightKey(docText(texts, place)), key)
         val distinctPlaces = anchored.distinct()
         val (exactPlaces, drifted) = distinctPlaces.partition(::exactAt)
