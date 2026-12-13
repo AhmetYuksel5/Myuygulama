@@ -37,8 +37,10 @@ class QuickCursorSettings(context: Context) {
         }
     }
 
+    // İlk kurulumdaki değerler kullanıcının kendi telefonundaki ayarlar
+    // (2026-12-13, ekran görüntülerinden): yeni kurulum aynı hâlde başlasın.
     var enabled: Boolean
-        get() = prefs.getBoolean(KEY_ENABLED, false)
+        get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
 
     /** Çubuğun ekranın altından yukarı doğru konumu (dp). 0 = en dipte. */
@@ -51,17 +53,17 @@ class QuickCursorSettings(context: Context) {
      * artı değer sağa. 0 = tam ortada.
      */
     var centerOffsetDp: Int
-        get() = prefs.getInt(KEY_CENTER_OFFSET, 0)
+        get() = prefs.getInt(KEY_CENTER_OFFSET, 140)
         set(value) = prefs.edit().putInt(KEY_CENTER_OFFSET, value).apply()
 
     /** Çubuğun eni (dp). */
     var handleWidthDp: Int
-        get() = prefs.getInt(KEY_WIDTH, 140)
+        get() = prefs.getInt(KEY_WIDTH, 60)
         set(value) = prefs.edit().putInt(KEY_WIDTH, value.coerceIn(60, 320)).apply()
 
     /** Çubuğun kalınlığı (dp). */
     var handleHeightDp: Int
-        get() = prefs.getInt(KEY_HEIGHT, 18)
+        get() = prefs.getInt(KEY_HEIGHT, 32)
         set(value) = prefs.edit().putInt(KEY_HEIGHT, value.coerceIn(8, 56)).apply()
 
     /**
@@ -73,7 +75,7 @@ class QuickCursorSettings(context: Context) {
      * bir sebebi yok — kenar şeridi de sıfıra inebiliyor.
      */
     var opacityPercent: Int
-        get() = prefs.getInt(KEY_OPACITY, 55)
+        get() = prefs.getInt(KEY_OPACITY, 7)
         set(value) = prefs.edit().putInt(KEY_OPACITY, value.coerceIn(0, 100)).apply()
 
     /**
@@ -84,7 +86,7 @@ class QuickCursorSettings(context: Context) {
      */
     /** İmlecin başının biçimi; [CursorMarker] sabitlerinden biri. */
     var marker: Int
-        get() = prefs.getInt(KEY_MARKER, CursorMarker.RING).coerceIn(0, CursorMarker.NAMES.size - 1)
+        get() = prefs.getInt(KEY_MARKER, CursorMarker.ARROW).coerceIn(0, CursorMarker.NAMES.size - 1)
         set(value) = prefs.edit().putInt(KEY_MARKER, value).apply()
 
     var izRengi: Int
@@ -133,21 +135,21 @@ class QuickCursorSettings(context: Context) {
     /** İmleç hassasiyeti: parmak hareketinin kaç katı imleç hareketi. */
     /** İmleç başparmağın üstü yerine seçilen yükseklik ve yataydaki yerden başlasın. */
     var fixedStart: Boolean
-        get() = prefs.getBoolean(KEY_FIXED_START, false)
+        get() = prefs.getBoolean(KEY_FIXED_START, true)
         set(value) = prefs.edit().putBoolean(KEY_FIXED_START, value).apply()
 
     /** Sabit başlangıcın yüksekliği: ekranın tepesinden yüzde (10 üst, 90 alt). */
     var startHeightPercent: Int
-        get() = prefs.getInt(KEY_START_HEIGHT, 50).coerceIn(10, 90)
+        get() = prefs.getInt(KEY_START_HEIGHT, 80).coerceIn(10, 90)
         set(value) = prefs.edit().putInt(KEY_START_HEIGHT, value.coerceIn(10, 90)).apply()
 
     /** Sabit başlangıcın yatay yeri: soldan yüzde (0 sol kenar, 100 sağ kenar). */
     var startXPercent: Int
-        get() = prefs.getInt(KEY_START_X, 50).coerceIn(5, 95)
+        get() = prefs.getInt(KEY_START_X, 90).coerceIn(5, 95)
         set(value) = prefs.edit().putInt(KEY_START_X, value.coerceIn(5, 95)).apply()
 
     var sensitivity: Float
-        get() = prefs.getFloat(KEY_SENSITIVITY, 2.2f)
+        get() = prefs.getFloat(KEY_SENSITIVITY, 2.6f)
         set(value) = prefs.edit().putFloat(KEY_SENSITIVITY, value.coerceIn(1f, 4f)).apply()
 
     companion object {

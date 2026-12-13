@@ -39,8 +39,10 @@ class GestureSettings(context: Context) {
         get() = prefs.getBoolean(KEY_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_ENABLED, value).apply()
 
+    // İlk kurulumdaki değerler kullanıcının kendi telefonundaki ayarlar
+    // (2026-12-13, ekran görüntülerinden): yeni kurulum aynı hâlde başlasın.
     var showLeft: Boolean
-        get() = prefs.getBoolean(KEY_LEFT, false)
+        get() = prefs.getBoolean(KEY_LEFT, true)
         set(value) = prefs.edit().putBoolean(KEY_LEFT, value).apply()
 
     var showRight: Boolean
@@ -48,16 +50,16 @@ class GestureSettings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_RIGHT, value).apply()
 
     var widthDp: Int
-        get() = prefs.getInt(KEY_WIDTH, 5)
+        get() = prefs.getInt(KEY_WIDTH, 14)
         set(value) = prefs.edit().putInt(KEY_WIDTH, value).apply()
 
     var heightDp: Int
-        get() = prefs.getInt(KEY_HEIGHT, 160)
+        get() = prefs.getInt(KEY_HEIGHT, 380)
         set(value) = prefs.edit().putInt(KEY_HEIGHT, value).apply()
 
     /** Merkeze göre dikey kayma; negatif yukarı, pozitif aşağı. */
     var verticalOffsetDp: Int
-        get() = prefs.getInt(KEY_OFFSET, 0)
+        get() = prefs.getInt(KEY_OFFSET, 140)
         set(value) = prefs.edit().putInt(KEY_OFFSET, value).apply()
 
     var colorArgb: Int
@@ -203,7 +205,7 @@ class GestureSettings(context: Context) {
         private const val DEFAULT_COLOR = 0x66FFFFFF
 
         /** 0x66 ≈ %40 alfa; eski varsayılanla aynı görünürlük. */
-        private const val DEFAULT_OPACITY = 40
+        private const val DEFAULT_OPACITY = 6
 
         fun isServiceEnabled(context: Context): Boolean {
             val expected = "${context.packageName}/${QuickCursorService::class.java.name}"
