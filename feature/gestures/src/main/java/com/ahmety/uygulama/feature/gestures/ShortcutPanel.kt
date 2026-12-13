@@ -11,7 +11,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.annotation.DrawableRes
@@ -180,17 +179,18 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 },
             )
         } else {
-            val grid = GridLayout(service).apply { columnCount = COLUMNS }
-            items.forEach { item -> grid.addView(itemView(item, p)) }
+            // Izgara yerine sağ başparmağın yayı (kullanıcı 2026-12-13: "sağ ele
+            // uygun, ergonomiye uygun dizilsin"): kısayollar sağ alt köşe
+            // çevresindeki iç içe yaylarda; köşeden uzaklık başparmağın
+            // uzanabildiği yerler.
+            val arc = ThumbArcLayout(service, cellW = dp(CELL_W), cellH = dp(CELL_H), firstRadius = dp(FIRST_RADIUS), ring = dp(RING_GAP), minStep = dp(MIN_STEP))
+            items.forEach { item -> arc.addView(itemView(item, p)) }
             card.addView(
-                grid,
+                arc,
                 LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply {
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    topMargin = dp(OverlayStyle.Space.XXS)
-                },
+                ).apply { topMargin = dp(OverlayStyle.Space.XXS) },
             )
         }
 
@@ -260,7 +260,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 val ok = runShortcut(service, item)
                 GestureFeedback.vibrateOnce(service, if (ok) 15L else 8L)
             }
-            setPadding(dp(4), dp(8), dp(4), dp(4))
+            setPadding(0, dp(8), 0, dp(4))
         }
 
         val size = dp(48)
@@ -303,17 +303,13 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             OverlayStyle.text(service, p, OverlayStyle.TextRole.MICRO, item.label, maxLines = 1).apply {
                 gravity = Gravity.CENTER
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                setPadding(0, dp(6), 0, 0)
+                // Yayda komşu adlar yakın: ad hücreden biraz dar, birbirine değmesin.
+                setPadding(dp(5), dp(6), dp(5), 0)
             },
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
-        cell.layoutParams = GridLayout.LayoutParams().apply {
-            width = dp(76)
-            height = dp(88)
-            val m = dp(4)
-            setMargins(m, m, m, m)
-        }
+        cell.layoutParams = ViewGroup.LayoutParams(dp(CELL_W), dp(CELL_H))
         return cell
     }
 
@@ -342,7 +338,11 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
     }
 
     private companion object {
-        const val COLUMNS = 4
+        const val CELL_W = 72
+        const val CELL_H = 80
+        const val FIRST_RADIUS = 120
+        const val RING_GAP = 84
+        const val MIN_STEP = 80
         const val NUMBERS_IN_PANEL = 3
     }
 }

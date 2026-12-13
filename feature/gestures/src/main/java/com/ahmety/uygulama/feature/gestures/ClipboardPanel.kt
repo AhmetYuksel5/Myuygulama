@@ -69,9 +69,10 @@ internal object ClipboardPanel {
     private const val PANEL_SIDE_PAD = 14
     private const val CARD_PAD_H = 10
     private const val STRIP_COUNT = 10
-    private const val STRIP_VISIBLE = 4.5f
+    // 3,5 resim: 4,5'te küçük kalıyordu (kullanıcı 2026-12-13: "3 artı sonuncusu yarım").
+    private const val STRIP_VISIBLE = 3.5f
     private const val STRIP_GAP = 6
-    private const val STRIP_THUMB_H = 56
+    private const val STRIP_THUMB_H = 72
 
     /** Şerit dolunca görünürlüğü o anki sekmeye göre yeniden ayarlansın. */
     private var onStripLoaded: (() -> Unit)? = null
@@ -410,12 +411,15 @@ internal object ClipboardPanel {
         val btnSize = dp(28)
         val gap = dp(2)
         // Bütün düğmeler sağda: sağ elin başparmağına yakın (kullanıcı 2026-12-13).
+        // Sekmeye göre gizlenip açılan Ekle ve Ara en solda: onlar kaybolunca
+        // yalnız sol taraf kayıyor, sekme düğmeleri hep aynı yerde kalıyor
+        // (kullanıcı 2026-12-13: "değişecek olanlar solda dursun").
         toolbar.addView(View(service), LinearLayout.LayoutParams(0, 1, 1f))
-        toolbar.addView(historyBtn, toolbarLp(btnSize, 0))
+        toolbar.addView(addSnippetBtn, toolbarLp(btnSize, 0))
+        toolbar.addView(searchBtn, toolbarLp(btnSize, gap))
+        toolbar.addView(historyBtn, toolbarLp(btnSize, dp(10)))
         toolbar.addView(snippetBtn, toolbarLp(btnSize, gap))
         toolbar.addView(imagesBtn, toolbarLp(btnSize, gap))
-        toolbar.addView(searchBtn, toolbarLp(btnSize, gap))
-        toolbar.addView(addSnippetBtn, toolbarLp(btnSize, gap))
         toolbar.addView(manageBtn, toolbarLp(btnSize, dp(10)))
         toolbar.addView(closeBtn, toolbarLp(btnSize, gap))
         card.addView(toolbar)
@@ -1058,7 +1062,7 @@ internal object ClipboardPanel {
      * sağa, en yenisi sağ kenarda (kullanıcı 2026-12-13: "ayrı bir yere
      * girmeyeyim … çok yer kaplamasın"; sonra: "4,5 fotoğraf gözüksün, en
      * yeni en sağa yaslansın, geri gitmek için sağa kaydıralım, toplam 10").
-     * Hücre eni ~4,5 resim sığacak kadar: soldaki yarım resim kaydırılabildiğini
+     * Hücre eni ~3,5 resim sığacak kadar: soldaki yarım resim kaydırılabildiğini
      * yazısız belli ediyor. En yeniyi yalnız köşesindeki küçük vurgu noktası
      * gösteriyor. İzin ya da görsel yoksa şerit hiç görünmez.
      */
