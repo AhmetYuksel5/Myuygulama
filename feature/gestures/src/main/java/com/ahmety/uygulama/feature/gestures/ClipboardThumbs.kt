@@ -37,6 +37,16 @@ internal object ClipboardThumbs {
         return sample
     }
 
+    /**
+     * Şeritte [visible] kadar hücre (ör. 4,5) görünecek hücre eni. Her hücre
+     * kendi boşluğuyla birlikte sayılıyor; böylece kesirli kısım soldaki
+     * yarım resim olarak görünüyor, kaydırılabildiği yazısız anlaşılıyor.
+     */
+    fun stripCellWidth(availablePx: Int, gapPx: Int, visible: Float): Int {
+        if (availablePx <= 0 || visible <= 0f) return 1
+        return (availablePx / visible - gapPx).toInt().coerceAtLeast(1)
+    }
+
     /** Resmi [targetW]×[targetH] piksel kutuyu dolduracak biçimde, ortadan kırparak üretir. */
     fun decodeCover(context: Context, uri: Uri, targetW: Int, targetH: Int): Bitmap? = runCatching {
         if (targetW <= 0 || targetH <= 0) return null

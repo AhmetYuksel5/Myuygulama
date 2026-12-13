@@ -35,6 +35,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -52,8 +53,8 @@ import kotlin.math.hypot
  * Ekranın alt ~%35'ini (klavyenin bulunduğu alanı) kaplayan kompakt pano paneli.
  *
  * Üstte tek sıra küçük simge çubuğu: Geçmiş, Hazır ifadeler, Ekran görüntüleri,
- * Ara, (hazır ifadelerde) Ekle, Ayarlar ve Kapat. Altında son 3 görselin
- * küçük şeridi (bkz. [loadImageStrip]).
+ * Ara, (hazır ifadelerde) Ekle, Ayarlar ve Kapat. Altında son 10 görselin
+ * yana kayan küçük şeridi (bkz. [loadImageStrip]).
  * Tek dokunuş doğrudan yapıştırıp kapatır; ~1 sn basılı tutup bırakınca küçük
  * açılır kutucukta Sabitle, Düzenle, Sil ve akıllı eylemler çıkar.
  * Pano butonuna tekrar basınca (dış dokunuşla kapanmanın hemen ardından) geri
@@ -67,7 +68,9 @@ internal object ClipboardPanel {
     private const val REOPEN_GUARD_MS = 320L
     private const val PANEL_SIDE_PAD = 14
     private const val CARD_PAD_H = 10
-    private const val STRIP_THUMB_W = 64
+    private const val STRIP_COUNT = 10
+    private const val STRIP_VISIBLE = 4.5f
+    private const val STRIP_GAP = 6
     private const val STRIP_THUMB_H = 56
 
     /** Şerit dolunca görünürlüğü o anki sekmeye göre yeniden ayarlansın. */
@@ -177,10 +180,25 @@ internal object ClipboardPanel {
         lateinit var searchBtn: ImageButton
         lateinit var addSnippetBtn: ImageButton
         val contentHost = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        // Şerit yana kayar; resimler azken de en yenisi sağ kenara yaslansın
+        // diye satır görünür alanı dolduruyor ve içeriği sağa topluyor.
         val imageStrip = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            gravity = Gravity.END or Gravity.CENTER_VERTICAL
+        }
+        val stripScroller = HorizontalScrollView(service).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isFillViewport = true
             visibility = View.GONE
+            addView(imageStrip, ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        // Açılışta en sağda (en yenide) dursun. Şerit ilk kez görünür olunca
+        // ya da resimler gelince genişlik değişiyor; o anki kaydırmayı sona
+        // taşımak yalnız genişlik değiştiğinde yapılıyor ki kullanıcının
+        // geriye kaydırdığı yer bozulmasın.
+        imageStrip.addOnLayoutChangeListener { v, left, _, right, _, oldLeft, _, oldRight, _ ->
+            if (right - left != oldRight - oldLeft) stripScroller.post { stripScroller.scrollTo(v.width, 0) }
         }
 
         val searchBox = EditText(service).apply {
@@ -212,7 +230,7 @@ internal object ClipboardPanel {
             // yer daralıyor. Şerit boşsa (izin/görsel yok) hiç görünmez.
             val wanted = activeTab != Tab.IMAGES && fillingSnippet == null && !addingSnippet &&
                 editingId == null && editingSnippetId == null
-            imageStrip.visibility = if (wanted && imageStrip.childCount > 0) View.VISIBLE else View.GONE
+            stripScroller.visibility = if (wanted && imageStrip.childCount > 0) View.VISIBLE else View.GONE
         }
 
         fun render() {
@@ -411,7 +429,7 @@ internal object ClipboardPanel {
         )
 
         card.addView(
-            imageStrip,
+            stripScroller,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(4)
             },
@@ -831,23 +849,25 @@ internal object ClipboardPanel {
             OverlayStyle.dp(context, CARD_PAD_H) * 2
 
     /**
-     * Panelin en üstündeki görsel şeridi: son 3 görsel, eskiden yeniye soldan
-     * sağa, en yenisi en sağda (kullanıcı 2026-12-13: "ayrı bir yere
-     * girmeyeyim, son 3 görsel gözüksün ama çok yer kaplamasın"). En yeniyi
-     * yalnız köşesindeki küçük vurgu noktası belli ediyor; yazı yok. Daha
-     * eskileri üst çubuktaki görsel simgesinden. İzin ya da görsel yoksa
-     * şerit hiç görünmez.
+     * Panelin en üstündeki görsel şeridi: son 10 görsel, eskiden yeniye soldan
+     * sağa, en yenisi sağ kenarda (kullanıcı 2026-12-13: "ayrı bir yere
+     * girmeyeyim … çok yer kaplamasın"; sonra: "4,5 fotoğraf gözüksün, en
+     * yeni en sağa yaslansın, geri gitmek için sağa kaydıralım, toplam 10").
+     * Hücre eni ~4,5 resim sığacak kadar: soldaki yarım resim kaydırılabildiğini
+     * yazısız belli ediyor. En yeniyi yalnız köşesindeki küçük vurgu noktası
+     * gösteriyor. İzin ya da görsel yoksa şerit hiç görünmez.
      */
     private fun loadImageStrip(service: AccessibilityService, p: OverlayStyle.Palette, strip: LinearLayout) {
         strip.removeAllViews()
         strip.visibility = View.GONE
         if (!hasMediaPermission(service)) return
         fun dp(v: Int) = OverlayStyle.dp(service, v)
-        val w = dp(STRIP_THUMB_W)
+        val gap = dp(STRIP_GAP)
+        val w = ClipboardThumbs.stripCellWidth(panelContentWidth(service), gap, STRIP_VISIBLE)
         val h = dp(STRIP_THUMB_H)
         Thread {
             // Sorgu en yeniden eskiye döner; şeritte en yeni sağda olsun diye ters çevriliyor.
-            val thumbs = queryScreenshots(service, limit = 3)
+            val thumbs = queryScreenshots(service, limit = STRIP_COUNT)
                 .mapNotNull { uri -> ClipboardThumbs.decodeCover(service, uri, w, h)?.let { uri to it } }
                 .reversed()
             mainHandler.post {
@@ -892,7 +912,7 @@ internal object ClipboardPanel {
                     }
                     strip.addView(
                         cell,
-                        LinearLayout.LayoutParams(w, h).apply { if (idx > 0) marginStart = dp(6) },
+                        LinearLayout.LayoutParams(w, h).apply { if (idx > 0) marginStart = gap },
                     )
                 }
                 onStripLoaded?.invoke()
