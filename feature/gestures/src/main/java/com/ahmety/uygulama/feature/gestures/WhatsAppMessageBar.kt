@@ -31,7 +31,11 @@ object WhatsAppMessageBar {
     private const val PREFS = "merkez_whatsapp_cubuk"
     private const val KEY_ON = "acik"
     private val PACKAGES = setOf("com.whatsapp", "com.whatsapp.w4b")
-    private const val SHOW_MS = 4_000L
+    private const val SHOW_MS = 5_000L
+
+    /** Çubuk açıldıktan sonra gelen pencere haberleri onu kapatmasın diye. */
+    private const val SETTLE_MS = 800L
+    private var shownAt = 0L
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
@@ -47,7 +51,12 @@ object WhatsAppMessageBar {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            hide()
+            // Yalnız başka bir uygulamaya geçilince kapanıyor. Önceden her
+            // pencere haberinde kapanıyordu; çubuğun kendisi eklenince ve
+            // WhatsApp dokunuşta kendi penceresini tazeleyince de haber
+            // geliyor, çubuk görünür görünmez kayboluyordu (kullanıcı 2026-12-13).
+            val settled = System.currentTimeMillis() - shownAt > SETTLE_MS
+            if (root != null && settled && pkg !in PACKAGES && pkg != service.packageName) hide()
             return
         }
         if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED || pkg !in PACKAGES) return
@@ -101,29 +110,13 @@ object WhatsAppMessageBar {
     ) {
         hide()
         val wm = service.getSystemService(WindowManager::class.java) ?: return
-        val p = OverlayStyle.palette(service)
-        val bar = OverlayStyle.card(service, p).apply {
-            orientation = LinearLayout.HORIZONTAL
-            val pad = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
-            setPadding(pad, pad, pad, pad)
-        }
-        bar.addView(
-            OverlayStyle.chip(service, p, "Kopyala", icon = com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_copy) {
-                hide()
-                copy(service, text)
-            },
-        )
-        if (own) {
-            bar.addView(
-                OverlayStyle.chip(service, p, "Düzenle", icon = com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_edit) {
-                    hide()
-                    edit(service, message)
-                }.apply {
-                    (layoutParams as? android.view.ViewGroup.MarginLayoutParams)?.marginStart =
-                        OverlayStyle.dp(service, OverlayStyle.Space.XXS)
-                },
-            )
-        }
+        val bar = menuBar(service, own, onCopy = {
+            hide()
+            copy(service, text)
+        }, onEdit = {
+            hide()
+            edit(service, message)
+        })
         bar.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val screenW = service.resources.displayMetrics.widthPixels
         val gap = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
@@ -139,16 +132,94 @@ object WhatsAppMessageBar {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             this.x = x
             this.y = y
         }
+        // Dışarıya dokununca kapanıyor (dokunuş alttaki WhatsApp'a yine gidiyor).
+        bar.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) hide()
+            false
+        }
         if (runCatching { wm.addView(bar, params) }.isFailure) return
         root = bar
+        shownAt = System.currentTimeMillis()
         handler.postDelayed(hideRunnable, SHOW_MS)
+    }
+
+    /**
+     * WhatsApp'ın kendi açılır menüsüne benzeyen çubuk: düz yüzey, yumuşak
+     * gölge, simge ve yanında yazı (kullanıcı 2026-12-13: çipli hâli "demode"
+     * duruyordu). Renkler WhatsApp'ın açık / koyu temasına göre.
+     */
+    private fun menuBar(
+        service: AccessibilityService,
+        own: Boolean,
+        onCopy: () -> Unit,
+        onEdit: () -> Unit,
+    ): LinearLayout {
+        val night = (service.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        val surface = if (night) 0xFF233138.toInt() else 0xFFFFFFFF.toInt()
+        val textColor = if (night) 0xFFE9EDEF.toInt() else 0xFF111B21.toInt()
+        val iconColor = if (night) 0xFFAEBAC1.toInt() else 0xFF54656F.toInt()
+        val line = if (night) 0x1FFFFFFF else 0x14000000
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val bar = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(surface)
+                cornerRadius = dp(12).toFloat()
+            }
+            elevation = dp(6).toFloat()
+            clipToOutline = true
+        }
+        fun item(icon: Int, label: String, onClick: () -> Unit): View =
+            LinearLayout(service).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(14), dp(10), dp(16), dp(10))
+                background = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(line), null,
+                    android.graphics.drawable.ColorDrawable(0xFFFFFFFF.toInt()),
+                )
+                isClickable = true
+                contentDescription = label
+                setOnClickListener { onClick() }
+                addView(
+                    android.widget.ImageView(service).apply {
+                        setImageResource(icon)
+                        imageTintList = android.content.res.ColorStateList.valueOf(iconColor)
+                    },
+                    LinearLayout.LayoutParams(dp(20), dp(20)),
+                )
+                addView(
+                    android.widget.TextView(service).apply {
+                        text = label
+                        textSize = 15f
+                        setTextColor(textColor)
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                    LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                    ).apply { marginStart = dp(10) },
+                )
+            }
+        bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_copy, "Kopyala", onCopy))
+        if (own) {
+            bar.addView(
+                View(service).apply { setBackgroundColor(line) },
+                LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(24)),
+            )
+            bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_edit, "Düzenle", onEdit))
+        }
+        return bar
     }
 
     fun hide() {
