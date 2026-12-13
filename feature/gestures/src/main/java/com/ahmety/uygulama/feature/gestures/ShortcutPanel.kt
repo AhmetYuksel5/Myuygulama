@@ -66,8 +66,13 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 return super.dispatchKeyEvent(event)
             }
         }
-        frame.setBackgroundColor(p.scrim)
-        frame.setOnClickListener { dismiss() }
+        // Pencere yalnız kart kadar; dışına dokunmak kapatıyor ama dokunuş
+        // arkaya da geçiyor. Eskiden bütün ekranı karartan pencere kenar
+        // hareketlerini ve gezinme tuşlarını yutuyordu (kullanıcı 2026-12-13).
+        frame.setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) dismiss()
+            false
+        }
         frame.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
 
         val card = OverlayStyle.card(service, p).apply {
@@ -82,7 +87,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 dp(OverlayStyle.Space.MD),
                 dp(OverlayStyle.Space.XS),
                 dp(OverlayStyle.Space.MD),
-                dp(OverlayStyle.Space.MD) + OverlayStyle.navBarHeight(service),
+                dp(OverlayStyle.Space.MD),
             )
             // Kartın içine basmak paneli kapatmasın.
             isClickable = true
@@ -235,15 +240,17 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
 
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            // Odaklanabilir: geri tuşu panele gelsin. Dokunmayı da bu
-            // pencere alıyor, arkadaki uygulamaya geçmesin. Gezinme
-            // çubuğunun arkasına da uzanıyor; payı kartın alt dolgusu veriyor.
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            // Odaklanabilir: geri tuşu panele gelsin ve kapatsın. Dokunma
+            // kalıcı değil: kartın dışı arkadaki uygulamaya, kenar
+            // hareketlerine ve gezinme çubuğuna gidiyor; pencere gezinme
+            // çubuğunun üstünde kalıyor, onu örtmüyor.
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT,
         )
+        params.gravity = Gravity.BOTTOM
         runCatching {
             manager.addView(frame, params)
             root = frame
