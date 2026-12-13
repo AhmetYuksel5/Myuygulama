@@ -271,6 +271,12 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.APP_SWITCH) },
             )
             SettingsNavRow(
+                title = "Başlatıcı",
+                icon = MerkezIcons.Apps,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.LAUNCHER) },
+            )
+            SettingsNavRow(
                 title = "Ekrana sor",
                 icon = MerkezIcons.Question,
                 iconTone = IconTone.Primary,

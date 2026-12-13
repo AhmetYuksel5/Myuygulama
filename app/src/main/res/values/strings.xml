@@ -3,4 +3,5 @@
     <string name="app_name">MyUygulama</string>
     <!-- Başka uygulamada metin seçince çıkan menüdeki ad: uygulamanın değil eylemin adı. -->
     <string name="text_action_lookup">Anlamına bak</string>
+    <string name="baslatici">Başlatıcı</string>
 </resources>

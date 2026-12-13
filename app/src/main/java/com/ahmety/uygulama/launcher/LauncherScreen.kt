@@ -1,0 +1,698 @@
+package com.ahmety.uygulama.launcher
+
+import android.Manifest
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ahmety.uygulama.core.designsystem.AppPickerSheet
+import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.designsystem.LocalMerkezSnackbar
+import com.ahmety.uygulama.core.designsystem.MerkezChoiceSheet
+import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezSearchField
+import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.core.designsystem.MerkezSnackbarHost
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import com.ahmety.uygulama.core.designsystem.PickerApp
+import com.ahmety.uygulama.core.designsystem.SettingsNavRow
+import com.ahmety.uygulama.core.designsystem.rememberHostSnackbar
+import com.ahmety.uygulama.feature.gestures.FreePlacement
+import com.ahmety.uygulama.ui.gestures.loadPickerApps
+import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
+
+/** Ana sayfada üstte açık kalan katman. */
+private enum class Layer { NONE, DRAWER, SEARCH, SETTINGS }
+
+@Composable
+fun LauncherScreen(homeTick: Int) {
+    val context = LocalContext.current
+    val state by LauncherStore.state.collectAsStateWithLifecycle()
+    var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
+    var refresh by remember { mutableStateOf(0) }
+    var layer by rememberSaveable { mutableStateOf(Layer.NONE) }
+    var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    val snackHost = remember { SnackbarHostState() }
+    val snackbar = rememberHostSnackbar(snackHost)
+
+    // Durum çubuğu yazıları duvar kâğıdının üstünde beyaz kalsın; tema
+    // kendi açık/koyu seçimine göre değiştiriyordu.
+    val view = LocalView.current
+    SideEffect {
+        val window = (context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+
+    // Her öne gelişte liste tazeleniyor: arada kaldırılan uygulamanın
+    // simgesi sessizce düşsün, yeni kurulan çekmecede görünsün.
+    LifecycleResumeEffect(Unit) {
+        refresh++
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(refresh) {
+        val list = LauncherPlatform.apps(context)
+        apps = list
+        LauncherStore.prune(list.mapTo(HashSet()) { it.pkg })
+    }
+    LaunchedEffect(homeTick) {
+        if (homeTick > 0) {
+            layer = Layer.NONE
+            editing = null
+        }
+    }
+    BackHandler(enabled = layer != Layer.NONE) { layer = Layer.NONE }
+
+    val labels = remember(apps) { apps.orEmpty().associate { it.pkg to it.label } }
+    val installed = remember(apps) { apps?.mapTo(HashSet()) { it.pkg } }
+    // Liste yüklenene kadar kayıttakiler olduğu gibi; sonra yalnız kurulu olanlar.
+    val visible = state.items.filter { installed == null || it.pkg in installed }
+
+    CompositionLocalProvider(LocalMerkezSnackbar provides snackbar) {
+        Box(Modifier.fillMaxSize()) {
+            HomePage(
+                items = visible,
+                state = state,
+                labelOf = { labels[it] ?: "" },
+                onOpenDrawer = { layer = Layer.DRAWER },
+                onOpenSearch = { layer = Layer.SEARCH },
+                onOpenSettings = { layer = Layer.SETTINGS },
+                onEdit = { editing = it },
+            )
+            when (layer) {
+                Layer.DRAWER -> AppDrawer(
+                    apps = apps,
+                    onClose = { layer = Layer.NONE },
+                    onAdd = { pkg ->
+                        LauncherStore.add(pkg)
+                        layer = Layer.NONE
+                    },
+                )
+                Layer.SEARCH -> SearchOverlay(
+                    apps = apps.orEmpty(),
+                    contactsAsked = state.contactsAsked,
+                    onClose = { layer = Layer.NONE },
+                )
+                Layer.SETTINGS -> MerkezSheet(onDismiss = { layer = Layer.NONE }, title = "Başlatıcı", edgeToEdge = true) {
+                    LauncherSettingsContent()
+                }
+                Layer.NONE -> Unit
+            }
+            MerkezSnackbarHost(
+                snackHost,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing),
+            )
+        }
+        val target = editing?.let { pkg -> visible.firstOrNull { it.pkg == pkg } }
+        if (target != null) {
+            GestureEditorSheet(item = target, labelOf = { labels[it] ?: it }, onDismiss = { editing = null })
+        }
+    }
+}
+
+@Composable
+private fun HomePage(
+    items: List<HomeItem>,
+    state: LauncherState,
+    labelOf: (String) -> String,
+    onOpenDrawer: () -> Unit,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onEdit: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var menuAt by remember { mutableStateOf<Offset?>(null) }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = MerkezSpacing.xs),
+    ) {
+        val widthDp = maxWidth.value.toInt()
+        val heightDp = maxHeight.value.toInt()
+        val density = LocalDensity.current
+        // Boş alan katmanı simgelerin altında kardeş: simgeye dokunuş ona ulaşmıyor.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .emptyAreaGestures(
+                    onPullDown = onOpenSearch,
+                    onSwipeUp = onOpenDrawer,
+                    onLongPress = { menuAt = it },
+                ),
+        )
+        val cellW = HomeLayout.cellWidth(state.iconDp)
+        val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
+        val spots = HomeLayout.place(widthDp, heightDp, state.iconDp, state.gapDp, state.labels, items.map { it.spot })
+        items.forEachIndexed { index, item ->
+            val spot = spots.getOrNull(index) ?: return@forEachIndexed
+            androidx.compose.runtime.key(item.pkg) {
+                HomeIcon(
+                    item = item,
+                    label = labelOf(item.pkg),
+                    iconDp = state.iconDp,
+                    labels = state.labels,
+                    cellW = cellW,
+                    cellH = cellH,
+                    left = widthDp - spot.right - cellW,
+                    top = heightDp - spot.bottom - cellH,
+                    onRun = { gesture -> LauncherPlatform.run(context, item.actionFor(gesture)) },
+                    onDropAt = { leftPx, topPx ->
+                        val mine = with(density) {
+                            HomeLayout.dropSpot(
+                                widthDp, heightDp, cellW, cellH,
+                                leftPx.toDp().value.roundToInt(), topPx.toDp().value.roundToInt(),
+                            )
+                        }
+                        val all = HashMap<String, FreePlacement.Spot>()
+                        items.forEachIndexed { i, other -> spots.getOrNull(i)?.let { all[other.pkg] = it } }
+                        all[item.pkg] = mine
+                        LauncherStore.placeAll(all)
+                    },
+                    onEdit = { onEdit(item.pkg) },
+                )
+            }
+        }
+        val at = menuAt
+        if (at != null) {
+            Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+                DropdownMenu(expanded = true, onDismissRequest = { menuAt = null }) {
+                    DropdownMenuItem(
+                        text = { Text("Uygulama ekle") },
+                        leadingIcon = { Icon(MerkezIcons.Add, null) },
+                        onClick = {
+                            menuAt = null
+                            onOpenDrawer()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Ara") },
+                        leadingIcon = { Icon(MerkezIcons.Search, null) },
+                        onClick = {
+                            menuAt = null
+                            onOpenSearch()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Ayarlar") },
+                        leadingIcon = { Icon(MerkezIcons.Settings, null) },
+                        onClick = {
+                            menuAt = null
+                            onOpenSettings()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeIcon(
+    item: HomeItem,
+    label: String,
+    iconDp: Int,
+    labels: Boolean,
+    cellW: Int,
+    cellH: Int,
+    left: Int,
+    top: Int,
+    onRun: (IconGesture) -> Unit,
+    onDropAt: (leftPx: Float, topPx: Float) -> Unit,
+    onEdit: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var lifted by remember { mutableStateOf(false) }
+    var drag by remember { mutableStateOf(Offset.Zero) }
+    var menu by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    // Hareket algılayıcısı yalnız simge değişince yeniden kuruluyor; arada
+    // boy ya da öbür simgelerin yeri değişirse eski değerlerle bırakmasın.
+    val run by rememberUpdatedState(onRun)
+    val dropAt by rememberUpdatedState(onDropAt)
+    val leftNow by rememberUpdatedState(left)
+    val topNow by rememberUpdatedState(top)
+    Box(
+        Modifier
+            .offset {
+                IntOffset(left.dp.roundToPx() + drag.x.roundToInt(), top.dp.roundToPx() + drag.y.roundToInt())
+            }
+            .size(cellW.dp, cellH.dp)
+            .graphicsLayer {
+                val s = if (lifted) 1.12f else 1f
+                scaleX = s
+                scaleY = s
+                alpha = if (lifted) 0.9f else 1f
+            }
+            .homeIconGestures(
+                key = item,
+                hasDoubleTap = item.hasDoubleTap,
+                onGesture = { run(it) },
+                onLift = {
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    lifted = true
+                    drag = Offset.Zero
+                },
+                onDrag = { drag += it },
+                onDrop = { moved ->
+                    if (moved) {
+                        with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
+                    } else {
+                        menu = true
+                    }
+                    lifted = false
+                    drag = Offset.Zero
+                },
+            ),
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        Column(
+            Modifier.padding(top = HomeLayout.CELL_PAD.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            AppIcon(item.pkg, iconDp)
+            if (labels) {
+                Text(
+                    label,
+                    modifier = Modifier.width(cellW.dp).padding(top = 2.dp, start = 2.dp, end = 2.dp),
+                    style = HomeLabelStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text("Düzenle hareketleri") },
+                leadingIcon = { Icon(MerkezIcons.Edit, null) },
+                onClick = {
+                    menu = false
+                    onEdit()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Kaldır") },
+                leadingIcon = { Icon(MerkezIcons.Trash, null) },
+                onClick = {
+                    menu = false
+                    LauncherStore.remove(item.pkg)
+                    Toast.makeText(context, "$label kaldırıldı", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+    }
+}
+
+/** Duvar kâğıdı açık da olabilir; gölge yazıyı her zeminde okunur tutuyor. */
+private val HomeLabelStyle = TextStyle(
+    color = Color.White,
+    fontSize = 11.sp,
+    lineHeight = 13.sp,
+    shadow = Shadow(color = Color.Black.copy(alpha = 0.7f), offset = Offset(0f, 1f), blurRadius = 4f),
+)
+
+@Composable
+private fun AppIcon(pkg: String, sizeDp: Int) {
+    val icon = LauncherPlatform.rememberIcon(pkg)
+    if (icon != null) {
+        Image(icon, contentDescription = null, modifier = Modifier.size(sizeDp.dp))
+    } else {
+        Box(
+            Modifier
+                .size(sizeDp.dp)
+                .clip(RoundedCornerShape(sizeDp.dp / 4))
+                .background(Color.White.copy(alpha = 0.25f)),
+        )
+    }
+}
+
+/** Bütün uygulamalar: dokununca açılır, basılı tutunca ana sayfaya eklenir. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AppDrawer(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd: (String) -> Unit) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    var query by rememberSaveable { mutableStateOf("") }
+    val shown = remember(apps, query) {
+        val all = apps.orEmpty()
+        if (query.isBlank()) all else LauncherSearch.rank(all, query) { it.label }
+    }
+    Surface(
+        Modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MerkezSearchField(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Uygulama ara",
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = MerkezSpacing.gutter, top = MerkezSpacing.xs, bottom = MerkezSpacing.xs),
+                )
+                IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat") }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(84.dp),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(MerkezSpacing.xs),
+            ) {
+                items(shown, key = { it.pkg }) { app ->
+                    Column(
+                        Modifier
+                            .clip(MaterialTheme.shapes.medium)
+                            .combinedClickable(
+                                onClick = {
+                                    LauncherPlatform.run(context, IconAction.App(app.pkg))
+                                    onClose()
+                                },
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onAdd(app.pkg)
+                                },
+                            )
+                            .padding(vertical = MerkezSpacing.sm, horizontal = MerkezSpacing.xxs),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AppIcon(app.pkg, 48)
+                        Text(
+                            app.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = MerkezSpacing.xxs),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Aşağı çekince açılan arama: uygulamalar ve kişiler, klavye hazır. */
+@Composable
+private fun SearchOverlay(apps: List<LauncherApp>, contactsAsked: Boolean, onClose: () -> Unit) {
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var contacts by remember { mutableStateOf<List<LauncherContact>>(emptyList()) }
+    var granted by remember { mutableStateOf(LauncherPlatform.hasContacts(context)) }
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok }
+    LaunchedEffect(Unit) {
+        runCatching { focus.requestFocus() }
+        keyboard?.show()
+        // İzin yalnız ilk aramada bir kez soruluyor; reddedilirse yalnız uygulamalar.
+        if (!granted && !contactsAsked) {
+            LauncherStore.markContactsAsked()
+            ask.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+    LaunchedEffect(granted) {
+        if (granted) contacts = LauncherPlatform.contacts(context)
+    }
+    val appHits = remember(apps, query) { if (query.isBlank()) emptyList() else LauncherSearch.rank(apps, query) { it.label }.take(12) }
+    val contactHits = remember(contacts, query) {
+        if (query.isBlank()) {
+            emptyList()
+        } else {
+            val digits = LauncherSearch.digits(query)
+            val byName = LauncherSearch.rank(contacts, query) { it.name }
+            val byNumber = if (digits.length >= 3) {
+                contacts.filter { LauncherSearch.digits(it.number).contains(digits) }
+            } else {
+                emptyList()
+            }
+            (byName + byNumber).distinct().take(30)
+        }
+    }
+    val open = { action: IconAction ->
+        LauncherPlatform.run(context, action)
+        onClose()
+    }
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = MerkezSpacing.gutter, top = MerkezSpacing.xs)) {
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focus),
+                    placeholder = { Text("Uygulama ya da kişi") },
+                    leadingIcon = { Icon(MerkezIcons.Search, null) },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.large,
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
+                )
+                IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat") }
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = MerkezSpacing.xs)) {
+                items(appHits, key = { "a" + it.pkg }) { app ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { open(IconAction.App(app.pkg)) }
+                            .padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+                    ) {
+                        AppIcon(app.pkg, 36)
+                        Text(app.label, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+                items(contactHits, key = { "k" + it.name + it.number }) { person ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { open(IconAction.Call(person.number)) }
+                            .padding(start = MerkezSpacing.gutter, end = MerkezSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(vertical = MerkezSpacing.xs)) {
+                            Text(person.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(person.number, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        IconButton(onClick = { open(IconAction.Call(person.number)) }) {
+                            Icon(MerkezIcons.Phone, contentDescription = "Ara")
+                        }
+                        IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }) {
+                            Icon(MerkezIcons.Chat, contentDescription = "WhatsApp")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Hareket türleri; numara/adres isteyenler ayrıca yazdırılıyor. */
+private enum class ActionKind(val label: String) { NONE("Hiçbiri"), APP("Uygulama aç"), CALL("Ara"), WHATSAPP("WhatsApp"), WEB("Bağlantı") }
+
+private fun describe(action: IconAction, labelOf: (String) -> String): String = when (action) {
+    IconAction.None -> "Hiçbiri"
+    is IconAction.App -> labelOf(action.pkg)
+    is IconAction.Call -> "Ara · " + action.number
+    is IconAction.WhatsApp -> "WhatsApp · " + action.number
+    is IconAction.Web -> action.url
+}
+
+@Composable
+private fun GestureEditorSheet(item: HomeItem, labelOf: (String) -> String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var gesture by remember { mutableStateOf<IconGesture?>(null) }
+    var kind by remember { mutableStateOf<ActionKind?>(null) }
+    var pickerApps by remember { mutableStateOf<List<PickerApp>?>(null) }
+    val scope = rememberCoroutineScope()
+    MerkezSheet(onDismiss = onDismiss, title = labelOf(item.pkg), edgeToEdge = true) {
+        IconGesture.entries.forEach { g ->
+            SettingsNavRow(
+                title = g.label,
+                value = describe(item.actionFor(g), labelOf),
+                onClick = { gesture = g },
+            )
+        }
+        Spacer(Modifier.size(MerkezSpacing.sm))
+    }
+    val g = gesture
+    if (g != null && kind == null) {
+        MerkezChoiceSheet(
+            title = g.label,
+            choices = ActionKind.entries.map { Choice(it, it.label) },
+            selected = when (item.actionFor(g)) {
+                IconAction.None -> ActionKind.NONE
+                is IconAction.App -> ActionKind.APP
+                is IconAction.Call -> ActionKind.CALL
+                is IconAction.WhatsApp -> ActionKind.WHATSAPP
+                is IconAction.Web -> ActionKind.WEB
+            },
+            onSelect = { chosen ->
+                if (chosen == ActionKind.NONE) {
+                    LauncherStore.setAction(item.pkg, g, IconAction.None)
+                    gesture = null
+                } else {
+                    kind = chosen
+                    if (chosen == ActionKind.APP) scope.launch { pickerApps = loadPickerApps(context) }
+                }
+            },
+            onDismiss = { if (kind == null) gesture = null },
+        )
+    }
+    val k = kind
+    if (g != null && k == ActionKind.APP) {
+        AppPickerSheet(
+            title = g.label,
+            apps = pickerApps,
+            onDismiss = {
+                kind = null
+                gesture = null
+            },
+            onPick = { app -> LauncherStore.setAction(item.pkg, g, IconAction.App(app.id)) },
+        )
+    } else if (g != null && k != null && k != ActionKind.NONE) {
+        val current = item.actionFor(g)
+        var text by remember(g, k) {
+            mutableStateOf(
+                when (current) {
+                    is IconAction.Call -> if (k == ActionKind.CALL) current.number else ""
+                    is IconAction.WhatsApp -> if (k == ActionKind.WHATSAPP) current.number else ""
+                    is IconAction.Web -> if (k == ActionKind.WEB) current.url else ""
+                    else -> ""
+                },
+            )
+        }
+        val close = {
+            kind = null
+            gesture = null
+        }
+        MerkezConfirmDialog(
+            title = g.label + " · " + k.label,
+            confirmLabel = "Kaydet",
+            confirmEnabled = text.isNotBlank(),
+            onDismiss = close,
+            onConfirm = {
+                val value = text.trim()
+                LauncherStore.setAction(
+                    item.pkg,
+                    g,
+                    when (k) {
+                        ActionKind.CALL -> IconAction.Call(value)
+                        ActionKind.WHATSAPP -> IconAction.WhatsApp(value)
+                        else -> IconAction.Web(value)
+                    },
+                )
+                close()
+            },
+        ) {
+            MerkezTextField(
+                value = text,
+                onValueChange = { text = it },
+                label = if (k == ActionKind.WEB) "Adres" else "Numara",
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = if (k == ActionKind.WEB) KeyboardType.Uri else KeyboardType.Phone,
+                ),
+            )
+        }
+    }
+}

@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#FBF9F5</color>
+    <!-- Başlatıcının ayrı simgesi: ana simgeyle karışmasın diye koyu yeşil. -->
+    <color name="ic_baslatici_background">#0F766E</color>
 
     <!--
         Takvim bildirimi Compose değil RemoteViews; MerkezTokens'a koddan

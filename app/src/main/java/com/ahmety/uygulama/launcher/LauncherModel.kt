@@ -1,0 +1,262 @@
+package com.ahmety.uygulama.launcher
+
+import com.ahmety.uygulama.feature.gestures.FreePlacement
+import java.util.Locale
+import kotlin.math.abs
+
+/**
+ * Başlatıcının Android'e bağlı olmayan hesapları: kayıt biçimi, hareket
+ * ayrımı, arama eşleştirmesi ve yerleşim. Hepsi bilgisayarda sınanıyor;
+ * cihazda deneme imkânımız az, hata burada yakalansın.
+ */
+
+/** Bir simgeye atanabilen hareketler. Sıra düzenleyicideki sırayla aynı. */
+enum class IconGesture(val key: String, val label: String) {
+    TAP("t", "Dokun"),
+    DOUBLE("d", "Çift dokun"),
+    UP("u", "Yukarı kaydır"),
+    DOWN("n", "Aşağı kaydır"),
+    LEFT("l", "Sola kaydır"),
+    RIGHT("r", "Sağa kaydır"),
+    ;
+
+    companion object {
+        fun of(key: String): IconGesture? = entries.firstOrNull { it.key == key }
+    }
+}
+
+/**
+ * Harekete bağlanan iş. Kayıtta "tür:argüman" biçiminde duruyor; yeni bir
+ * tür eklenince eski kayıtlar bozulmasın diye tanınmayan tür [None] oluyor.
+ */
+sealed interface IconAction {
+    fun encode(): String
+
+    data object None : IconAction {
+        override fun encode() = "none"
+    }
+
+    data class App(val pkg: String) : IconAction {
+        override fun encode() = "app:$pkg"
+    }
+
+    data class Call(val number: String) : IconAction {
+        override fun encode() = "call:$number"
+    }
+
+    data class WhatsApp(val number: String) : IconAction {
+        override fun encode() = "wa:$number"
+    }
+
+    data class Web(val url: String) : IconAction {
+        override fun encode() = "web:$url"
+    }
+
+    companion object {
+        fun decode(raw: String?): IconAction {
+            if (raw.isNullOrBlank()) return None
+            val sep = raw.indexOf(':')
+            if (sep < 0) return None
+            val arg = raw.substring(sep + 1)
+            if (arg.isBlank()) return None
+            return when (raw.substring(0, sep)) {
+                "app" -> App(arg)
+                "call" -> Call(arg)
+                "wa" -> WhatsApp(arg)
+                "web" -> Web(arg)
+                else -> None
+            }
+        }
+    }
+}
+
+/**
+ * Ana sayfadaki bir simge. [spot] dp cinsinden sağ alt köşeye uzaklık
+ * (kısayol panelindeki serbest yerleşimle aynı model); null ise ilk boş yer.
+ * [actions] yalnız atanmış hareketleri tutar; dokunma atanmamışsa simgenin
+ * kendi uygulaması açılır.
+ */
+data class HomeItem(
+    val pkg: String,
+    val spot: FreePlacement.Spot? = null,
+    val actions: Map<IconGesture, IconAction> = emptyMap(),
+) {
+    fun actionFor(gesture: IconGesture): IconAction =
+        actions[gesture] ?: if (gesture == IconGesture.TAP) IconAction.App(pkg) else IconAction.None
+
+    /** Çift dokunma atanmamışsa tek dokunma beklemeden çalışmalı. */
+    val hasDoubleTap: Boolean get() = actionFor(IconGesture.DOUBLE) != IconAction.None
+}
+
+/**
+ * Kayıt biçimi: her simge bir satır, alanlar sekmeyle ayrık. org.json
+ * kullanılmadı: Android'in sürümü bilgisayardaki testte çalışmıyor.
+ * Satır: paket, sağ, alt (boşsa yer yok), sonra "hareket=iş" alanları.
+ */
+object HomeCodec {
+
+    fun encode(items: List<HomeItem>): String = items.joinToString("\n") { item ->
+        buildList {
+            add(escape(item.pkg))
+            add(item.spot?.right?.toString().orEmpty())
+            add(item.spot?.bottom?.toString().orEmpty())
+            item.actions.forEach { (g, a) -> if (a != IconAction.None) add(g.key + "=" + escape(a.encode())) }
+        }.joinToString("\t")
+    }
+
+    fun decode(raw: String?): List<HomeItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return raw.split('\n').mapNotNull { line ->
+            val parts = line.split('\t')
+            val pkg = unescape(parts.getOrNull(0).orEmpty()).trim()
+            if (pkg.isEmpty()) return@mapNotNull null
+            val right = parts.getOrNull(1)?.toIntOrNull()
+            val bottom = parts.getOrNull(2)?.toIntOrNull()
+            val spot = if (right != null && bottom != null) FreePlacement.Spot(right, bottom) else null
+            val actions = parts.drop(3).mapNotNull { field ->
+                val eq = field.indexOf('=')
+                if (eq <= 0) return@mapNotNull null
+                val gesture = IconGesture.of(field.substring(0, eq)) ?: return@mapNotNull null
+                val action = IconAction.decode(unescape(field.substring(eq + 1)))
+                if (action == IconAction.None) null else gesture to action
+            }.toMap()
+            HomeItem(pkg, spot, actions)
+        }.distinctBy { it.pkg }
+    }
+
+    // Numara ya da adres içinde sekme/satır sonu olursa kayıt bölünmesin.
+    private fun escape(s: String) = s.replace("%", "%25").replace("\t", "%09").replace("\n", "%0A")
+
+    private fun unescape(s: String) = s.replace("%0A", "\n").replace("%09", "\t").replace("%25", "%")
+}
+
+/** Kaydırma yönünü ayırmak. Parmak bir eksende baskın değilse hareket sayılmıyor. */
+object SwipeClassifier {
+
+    /**
+     * [threshold] aşılmadıysa ya da çapraz (baskın eksen ötekinin 1,3 katı
+     * değil) ise null: köşegen kayma yanlışlıkla bir iş başlatmasın.
+     */
+    fun classify(dx: Float, dy: Float, threshold: Float): IconGesture? {
+        val ax = abs(dx)
+        val ay = abs(dy)
+        if (maxOf(ax, ay) < threshold) return null
+        return when {
+            ay >= ax * DOMINANCE -> if (dy < 0) IconGesture.UP else IconGesture.DOWN
+            ax >= ay * DOMINANCE -> if (dx < 0) IconGesture.LEFT else IconGesture.RIGHT
+            else -> null
+        }
+    }
+
+    /**
+     * Kısa dokunuştan sonra ne olacağı. Çift dokunma atanmamışsa beklemeden
+     * tek dokunma: yoksa her açılış çift dokunma süresi kadar gecikirdi.
+     */
+    fun tapResult(hasDoubleTap: Boolean, secondTapArrived: Boolean): IconGesture =
+        if (hasDoubleTap && secondTapArrived) IconGesture.DOUBLE else IconGesture.TAP
+
+    private const val DOMINANCE = 1.3f
+}
+
+/** Uygulama ve kişi araması. */
+object LauncherSearch {
+    private val TR = Locale.forLanguageTag("tr")
+
+    /**
+     * Türkçe büyük/küçük harf ve şapka/nokta farkı görmeden karşılaştırma.
+     * Önce Türkçe küçültülüyor ("I" → "ı", "İ" → "i"), sonra ı/i ve öbür
+     * Türkçe harfler düzleniyor: "ınstagram", "Instagram", "İnstagram" ve
+     * "instagram" aynı şey; "şık" da "sik" yazarak bulunuyor.
+     */
+    fun fold(s: String): String {
+        val lower = s.lowercase(TR)
+        val sb = StringBuilder(lower.length)
+        for (c in lower) {
+            sb.append(
+                when (c) {
+                    'ı', 'î', 'ì', 'í' -> 'i'
+                    'ş' -> 's'
+                    'ç' -> 'c'
+                    'ğ' -> 'g'
+                    'ö', 'ô' -> 'o'
+                    'ü', 'û' -> 'u'
+                    'â', 'à', 'á' -> 'a'
+                    '̇' -> continue // "İ" bazı yerlerde i + üst nokta olarak küçülüyor.
+                    else -> c
+                },
+            )
+        }
+        return sb.toString()
+    }
+
+    /**
+     * 0 = eşleşmedi; büyük olan önce. Baştan eşleşme en önde, sonra bir
+     * kelimenin başı, sonra herhangi bir yer.
+     */
+    fun score(label: String, query: String): Int {
+        val q = fold(query.trim())
+        if (q.isEmpty()) return 0
+        val l = fold(label)
+        return when {
+            l.startsWith(q) -> 3
+            l.split(' ', '-', '.', '_').any { it.startsWith(q) } -> 2
+            l.contains(q) -> 1
+            else -> 0
+        }
+    }
+
+    /** Numara aramada boşluk/tire görmeden: "532 1" de "05321…" bulsun. */
+    fun digits(s: String): String = s.filter { it.isDigit() }
+
+    fun <T> rank(items: List<T>, query: String, label: (T) -> String): List<T> =
+        items.map { it to score(label(it), query) }
+            .filter { it.second > 0 }
+            .sortedByDescending { it.second }
+            .map { it.first }
+}
+
+/** Ana sayfanın yerleşimi; kısayol panelinin hesabını kullanıyor. */
+object HomeLayout {
+
+    /** Hücre boyu: simge + kenar payı (+ adlar açıksa iki satırlık yazı). */
+    fun cellWidth(iconDp: Int): Int = iconDp + CELL_PAD * 2
+
+    fun cellHeight(iconDp: Int, labels: Boolean): Int = iconDp + CELL_PAD * 2 + if (labels) LABEL_DP else 0
+
+    /**
+     * Yerler dp. Panelden farkı: alan tüm ekran, yukarı büyümüyor; kayıtlı
+     * yer ekrana sığmıyorsa (döndürme, ayar değişti) üst kenara yaslanıyor.
+     */
+    fun place(
+        widthDp: Int,
+        heightDp: Int,
+        iconDp: Int,
+        gapDp: Int,
+        labels: Boolean,
+        saved: List<FreePlacement.Spot?>,
+    ): List<FreePlacement.Spot> {
+        val cw = cellWidth(iconDp)
+        val ch = cellHeight(iconDp, labels)
+        val maxBottom = (heightDp - ch).coerceAtLeast(0)
+        return FreePlacement.place(widthDp, cw, ch, gapDp, saved).spots.map {
+            if (it.bottom > maxBottom) it.copy(bottom = maxBottom) else it
+        }
+    }
+
+    /** Sürüklenip bırakılan simgenin yeni yeri; ekranın içinde tutuluyor. */
+    fun dropSpot(
+        widthDp: Int,
+        heightDp: Int,
+        cellW: Int,
+        cellH: Int,
+        leftDp: Int,
+        topDp: Int,
+    ): FreePlacement.Spot {
+        val left = leftDp.coerceIn(0, (widthDp - cellW).coerceAtLeast(0))
+        val top = topDp.coerceIn(0, (heightDp - cellH).coerceAtLeast(0))
+        return FreePlacement.Spot(right = widthDp - left - cellW, bottom = heightDp - top - cellH)
+    }
+
+    const val CELL_PAD = 6
+    const val LABEL_DP = 30
+}

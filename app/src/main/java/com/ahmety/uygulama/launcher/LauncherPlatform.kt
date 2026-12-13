@@ -1,0 +1,161 @@
+package com.ahmety.uygulama.launcher
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.ContactsContract
+import android.util.LruCache
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.core.graphics.drawable.toBitmap
+import com.ahmety.uygulama.R
+import java.text.Collator
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+data class LauncherApp(val pkg: String, val label: String)
+
+data class LauncherContact(val name: String, val number: String)
+
+/** Başlatıcının telefona dokunan işleri: uygulama listesi, simgeler, niyetler, rehber. */
+object LauncherPlatform {
+
+    /** Kendi başlatıcı etkinliğimiz listede yer almasın; uygulamanın ana simgesi kalsın. */
+    suspend fun apps(context: Context): List<LauncherApp> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val collator = Collator.getInstance(Locale.forLanguageTag("tr")).apply { strength = Collator.SECONDARY }
+        runCatching {
+            pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+                .filter { it.activityInfo?.name != LauncherActivity::class.java.name }
+                .distinctBy { it.activityInfo?.packageName }
+                .mapNotNull { r ->
+                    val pkg = r.activityInfo?.packageName ?: return@mapNotNull null
+                    LauncherApp(pkg, r.loadLabel(pm).toString())
+                }
+                .sortedWith { a, b -> collator.compare(a.label, b.label) }
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Simgeler en büyük ayar boyunda bir kez çözülüp saklanıyor: boy
+     * kaydırıcısı oynarken yeniden çözmek takılma yapardı. 16 MB, ana
+     * sayfa ve çekmecenin görünen kısmına rahat yetiyor.
+     */
+    private val icons = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+
+    @Composable
+    fun rememberIcon(pkg: String): ImageBitmap? {
+        val context = LocalContext.current
+        val icon by produceState(icons.get(pkg), pkg) {
+            if (value == null) {
+                value = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val px = (LauncherStore.ICON_RANGE.last * context.resources.displayMetrics.density).toInt()
+                        context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap()
+                    }.getOrNull()?.also { icons.put(pkg, it) }
+                }
+            }
+        }
+        return icon
+    }
+
+    fun run(context: Context, action: IconAction) {
+        when (action) {
+            IconAction.None -> Unit
+            is IconAction.App -> {
+                val intent = context.packageManager.getLaunchIntentForPackage(action.pkg)
+                if (intent == null) toast(context, "Uygulama bulunamadı") else start(context, intent)
+            }
+            is IconAction.Call -> call(context, action.number)
+            is IconAction.WhatsApp -> whatsApp(context, action.number)
+            is IconAction.Web -> {
+                val url = action.url.trim().let { if (it.contains("://")) it else "https://$it" }
+                start(context, Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+            }
+        }
+    }
+
+    /** İzin verildiyse doğrudan arar, yoksa numara yazılı arama ekranı. */
+    fun call(context: Context, number: String) {
+        val direct = context.checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+        val uri = Uri.parse("tel:" + Uri.encode(number))
+        start(context, Intent(if (direct) Intent.ACTION_CALL else Intent.ACTION_DIAL, uri))
+    }
+
+    /** wa.me Türkiye numarasını 90'lı ister; başı 0 olanı çeviriyoruz. */
+    fun whatsApp(context: Context, number: String) {
+        var d = LauncherSearch.digits(number)
+        if (d.startsWith("00")) d = d.drop(2)
+        if (d.startsWith("0")) d = "90" + d.drop(1)
+        if (d.length == 10 && d.startsWith("5")) d = "90$d"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$d"))
+        if (context.packageManager.getLaunchIntentForPackage("com.whatsapp") != null) intent.setPackage("com.whatsapp")
+        start(context, intent)
+    }
+
+    private fun start(context: Context, intent: Intent) {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }.onFailure { toast(context, "Açılamadı") }
+    }
+
+    private fun toast(context: Context, text: String) = Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+
+    fun hasContacts(context: Context) =
+        context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+    /** Rehber bir kez okunup bellekte süzülüyor; her harfte sorgu yavaştı. */
+    suspend fun contacts(context: Context): List<LauncherContact> = withContext(Dispatchers.IO) {
+        if (!hasContacts(context)) return@withContext emptyList()
+        runCatching {
+            val out = ArrayList<LauncherContact>()
+            context.contentResolver.query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ),
+                null,
+                null,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0) ?: continue
+                    val number = c.getString(1) ?: continue
+                    out += LauncherContact(name, number)
+                }
+            }
+            // Aynı kişinin aynı numarası farklı yazımla birden çok satırda olabiliyor.
+            out.distinctBy { it.name to LauncherSearch.digits(it.number).takeLast(10) }
+        }.getOrDefault(emptyList())
+    }
+
+    fun canPin(context: Context) = ShortcutManagerCompat.isRequestPinShortcutSupported(context)
+
+    /** Telefonun ana ekranına başlatıcıya giden ikinci bir simge. */
+    fun pinShortcut(context: Context): Boolean {
+        if (!canPin(context)) return false
+        val intent = Intent(Intent.ACTION_MAIN)
+            .setComponent(ComponentName(context, LauncherActivity::class.java))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val info = ShortcutInfoCompat.Builder(context, "baslatici")
+            .setShortLabel("Başlatıcı")
+            .setIcon(IconCompat.createWithResource(context, R.mipmap.ic_baslatici))
+            .setIntent(intent)
+            .build()
+        return runCatching { ShortcutManagerCompat.requestPinShortcut(context, info, null) }.getOrDefault(false)
+    }
+}

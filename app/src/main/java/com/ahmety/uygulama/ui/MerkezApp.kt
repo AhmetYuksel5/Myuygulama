@@ -110,7 +110,7 @@ private val MORE_ROUTES = setOf(
     Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
     Route.SCREEN_ASK, Route.APPEARANCE,
     Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.SHORTCUTS_ADD, Route.APP_SWITCH, Route.RECENTS, Route.VOICE, Route.CLIPBOARD,
-    Route.CALLS, Route.FILTER, Route.TROUBLESHOOT,
+    Route.CALLS, Route.FILTER, Route.TROUBLESHOOT, Route.LAUNCHER,
 )
 
 /**
@@ -396,6 +396,7 @@ fun MerkezApp(
                     composable(Route.CALLS) { CallsScreen(onBack = back) }
                     composable(Route.FILTER) { NotificationFilterScreen(onBack = back) }
                     composable(Route.TROUBLESHOOT) { DiagnosticsScreen(onBack = back) }
+                    composable(Route.LAUNCHER) { com.ahmety.uygulama.launcher.LauncherSettingsScreen(onBack = back) }
                 }
             }
         }

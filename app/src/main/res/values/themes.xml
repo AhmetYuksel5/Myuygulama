@@ -8,6 +8,17 @@
 
 
     <!--
+        Başlatıcı: arkada telefonun duvar kâğıdı görünsün. Pencere saydam
+        değil, yalnız duvar kâğıdını gösteriyor; saydam pencere altındaki
+        etkinliği de çizdirip yaşam döngüsünü karıştırırdı.
+    -->
+    <style name="Theme.Merkez.Baslatici" parent="@android:style/Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:colorBackgroundCacheHint">@null</item>
+    </style>
+
+    <!--
         Başka uygulamalarda seçilen metin için açılan kutu: kayan pencere,
         arkası karartılıyor. Uygulamaya geçilmiş hissi vermesin. Pencere
         zemini saydam: kabuğu (köşeler, renk) Compose çiziyor, sistemin

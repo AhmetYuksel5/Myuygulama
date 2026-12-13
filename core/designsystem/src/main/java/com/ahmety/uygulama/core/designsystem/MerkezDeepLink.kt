@@ -43,6 +43,7 @@ object MerkezDeepLink {
         const val TROUBLESHOOT = "sorun_giderme"
         const val SUBTITLES = "altyazi"
         const val UPDATE = "guncelleme"
+        const val LAUNCHER = "baslatici"
     }
 
     /**
