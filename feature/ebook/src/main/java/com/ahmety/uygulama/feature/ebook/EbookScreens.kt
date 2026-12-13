@@ -1157,10 +1157,14 @@ fun BookReaderRoute(
                                     ChapterEndCard(
                                         film = state.film,
                                         hasNext = state.chapterIndex < book.chapters.lastIndex,
-                                        nextTitle = book.chapters
-                                            .getOrNull(state.chapterIndex + 1)
-                                            ?.title
-                                            .orEmpty(),
+                                        // Dosya adı ("ch003.xhtml") ad sayılmıyor;
+                                        // boş kalırsa düğme "Sonraki bölüm" yazar.
+                                        nextTitle = EpubParser.cleanTitle(
+                                            book.chapters
+                                                .getOrNull(state.chapterIndex + 1)
+                                                ?.title
+                                                .orEmpty(),
+                                        ),
                                         onNext = { viewModel.selectChapter(state.chapterIndex + 1) },
                                     )
                                 }
@@ -1440,7 +1444,7 @@ private fun ChapterIndexSheet(
                             .widthIn(min = MerkezSpacing.xl),
                     )
                     Text(
-                        text = chapter.title.ifBlank { "$unit ${index + 1}" },
+                        text = EpubParser.cleanTitle(chapter.title).ifBlank { "$unit ${index + 1}" },
                         style = if (selected) {
                             MerkezReadingType.chapter.copy(fontWeight = FontWeight.SemiBold)
                         } else {
