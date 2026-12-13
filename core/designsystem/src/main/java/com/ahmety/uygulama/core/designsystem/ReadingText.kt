@@ -3,6 +3,8 @@ package com.ahmety.uygulama.core.designsystem
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -95,22 +97,26 @@ data class WordGloss(
 /**
  * Çift dokunuştan sonra üçüncü dokunuşu bekleme süresi.
  *
- * Compose ikinci dokunuşu hemen bildiriyor ama üçüncüyü, kendi çift dokunuş
- * penceresi dolmadan haber vermiyor; o yüzden bu süre onun üstünde olmak
- * zorunda. Kısaltırsak üç dokunuş hiç çalışmaz.
+ * Üçüncü dokunuş artık parmağın indiği anda yakalanıyor (Compose'un kendi
+ * çift dokunuş penceresini beklemeden); bu süre yalnız kelime kutusunun
+ * ne kadar bekleyeceği. Eskiden üçüncü dokunuş ~120 ms içinde kalkmazsa
+ * cümle yerine kelime açılıyordu.
  */
 private const val TRIPLE_TAP_WINDOW_MS = 420L
 
 /**
- * Paragrafı çizer ve dokunulan kelimeyi bulur.
+ * Paragrafı çizer; seçim ekranın ortak [ReadingSelectionState]'inde durur.
  *
- * Metin tek bir [Text] olarak çiziliyor; dokunma noktası, yerleşim sonucundan
- * karakter konumuna çevrilip kelime sınırları bulunuyor. Böylece kelimeleri
- * ayrı ayrı bileşenlere bölmeden, akıcı bir okuma metni korunuyor.
+ * Seçim eskiden her paragrafın kendi içindeydi: parmak alttaki paragrafa
+ * geçince seçim başladığı paragrafın sonuna yapışıyordu ("paragraf
+ * paragraf sıçrıyor") ve iki paragraflık bir yer hiç seçilemiyordu. Artık
+ * uzun basış hangi paragrafta başlarsa başlasın parmağın altındaki
+ * paragraf bulunuyor; her paragraf seçimin kendine düşen kısmını boyuyor.
  */
 @Composable
 fun HighlightableParagraph(
-    raw: String,
+    index: Int,
+    selection: ReadingSelectionState,
     colors: Map<String, HighlightColor>,
     textColor: Color,
     fontSizeSp: Int,
@@ -118,353 +124,290 @@ fun HighlightableParagraph(
     onSelection: (text: String, context: String) -> Unit,
     onPreview: (String?) -> Unit,
 ) {
-    // Altyazıdan gelen metinde `<i>` etiketleri duruyor: eğik yazı, sesin
-    // sahnede olmadığını söylüyor. Etiketleri burada metinden çıkarıp yerine
-    // gerçek eğik yazı koyuyoruz. Bundan sonrası tek bir düz metin üzerinde
-    // çalışıyor — seçim ve işaretleme konumları etiket görmüyor.
-    val italic = remember(raw) { extractItalics(raw) }
+    // Altyazıdan gelen `<i>` etiketleri ekranın durumunda bir kez
+    // ayıklanıyor; konumlar hep etiketsiz metinde.
+    val italic = selection.items.getOrNull(index) ?: return
     val paragraph = italic.text
-
+    val slot = remember(selection, index) { ParagraphSlot() }
     var layout by remember(paragraph) { mutableStateOf<TextLayoutResult?>(null) }
-    // Seçim: uzun basınca kelimede başlar, parmak sürüklendikçe genişler.
-    var selection by remember(paragraph) { mutableStateOf<IntRange?>(null) }
-    var anchor by remember(paragraph) { mutableStateOf<Pair<Int, Int>?>(null) }
-    // Parmak kalktıktan sonra seçim tutamaklarıyla duruyor mu. Eskiden
-    // parmak kalkar kalkmaz kutu açılıyordu; seçimi düzeltmenin tek yolu
-    // parmağı hiç kaldırmadan, metni parmağın altında görmeden sürüklemekti.
-    var handles by remember(paragraph) { mutableStateOf(false) }
-    var draggingHandle by remember(paragraph) { mutableStateOf<SelectionHandle?>(null) }
-    // Sürüklenen satır: parmak iki satırın arasında titreyince seçim her
-    // seferinde bir satır büyüyüp küçülüyordu (kelime kelime ilerlemek
-    // yerine satır, paragraf sonu sıçraması).
-    var dragLine by remember(paragraph) { mutableStateOf<Int?>(null) }
-    val owner = remember { Any() }
-    // Çift dokunuşta seçilen kelime hemen açılmıyor: üçüncü bir dokunuş
-    // gelirse cümlenin tamamı seçilecek. Bekleme olmadan üçüncü dokunuşa
-    // sıra gelmiyordu, çünkü ikinci dokunuşta renk kutusu açılıyordu.
-    var pendingWord by remember(paragraph) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var coords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    fun clearSelection() {
-        selection = null
-        anchor = null
-        handles = false
-        dragLine = null
-        if (ActiveSelection.owner === owner) ActiveSelection.owner = null
+    DisposableEffect(selection, index) {
+        selection.slots[index] = slot
+        onDispose { if (selection.slots[index] === slot) selection.slots.remove(index) }
+    }
+
+    val marks = selection.marks(colors).getOrNull(index).orEmpty()
+    val shown = selection.range
+    val part = shown?.partIn(index, paragraph.length)
+
+    fun publish() = onPreview(selection.text().takeIf { it.isNotBlank() })
+
+    fun confirm() {
+        val text = selection.text()
+        val context = selection.context()
+        selection.clear()
         onPreview(null)
+        if (text.isNotBlank()) onSelection(text, context)
     }
 
-    fun confirmSelection() {
-        val picked = selection
-        // Son kapı: seçim hangi yoldan kurulmuş olursa olsun kutuya yarım
-        // kelime gitmesin. Uçlar zaten kelime sınırındaysa bir şey değişmez.
-        val range = picked?.let { expandToWords(paragraph, it.first, it.last + 1) }
-        if (range != null && !range.isEmpty()) {
-            val text = paragraph.substring(range.first, range.last + 1)
-            if (text.isNotEmpty()) {
-                onSelection(text, contextAround(paragraph, range.first, range.last + 1))
-            }
-        }
-        clearSelection()
+    fun openMark(mark: MarkSpan<HighlightColor>) {
+        selection.clear()
+        onPreview(null)
+        val (joined, s, e) = docTextWithin(selection.texts, mark.whole)
+        onSelection(joined.substring(s, e), contextAround(joined, s, e))
     }
 
-    // Aynı anda tek seçim: başka paragrafta seçim başlayınca buradaki
-    // tutamaklar gidiyor. Önizlemeye dokunulmuyor, o artık yeni seçimin.
-    LaunchedEffect(ActiveSelection.owner) {
-        if (handles && ActiveSelection.owner !== owner) {
-            selection = null
-            anchor = null
-            handles = false
-        }
-    }
-    // Seçili paragraf kaydırılıp listeden çıkınca üstteki önizleme asılı kalmasın.
-    DisposableEffect(owner) {
-        onDispose {
-            if (ActiveSelection.owner === owner) {
-                ActiveSelection.owner = null
-                onPreview(null)
-            }
-        }
-    }
-
-    LaunchedEffect(pendingWord) {
-        val bounds = pendingWord ?: return@LaunchedEffect
+    LaunchedEffect(selection.pending) {
+        val waiting = selection.pending ?: return@LaunchedEffect
+        if (waiting.start.para != index) return@LaunchedEffect
         delay(TRIPLE_TAP_WINDOW_MS)
-        pendingWord = null
-        onSelection(
-            paragraph.substring(bounds.first, bounds.second),
-            contextAround(paragraph, bounds.first, bounds.second),
-        )
+        if (selection.pending == waiting) {
+            selection.pending = null
+            confirm()
+        }
     }
+
     val haptic = LocalHapticFeedback.current
     val selectionTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f)
     val handleColor = MaterialTheme.colorScheme.primary
-
-    // Sayfa koyu mu: metin rengi açıksa zemin koyudur.
     val onDarkPage = textColor.luminance() > 0.5f
 
-    val painted: AnnotatedString = remember(
-        paragraph,
-        colors,
-        selection,
-        selectionTint,
-        onDarkPage,
-    ) {
+    val painted: AnnotatedString = remember(paragraph, marks, part, selectionTint, onDarkPage) {
         buildAnnotatedString {
             append(paragraph)
-
             italic.spans.forEach { span ->
                 addStyle(SpanStyle(fontStyle = FontStyle.Italic), span.first, span.last + 1)
             }
-
-            // Önce çok kelimeli işaretlemeler: metinde geçtiği her yeri boya.
-            colors.forEach { (text, color) ->
-                if (!text.contains(' ')) return@forEach
-                var index = paragraph.indexOf(text, ignoreCase = true)
-                while (index >= 0) {
-                    addStyle(
-                        SpanStyle(background = paintOf(color, onDarkPage)),
-                        index,
-                        index + text.length,
-                    )
-                    index = paragraph.indexOf(text, index + text.length, ignoreCase = true)
-                }
+            // Uzun işaret altta, kısa olan üstte: dokununca açılan da o.
+            marks.forEach { mark ->
+                addStyle(
+                    SpanStyle(background = paintOf(mark.value, onDarkPage)),
+                    mark.range.first,
+                    mark.range.last + 1,
+                )
             }
-
-            // Sonra tek kelimeler.
-            forEachWord(paragraph) { rawStart, rawEnd ->
-                val bounds = trimBounds(paragraph, rawStart, rawEnd) ?: return@forEachWord
-                val word = paragraph.substring(bounds.first, bounds.second).lowercase()
-                colors[word]?.let { color ->
-                    addStyle(
-                        SpanStyle(background = paintOf(color, onDarkPage)),
-                        bounds.first,
-                        bounds.second,
-                    )
-                }
-            }
-
-            // En üstte, sürüklenirken görünen seçim.
-            selection?.let { range ->
-                addStyle(SpanStyle(background = selectionTint), range.first, range.last + 1)
-            }
+            part?.let { addStyle(SpanStyle(background = selectionTint), it.first, it.last + 1) }
         }
     }
 
-    // Seçilen metni ekranın üstündeki şeride bildiriyoruz. Paragrafın içine
-    // koymak metni aşağı itiyor ve okuduğun yer sürüklerken oynuyordu.
-    LaunchedEffect(selection) {
-        // Yalnız dolu seçimi bildiriyoruz: kaydırırken görünüme giren her
-        // paragraf boş bildirseydi başkasının seçimini silerdi. Temizleme
-        // parmağın kalktığı yerde yapılıyor.
-        selection?.let { onPreview(paragraph.substring(it.first, it.last + 1)) }
+    // Bu paragraf tutamaklardan birini taşıyor mu.
+    val holdsStart = selection.handles && shown != null && shown.start.para == index
+    val holdsEnd = selection.handles && shown != null && shown.end.para == index
+
+    fun offsetAt(position: Offset): Int? = layout?.getOffsetForPosition(position)
+
+    /** Parmağın gösterdiği yer, hangi paragrafta olursa olsun. */
+    fun locate(local: Offset): DocPos? {
+        val own = coords ?: return null
+        if (!own.isAttached) return null
+        return selection.locate(own.localToRoot(local))
     }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = painted,
             color = textColor,
-            // Okuma metni temadan değil okuma tipinden: bodyLarge artık
-            // arayüzün Manrope'u ve kitabın serif kalması gerekiyor.
             style = MerkezReadingType.body(fontSizeSp.sp),
-            onTextLayout = { layout = it },
+            onTextLayout = {
+                layout = it
+                slot.layout = it
+            },
             modifier = Modifier
                 .fillMaxWidth()
-                // Dokunma bölgesi: solda geri, sağda ileri, ortada arayüz.
-                // onLongPress boş bırakılıyor ki uzun basıp seçim yaparken
-                // parmak kalkınca ayrıca "dokunuş" sayılmasın.
-                .pointerInput(paragraph, colors) {
+                .onGloballyPositioned {
+                    coords = it
+                    slot.coords = it
+                }
+                .pointerInput(selection, index, colors) {
                     detectTapGestures(
                         onLongPress = {},
-                        // Çift dokunuş kelimeyi, üçüncü dokunuş cümleyi
-                        // seçiyor. Uzun basıp sürüklemek hâlâ serbest seçim
-                        // için duruyor ama tek kelime ya da tam cümle için
-                        // uğraştırıyordu.
                         onDoubleTap = { position ->
-                            if (handles) clearSelection()
-                            val result = layout ?: return@detectTapGestures
-                            val offset = result.getOffsetForPosition(position)
-                            pendingWord = wordBoundsAt(paragraph, offset)
+                            if (selection.handles) {
+                                selection.clear()
+                                onPreview(null)
+                            }
+                            val offset = offsetAt(position) ?: return@detectTapGestures
+                            val word = wordAt(paragraph, offset) ?: return@detectTapGestures
+                            // Bekleme süresince kelime boyalı: dokunuşun
+                            // yakalandığı görünsün.
+                            selection.select(DocPos(index, word.first), DocPos(index, word.last + 1))
+                            selection.pending = selection.words
+                            publish()
                         },
                         onTap = { position ->
-                            // Başka paragrafta tutamaklı bir seçim varsa bu
-                            // dokunuş onu bırakmak içindir, arayüzü açıp
-                            // kapatmak için değil.
-                            val other = ActiveSelection.owner
-                            if (other != null && other !== owner) {
-                                ActiveSelection.owner = null
-                                onPreview(null)
-                                return@detectTapGestures
-                            }
-                            // Tutamaklı seçimde: seçimin üstüne dokunmak kutuyu
-                            // açar, başka yere dokunmak seçimi bırakır.
-                            if (handles) {
-                                val range = selection
-                                val offset = layout?.getOffsetForPosition(position)
-                                if (range != null && offset != null && offset in range.first..range.last + 1) {
-                                    confirmSelection()
+                            val offset = offsetAt(position) ?: return@detectTapGestures
+                            if (selection.handles) {
+                                // Seçimin üstüne dokunmak kutuyu açar, başka
+                                // yere dokunmak seçimi bırakır.
+                                val mine = selection.range?.partIn(index, paragraph.length)
+                                if (mine != null && offset in mine.first..mine.last + 1) {
+                                    confirm()
                                 } else {
-                                    clearSelection()
+                                    selection.clear()
+                                    onPreview(null)
                                 }
                                 return@detectTapGestures
                             }
-                            val offset = layout?.getOffsetForPosition(position)
-                            // Çift dokunuşun ardından gelen dokunuş üçüncüdür:
-                            // bekleyen kelime seçimi iptal edilip cümlenin
-                            // tamamı seçiliyor.
-                            if (pendingWord != null && offset != null) {
-                                pendingWord = null
-                                val bounds = sentenceBoundsAt(paragraph, offset)
-                                if (bounds != null) {
-                                    onSelection(
-                                        paragraph.substring(bounds.first, bounds.second).trim(),
-                                        paragraph,
-                                    )
-                                    return@detectTapGestures
-                                }
-                            }
-                            // İşaretli bir kelimeye dokunmak renk kutusunu
-                            // açsın: işareti kaldırmanın tek yolu oydu ama
-                            // dokunuş arayüzü açıp kapatmakla harcanıyordu.
-                            val marked = layout?.let {
-                                markedAt(paragraph, colors, it.getOffsetForPosition(position))
-                            }
-                            if (marked != null) {
-                                onSelection(
-                                    marked.text,
-                                    contextAround(paragraph, marked.start, marked.end),
-                                )
-                            } else {
-                                onZoneTap(position.x / size.width.toFloat())
-                            }
+                            if (selection.pending != null) return@detectTapGestures
+                            val mark = markAt(marks, offset)
+                            if (mark != null) openMark(mark) else onZoneTap(position.x / size.width.toFloat())
                         },
                     )
                 }
-                // Uzun bas + sürükle: birden çok kelime seçilebiliyor. Sarı ile
-                // altı çizilecek yerler genelde tek kelime değil.
-                .pointerInput(paragraph) {
+                .pointerInput(selection, index) {
+                    var startOffset = 0
+                    var moved = false
                     detectDragGesturesAfterLongPress(
                         onDragStart = { position ->
-                            // Tutamağı tutup bekleyen parmak yeni bir seçim başlatmasın.
-                            if (draggingHandle != null) return@detectDragGesturesAfterLongPress
+                            if (selection.draggingHandle != null) return@detectDragGesturesAfterLongPress
                             val result = layout ?: return@detectDragGesturesAfterLongPress
                             val offset = result.getOffsetForPosition(position)
-                            val bounds = wordBoundsAt(paragraph, offset)
+                            // Tırnağa ya da paranteze uzun basmak da en yakın
+                            // kelimeyi seçsin; eskiden hiçbir şey olmuyordu.
+                            val word = wordNear(paragraph, offset, preferNext = true)
                                 ?: return@detectDragGesturesAfterLongPress
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            handles = false
-                            ActiveSelection.owner = owner
-                            anchor = bounds
-                            dragLine = result.getLineForOffset(bounds.first)
-                            selection = bounds.first until bounds.second
+                            selection.pending = null
+                            selection.handles = false
+                            startOffset = offset
+                            moved = false
+                            val anchor = DocRange(DocPos(index, word.first), DocPos(index, word.last + 1))
+                            selection.anchor = anchor
+                            selection.dragLine = index to result.getLineForOffset(word.first)
+                            selection.select(anchor.start, anchor.end)
+                            publish()
                         },
                         onDrag = { change, _ ->
-                            val result = layout ?: return@detectDragGesturesAfterLongPress
-                            val start = anchor ?: return@detectDragGesturesAfterLongPress
-                            val (offset, line) = stickyOffset(result, change.position, dragLine)
-                            dragLine = line
-                            // Boşluğa ya da noktalamaya denk gelince seçim
-                            // olduğu yerde donmasın: ileri giderken önceki,
+                            val anchor = selection.anchor ?: return@detectDragGesturesAfterLongPress
+                            val pos = locate(change.position) ?: return@detectDragGesturesAfterLongPress
+                            val text = selection.texts.getOrNull(pos.para) ?: return@detectDragGesturesAfterLongPress
+                            // Boşluğa denk gelince: ileri giderken önceki,
                             // geri giderken sonraki kelimeye tutunuyor.
-                            val bounds = wordNear(paragraph, offset, preferNext = offset < start.first)
+                            val word = wordNear(text, pos.offset, preferNext = pos < anchor.start)
                                 ?: return@detectDragGesturesAfterLongPress
-                            selection = minOf(start.first, bounds.first) until
-                                maxOf(start.second, bounds.second)
+                            val from = DocPos(pos.para, word.first)
+                            val to = DocPos(pos.para, word.last + 1)
+                            val before = selection.words
+                            selection.select(minOf(anchor.start, from), maxOf(anchor.end, to))
+                            if (selection.words != before) {
+                                moved = true
+                                publish()
+                            }
                         },
                         onDragEnd = {
-                            val start = anchor ?: return@detectDragGesturesAfterLongPress
-                            anchor = null
-                            dragLine = null
-                            val range = selection
-                            if (range == null || range.isEmpty()) {
-                                clearSelection()
-                            } else if (range.first == start.first && range.last + 1 == start.second) {
-                                // Tek kelimeye uzun basıp bırakmak en sık yol;
-                                // eskisi gibi kutu hemen açılıyor.
-                                confirmSelection()
-                            } else {
-                                // Birden çok kelime: seçim tutamaklarıyla kalıyor,
-                                // kelime kelime düzeltilip üstüne dokununca açılıyor.
-                                handles = true
-                                ActiveSelection.owner = owner
+                            val anchor = selection.anchor ?: return@detectDragGesturesAfterLongPress
+                            selection.anchor = null
+                            selection.dragLine = null
+                            val words = selection.words
+                            when {
+                                words == null -> {
+                                    selection.clear()
+                                    onPreview(null)
+                                }
+                                words == anchor -> {
+                                    // Tek kelimeye uzun basıp bırakmak: işaretli
+                                    // bir yerdeyse o işaret açılsın (rengi
+                                    // değişsin, kaldırılabilsin), değilse kelime.
+                                    val mark = if (!moved) markAt(marks, startOffset) else null
+                                    if (mark != null) openMark(mark) else confirm()
+                                }
+                                else -> {
+                                    // Birden çok kelime: seçim tutamaklarıyla
+                                    // kalıyor, düzeltilip onaylanıyor.
+                                    selection.handles = true
+                                }
                             }
                         },
                         onDragCancel = {
-                            if (anchor != null) clearSelection()
+                            if (selection.anchor != null) {
+                                selection.clear()
+                                onPreview(null)
+                            }
                         },
                     )
                 }
-                // Tutamak sürükleme. Zincirin en içinde: dokunuş önce buraya
-                // geliyor, tutamağa denk gelirse tüketiliyor ve dokunma /
-                // uzun basma algılayıcıları onu görmüyor.
-                .pointerInput(paragraph) {
+                // Tutamak sürükleme ve üçüncü dokunuş. Zincirin en içinde:
+                // dokunuş önce buraya geliyor, tüketilirse diğer algılayıcılar
+                // onu görmüyor.
+                .pointerInput(selection, index) {
                     val reach = HANDLE_TOUCH.toPx()
                     val radius = HANDLE_RADIUS.toPx()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (!handles) return@awaitEachGesture
+                        // Çift dokunuşun ardından inen parmak üçüncü dokunuştur:
+                        // cümle seçiliyor.
+                        if (selection.pending != null && !selection.handles) {
+                            val result = layout ?: return@awaitEachGesture
+                            down.consume()
+                            selection.pending = null
+                            val bounds = sentenceBoundsAt(paragraph, result.getOffsetForPosition(down.position))
+                            if (bounds != null) {
+                                selection.select(DocPos(index, bounds.first), DocPos(index, bounds.second))
+                            }
+                            confirm()
+                            return@awaitEachGesture
+                        }
+                        if (!selection.handles) return@awaitEachGesture
                         val result = layout ?: return@awaitEachGesture
-                        val range = selection ?: return@awaitEachGesture
-                        val which = handleAt(result, range, down.position, radius, reach)
-                            ?: return@awaitEachGesture
+                        val range = selection.range?.partIn(index, paragraph.length) ?: return@awaitEachGesture
+                        val now = selection.range ?: return@awaitEachGesture
+                        val which = handleAt(
+                            result, range, down.position, radius, reach, size.width.toFloat(),
+                            hasStart = now.start.para == index, hasEnd = now.end.para == index,
+                        ) ?: return@awaitEachGesture
                         down.consume()
-                        draggingHandle = which
-                        // Parmak tutamakta, yani metnin altında; seçim ucunu
-                        // parmağın kendisi değil, tuttuğu yerin üstündeki satır
-                        // belirliyor ki okunan kelime parmağın altında kalmasın.
+                        selection.draggingHandle = which
+                        // Parmak tutamakta, metnin altında; ucu tuttuğu yerin
+                        // üstündeki satır belirliyor ki kelime görünür kalsın.
                         val grab = handleCursor(result, range, which) - down.position
-                        var line: Int? = result.getLineForOffset(
+                        selection.dragLine = index to result.getLineForOffset(
                             if (which == SelectionHandle.Start) range.first else range.last,
                         )
                         drag(down.id) { change ->
                             change.consume()
-                            val current = layout ?: return@drag
-                            val now = selection ?: return@drag
-                            val (offset, newLine) = stickyOffset(current, change.position + grab, line)
-                            line = newLine
-                            val moved = moveHandle(paragraph, now, which, offset)
-                            if (moved != now) {
+                            val pos = locate(change.position + grab) ?: return@drag
+                            if (selection.moveHandle(which, pos)) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selection = moved
+                                publish()
                             }
                         }
-                        draggingHandle = null
+                        selection.draggingHandle = null
+                        selection.dragLine = null
                     }
                 }
                 .drawWithContent {
                     drawContent()
-                    val result = layout
-                    val range = selection
-                    if (handles && result != null && range != null) {
-                        val r = HANDLE_RADIUS.toPx()
-                        SelectionHandle.entries.forEach { which ->
-                            val tip = handleTip(result, range, which)
-                            val center = handleCenter(tip, which, r)
-                            // Android'in damla tutamağı: daire + imlece bakan sivri köşe.
-                            drawCircle(handleColor, r, center)
-                            drawRect(
-                                handleColor,
-                                topLeft = Offset(minOf(tip.x, center.x), tip.y),
-                                size = Size(r, r),
-                            )
-                        }
+                    val result = layout ?: return@drawWithContent
+                    val range = part ?: return@drawWithContent
+                    val r = HANDLE_RADIUS.toPx()
+                    SelectionHandle.entries.forEach { which ->
+                        if (which == SelectionHandle.Start && !holdsStart) return@forEach
+                        if (which == SelectionHandle.End && !holdsEnd) return@forEach
+                        val tip = handleTip(result, range, which)
+                        val center = handleCenter(result, range, which, r, size.width)
+                        drawCircle(handleColor, r, center)
+                        drawRect(
+                            handleColor,
+                            topLeft = Offset(minOf(tip.x, center.x), tip.y),
+                            size = Size(kotlin.math.abs(center.x - tip.x).coerceAtLeast(1f), r),
+                        )
                     }
                 }
-                // Son satırın tutamağı paragrafın dışına taşmasın: taşan kısım
-                // alttaki paragrafın dokunuşu sayılıyordu.
-                .padding(bottom = if (handles) HANDLE_RADIUS * 2 else 0.dp),
+                // Tutamak paragrafın dışına taşmasın: taşan kısım alttaki
+                // paragrafın dokunuşu sayılıyordu.
+                .padding(bottom = if (holdsStart || holdsEnd) HANDLE_RADIUS * 2 else 0.dp),
         )
 
-        // Seçimi açan düğme. Seçimin üstüne dokunmak da açıyor ama bunu
-        // bilmeyen biri için tek görünür yol bu.
+        // Seçimi açan düğme, seçimin bittiği paragrafta.
         val result = layout
-        val range = selection
-        if (handles && draggingHandle == null && result != null && range != null) {
+        if (holdsEnd && selection.draggingHandle == null && result != null && part != null) {
             val gap = with(LocalDensity.current) { MerkezSpacing.sm.roundToPx() }
             val below = with(LocalDensity.current) { (HANDLE_RADIUS * 2).roundToPx() }
-            val startTip = handleTip(result, range, SelectionHandle.Start)
-            val endTip = handleTip(result, range, SelectionHandle.End)
-            val firstLine = result.getLineForOffset(range.first)
-            val lastLine = result.getLineForOffset(range.last)
+            val startTip = handleTip(result, part, SelectionHandle.Start)
+            val endTip = handleTip(result, part, SelectionHandle.End)
+            val firstLine = result.getLineForOffset(part.first)
+            val lastLine = result.getLineForOffset(part.last)
             Popup(
                 popupPositionProvider = SelectionToolbarPosition(
                     top = result.getLineTop(firstLine).toInt(),
@@ -472,7 +415,7 @@ fun HighlightableParagraph(
                     centerX = if (firstLine == lastLine) {
                         ((startTip.x + endTip.x) / 2f).toInt()
                     } else {
-                        startTip.x.toInt()
+                        endTip.x.toInt()
                     },
                     gap = gap,
                 ),
@@ -485,7 +428,7 @@ fun HighlightableParagraph(
                     shadowElevation = 3.dp,
                 ) {
                     TextButton(
-                        onClick = { confirmSelection() },
+                        onClick = { confirm() },
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                         ),
@@ -499,18 +442,7 @@ fun HighlightableParagraph(
 }
 
 /** Seçimin iki ucu. */
-private enum class SelectionHandle { Start, End }
-
-/**
- * Tutamaklı seçimin sahibi olan paragraf.
- *
- * Her paragraf kendi metnini çiziyor; ortak bir yer olmadan bir paragrafta
- * seçim varken başkasına dokunmak onu bırakmıyor, ekranda iki seçim
- * kalabiliyordu. Okuyucu ekranı aynı anda tek olduğu için tek değer yetiyor.
- */
-private object ActiveSelection {
-    var owner by mutableStateOf<Any?>(null)
-}
+internal enum class SelectionHandle { Start, End }
 
 /** Tutamağın daire yarıçapı; Android'in kendi tutamağına yakın. */
 private val HANDLE_RADIUS = 11.dp
@@ -521,68 +453,22 @@ private val HANDLE_TOUCH = 28.dp
 /**
  * Parmağın gösterdiği karakter konumu, satır titremesine karşı yapışkan.
  *
- * Parmak bir satırdayken yarım satır öteye geçmeden komşu satıra
- * atlanmıyor. Eskiden her piksel kayması doğrudan satıra çevriliyordu:
- * parmağın değdiği nokta iki satırın sınırında gidip gelince seçim
- * kelime kelime değil satır satır sıçrıyordu.
+ * Parmak bir satırdayken çeyrek satır öteye geçmeden komşu satıra
+ * atlanmıyor. Yarım satırdı: parmak alttaki satırın tam üstündeyken bile
+ * x eski satıra uygulanıyor, seçim başka bir kelimede bitiyordu.
  */
-private fun stickyOffset(layout: TextLayoutResult, position: Offset, currentLine: Int?): Pair<Int, Int> {
+internal fun stickyOffset(layout: TextLayoutResult, position: Offset, currentLine: Int?): Pair<Int, Int> {
     var line = layout.getLineForVerticalPosition(position.y)
-    if (currentLine != null && line != currentLine && currentLine < layout.lineCount) {
+    if (currentLine != null && line != currentLine && currentLine < layout.lineCount &&
+        kotlin.math.abs(line - currentLine) == 1
+    ) {
         val top = layout.getLineTop(currentLine)
         val bottom = layout.getLineBottom(currentLine)
-        val slack = (bottom - top) * 0.5f
-        if (position.y in (top - slack)..(bottom + slack)) line = currentLine
+        val slack = (bottom - top) * 0.25f
+        if (position.y > top - slack && position.y < bottom + slack) line = currentLine
     }
     val y = (layout.getLineTop(line) + layout.getLineBottom(line)) / 2f
     return layout.getOffsetForPosition(Offset(position.x, y)) to line
-}
-
-/**
- * Konumdaki kelime; boşluk ya da noktalamaysa en yakın kelime.
- *
- * [wordBoundsAt] boşlukta null dönüyor; sürüklerken bu, seçimin parmak
- * kelime arasından geçerken takılıp kalması demekti.
- */
-private fun wordNear(text: String, offset: Int, preferNext: Boolean): Pair<Int, Int>? {
-    wordBoundsAt(text, offset)?.let { return it }
-    if (text.isEmpty()) return null
-    val from = offset.coerceIn(0, text.length - 1)
-    val forward = (from until text.length).firstOrNull { isWordCore(text[it]) }
-    val backward = (from downTo 0).firstOrNull { isWordCore(text[it]) }
-    val pick = if (preferNext) forward ?: backward else backward ?: forward
-    return pick?.let { wordBoundsAt(text, it) }
-}
-
-/**
- * Tutamak [offset]'e çekilince yeni seçim; uçlar kelime sınırına oturur.
- *
- * Uçlar birbirini geçemiyor: en az bir kelime seçili kalıyor. Android de
- * aynısını yapıyor, boş seçim bir şey ifade etmiyor.
- */
-private fun moveHandle(text: String, range: IntRange, which: SelectionHandle, offset: Int): IntRange {
-    val start = range.first
-    val end = range.last + 1
-    return when (which) {
-        SelectionHandle.Start -> {
-            val word = wordNear(text, offset, preferNext = true) ?: return range
-            val newStart = if (word.first < end) {
-                word.first
-            } else {
-                wordNear(text, end - 1, preferNext = false)?.first ?: start
-            }
-            newStart until end
-        }
-        SelectionHandle.End -> {
-            val word = wordNear(text, offset, preferNext = false) ?: return range
-            val newEnd = if (word.second > start) {
-                word.second
-            } else {
-                wordNear(text, start, preferNext = true)?.second ?: end
-            }
-            start until newEnd
-        }
-    }
 }
 
 /** Tutamağın sivri ucu: seçimin kenarında, satırın altında. */
@@ -598,12 +484,29 @@ private fun handleTip(layout: TextLayoutResult, range: IntRange, which: Selectio
     return Offset(x, layout.getLineBottom(layout.getLineForOffset(index)))
 }
 
-/** Dairenin merkezi: baş tutamak ucun soluna, son tutamak sağına sarkar. */
-private fun handleCenter(tip: Offset, which: SelectionHandle, radius: Float): Offset =
-    when (which) {
-        SelectionHandle.Start -> Offset(tip.x - radius, tip.y + radius)
-        SelectionHandle.End -> Offset(tip.x + radius, tip.y + radius)
-    }
+/**
+ * Dairenin merkezi: baş tutamak dışa (LTR'de sola), son tutamak dışa sarkar.
+ *
+ * Satır başındaki seçimde daire kenar boşluğuna düşüyor ve oraya gelen
+ * dokunuş paragrafa hiç ulaşmıyordu: tutamak tutulamıyordu. Daire artık
+ * paragrafın içine sığacak kadar içeri çekiliyor. Sağdan sola yazıda
+ * yönler de dönüyor.
+ */
+private fun handleCenter(
+    layout: TextLayoutResult,
+    range: IntRange,
+    which: SelectionHandle,
+    radius: Float,
+    width: Int,
+): Offset {
+    val tip = handleTip(layout, range, which)
+    val index = if (which == SelectionHandle.Start) range.first else range.last
+    val rtl = layout.getBidiRunDirection(index) == ResolvedTextDirection.Rtl
+    val outwardLeft = (which == SelectionHandle.Start) != rtl
+    val x = if (outwardLeft) tip.x - radius else tip.x + radius
+    val maxX = (width - radius).coerceAtLeast(radius)
+    return Offset(x.coerceIn(radius, maxX), tip.y + radius)
+}
 
 /** Tutamağın gösterdiği imleç: ucun x'i, satırın ortası. */
 private fun handleCursor(layout: TextLayoutResult, range: IntRange, which: SelectionHandle): Offset {
@@ -620,9 +523,13 @@ private fun handleAt(
     position: Offset,
     radius: Float,
     reach: Float,
+    width: Float,
+    hasStart: Boolean,
+    hasEnd: Boolean,
 ): SelectionHandle? =
     SelectionHandle.entries
-        .map { it to (handleCenter(handleTip(layout, range, it), it, radius) - position).getDistance() }
+        .filter { (it == SelectionHandle.Start && hasStart) || (it == SelectionHandle.End && hasEnd) }
+        .map { it to (handleCenter(layout, range, it, radius, width.toInt()) - position).getDistance() }
         .filter { it.second <= reach }
         .minByOrNull { it.second }
         ?.first
@@ -657,7 +564,7 @@ private data class SelectionToolbarPosition(
  * Cümle sonu ".", "!" ya da "?" — ama "Mr." gibi kısaltmalarda yanılmamak
  * için noktadan sonra boşluk arıyoruz.
  */
-private fun sentenceBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
+internal fun sentenceBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
     if (text.isEmpty()) return null
     val index = offset.coerceIn(0, text.length - 1)
     var start = index
@@ -676,36 +583,6 @@ private fun sentenceBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
     return if (end - start < 2) null else start to end
 }
 
-/** Paragraftaki bir işaretin metni ve yeri. */
-private data class MarkedSpan(val text: String, val start: Int, val end: Int)
-
-/**
- * Dokunulan yerde bir işaret var mı.
- *
- * Önce çok kelimeli işaretlere bakıyoruz — onlar tek kelimeyi de kapsıyor
- * olabilir — sonra tek kelimeye.
- */
-private fun markedAt(
-    paragraph: String,
-    colors: Map<String, HighlightColor>,
-    offset: Int,
-): MarkedSpan? {
-    colors.keys.filter { it.contains(' ') }.forEach { phrase ->
-        var index = paragraph.indexOf(phrase, ignoreCase = true)
-        while (index >= 0) {
-            val end = index + phrase.length
-            if (offset in index until end) {
-                return MarkedSpan(paragraph.substring(index, end), index, end)
-            }
-            index = paragraph.indexOf(phrase, end, ignoreCase = true)
-        }
-    }
-    val bounds = wordBoundsAt(paragraph, offset) ?: return null
-    val word = paragraph.substring(bounds.first, bounds.second)
-    if (word.lowercase() !in colors) return null
-    return MarkedSpan(word, bounds.first, bounds.second)
-}
-
 /**
  * Sürüklerken seçilen metnin önizlemesi.
  *
@@ -722,11 +599,12 @@ fun SelectionPreview(text: String, modifier: Modifier = Modifier) {
         contentColor = MaterialTheme.colorScheme.inverseOnSurface,
         shadowElevation = 3.dp,
     ) {
+        // Ortadan kısaltılıyor: seçimin nerede bittiği hep görünsün.
         Text(
-            text = text,
+            text = middleEllipsis(text),
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
-            maxLines = 3,
+            maxLines = 4,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
         )
@@ -776,11 +654,13 @@ fun ColorPickerDialog(
         // Seçilen metin okunan metnin parçası, o yüzden okuma tipiyle.
         // Uzun seçim (cümle) başlık boyunda pencereyi dolduruyordu.
         val long = request.word.length > 40
+        // Uzun seçim ortadan kısaltılıyor: iki ucu da görünsün, kullanıcı
+        // tam olarak seçimin başına ve sonuna bakıyor.
         Text(
-            text = request.word,
+            text = middleEllipsis(request.word),
             style = if (long) MerkezReadingType.body(17.sp) else MerkezReadingType.headword,
             color = colors.onSurface,
-            maxLines = if (long) 3 else 2,
+            maxLines = if (long) 4 else 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.semantics { heading() },
         )
@@ -918,52 +798,6 @@ fun ColorPickerDialog(
 // --- Metin yardımcıları (saf fonksiyonlar) ---
 
 
-/** [offset] konumundaki kelimenin [start, end) sınırları; kelime değilse null. */
-private fun wordBoundsAt(text: String, offset: Int): Pair<Int, Int>? {
-    if (text.isEmpty()) return null
-    var index = offset.coerceIn(0, text.length - 1)
-    if (!isWordChar(text[index])) {
-        // Kelimenin hemen sonrasına dokunulmuş olabilir.
-        if (index > 0 && isWordChar(text[index - 1])) index -= 1 else return null
-    }
-    var start = index
-    while (start > 0 && isWordChar(text[start - 1])) start--
-    var end = index + 1
-    while (end < text.length && isWordChar(text[end])) end++
-    return trimBounds(text, start, end)
-}
-
-/**
- * Kelimeye yapışan tırnak/tireyi sınırların dışında bırakır. Yalnızca uzunluk
- * kontrolünde kırpmak yetmiyordu: `'quiet'` içindeki kelime `quiet'` olarak
- * kaydedilip boyama eşleşmesini de bozuyordu.
- */
-private fun trimBounds(text: String, startIn: Int, endIn: Int): Pair<Int, Int>? {
-    var start = startIn
-    var end = endIn
-    while (start < end && !isWordCore(text[start])) start++
-    while (end > start && !isWordCore(text[end - 1])) end--
-    // Tek harfli kelimeler de kelimedir: "a" ve "I" hem kendi başlarına
-    // işaretlenebilmeli hem de bir seçimin başında ya da sonunda kalınca
-    // seçime girmeli. Eskiden iki harften kısası yok sayılıyordu ve
-    // "I owe you a favor" seçimi baştaki "I"yı dışarıda bırakıyordu.
-    return if (end <= start) null else start to end
-}
-
-/** Paragraf içinde her kelimeyi dolaşır. */
-private inline fun forEachWord(text: String, action: (start: Int, end: Int) -> Unit) {
-    var i = 0
-    while (i < text.length) {
-        if (isWordChar(text[i])) {
-            val start = i
-            while (i < text.length && isWordChar(text[i])) i++
-            action(start, i)
-        } else {
-            i++
-        }
-    }
-}
-
 /**
  * Kelimenin bağlamı.
  *
@@ -971,7 +805,7 @@ private inline fun forEachWord(text: String, action: (start: Int, end: Int) -> U
  * uzunsa kelimenin çevresinden [WINDOW_WORDS] kelimelik bir pencere alınır.
  * Uzun cümlelerin tamamını saklamak kartı okunmaz hâle getiriyordu.
  */
-private fun contextAround(text: String, wordStart: Int, wordEnd: Int): String {
+internal fun contextAround(text: String, wordStart: Int, wordEnd: Int): String {
     val enders = charArrayOf('.', '!', '?')
     var start = wordStart
     while (start > 0 && text[start - 1] !in enders) start--
@@ -1051,7 +885,7 @@ private fun paintOf(color: HighlightColor, onDarkPage: Boolean): Color =
     MerkezHighlight.mark(color, onDarkPage)
 
 /** Düz metin ve içindeki eğik yazı aralıkları. */
-private data class ItalicText(val text: String, val spans: List<IntRange>)
+internal data class ItalicText(val text: String, val spans: List<IntRange>)
 
 /**
  * `<i>…</i>` etiketlerini metinden çıkarır, yerlerini aralık olarak verir.
@@ -1063,7 +897,7 @@ private data class ItalicText(val text: String, val spans: List<IntRange>)
  *
  * Kitaplarda etiket geçmiyor: ilk `<` yoksa metin olduğu gibi dönüyor.
  */
-private fun extractItalics(raw: String): ItalicText {
+internal fun extractItalics(raw: String): ItalicText {
     if (!raw.contains('<')) return ItalicText(raw, emptyList())
     val out = StringBuilder(raw.length)
     val spans = mutableListOf<IntRange>()

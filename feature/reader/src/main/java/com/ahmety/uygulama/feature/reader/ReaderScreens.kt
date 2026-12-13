@@ -58,6 +58,8 @@ import com.ahmety.uygulama.core.ai.WorkBriefStore
 import com.ahmety.uygulama.core.database.repository.EntryRepository
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
+import com.ahmety.uygulama.core.designsystem.highlightKey
+import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
@@ -383,7 +385,8 @@ class ArticleViewModel @Inject constructor(
         _colors.value = marks()
             .mapNotNull { entry ->
                 val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
-                entry.title.lowercase() to color
+                // Katlama uzunluğu koruyor: "İ" içeren işaret de boyansın.
+                highlightKey(entry.title) to color
             }
             .toMap()
     }
@@ -471,6 +474,8 @@ fun ArticleRoute(
     }
 
     val paragraphs = remember(entry?.body) { entry?.body?.split("\n\n").orEmpty() }
+    // Makalenin tek seçimi: paragraflar arası seçim de buradan.
+    val selection = rememberReadingSelection(paragraphs)
     val site = entry?.source?.let { siteOf(it) }
 
     ReaderThemeProvider(theme) {
@@ -629,7 +634,8 @@ fun ArticleRoute(
                         }
                         items(paragraphs.size) { index ->
                             HighlightableParagraph(
-                                raw = paragraphs[index],
+                                index = index,
+                                selection = selection,
                                 colors = colors,
                                 textColor = theme.text,
                                 fontSizeSp = fontSize,
@@ -693,7 +699,7 @@ fun ArticleRoute(
         // Okuma temasının içinde: seçim kutusu ve kart da onu giyiyor.
         SelectionDialogs(
             request = pending,
-            current = pending?.let { colors[it.word.lowercase()] },
+            current = pending?.let { colors[highlightKey(it.word)] },
             lookup = viewModel.words,
             onPick = { color, keepContext ->
                 pending?.let { request ->

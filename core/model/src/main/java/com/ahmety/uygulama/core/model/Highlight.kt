@@ -29,14 +29,30 @@ fun penFor(text: String): HighlightColor =
  *
  * Biçim: `book:12;color=BLUE` veya `article:34;color=YELLOW`
  */
-/** Bir PDF işaretinin sayfası ve sayfadaki yeri (oran olarak). */
+/** Sayfada bir dikdörtgen (oran olarak). */
+data class PdfRect(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+    fun contains(x: Float, y: Float): Boolean = x in left..right && y in top..bottom
+    val area: Float get() = (right - left) * (bottom - top)
+}
+
+/**
+ * Bir PDF işaretinin sayfası ve sayfadaki yeri (oran olarak).
+ *
+ * [lines]: her satır için ayrı dikdörtgen. Eskiden tek bir çerçeve vardı;
+ * iki satırlık seçimde çerçeve ilk satırın başından başlıyor, seçilmeyen
+ * kelimeleri de boyuyor ve onlara dokununca bu işaret açılıyordu.
+ */
 data class PdfSpot(
     val page: Int,
     val left: Float,
     val top: Float,
     val right: Float,
     val bottom: Float,
-)
+    val lines: List<PdfRect> = listOf(PdfRect(left, top, right, bottom)),
+) {
+    fun contains(x: Float, y: Float): Boolean = lines.any { it.contains(x, y) }
+    val area: Float get() = lines.sumOf { it.area.toDouble() }.toFloat()
+}
 
 object HighlightRef {
 
@@ -133,6 +149,10 @@ object HighlightRef {
         bottom: Float,
     ): String = "$source;$SPOT_KEY=$page:$left,$top,$right,$bottom"
 
+    /** Satır satır dikdörtgenler: `yer=17:l,t,r,b|l,t,r,b`. */
+    fun encodeSpot(source: String, page: Int, lines: List<PdfRect>): String =
+        "$source;$SPOT_KEY=$page:" + lines.joinToString("|") { "${it.left},${it.top},${it.right},${it.bottom}" }
+
     /** Sayfa numarası ve dikdörtgen; işaret PDF'ten değilse null. */
     fun spot(source: String?): PdfSpot? {
         val raw = source?.substringAfter("$SPOT_KEY=", "")
@@ -140,10 +160,22 @@ object HighlightRef {
             ?.takeIf { it.isNotBlank() }
             ?: return null
         val page = raw.substringBefore(':').toIntOrNull() ?: return null
-        val parts = raw.substringAfter(':').split(',')
-        if (parts.size != 4) return null
-        val numbers = parts.map { it.toFloatOrNull() ?: return null }
-        return PdfSpot(page, numbers[0], numbers[1], numbers[2], numbers[3])
+        // Eski kayıtlarda tek dikdörtgen var; yenilerde "|" ile satırlar.
+        val lines = raw.substringAfter(':').split('|').map { rect ->
+            val parts = rect.split(',')
+            if (parts.size != 4) return null
+            val n = parts.map { it.toFloatOrNull() ?: return null }
+            PdfRect(n[0], n[1], n[2], n[3])
+        }
+        if (lines.isEmpty()) return null
+        return PdfSpot(
+            page,
+            lines.minOf { it.left },
+            lines.minOf { it.top },
+            lines.maxOf { it.right },
+            lines.maxOf { it.bottom },
+            lines,
+        )
     }
 
     private const val SPOT_KEY = "yer"

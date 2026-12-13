@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.ebook
 
+import com.ahmety.uygulama.core.designsystem.highlightKey
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -571,7 +572,9 @@ class BookReaderViewModel @Inject constructor(
     private suspend fun refreshHighlights() {
         val colors = repository.highlightsFor(bookId).mapNotNull { entry ->
             val color = HighlightRef.color(entry.source) ?: return@mapNotNull null
-            entry.title.lowercase() to color
+            // Katlama uzunluğu koruyor; lowercase() "İ"yi iki karaktere
+            // çevirip işareti hiç boyanmaz hâle getiriyordu.
+            highlightKey(entry.title) to color
         }.toMap()
         _state.value = _state.value.copy(highlightColors = colors)
     }

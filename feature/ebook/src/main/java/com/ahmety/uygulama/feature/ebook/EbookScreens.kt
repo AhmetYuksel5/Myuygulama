@@ -92,6 +92,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
+import com.ahmety.uygulama.core.designsystem.highlightKey
+import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
@@ -1072,6 +1074,13 @@ fun BookReaderRoute(
 
                 val unit = if (state.film) "Kısım" else "Bölüm"
                 val toggleChrome = { chromeVisible = !chromeVisible }
+                // Bölümün tek seçimi: iki paragrafa yayılan seçim de buradan.
+                // Resimler metin değil, seçimde atlanıyor.
+                val selectionTexts = remember(chapter) {
+                    chapter?.paragraphs.orEmpty().map { if (EpubParser.imagePath(it) != null) null else it }
+                }
+                val selection = rememberReadingSelection(selectionTexts)
+                LaunchedEffect(selection) { preview = null }
 
                 ReaderChrome(
                     visible = chromeVisible,
@@ -1097,8 +1106,11 @@ fun BookReaderRoute(
                             .fillMaxSize()
                             // Paragraf aralarına ve boşluklara denk gelen
                             // dokunuşlar da arayüzü açıp kapatsın.
-                            .pointerInput(state.chapterIndex) {
-                                detectTapGestures { toggleChrome() }
+                            .pointerInput(state.chapterIndex, selection) {
+                                // Seçim varken boşluğa dokunmak önce seçimi bırakır.
+                                detectTapGestures {
+                                    if (selection.clear()) preview = null else toggleChrome()
+                                }
                             },
                     ) {
                         // Arapça metin sağdan sola okunuyor: satırların hizası
@@ -1126,7 +1138,7 @@ fun BookReaderRoute(
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm),
                             ) {
-                                items(chapter?.paragraphs.orEmpty()) { paragraph ->
+                                itemsIndexed(chapter?.paragraphs.orEmpty()) { index, paragraph ->
                                     // Resimler de akışta bir "paragraf" olarak
                                     // duruyor; metnin arasına girdiği yerde
                                     // çiziliyorlar.
@@ -1139,7 +1151,8 @@ fun BookReaderRoute(
                                         )
                                     } else {
                                         HighlightableParagraph(
-                                            raw = paragraph,
+                                            index = index,
+                                            selection = selection,
                                             colors = state.highlightColors,
                                             textColor = MaterialTheme.colorScheme.onSurface,
                                             fontSizeSp = fontSize,
@@ -1225,7 +1238,7 @@ fun BookReaderRoute(
         // listesinde de aynısı. Okuma temasında açılsın diye tema veriliyor.
         SelectionDialogs(
             request = pending,
-            current = pending?.let { state.highlightColors[it.word.lowercase()] },
+            current = pending?.let { state.highlightColors[highlightKey(it.word)] },
             lookup = viewModel.words,
             onPick = { color, keepContext ->
                 pending?.let { request ->
