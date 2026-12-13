@@ -430,12 +430,12 @@ object MerkezHighlight {
 
     /**
      * Seçicideki kısa ad. Renk tek başına anlam taşımasın diye her noktanın
-     * yanında yazıyor; mavinin adı rengi değil işlevi, çünkü kullanıcı onu
-     * "bilmediğim kelime" diye kullanıyor.
+     * yanında yazıyor. Mavi bir süre "Bilmediğim" diye yazıldı; kullanıcı
+     * (2026-12-13) yalnız rengin adı olsun istedi.
      */
     fun shortLabel(c: HighlightColor): String = when (c) {
         HighlightColor.YELLOW -> "Sarı"
-        HighlightColor.BLUE -> "Bilmediğim"
+        HighlightColor.BLUE -> "Mavi"
         HighlightColor.GREEN -> "Yeşil"
         HighlightColor.RED -> "Kırmızı"
     }
