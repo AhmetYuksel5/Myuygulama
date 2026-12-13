@@ -58,5 +58,7 @@
 -keep class io.github.muntashirakon.** { *; }
 -keep class org.conscrypt.** { *; }
 -keep class com.android.org.conscrypt.** { *; }
-# BouncyCastle eşleştirme sertifikasını üretiyor; algoritmaları adla eşliyor.
--keep class org.bouncycastle.** { *; }
+# BouncyCastle yalnız eşleştirme sertifikasını üretiyor ve imzayı telefonun
+# kendi şifreleme sağlayıcısına bırakıyor (BC sağlayıcısı kayıtlı değil):
+# kitaplığın tamamını tutmak 7 MB kod demekti. R8 yalnız ulaşılan sınıfları
+# bırakıyor; algoritma adlarını eşleyen tablolar adla aranmadığı için güvenli.
