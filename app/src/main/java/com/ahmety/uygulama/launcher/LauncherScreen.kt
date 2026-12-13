@@ -640,7 +640,11 @@ private fun GestureEditorSheet(item: HomeItem, labelOf: (String) -> String, onDi
                     if (chosen == ActionKind.APP) scope.launch { pickerApps = loadPickerApps(context) }
                 }
             },
-            onDismiss = { if (kind == null) gesture = null },
+            // Pencere kapanış haberi seçimden ÖNCE geliyor (MerkezSheet önce
+            // kapatıp sonra seçimi bildiriyor). Hemen temizlenince seçilen tür
+            // kayboluyor, uygulama seçici / numara kutusu hiç açılmıyordu.
+            // Bir sonraki tura bırakılıyor: o zamana kadar seçim yerleşmiş oluyor.
+            onDismiss = { scope.launch { if (kind == null) gesture = null } },
         )
     }
     val k = kind
