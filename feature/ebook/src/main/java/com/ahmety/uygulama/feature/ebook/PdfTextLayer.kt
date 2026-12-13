@@ -6,6 +6,12 @@ import com.tom_roush.fontbox.ttf.TrueTypeFont
 import com.tom_roush.pdfbox.android.PDFBoxConfig
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.contentstream.operator.Operator
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColorN
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingColorSpace
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceCMYKColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceGrayColor
+import com.tom_roush.pdfbox.contentstream.operator.color.SetNonStrokingDeviceRGBColor
 import com.tom_roush.pdfbox.cos.COSBase
 import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
@@ -15,6 +21,7 @@ import com.tom_roush.pdfbox.pdmodel.font.FontMapping
 import com.tom_roush.pdfbox.pdmodel.font.FontMappers
 import com.tom_roush.pdfbox.pdmodel.font.PDCIDSystemInfo
 import com.tom_roush.pdfbox.pdmodel.font.PDFontDescriptor
+import com.tom_roush.pdfbox.pdmodel.graphics.state.RenderingMode
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
 import java.io.Closeable
@@ -159,6 +166,9 @@ internal class PdfTextLayer(
         closeDocument()
     }
 
+    /** Harfin rengi (ARGB, bilinmiyorsa null) ve sahte kalınlığı. */
+    private data class Ink(val color: Int?, val fakeBold: Boolean)
+
     /** Okumayı yarıda bırakmak için; PDFBox'ın IOException'ı geçiren yolları bozulmasın diye onun türünden. */
     private class Stopped : IOException()
 
@@ -177,6 +187,13 @@ internal class PdfTextLayer(
         private var right = -Float.MAX_VALUE
         private var bottom = -Float.MAX_VALUE
         private val sizes = ArrayList<Float>()
+        private val runs = ArrayList<PdfRun>()
+
+        /** Harfin çizildiği andaki rengi ve sahte kalınlığı; writeString harfleri sonra, toplu veriyor. */
+        private val inks = java.util.IdentityHashMap<TextPosition, Ink>()
+        private var lastColor: Any? = null
+        private var lastMode: RenderingMode? = null
+        private var lastInk = Ink(null, false)
         private var boldChars = 0
         private var chars = 0
         private var operators = 0
@@ -187,6 +204,14 @@ internal class PdfTextLayer(
             lineSeparator = "\n"
             suppressDuplicateOverlappingText = true
             addMoreFormatting = false
+            // PDFTextStripper renk işlemlerini dinlemiyor; yazının rengi
+            // (renkli başlık) metin görünümünde gösterilebilsin diye ekleniyor.
+            addOperator(SetNonStrokingColorSpace())
+            addOperator(SetNonStrokingColor())
+            addOperator(SetNonStrokingColorN())
+            addOperator(SetNonStrokingDeviceGrayColor())
+            addOperator(SetNonStrokingDeviceRGBColor())
+            addOperator(SetNonStrokingDeviceCMYKColor())
         }
 
         /** Harf sınırı aşıldı; okuma bir sonraki işlemde bırakılıyor. */
@@ -196,7 +221,31 @@ internal class PdfTextLayer(
             // Form içindeki hatayı PDFBox yutup devam ediyor ("Do"); bu yüzden
             // durma kararı her işlemde yeniden soruluyor, yalnız bir kez değil.
             if (overflow || (++operators and 31 == 0 && halt())) throw Stopped()
+            if (operator.name in COLOR_OPERATORS) {
+                // Okunamayan renk (bilinmeyen renk uzayı, desen) metni
+                // etkilemesin: renk bilinmiyor sayılıyor.
+                try {
+                    super.processOperator(operator, operands)
+                } catch (e: Exception) {
+                    if (e is Stopped) throw e
+                }
+                return
+            }
             super.processOperator(operator, operands)
+        }
+
+        /** O an çizilen yazının rengi ve kalın çizilip çizilmediği. */
+        private fun currentInk(): Ink {
+            val state = runCatching { graphicsState }.getOrNull() ?: return lastInk
+            val color = state.nonStrokingColor
+            val mode = runCatching { state.textState.renderingMode }.getOrNull()
+            if (color === lastColor && mode == lastMode) return lastInk
+            lastColor = color
+            lastMode = mode
+            val rgb = runCatching { color?.takeUnless { it.isPattern }?.toRGB() }.getOrNull()
+            // Doldurup kenarı da çizilen yazı: kalın yazı tipi olmayan PDF'te kalınlığın yolu.
+            lastInk = Ink(rgb?.let { it or (0xFF shl 24) }, mode == RenderingMode.FILL_STROKE)
+            return lastInk
         }
 
         override fun processTextPosition(text: TextPosition) {
@@ -206,14 +255,17 @@ internal class PdfTextLayer(
                 overflow = true
                 return
             }
+            inks[text] = currentInk()
             super.processTextPosition(text)
         }
 
         override fun writeString(text: String, textPositions: MutableList<TextPosition>) {
             if (totalChars > MAX_CHARS) return
             val logical = runCatching { logicalOrder(textPositions) }.getOrNull() ?: text
+            val start = this.text.length
             this.text.append(logical)
             totalChars += logical.length
+            runCatching { addRuns(start, logical, logical === text, textPositions) }
             textPositions.forEach { p ->
                 val pageWidth = p.pageWidth.takeIf { it > 0f } ?: return@forEach
                 val pageHeight = p.pageHeight.takeIf { it > 0f } ?: return@forEach
@@ -237,7 +289,66 @@ internal class PdfTextLayer(
                 chars++
                 val name = runCatching { p.font?.name }.getOrNull().orEmpty()
                 if (BOLD.containsMatchIn(name)) boldChars++
+                inks.remove(p)
             }
+        }
+
+        /**
+         * Yazılan parçanın görünüşü. Harfler parçanın metniyle birebir
+         * örtüşüyorsa harf harf; örtüşmüyorsa (sağdan sola yazı, açılan
+         * bağlı harf) bütün parça çoğunluğun görünüşüyle.
+         */
+        private fun addRuns(start: Int, written: String, inOrder: Boolean, positions: List<TextPosition>) {
+            if (positions.isEmpty() || written.isEmpty()) return
+            val styles = positions.map(::styleOf)
+            val units = positions.map { it.unicode.orEmpty() }
+            if (inOrder && units.sumOf { it.length } == written.length) {
+                var at = start
+                styles.forEachIndexed { i, style ->
+                    val length = units[i].length
+                    if (length > 0) addRun(at, at + length, style)
+                    at += length
+                }
+            } else {
+                val style = styles.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: return
+                addRun(start, start + written.length, style)
+            }
+        }
+
+        private fun addRun(start: Int, end: Int, style: PdfRunStyle) {
+            val last = runs.lastOrNull()
+            if (last != null && last.end == start && last.style == style) {
+                runs[runs.lastIndex] = last.copy(end = end)
+            } else {
+                runs += PdfRun(start, end, style)
+            }
+        }
+
+        private fun styleOf(p: TextPosition): PdfRunStyle {
+            val font = runCatching { p.font }.getOrNull()
+            val name = runCatching { font?.name }.getOrNull().orEmpty()
+            val descriptor = runCatching { font?.fontDescriptor }.getOrNull()
+            val ink = inks[p]
+            val size = glyphSize(
+                yScale = runCatching { p.yScale }.getOrDefault(Float.NaN),
+                heightDir = p.heightDir,
+                fontSizeInPt = p.fontSizeInPt,
+            ) ?: 0f
+            return PdfRunStyle(
+                size = roundedSize(size),
+                bold = isBold(
+                    name,
+                    runCatching { descriptor?.fontWeight }.getOrNull() ?: 0f,
+                    runCatching { descriptor?.isForceBold }.getOrNull() == true,
+                    ink?.fakeBold == true,
+                ),
+                italic = isItalic(
+                    name,
+                    runCatching { descriptor?.isItalic }.getOrNull() == true,
+                    runCatching { descriptor?.italicAngle }.getOrNull() ?: 0f,
+                ),
+                color = ink?.color,
+            )
         }
 
         override fun writeWordSeparator() {
@@ -265,6 +376,7 @@ internal class PdfTextLayer(
                         bottom = bottom.coerceIn(0f, 1f),
                         size = sizes.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] },
                         bold = boldChars * 2 > chars,
+                        runs = runs.filter { it.end <= raw.length }.toList(),
                     )
                 } else {
                     PdfLine(raw)
@@ -276,6 +388,7 @@ internal class PdfTextLayer(
             right = -Float.MAX_VALUE
             bottom = -Float.MAX_VALUE
             sizes.clear()
+            runs.clear()
             boldChars = 0
             chars = 0
         }
@@ -306,6 +419,29 @@ internal class PdfTextLayer(
         private const val MAX_CHARS = 120_000
 
         private val BOLD = Regex("bold|black|heavy|semibold|demi", RegexOption.IGNORE_CASE)
+        private val ITALIC = Regex("italic|oblique|kursiv", RegexOption.IGNORE_CASE)
+
+        private val COLOR_OPERATORS = setOf("cs", "sc", "scn", "g", "rg", "k")
+
+        /**
+         * Kalın mı: yazı tipinin adı ("Arial-BoldMT", "Minion-Semibold"),
+         * tanımındaki ağırlık (600 ve üstü), "hep kalın" bayrağı ya da
+         * doldurup kenarı da çizilerek kalınlaştırılmış yazı.
+         */
+        internal fun isBold(fontName: String, weight: Float, forceBold: Boolean, fakeBold: Boolean): Boolean =
+            BOLD.containsMatchIn(fontName) || weight >= 600f || forceBold || fakeBold
+
+        /** Eğik mi: adı ya da tanımı öyle diyor ya da harfler yatık. */
+        internal fun isItalic(fontName: String, flag: Boolean, angle: Float): Boolean =
+            ITALIC.containsMatchIn(fontName) || flag || (angle.isFinite() && kotlin.math.abs(angle) >= 5f)
+
+        /**
+         * Boy çeyrek puana yuvarlanıyor: aynı yazı tipinin harfleri ölçek
+         * hesabından küçük farklarla geliyor ve her fark ayrı bir parça
+         * açıyordu.
+         */
+        internal fun roundedSize(size: Float): Float =
+            if (size.isFinite() && size > 0f) kotlin.math.round(size * 4f) / 4f else 0f
 
         /**
          * Harfin sayfada göründüğü yazı boyu, puan olarak; bulunamazsa null.

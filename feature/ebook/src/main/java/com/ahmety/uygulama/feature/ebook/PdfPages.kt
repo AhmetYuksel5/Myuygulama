@@ -660,31 +660,34 @@ class PdfPages private constructor(
         if (index !in 0 until pageCount) return PdfPageText(emptyList())
         // Bozuk görünen metin yine de saklanıyor: yazı tanıma çalışmazsa
         // hiç yoktan iyi.
-        var garbled: List<String>? = null
+        var garbled: PdfPageText? = null
         if (textSupported) {
-            val paragraphs = pdfParagraphsOf(textLines(index), PdfLineSource.PLATFORM)
-            if (paragraphs.hasReadableText()) {
-                if (!looksGarbled(paragraphs)) return PdfPageText(paragraphs)
-                garbled = paragraphs
+            val page = PdfPageText.of(pdfPageOf(textLines(index), PdfLineSource.PLATFORM))
+            if (page.paragraphs.hasReadableText()) {
+                if (!looksGarbled(page.paragraphs)) return page
+                garbled = page
             }
         }
         val layer = textLayer
         if (layer != null && !layer.unusable) {
             val lines = layerCall(PAGE_WAIT_MS) { stop -> layer.lines(index, stop) }
             if (lines != null) {
-                val paragraphs = pdfParagraphsOf(lines, PdfLineSource.LAYER)
-                if (paragraphs.hasReadableText()) {
-                    if (!looksGarbled(paragraphs)) return PdfPageText(paragraphs)
-                    garbled = garbled ?: paragraphs
+                // Görünüş (boy, kalınlık, renk) okunurken bir şey ters giderse
+                // sayfa düz yazıyla gösteriliyor; metin aynı.
+                val page = runCatching { PdfPageText.of(pdfPageOf(lines, PdfLineSource.LAYER)) }
+                    .getOrElse { PdfPageText(pdfParagraphsOf(lines.map { it.copy(runs = emptyList()) }, PdfLineSource.LAYER)) }
+                if (page.paragraphs.hasReadableText()) {
+                    if (!looksGarbled(page.paragraphs)) return page
+                    garbled = garbled ?: page
                 }
             }
         }
         // Metin katmanı yok, boş ya da bozuk: taranmış sayfa gibi görüntüden okunuyor.
         val words = ocrWords(index).getOrElse {
-            return garbled?.let { PdfPageText(it) } ?: PdfPageText(emptyList(), failed = true)
+            return garbled ?: PdfPageText(emptyList(), failed = true)
         }
-        val recognized = pdfParagraphsOf(ocrLines(words), PdfLineSource.OCR)
-        return PdfPageText(if (recognized.hasReadableText() || garbled == null) recognized else garbled)
+        val recognized = PdfPageText.of(pdfPageOf(ocrLines(words), PdfLineSource.OCR))
+        return if (recognized.paragraphs.hasReadableText() || garbled == null) recognized else garbled
     }
 
     /**

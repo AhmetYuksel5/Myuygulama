@@ -33,6 +33,12 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.DocRange
@@ -196,6 +202,7 @@ internal fun PdfTextPages(
                     else -> PdfTextPage(
                         page = page,
                         paragraphs = shown.paragraphs,
+                        looks = shown.looks,
                         marks = state.textMarks,
                         selectedPage = selectedPage,
                         onSelectionChange = { active ->
@@ -220,6 +227,7 @@ internal fun PdfTextPages(
 private fun PdfTextPage(
     page: Int,
     paragraphs: List<String>,
+    looks: List<PdfParagraphLook>,
     marks: List<PdfTextMark>,
     selectedPage: Int?,
     onSelectionChange: (Boolean) -> Unit,
@@ -237,6 +245,20 @@ private fun PdfTextPage(
         if (selectedPage != page) selection.clear()
     }
     val pageMarks = remember(marks, page) { pdfTextMarksFor(marks, page) }
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val background = MaterialTheme.colorScheme.background.toArgb()
+    // Görünüş metnin üstüne yalnız bindiriliyor; seçimin metni ayıkladığı
+    // (altyazı etiketi) paragrafta konumlar tutmayacağı için düz kalıyor.
+    val styled = remember(paragraphs, looks, background, selection) {
+        paragraphs.indices.map { index ->
+            val look = looks.getOrNull(index)
+            if (look == null || selection.texts.getOrNull(index) != paragraphs[index]) {
+                emptyList()
+            } else {
+                pdfSpanStyles(look, background)
+            }
+        }
+    }
     // Seçim sayfa içinde kalıyor (her sayfanın kendi seçimi); parmak sayfanın
     // sonunu geçince seçim sayfanın son kelimesinde duruyor.
     Column(
@@ -244,21 +266,107 @@ private fun PdfTextPage(
         verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
     ) {
         paragraphs.indices.forEach { index ->
+            val heading = looks.getOrNull(index)?.heading ?: 0
             HighlightableParagraph(
                 index = index,
                 selection = selection,
                 colors = pageMarks.colors,
                 places = pageMarks.places,
                 placeColors = pageMarks.placeColors,
-                textColor = MaterialTheme.colorScheme.onSurface,
+                textColor = textColor,
                 fontSizeSp = fontSizeSp,
                 onZoneTap = { onToggleChrome() },
                 onSelection = { text, context -> onSelection(page, text, context, selection.lastPlace) },
                 onPreview = onPreview,
+                spanStyles = styled.getOrNull(index).orEmpty(),
+                sizeScale = headingScale(heading),
+                strong = heading > 0,
             )
         }
     }
 }
+
+/**
+ * Başlığın yazı boyu, okuyucunun seçtiği boyun katı olarak. PDF'teki
+ * gerçek oran kullanılmıyor: 40 puntoluk bölüm başlığı büyük yazıda
+ * ekrana sığmazdı; başlığın başlık olduğu belli olsun yeter.
+ */
+internal fun headingScale(heading: Int): Float = when (heading) {
+    1 -> 1.3f
+    2 -> 1.15f
+    else -> 1f
+}
+
+/** Paragrafın biçimli aralıkları, okuyucunun zemininde okunur renklerle. */
+internal fun pdfSpanStyles(look: PdfParagraphLook, background: Int): List<AnnotatedString.Range<SpanStyle>> =
+    look.spans.mapNotNull { span ->
+        val color = span.color?.let { readableInk(it, background) }
+        if (!span.bold && !span.italic && color == null) return@mapNotNull null
+        AnnotatedString.Range(
+            SpanStyle(
+                fontWeight = if (span.bold) FontWeight.SemiBold else null,
+                fontStyle = if (span.italic) FontStyle.Italic else null,
+                color = color?.let { Color(it) } ?: Color.Unspecified,
+            ),
+            span.start,
+            span.end,
+        )
+    }
+
+/**
+ * PDF'teki yazı rengi okuyucunun zemininde nasıl gösterilir; okuyucunun
+ * kendi yazı rengiyle gösterilecekse null.
+ *
+ * Siyah, beyaz ve gri tonları (renksiz) her zaman okuyucunun yazı rengine
+ * dönüyor: siyah yazılı PDF gece zemininde siyah kalırsa okunmaz. Renkli
+ * yazı (mavi başlık, kırmızı uyarı) rengini koruyor; zeminde okunmayacak
+ * kadar açık ya da koyuysa okunur olana dek koyulaştırılıyor ya da
+ * açılıyor.
+ */
+internal fun readableInk(color: Int, background: Int): Int? {
+    val r = color shr 16 and 0xFF
+    val g = color shr 8 and 0xFF
+    val b = color and 0xFF
+    val chroma = (maxOf(r, g, b) - minOf(r, g, b)) / 255f
+    if (chroma < MIN_CHROMA) return null
+    val ground = luminanceOf(background)
+    val toward = if (ground < 0.5f) 0xFFFFFF else 0x000000
+    var ink = color or OPAQUE
+    var step = 0
+    while (contrast(luminanceOf(ink), ground) < MIN_CONTRAST && step < 10) {
+        step++
+        ink = blend(color, toward, step / 10f)
+    }
+    return if (contrast(luminanceOf(ink), ground) >= MIN_CONTRAST) ink else null
+}
+
+private fun blend(color: Int, toward: Int, amount: Float): Int {
+    fun mix(shift: Int): Int {
+        val a = color shr shift and 0xFF
+        val b = toward shr shift and 0xFF
+        return (a + (b - a) * amount).roundToInt().coerceIn(0, 255) shl shift
+    }
+    return OPAQUE or mix(16) or mix(8) or mix(0)
+}
+
+/** Göreli parlaklık (WCAG). */
+internal fun luminanceOf(color: Int): Float {
+    fun channel(shift: Int): Float {
+        val c = (color shr shift and 0xFF) / 255f
+        return if (c <= 0.03928f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+    }
+    return 0.2126f * channel(16) + 0.7152f * channel(8) + 0.0722f * channel(0)
+}
+
+private fun contrast(a: Float, b: Float): Float = (maxOf(a, b) + 0.05f) / (minOf(a, b) + 0.05f)
+
+private const val OPAQUE = 0xFF shl 24
+
+/** Bundan az renkli yazı gri sayılıyor (okuyucunun yazı rengi). */
+private const val MIN_CHROMA = 0.15f
+
+/** Renkli yazının zeminle en az karşıtlığı (WCAG AA, gövde yazısı). */
+private const val MIN_CONTRAST = 4.5f
 
 /** Yere dönerken sayfanın yazısını bekleme süresi. */
 private const val RESTORE_WAIT_MS = 15_000L

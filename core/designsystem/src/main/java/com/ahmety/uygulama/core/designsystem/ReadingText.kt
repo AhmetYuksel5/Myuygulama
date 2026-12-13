@@ -68,6 +68,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.semantics.heading
@@ -142,6 +143,15 @@ fun HighlightableParagraph(
     onZoneTap: (Float) -> Unit = {},
     onSelection: (text: String, context: String) -> Unit,
     onPreview: (String?) -> Unit,
+    /**
+     * Metnin kendi görünüşü (PDF'teki kalın, eğik, renkli yerler); konumlar
+     * paragrafın metninde. Yalnız bindiriliyor: metin ve konumlar aynı kalıyor.
+     */
+    spanStyles: List<AnnotatedString.Range<SpanStyle>> = emptyList(),
+    /** Yazı boyunun katı (başlık büyük); okuyucunun seçtiği boya göre. */
+    sizeScale: Float = 1f,
+    /** Paragraf baştan sona kalın (başlık). */
+    strong: Boolean = false,
 ) {
     // Altyazıdan gelen `<i>` etiketleri ekranın durumunda bir kez
     // ayıklanıyor; konumlar hep etiketsiz metinde.
@@ -209,11 +219,17 @@ fun HighlightableParagraph(
     val handleColor = MaterialTheme.colorScheme.primary
     val onDarkPage = textColor.luminance() > 0.5f
 
-    val painted: AnnotatedString = remember(paragraph, marks, part, selectionTint, onDarkPage) {
+    val painted: AnnotatedString = remember(paragraph, marks, part, selectionTint, onDarkPage, spanStyles) {
         buildAnnotatedString {
             append(paragraph)
             italic.spans.forEach { span ->
                 addStyle(SpanStyle(fontStyle = FontStyle.Italic), span.first, span.last + 1)
+            }
+            // Metnin kendi görünüşü işaretlerin altında: işaretin zemini üstte kalsın.
+            spanStyles.forEach { range ->
+                val start = range.start.coerceIn(0, paragraph.length)
+                val end = range.end.coerceIn(start, paragraph.length)
+                if (end > start) addStyle(range.item, start, end)
             }
             // Uzun işaret altta, kısa olan üstte: dokununca açılan da o.
             marks.forEach { mark ->
@@ -246,7 +262,7 @@ fun HighlightableParagraph(
         Text(
             text = painted,
             color = textColor,
-            style = MerkezReadingType.body(fontSizeSp.sp),
+            style = readingStyle(fontSizeSp, sizeScale, strong),
             onTextLayout = {
                 layout = it
                 slot.layout = it
@@ -1094,4 +1110,15 @@ internal fun extractItalics(raw: String): ItalicText {
     }
     if (open in 0 until out.length) spans += open until out.length
     return ItalicText(out.toString(), spans)
+}
+
+/**
+ * Paragrafın yazı biçimi. Büyütülmüş paragraf (başlık) daha sık satır
+ * aralığıyla: gövdenin 1.6 katı aralık büyük yazıda başlığın satırlarını
+ * birbirinden koparıyordu.
+ */
+private fun readingStyle(fontSizeSp: Int, sizeScale: Float, strong: Boolean): TextStyle {
+    val size = (fontSizeSp * sizeScale.coerceIn(0.5f, 3f)).sp
+    val base = if (strong) MerkezReadingType.bodyStrong(size) else MerkezReadingType.body(size)
+    return if (sizeScale > 1f) base.copy(lineHeight = size * 1.35f) else base
 }
