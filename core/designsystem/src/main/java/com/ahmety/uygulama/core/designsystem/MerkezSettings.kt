@@ -2,6 +2,7 @@
 
 package com.ahmety.uygulama.core.designsystem
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -56,6 +57,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -105,6 +107,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -619,6 +622,7 @@ private fun RepeatButton(
     tonal: Boolean,
     onStep: () -> Unit,
     onRelease: () -> Unit,
+    size: Dp = MerkezSizes.touch,
 ) {
     val step by rememberUpdatedState(onStep)
     val release by rememberUpdatedState(onRelease)
@@ -632,7 +636,7 @@ private fun RepeatButton(
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .size(MerkezSizes.touch)
+            .size(size)
             .semantics {
                 role = Role.Button
                 this.contentDescription = contentDescription
@@ -698,6 +702,9 @@ private fun RepeatButton(
 /** Basılı tutmanın tekrara dönmesi için geçmesi gereken süre. */
 private const val HOLD_START_MS = 380L
 
+/** Sıkı kaydırıcı satırının yüksekliği; − / + düğmeleri de bu boyda. */
+private val COMPACT_SLIDER_ROW = 36.dp
+
 /** Tekrarın başlangıç ve en hızlı aralığı. */
 private const val HOLD_PERIOD_MS = 110L
 private const val HOLD_FASTEST_MS = 30L
@@ -755,8 +762,9 @@ fun SettingsSliderRow(
             .padding(
                 start = MerkezSpacing.md + if (dependent) MerkezSpacing.md else 0.dp,
                 end = MerkezSpacing.md,
-                top = MerkezSpacing.sm,
-                bottom = MerkezSpacing.xs,
+                // Sıkı satır (kullanıcı 2026-12-13: "gereksiz şekilde aşırı büyük").
+                top = MerkezSpacing.xs,
+                bottom = 2.dp,
             )
             .let { if (enabled) it else it.alphaDisabled() },
     ) {
@@ -790,7 +798,7 @@ fun SettingsSliderRow(
         if (preview != null) {
             Box(Modifier.fillMaxWidth().padding(top = MerkezSpacing.xs)) { preview() }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(COMPACT_SLIDER_ROW)) {
             // Uç adları ("Dar", "Geniş") altta ayrı satır olarak yer kaplıyordu
             // (kullanıcı 2026-12-10); − / + düğmelerinin adı oldular, anlam
             // sağ üstteki değer yazısından okunuyor.
@@ -799,9 +807,13 @@ fun SettingsSliderRow(
                 contentDescription = startLabel,
                 enabled = enabled && current > valueRange.start,
                 tonal = false,
+                size = COMPACT_SLIDER_ROW,
                 onStep = { change(snapValue(current - buttonStep, valueRange, step)) },
                 onRelease = { finished?.invoke() },
             )
+            // İnce iz ve küçük tutamak: hazır kaydırıcının kalın izi ve uzun
+            // tutamağı her satırı iki katı yüksek gösteriyordu.
+            val sliderInteraction = remember { MutableInteractionSource() }
             Slider(
                 value = value.coerceIn(valueRange.start, valueRange.endInclusive),
                 onValueChange = { change(snapValue(it, valueRange, step)) },
@@ -809,6 +821,22 @@ fun SettingsSliderRow(
                 steps = 0,
                 enabled = enabled,
                 onValueChangeFinished = { finished?.invoke() },
+                interactionSource = sliderInteraction,
+                thumb = {
+                    SliderDefaults.Thumb(
+                        interactionSource = sliderInteraction,
+                        enabled = enabled,
+                        thumbSize = DpSize(4.dp, 20.dp),
+                    )
+                },
+                track = { state ->
+                    SliderDefaults.Track(
+                        sliderState = state,
+                        enabled = enabled,
+                        thumbTrackGapSize = 3.dp,
+                        modifier = Modifier.height(6.dp),
+                    )
+                },
                 modifier = Modifier
                     .weight(1f)
                     .semantics { stateDescription = label },
@@ -818,6 +846,7 @@ fun SettingsSliderRow(
                 contentDescription = endLabel,
                 enabled = enabled && current < valueRange.endInclusive,
                 tonal = false,
+                size = COMPACT_SLIDER_ROW,
                 onStep = { change(snapValue(current + buttonStep, valueRange, step)) },
                 onRelease = { finished?.invoke() },
             )
@@ -991,11 +1020,11 @@ private fun StackedRow(
             .padding(
                 start = MerkezSpacing.md + if (dependent) MerkezSpacing.md else 0.dp,
                 end = MerkezSpacing.md,
-                top = MerkezSpacing.sm,
-                bottom = MerkezSpacing.sm,
+                top = MerkezSpacing.xs,
+                bottom = MerkezSpacing.xs,
             )
             .let { if (enabled) it else it.alphaDisabled() },
-        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+        verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
     ) {
         Column {
             Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
