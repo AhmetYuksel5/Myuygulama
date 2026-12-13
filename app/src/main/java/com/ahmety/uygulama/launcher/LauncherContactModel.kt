@@ -162,25 +162,42 @@ object WhatsAppRoute {
     /**
      * Denenecek adımlar, sırayla. Seçilen uygulama önce (satırı, yoksa
      * numarayla); seçilmemişse satırı olan uygulama, o da yoksa WhatsApp.
-     * Kişinin birden çok numarası varsa numarası tutan satır önde.
+     * Kişinin birden çok numarası varsa yalnız bu numaranın satırı numaradan
+     * önce gelir: başka numaranın satırı öne geçerse aynı kişinin iki
+     * numarasına açılan iki simge aynı sohbeti açıyordu. Başka numaranın
+     * satırı ancak en sonda, numarayla açılamazsa deneniyor.
      */
     fun plan(rows: List<DataRow>, number: String?, preferred: String?, installed: Collection<String>): List<Step> {
         val digits = PhoneNumbers.e164Digits(number)
         val known = listOf(WHATSAPP, BUSINESS).filter { it in installed }
         if (known.isEmpty()) return emptyList()
-        val firstWithRow = rows.firstNotNullOfOrNull { packageOf(it.mime)?.takeIf { p -> p in known } }
+        val usable = rows.filter { packageOf(it.mime) in known }
+        val own = usable.filter { fits(it.jid, digits) }
+        val firstWithRow = own.firstNotNullOfOrNull { packageOf(it.mime) }
         val lead = preferred?.takeIf { it in known } ?: firstWithRow ?: known.first()
         val order = listOf(lead) + known.filter { it != lead }
         val steps = ArrayList<Step>()
         order.forEach { pkg ->
-            rows.filter { packageOf(it.mime) == pkg }
+            // Numarası tutan satır, jid'i bilinmeyenden önce.
+            own.filter { packageOf(it.mime) == pkg }
                 .sortedByDescending { matches(it.jid, digits) }
                 .firstOrNull()
                 ?.let { steps += Step.Row(it.id, it.mime, pkg) }
             if (digits != null) steps += Step.Scheme(digits, pkg)
         }
+        order.forEach { pkg ->
+            (usable - own.toSet()).firstOrNull { packageOf(it.mime) == pkg }
+                ?.let { steps += Step.Row(it.id, it.mime, pkg) }
+        }
         return steps
     }
+
+    /**
+     * Satır bu numaraya ait sayılır mı: numara yoksa her satır; jid yoksa
+     * (başka numaraya ait olduğu kanıtlanamıyor) evet; varsa eşleşmeli.
+     */
+    private fun fits(jid: String?, digits: String?): Boolean =
+        digits == null || jid.isNullOrBlank() || matches(jid, digits)
 
     /** jid "905321112233@s.whatsapp.net": '@' öncesi numara. */
     private fun matches(jid: String?, digits: String?): Boolean {

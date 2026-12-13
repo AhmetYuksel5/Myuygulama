@@ -173,6 +173,28 @@ class ContactShortcutTest {
     }
 
     @Test
+    fun baskaNumaraninSatiriNumaradanSonra() {
+        val rows = listOf(WhatsAppRoute.DataRow(7, WhatsAppRoute.MIME_WHATSAPP, "905559998877@s.whatsapp.net"))
+        val plan = WhatsAppRoute.plan(rows, "05321112233", WhatsAppRoute.WHATSAPP, both)
+        assertEquals(
+            listOf(
+                WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP),
+                WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.BUSINESS),
+                WhatsAppRoute.Step.Row(7, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP),
+            ),
+            plan,
+        )
+        // Numara yoksa tek yol satır.
+        assertEquals(
+            listOf(WhatsAppRoute.Step.Row(7, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP)),
+            WhatsAppRoute.plan(rows, null, null, both),
+        )
+        // Başka numaranın Business satırı, seçim yokken Business'ı öne almıyor.
+        val biz = listOf(WhatsAppRoute.DataRow(8, WhatsAppRoute.MIME_BUSINESS, "905559998877@s.whatsapp.net"))
+        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP), WhatsAppRoute.plan(biz, "05321112233", null, both)[0])
+    }
+
+    @Test
     fun kurulMayanUygulamaninSatiriAtlaniyor() {
         val rows = listOf(WhatsAppRoute.DataRow(2, WhatsAppRoute.MIME_BUSINESS, null))
         val plan = WhatsAppRoute.plan(rows, "05321112233", WhatsAppRoute.BUSINESS, listOf(WhatsAppRoute.WHATSAPP))

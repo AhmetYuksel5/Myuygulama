@@ -17,11 +17,12 @@ class V17ContactIntentTest {
     }
 
     // Kişinin iki numarası: kısayol X (WhatsApp'ta değil), Y'nin satırı var.
-    @Test fun otherNumbersRowComesBeforeOwnNumberScheme() {
+    // Kendi numarasıyla açılış önce; Y'nin satırı ancak en sonda.
+    @Test fun ownNumberSchemeComesBeforeOtherNumbersRow() {
         val rowY = WhatsAppRoute.DataRow(7, WhatsAppRoute.MIME_WHATSAPP, "905559998877@s.whatsapp.net")
         val steps = WhatsAppRoute.plan(listOf(rowY), "05321112233", WhatsAppRoute.WHATSAPP, both)
-        println("V17 steps=" + steps)
-        assertTrue(steps.first() is WhatsAppRoute.Step.Row)
+        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP), steps.first())
+        assertTrue(steps.last() is WhatsAppRoute.Step.Row)
     }
 
     @Test fun codecRoundTripWeirdName() {
