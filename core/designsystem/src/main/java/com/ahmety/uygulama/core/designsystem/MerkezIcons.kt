@@ -528,6 +528,14 @@ object MerkezIcons {
     /** Kelime destesi: arkadan görünen ikinci kart. */
     val Cards: ImageVector by lazy { outlinedPath("MerkezCards", "M7 6.5H19.5V19.5H7ZM4.5 16.5V4H16") }
 
+    /** Widget: üç kare ve sağ üstte döndürülmüş kare; "Kartlar" kopyalaya benziyordu. */
+    val Widgets: ImageVector by lazy {
+        outlinedPath(
+            "MerkezWidgets",
+            "M4 4H10.5V10.5H4ZM4 13.5H10.5V20H4ZM13.5 13.5H20V20H13.5ZM16.75 3L20.75 7L16.75 11L12.75 7Z",
+        )
+    }
+
     /** Gönder: kâğıt uçak. */
     val Send: ImageVector by lazy { outlinedPath("MerkezSend", "M4 4.5L20.5 12L4 19.5L6.5 12ZM6.5 12H12") }
 
