@@ -83,6 +83,11 @@ internal fun HomeWidgetBox(
     val dropAt by rememberUpdatedState(onDropAt)
     // Kaldırış da güncel yer/boyutla hesaplansın; yoksa ilk çizimdeki köşe kullanılır, başka sayfaya bırakınca kayar.
     val liftNow by rememberUpdatedState(onLift)
+    // Algılayıcı yalnız widget değişince yeniden kuruluyor; boyutlandırmayı açan çağrı
+    // ilk çizimdeki yeri ve boyu tutuyordu. Büyütülmüş widget ikinci boyutlandırmada eski
+    // boyuna ve yerine dönüyordu (kullanıcı 2026-12-14).
+    val resizeNow by rememberUpdatedState(onResize)
+    val removeNow by rememberUpdatedState(onRemove)
     Box(
         Modifier
             .offset { IntOffset(left.dp.roundToPx() + drag.x.roundToInt(), top.dp.roundToPx() + drag.y.roundToInt()) }
@@ -111,7 +116,7 @@ internal fun HomeWidgetBox(
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                     } else {
                         // Basılı tutup bırakmak doğrudan çerçeveyi açıyor; Kaldır da orada.
-                        if (info != null) onResize() else onRemove()
+                        if (info != null) resizeNow() else removeNow()
                     }
                     onMoving(false)
                     lifted = false

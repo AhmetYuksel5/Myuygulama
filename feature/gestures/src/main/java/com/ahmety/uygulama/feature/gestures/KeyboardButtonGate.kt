@@ -12,7 +12,7 @@ package com.ahmety.uygulama.feature.gestures
  */
 internal object KeyboardButtonGate {
     /** Kapanma sonrası düğmelerin yeniden kurulmadığı süre. */
-    const val COOLDOWN_MS = 400L
+    const val COOLDOWN_MS = 700L
 
     /** Birkaç piksellik oynama (tema, gölge) kapanma sayılmasın. */
     const val SLACK_PX = 8
@@ -28,10 +28,17 @@ internal object KeyboardButtonGate {
         return keyboardTop > placedTop + SLACK_PX
     }
 
-    /** Son kapanmadan sonra ne kadar beklenmeli; 0 ise düğme kurulabilir. */
-    fun waitMs(now: Long, closedAt: Long): Long {
+    /**
+     * Son kapanmadan sonra ne kadar beklenmeli; 0 ise düğme kurulabilir.
+     * [animScale] telefonun animasyon hızı ayarı (Geliştirici seçenekleri,
+     * standart 1): klavyenin kayışı o oranda uzuyor. 0,5'te titreme yoktu,
+     * 1'de vardı (kullanıcı 2026-12-14: Samsung'da yok, Honor'da var); sabit
+     * bekleme kayış bitmeden doluyordu.
+     */
+    fun waitMs(now: Long, closedAt: Long, animScale: Float = 1f): Long {
         if (closedAt <= 0L) return 0L
-        val left = closedAt + COOLDOWN_MS - now
+        val cooldown = (COOLDOWN_MS * animScale.coerceIn(0.5f, 3f)).toLong()
+        val left = closedAt + cooldown - now
         return if (left > 0L) left else 0L
     }
 }

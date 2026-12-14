@@ -98,6 +98,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.AppPickerSheet
 import com.ahmety.uygulama.core.designsystem.Choice
@@ -230,27 +231,8 @@ fun LauncherScreen(homeTick: Int) {
             // Taşınan widget'ın gölgesi: sayfa dönünce widget kaynak sayfayla kayıp gidiyor,
             // parmağın altında boyu kadar bir dikdörtgen kalsın.
             var widgetGhost by remember { mutableStateOf<WidgetGhost?>(null) }
-            // Pager'ın ve Kaldır alanının kökteki yeri: parmak pager'a göre okunuyor, alan köke göre.
+            // Pager'ın kökteki yeri: parmak pager'a göre okunuyor.
             var pagerOrigin by remember { mutableStateOf(Offset.Zero) }
-            var zoneRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-            val inZone by remember {
-                derivedStateOf {
-                    val p = finger + pagerOrigin
-                    val r = zoneRect
-                    (dragging || widgetMoving) && RemoveZone.contains(p.x, p.y, r.left, r.top, r.right, r.bottom)
-                }
-            }
-            // Alan alt sıra simgelerinin üstünde: oraya taşınan simgenin parmağı da alandan
-            // geçiyor. Kaldırma ancak parmak alanda biraz durunca kuruluyor, geçip bırakmak taşıma.
-            var removeArmed by remember { mutableStateOf(false) }
-            LaunchedEffect(inZone) {
-                removeArmed = false
-                if (inZone) {
-                    delay(RemoveZone.ARM_MS)
-                    removeArmed = true
-                }
-            }
-            val overRemove = { removeArmed && inZone }
             LaunchedEffect(edgeDir) {
                 val dir = edgeDir
                 if (dir == 0) return@LaunchedEffect
@@ -298,7 +280,12 @@ fun LauncherScreen(homeTick: Int) {
             // kalsın, kartlarla üst üste binmesin. Lambda: her karede değişiyor, yeniden oluşturmasın.
             val arkaOran = { maxOf(drawerProgress.value, searchProgress.value) }
             val homeAlpha = { 1f - arkaOran() }
-            ArkaBulaniklik(arkaOran)
+            // Sağdaki sayfalara geçerken de duvar kâğıdı bulanıklaşıyor, parmağı izleyerek; ilk
+            // sayfa net (kullanıcı 2026-12-14: "sağ sekmeye geçince de blurlanmalı").
+            ArkaBulaniklik {
+                val sayfa = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
+                maxOf(arkaOran(), sayfa * SAYFA_BULANIKLIK)
+            }
             var drawerKind by remember { mutableStateOf(Layer.DRAWER) }
             HorizontalPager(
                 state = pager,
@@ -325,11 +312,14 @@ fun LauncherScreen(homeTick: Int) {
                                         continue
                                     }
                                     hiz.addPosition(c.uptimeMillis, c.position)
-                                    val p = ((c.position.x - pullX) * -pullDir / drawerTravel).coerceIn(0f, 1f)
+                                    // pullDir parmağın yönü (-1 sola, 1 sağa); yol o yönde pozitif.
+                                    // İşaret tersti, oran hep sıfıra kırpılıyor ve çekmece yana çekişle
+                                    // hiç açılmıyordu (kullanıcı 2026-12-14).
+                                    val p = ((c.position.x - pullX) * pullDir / drawerTravel).coerceIn(0f, 1f)
                                     if (c.pressed) {
                                         scope.launch { drawerProgress.snapTo(p) }
                                     } else {
-                                        val v = hiz.calculateVelocity().x * -pullDir
+                                        val v = hiz.calculateVelocity().x * pullDir
                                         val acilsin = v > drawerFlingPx || (p > 0.35f && v > -drawerFlingPx)
                                         pullDir = 0
                                         if (acilsin) layer = Layer.DRAWER
@@ -422,7 +412,6 @@ fun LauncherScreen(homeTick: Int) {
                     // Bırakılan simgenin sol üst köşesi, sayfa alanına göre (sayfalar aynı boyda).
                     ghostTopLeft = { area -> ghost?.let { finger - it.grab - area } },
                     onResizing = { resizingAny = it },
-                    overRemove = overRemove,
                     onWidgetMoving = {
                         widgetMoving = it
                         if (!it) {
@@ -436,9 +425,6 @@ fun LauncherScreen(homeTick: Int) {
                     // Kalkıştaki sayfa köşesine göre: kaynak sayfa kaydıkça kendi köşesi de kayıyor.
                     widgetGhostTopLeft = { widgetGhost?.let { finger - it.grab - it.area } },
                 )
-            }
-            if (dragging || widgetMoving) {
-                RemoveZoneView(active = overRemove(), onPlaced = { zoneRect = it })
             }
             ghost?.let { g ->
                 DragGhostView(g, state.iconDp, state.labels, labelOfItem) { finger - g.grab }
@@ -746,7 +732,6 @@ private fun HomePage(
     ghostTopLeft: (Offset) -> Offset? = { null },
     onResizing: (Boolean) -> Unit = {},
     /** Parmak şu an alttaki Kaldır alanında mı; bırakma anında sorulur. */
-    overRemove: () -> Boolean = { false },
     onWidgetMoving: (Boolean) -> Unit = {},
     /** Widget kalkınca: sayfası, ekrandaki sol üst köşesi, sayfa alanının köşesi, boyu (dp). */
     onLiftWidget: (Int, Offset, Offset, Int, Int) -> Unit = { _, _, _, _, _ -> },
@@ -907,14 +892,7 @@ private fun HomePage(
                         val there = shownPage()
                         // Görüntü kalkmadan okunuyor; sayfa dönmüşse yer parmaktan hesaplanıyor.
                         val ghostAt = ghostTopLeft(area)
-                        val remove = overRemove()
                         onDragX(null)
-                        // Kaldır alanına bırakılan simge yalnız ana ekrandan gidiyor; uygulama kalıyor.
-                        if (remove) {
-                            LauncherStore.remove(item.pkg)
-                            Toast.makeText(context, "${labelOf(item)} kaldırıldı", Toast.LENGTH_SHORT).show()
-                            return@HomeIcon
-                        }
                         if (there != page) {
                             if (ghostAt == null) {
                                 LauncherStore.moveToPage(item.pkg, there)
@@ -972,11 +950,6 @@ private fun HomePage(
                         onLiftWidget(page, area + Offset(wl, wt), area, frame.w, frame.h)
                     },
                     onDropAt = { leftPx, topPx ->
-                        if (overRemove()) {
-                            LauncherWidgets.remove(context, widget.id)
-                            Toast.makeText(context, "Widget kaldırıldı", Toast.LENGTH_SHORT).show()
-                            return@HomeWidgetBox
-                        }
                         val there = shownPage()
                         if (there != page) {
                             // Kenarda sayfa döndü: widget yeni sayfada parmağın altındaki yere.
@@ -1239,7 +1212,7 @@ private fun HomeIcon(
                     },
                 )
             }
-            if (item.isApp) {
+            run {
                 DropdownMenuItem(
                     text = { Text("Simgeyi değiştir") },
                     leadingIcon = { Icon(MerkezIcons.Image, null) },
@@ -1506,7 +1479,11 @@ private fun IconFace(
                 },
             ) {
                 val contact = item.contact
+                // Kişi ve klasöre de özel simge verilebiliyor (kullanıcı 2026-12-14); varsa önce o.
+                val customs by LauncherStore.customIcons.collectAsState()
+                val customOn by LauncherStore.customIconsOn.collectAsState()
                 when {
+                    !item.isApp && customOn && customs.containsKey(item.pkg) -> AppIcon(item.pkg, iconDp)
                     item.isFolder -> FolderIcon(item, iconDp, labelOf)
                     contact != null -> ContactAvatar(contact, iconDp)
                     else -> AppIcon(item.pkg, iconDp)
@@ -1554,34 +1531,5 @@ private fun DragGhostView(
     }
 }
 
-/** Sürükleme sırasında altta beliren Kaldır alanı; parmak içindeyken kırmızı ve biraz büyük. */
-@Composable
-private fun BoxScope.RemoveZoneView(active: Boolean, onPlaced: (androidx.compose.ui.geometry.Rect) -> Unit) {
-    val scale by androidx.compose.animation.core.animateFloatAsState(if (active) 1.06f else 1f, label = "kaldirBoy")
-    val color by androidx.compose.animation.animateColorAsState(
-        if (active) Color(0xE6E53935) else Color(0x99000000),
-        label = "kaldirRenk",
-    )
-    Box(
-        Modifier
-            .align(Alignment.BottomCenter)
-            .windowInsetsPadding(WindowInsets.navigationBars)
-            .padding(horizontal = RemoveZone.SIDE_DP.dp, vertical = 8.dp)
-            .fillMaxWidth()
-            .height(RemoveZone.HEIGHT_DP.dp)
-            // Ölçü büyütmeden önce alınıyor: sınır büyüme animasyonuyla oynamasın.
-            .onGloballyPositioned { onPlaced(it.boundsInRoot()) }
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .background(color, RoundedCornerShape(20.dp)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(MerkezIcons.Trash, null, tint = Color.White)
-            Spacer(Modifier.width(8.dp))
-            Text("Kaldır", color = Color.White)
-        }
-    }
-}
+/** Sağdaki sayfaların bulanıklığı, çekmecenin tam bulanıklığına göre oran. */
+private const val SAYFA_BULANIKLIK = 0.6f

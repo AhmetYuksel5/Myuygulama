@@ -61,11 +61,15 @@ fun Modifier.homeIconGestures(
         when (settled) {
             null -> {
                 onLift()
+                // Kalkmadan önceki beklemede parmak birkaç piksel oynamış olabilir; o yol
+                // sayılmazsa simge parmağın gerisinde kalıyor, bırakınca simge boyunun
+                // %10-20'si kadar "kayıyor"du (kullanıcı 2026-12-14: mıknatıslanma).
+                if (total != Offset.Zero) onDrag(total)
                 // Kat edilen yol değil net uzaklık: basılı tutan parmak hep biraz
                 // titriyor, yolun toplamı eşiği geçip menüyü hiç açtırmıyordu
                 // (kullanıcı 2026-12-14: "silme yok"). Simge parmağı izlediği için
                 // yerel konum sabit kalıyor; uzaklık adımların toplamından.
-                var net = Offset.Zero
+                var net = total
                 val moveSlop = slop * MOVE_SLOP_FACTOR
                 var dropped = false
                 try {
@@ -215,6 +219,7 @@ fun Modifier.widgetHoldGestures(
     val slop = viewConfiguration.touchSlop
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        var before = Offset.Zero
         val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
@@ -222,15 +227,18 @@ fun Modifier.widgetHoldGestures(
                 if (event.changes.size > 1) return@withTimeoutOrNull true
                 val change = event.changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull true
                 if (!change.pressed) return@withTimeoutOrNull true
-                if ((change.position - down.position).getDistance() > slop) return@withTimeoutOrNull true
+                before = change.position - down.position
+                if (before.getDistance() > slop) return@withTimeoutOrNull true
             }
             @Suppress("UNREACHABLE_CODE")
             true
         }
         if (released != null) return@awaitEachGesture
         onLift()
+        // Kalkıştan önceki küçük oynama da yola katılıyor; yoksa bırakınca kayıyordu.
+        if (before != Offset.Zero) onDrag(before)
         // Simgedeki gibi net uzaklık: basılı tutan parmağın titremesi taşıma sayılmasın.
-        var net = Offset.Zero
+        var net = before
         val moveSlop = slop * MOVE_SLOP_FACTOR
         var dropped = false
         try {

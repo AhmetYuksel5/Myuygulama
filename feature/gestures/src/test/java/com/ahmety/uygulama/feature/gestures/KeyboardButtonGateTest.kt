@@ -27,8 +27,10 @@ class KeyboardButtonGateTest {
     @Test
     fun bekleme_kapanmadanSonra400ms() {
         assertEquals(0L, KeyboardButtonGate.waitMs(5000, 0))
-        assertEquals(400L, KeyboardButtonGate.waitMs(1000, 1000))
-        assertEquals(100L, KeyboardButtonGate.waitMs(1300, 1000))
-        assertEquals(0L, KeyboardButtonGate.waitMs(1500, 1000))
+        assertEquals(700L, KeyboardButtonGate.waitMs(1000, 1000))
+        assertEquals(400L, KeyboardButtonGate.waitMs(1300, 1000))
+        assertEquals(0L, KeyboardButtonGate.waitMs(1800, 1000))
+        // Animasyon hızı yarıyken bekleme de yarı.
+        assertEquals(350L, KeyboardButtonGate.waitMs(1000, 1000, 0.5f))
     }
 }

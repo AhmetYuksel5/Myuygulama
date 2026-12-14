@@ -112,7 +112,10 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     private fun mayAppear(): Boolean {
         // Kapanmanın hemen ardından kayan klavyenin son karelerinde düğme
         // yeniden kurulmasın; süre bitince bir kez daha bakılıyor.
-        val wait = KeyboardButtonGate.waitMs(SystemClock.uptimeMillis(), closedAt)
+        val scale = runCatching {
+            android.provider.Settings.Global.getFloat(service.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        }.getOrDefault(1f)
+        val wait = KeyboardButtonGate.waitMs(SystemClock.uptimeMillis(), closedAt, scale)
         if (wait > 0L) {
             handler.removeCallbacks(refresh)
             handler.postDelayed(refresh, wait)
