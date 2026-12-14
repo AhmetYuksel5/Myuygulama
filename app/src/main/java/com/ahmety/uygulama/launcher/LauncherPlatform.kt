@@ -107,6 +107,19 @@ object LauncherPlatform {
         start(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$d")))
     }
 
+    /** Sistemin uygulama bilgisi sayfası (izinler, depolama, zorla durdur). */
+    fun appInfo(context: Context, pkg: String) =
+        start(context, Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
+
+    /** Sistemin kaldırma onayı; kaldırılınca simge bir sonraki öne gelişte kendiliğinden düşüyor. */
+    fun uninstall(context: Context, pkg: String) =
+        start(context, Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
+
+    /** Hizmet kapalıysa sessizce hiçbir şey olmuyor (kullanıcı istemişti: uyarı yok). */
+    fun lockScreen() {
+        runCatching { com.ahmety.uygulama.feature.gestures.QuickCursorService.lockScreen() }
+    }
+
     private fun start(context: Context, intent: Intent) {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(intent) }.onFailure { toast(context, "Açılamadı") }

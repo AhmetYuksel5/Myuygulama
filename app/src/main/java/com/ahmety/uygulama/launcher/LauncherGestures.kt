@@ -98,13 +98,16 @@ fun Modifier.homeIconGestures(
 }
 
 /**
- * Boş alan: aşağı çekince arama, yukarı itince çekmece, basılı tutunca menü.
- * Parmak kıpırdayınca uzun basma sayılmıyor; yavaş bir çekiş de çekiş.
+ * Boş alan: aşağı çekince arama, yukarı itince çekmece, basılı tutunca menü,
+ * çift dokununca [onDoubleTap]. Parmak kıpırdayınca uzun basma sayılmıyor;
+ * yavaş bir çekiş de çekiş. Boş alanda tek dokunuşun işi olmadığı için
+ * ikinci dokunuşu beklemek hiçbir şeyi geciktirmiyor.
  */
 fun Modifier.emptyAreaGestures(
     onPullDown: () -> Unit,
     onSwipeUp: () -> Unit,
     onLongPress: (Offset) -> Unit,
+    onDoubleTap: () -> Unit = {},
 ): Modifier = pointerInput(Unit) {
     val slop = viewConfiguration.touchSlop
     val swipe = SWIPE_DP.dp.toPx()
@@ -150,7 +153,21 @@ fun Modifier.emptyAreaGestures(
                 }
                 if (!lifted) consumeUntilUp(down.id)
             }
-            else -> Unit
+            else -> {
+                val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                    awaitFirstDown(requireUnconsumed = false)
+                }
+                // İkinci dokunuş uzaktaysa ya da kayarak sürerse çift dokunuş değil.
+                if (second != null && (second.position - down.position).getDistance() < DOUBLE_TAP_DP.dp.toPx()) {
+                    var still = true
+                    while (true) {
+                        val change = awaitPointerEvent().changes.firstOrNull { it.id == second.id } ?: break
+                        if ((change.position - second.position).getDistance() > slop) still = false
+                        if (change.changedToUp()) break
+                    }
+                    if (still) onDoubleTap()
+                }
+            }
         }
     }
 }
@@ -220,3 +237,4 @@ private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
 private const val UP = 1
 private const val MOVE = 2
 private const val SWIPE_DP = 40
+private const val DOUBLE_TAP_DP = 48

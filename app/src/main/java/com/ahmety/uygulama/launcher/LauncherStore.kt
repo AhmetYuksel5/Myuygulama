@@ -15,6 +15,8 @@ data class LauncherState(
     val gapDp: Int = LauncherStore.DEFAULT_GAP,
     val labels: Boolean = true,
     val contactsAsked: Boolean = false,
+    /** Çekmecede ve aramada görünmeyen uygulamalar (paket adları). */
+    val hidden: Set<String> = emptySet(),
 )
 
 /**
@@ -30,6 +32,7 @@ object LauncherStore {
     private const val K_GAP = "simge_araligi"
     private const val K_LABELS = "simge_adlari"
     private const val K_CONTACTS = "rehber_soruldu"
+    private const val K_HIDDEN = "gizli_uygulamalar"
 
     const val DEFAULT_ICON = 52
     const val DEFAULT_GAP = 8
@@ -54,6 +57,7 @@ object LauncherStore {
                 gapDp = p.getInt(K_GAP, DEFAULT_GAP).coerceIn(GAP_RANGE.first, GAP_RANGE.last),
                 labels = p.getBoolean(K_LABELS, true),
                 contactsAsked = p.getBoolean(K_CONTACTS, false),
+                hidden = p.getString(K_HIDDEN, null).orEmpty().split('\n').filter { it.isNotBlank() }.toSet(),
             )
             prefs = p
         }
@@ -69,6 +73,7 @@ object LauncherStore {
             ?.putInt(K_GAP, s.gapDp)
             ?.putBoolean(K_LABELS, s.labels)
             ?.putBoolean(K_CONTACTS, s.contactsAsked)
+            ?.putString(K_HIDDEN, s.hidden.sorted().joinToString("\n"))
             ?.apply()
     }
 
@@ -76,16 +81,43 @@ object LauncherStore {
 
     /** Yeni simge ilk boş yere (yeri boş bırakılınca yerleşim kendisi buluyor). */
     fun add(pkg: String) = save { s ->
-        if (s.items.any { it.pkg == pkg }) s else s.copy(items = s.items + HomeItem(pkg))
+        // Klasörün içindeyse de var sayılıyor: aynı uygulama iki yerde durmasın.
+        if (HomeFolders.contains(s.items, pkg)) s else s.copy(items = s.items + HomeItem(pkg))
     }
 
     /** Kişi kısayolu da ilk boş yere; aynı kişi-numara ikinci kez eklenmiyor. */
     fun addContact(contact: ContactShortcut) = save { s ->
         val item = HomeItem.ofContact(contact)
-        if (s.items.any { it.pkg == item.pkg }) s else s.copy(items = s.items + item)
+        if (HomeFolders.contains(s.items, item.pkg)) s else s.copy(items = s.items + item)
     }
 
-    fun remove(pkg: String) = save { s -> s.copy(items = s.items.filterNot { it.pkg == pkg }) }
+    fun remove(pkg: String) = save { s -> s.copy(items = HomeFolders.remove(s.items, pkg)) }
+
+    /**
+     * Önce verilen yerler sabitleniyor (bırakmadaki gibi), sonra simgeler
+     * değişiyor; ikisi tek kayıtta: klasör kurulurken öbür simgeler boşalan
+     * yere kaymasın, klasör de hedef simgenin o anki yerini alsın.
+     */
+    fun edit(
+        spots: Map<String, FreePlacement.Spot> = emptyMap(),
+        widgetSpots: Map<Int, FreePlacement.Spot> = emptyMap(),
+        change: (List<HomeItem>) -> List<HomeItem>,
+    ) = save { s ->
+        val pinned = s.items.map { item -> spots[item.pkg]?.let { item.copy(spot = it) } ?: item }
+        s.copy(
+            items = change(pinned),
+            widgets = s.widgets.map { w -> widgetSpots[w.id]?.let { w.copy(spot = it) } ?: w },
+        )
+    }
+
+    /** Ana sayfadaki ad ya da klasör adı; boş ad asıl ada döndürüyor. */
+    fun rename(id: String, name: String) = save { s -> s.copy(items = HomeFolders.rename(s.items, id, name)) }
+
+    fun dissolve(folderId: String) = save { s -> s.copy(items = HomeFolders.dissolve(s.items, folderId)) }
+
+    fun swapInFolder(folderId: String, a: String, b: String) = save { s -> s.copy(items = HomeFolders.swap(s.items, folderId, a, b)) }
+
+    fun setHidden(pkg: String, hide: Boolean) = save { s -> s.copy(hidden = if (hide) s.hidden + pkg else s.hidden - pkg) }
 
     /**
      * Bırakılan simgenin yeri; öbürleri o anda durdukları yere sabitleniyor
@@ -120,8 +152,8 @@ object LauncherStore {
 
     fun setAction(pkg: String, gesture: IconGesture, action: IconAction) = save { s ->
         s.copy(
-            items = s.items.map { item ->
-                if (item.pkg != pkg) return@map item
+            items = HomeFolders.mapAll(s.items) { item ->
+                if (item.pkg != pkg) return@mapAll item
                 val map = item.actions.toMutableMap()
                 if (HomeCodec.keeps(gesture, action)) map[gesture] = action else map.remove(gesture)
                 item.copy(actions = map)
@@ -160,9 +192,12 @@ object LauncherStore {
      */
     fun prune(installed: Set<String>) {
         if (installed.isEmpty()) return
-        val keep = { item: HomeItem -> item.contact != null || item.pkg in installed }
+        val keep = { item: HomeItem -> item.contact != null || item.isFolder || item.pkg in installed }
         val items = _state.value.items
-        if (items.all(keep)) return
-        save { s -> s.copy(items = s.items.filter(keep)) }
+        if (items.all { keep(it) && it.children.all(keep) }) return
+        save { s ->
+            val kept = s.items.filter(keep).map { if (it.isFolder) it.copy(children = it.children.filter(keep)) else it }
+            s.copy(items = HomeFolders.normalize(kept))
+        }
     }
 }

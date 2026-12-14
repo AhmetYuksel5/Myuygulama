@@ -589,6 +589,16 @@ class QuickCursorService : EdgeGestureService() {
          */
         fun isRunning(): Boolean = instance?.get() != null
 
+        /**
+         * Başlatıcıda boş alana çift dokununca ekranı kilitler. Kilit yalnız
+         * erişilebilirlik hizmetinin elinden yapılabiliyor (cihaz yöneticisi
+         * istemeden); hizmet bağlı değilse ya da Android 9'dan eskiyse false.
+         */
+        fun lockScreen(): Boolean {
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return false
+            return instance?.get()?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true
+        }
+
         private const val LONG_PRESS_MS = 350L
 
         /** İki dokunuş arasındaki en uzun süre; sistemin varsayılanıyla aynı. */
