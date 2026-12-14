@@ -43,6 +43,9 @@ internal object ClipboardWatcher {
         "kopyala", "copy", "tümünü kopyala", "copy all", "bağlantıyı kopyala", "copy link",
         "metni kopyala", "copy text", "panoya kopyala", "copy to clipboard",
     )
+    /** "kopyala", "copy", "copy_button" gibi; "copyright" gibi kelimelere takılmasın diye sınırlı. */
+    private val COPY_WORD = Regex("""(^|[^\p{L}])(kopyala|copy)([^\p{L}]|$)""")
+    private const val COPY_LABEL_MAX = 40
     private val COPIED_WORDS = listOf("kopyalandı", "panoya", "copied", "clipboard")
 
     @Volatile
@@ -105,7 +108,15 @@ internal object ClipboardWatcher {
                 event.text?.forEach { append(it).append(' ') }
                 event.contentDescription?.let { append(it) }
             }.trim().lowercase(tr)
-            if (clicked.isNotEmpty() && COPY_LABELS.any { clicked == it || clicked.startsWith(it) }) {
+            // Düğme adı kelimenin içinde de geçebilir: Claude "Mesajı kopyala",
+            // kod kutuları "Kodu kopyala" diyor; yalnız başta arayınca bu kopyalar
+            // kaçıyordu (kullanıcı 2026-12-14: Gboard'da var, bizde yok). Uzun
+            // yazı bir düğme adı değil, mesaj balonunun kendisi: ona basmak kopya sayılmasın.
+            val viewId = runCatching { event.source?.viewIdResourceName }.getOrNull().orEmpty().lowercase(tr)
+            val copyButton = clicked.isNotEmpty() &&
+                (COPY_LABELS.any { clicked == it || clicked.startsWith(it) } ||
+                    (clicked.length <= COPY_LABEL_MAX && COPY_WORD.containsMatchIn(clicked)))
+            if (copyButton || viewId.substringAfter('/').contains("copy")) {
                 scheduleRead(context, 250L)
             }
         }
