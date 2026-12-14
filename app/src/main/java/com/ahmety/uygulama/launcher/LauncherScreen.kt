@@ -5,10 +5,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.Velocity
 import android.Manifest
 import android.app.Activity
 import android.widget.Toast
@@ -115,6 +111,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** Ana sayfada üstte açık kalan katman. */
+/** Parmağın indiği simgenin sola/sağa işi var mı; aynı anda tek dokunuş izlendiği için tek yer yeter. */
+internal object HorizontalSwipeOwner {
+    var left = false
+    var right = false
+}
+
 private enum class Layer { NONE, DRAWER, ADD, SEARCH, SETTINGS, WIDGETS, CONTACTS }
 
 @Composable
@@ -187,7 +189,7 @@ fun LauncherScreen(homeTick: Int) {
     val labels = remember(apps) { apps.orEmpty().associate { it.pkg to it.label } }
     val installed = remember(apps) { apps?.mapTo(HashSet()) { it.pkg } }
     // Liste yüklenene kadar kayıttakiler olduğu gibi; sonra yalnız kurulu olanlar.
-    val visible = state.items.filter { it.contact != null || installed == null || it.pkg in installed }
+    val visible = HomeFolders.visible(state.items, installed)
     val labelOfItem = { item: HomeItem ->
         if (item.isFolder) HomeFolders.title(item) else item.shownLabel(item.contact?.label ?: labels[item.pkg] ?: "")
     }
@@ -223,37 +225,15 @@ fun LauncherScreen(homeTick: Int) {
                 // başladığı sayfa bellekten atılıyor ve sürükleme yarıda kalıyor.
                 pager.animateScrollToPage(cur + dir)
             }
-            // Son sayfadan öteye sola çekiş çekmeceyi açıyor (tek sayfada da). Pager'ın
-            // tüketemediği kaydırma iç içe kaydırma zincirinde yukarı geliyor; görünmez
-            // fazladan sayfa eklemek sayfa noktalarını ve kenar geçişini bozardı.
-            val drawerPullPx = with(density) { 40.dp.toPx() }
-            val drawerPull = remember(pager) {
-                object : NestedScrollConnection {
-                    var pulled = 0f
-                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                        if (source != NestedScrollSource.UserInput) return Offset.Zero
-                        if (pager.currentPage < pager.pageCount - 1 || available.x >= 0f) {
-                            if (available.x > 0f || consumed.x != 0f) pulled = 0f
-                            return Offset.Zero
-                        }
-                        pulled += -available.x
-                        if (DrawerPull.reached(pulled, drawerPullPx)) {
-                            pulled = 0f
-                            layer = Layer.DRAWER
-                        }
-                        return Offset.Zero
-                    }
-                    override suspend fun onPreFling(available: Velocity): Velocity {
-                        pulled = 0f
-                        return Velocity.Zero
-                    }
-                }
-            }
+            // Son sayfadan öteye sola, ilk sayfadan öteye sağa çekiş çekmeceyi açıyor (tek
+            // sayfada iki yön de). Pager tek sayfada ya da sınırda kaydırma göndermediği için
+            // iç içe kaydırma zinciri telefonda tetiklenmiyordu; parmak doğrudan izleniyor.
+            val drawerPullPx = with(density) { 60.dp.toPx() }
+            var pullStart by remember { mutableStateOf<Offset?>(null) }
             HorizontalPager(
                 state = pager,
                 modifier = Modifier
                     .fillMaxSize()
-                    .nestedScroll(drawerPull)
                     .pointerInput(Unit) {
                         // Initial geçişte yalnız okunuyor, tüketilmiyor: simge hareketleri bozulmasın.
                         awaitPointerEventScope {
@@ -261,6 +241,30 @@ fun LauncherScreen(homeTick: Int) {
                                 val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                                 val c = e.changes.firstOrNull() ?: continue
                                 finger = c.position
+                                if (c.pressed && !c.previousPressed) {
+                                    // Simgeler kendi bayrağını bu geçişten sonra koyuyor.
+                                    HorizontalSwipeOwner.left = false
+                                    HorizontalSwipeOwner.right = false
+                                    pullStart = c.position
+                                } else if (!c.pressed) {
+                                    pullStart = null
+                                } else {
+                                    val s0 = pullStart
+                                    if (s0 != null && !dragging && !resizingAny && layer == Layer.NONE) {
+                                        val d = c.position - s0
+                                        if (kotlin.math.abs(d.x) > drawerPullPx && kotlin.math.abs(d.x) > kotlin.math.abs(d.y) * 1.5f) {
+                                            val single = pager.pageCount <= 1
+                                            val toLeft = d.x < 0
+                                            val edgeOk = single ||
+                                                (toLeft && pager.currentPage >= pager.pageCount - 1) ||
+                                                (!toLeft && pager.currentPage == 0)
+                                            // O yöne işi atanmış simgede simgenin hareketi çalışsın.
+                                            val owned = if (toLeft) HorizontalSwipeOwner.left else HorizontalSwipeOwner.right
+                                            pullStart = null
+                                            if (edgeOk && !owned) layer = Layer.DRAWER
+                                        }
+                                    }
+                                }
                                 if (dragging) {
                                     edgeDir = when {
                                         c.position.x < edgePx -> -1
@@ -738,7 +742,7 @@ private fun HomePage(
                     )
                     DropdownMenuItem(
                         text = { Text("Widget ekle") },
-                        leadingIcon = { Icon(MerkezIcons.Cards, null) },
+                        leadingIcon = { Icon(MerkezIcons.Widgets, null) },
                         onClick = {
                             menuAt = null
                             onOpenWidgets()
@@ -762,14 +766,6 @@ private fun HomePage(
                             },
                         )
                     }
-                    DropdownMenuItem(
-                        text = { Text("Ara") },
-                        leadingIcon = { Icon(MerkezIcons.Search, null) },
-                        onClick = {
-                            menuAt = null
-                            onOpenSearch()
-                        },
-                    )
                     DropdownMenuItem(
                         text = { Text("Ayarlar") },
                         leadingIcon = { Icon(MerkezIcons.Settings, null) },
@@ -830,6 +826,20 @@ private fun HomeIcon(
                 scaleY = s
                 // Kalkan simge sayfanın üstündeki katmanda çiziliyor; burada görünmez kalıyor.
                 alpha = if (lifted) 0f else 1f
+            }
+            .pointerInput(item) {
+                // Kaydırma simgede başladıysa simgenin yana işi çekmeceden önce gelir;
+                // ana ekran algılayıcısı bu bayrağa bakıyor.
+                awaitPointerEventScope {
+                    while (true) {
+                        val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val c = e.changes.firstOrNull() ?: continue
+                        if (c.pressed && !c.previousPressed) {
+                            HorizontalSwipeOwner.left = item.actionFor(IconGesture.LEFT) != IconAction.None
+                            HorizontalSwipeOwner.right = item.actionFor(IconGesture.RIGHT) != IconAction.None
+                        }
+                    }
+                }
             }
             .homeIconGestures(
                 key = item,

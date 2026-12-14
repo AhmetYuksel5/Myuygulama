@@ -131,6 +131,24 @@ object HomeFolders {
             .minByOrNull { it.second }
             ?.first?.id
 
+    /**
+     * Ana sayfada çizilecekler: kişi, kurulu uygulama ve klasör. Klasörün
+     * kimliği paket değil; kurulu-uygulama süzgecinden geçirilince yeni
+     * kurulan klasör bırakıldığı anda ekrandan kayboluyordu. İçindekiler de
+     * aynı süzgeçten geçiyor; görünür öğesi kalmayan klasör çizilmiyor.
+     * [installed] null ise (liste daha yüklenmedi) kayıt olduğu gibi.
+     */
+    fun visible(items: List<HomeItem>, installed: Set<String>?): List<HomeItem> {
+        if (installed == null) return items
+        val keep = { item: HomeItem -> item.contact != null || item.pkg in installed }
+        return items.mapNotNull { item ->
+            when {
+                !item.isFolder -> item.takeIf(keep)
+                else -> item.copy(children = item.children.filter(keep)).takeIf { it.children.isNotEmpty() }
+            }
+        }
+    }
+
     /** Klasöre girebilir mi: klasör klasöre girmiyor. Widget zaten öğe değil. */
     fun canEnter(item: HomeItem): Boolean = !item.isFolder
 
