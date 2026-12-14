@@ -5,6 +5,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.Velocity
 import android.Manifest
 import android.app.Activity
 import android.widget.Toast
@@ -210,9 +215,35 @@ fun LauncherScreen(homeTick: Int) {
                 // başladığı sayfa bellekten atılıyor ve sürükleme yarıda kalıyor.
                 pager.animateScrollToPage(cur + dir)
             }
+            // Son sayfadan öteye sola çekiş çekmeceyi açıyor (tek sayfada da). Pager'ın
+            // tüketemediği kaydırma iç içe kaydırma zincirinde yukarı geliyor; görünmez
+            // fazladan sayfa eklemek sayfa noktalarını ve kenar geçişini bozardı.
+            val drawerPullPx = with(density) { 40.dp.toPx() }
+            val drawerPull = remember(pager) {
+                object : NestedScrollConnection {
+                    var pulled = 0f
+                    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                        if (source != NestedScrollSource.UserInput) return Offset.Zero
+                        if (pager.currentPage < pager.pageCount - 1 || available.x >= 0f) {
+                            if (available.x > 0f || consumed.x != 0f) pulled = 0f
+                            return Offset.Zero
+                        }
+                        pulled += -available.x
+                        if (DrawerPull.reached(pulled, drawerPullPx)) {
+                            pulled = 0f
+                            layer = Layer.DRAWER
+                        }
+                        return Offset.Zero
+                    }
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        pulled = 0f
+                        return Velocity.Zero
+                    }
+                }
+            }
             HorizontalPager(
                 state = pager,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().nestedScroll(drawerPull),
                 beyondViewportPageCount = 1,
                 // Sürüklenen öğe sayfayı kendisi kaydırıyor; parmak sayfayı ayrıca sürüklemesin.
                 userScrollEnabled = !dragging,

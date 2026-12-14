@@ -169,6 +169,8 @@ object LauncherStore {
 
     fun moveToPage(pkg: String, page: Int) = save { HomePages.moveItem(it, pkg, page) }
 
+    fun moveToPageAt(pkg: String, page: Int, spot: FreePlacement.Spot) = save { HomePages.moveItemTo(it, pkg, page, spot) }
+
     fun moveWidgetToPage(id: Int, page: Int) = save { HomePages.moveWidget(it, id, page) }
 
     fun addWidget(widget: HomeWidget) = save { s ->

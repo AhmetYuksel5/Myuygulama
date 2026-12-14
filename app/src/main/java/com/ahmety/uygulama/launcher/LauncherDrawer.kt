@@ -3,7 +3,11 @@ package com.ahmety.uygulama.launcher
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -102,6 +106,10 @@ object AppIndex {
         val c = label.trim().firstOrNull() ?: return "#"
         return if (c.isLetter()) c.toString().uppercase(TR) else "#"
     }
+
+    /** Harf kutusuna basınca gösterilecekler: yalnız o baş harfin bölümü, Türkçe sıralı. */
+    fun <T> startingWith(items: List<T>, letter: String, label: (T) -> String): List<T> =
+        sections(items, label).firstOrNull { it.first == letter }?.second.orEmpty()
 }
 
 @Composable
@@ -155,6 +163,7 @@ internal fun SearchBox(
     onQuery: (String) -> Unit,
     onClose: () -> Unit,
     focus: FocusRequester? = null,
+    onLetters: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -182,6 +191,9 @@ internal fun SearchBox(
                     .let { if (focus != null) it.focusRequester(focus) else it },
             )
         }
+        if (onLetters != null) {
+            IconButton(onClick = onLetters) { Icon(MerkezIcons.Search, contentDescription = "Harfle ara", tint = Yazi) }
+        }
         IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
     }
 }
@@ -192,6 +204,11 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
+    var lettersOpen by rememberSaveable { mutableStateOf(false) }
+    var picked by rememberSaveable { mutableStateOf<String?>(null) }
+    // İlk geri harfin listesini kapatıp ızgaraya döner, ikincisi ızgarayı kapatır;
+    // çekmecenin kendi geri işleyicisinden sonra kurulduğu için önce bu çalışıyor.
+    BackHandler(enabled = lettersOpen) { if (picked != null) picked = null else lettersOpen = false }
     val sections = remember(apps, query) {
         val all = apps.orEmpty()
         if (query.isBlank()) AppIndex.sections(all) { it.label } else listOf("" to LauncherSearch.rank(all, query) { it.label })
@@ -209,7 +226,7 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
     }
     Box(Modifier.fillMaxSize().background(Zemin)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            SearchBox(query, { query = it }, onClose)
+            SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 state = grid,
@@ -264,6 +281,81 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
                     .fillMaxHeight(0.55f)
                     .padding(end = 2.dp, bottom = 16.dp),
             )
+        }
+        if (lettersOpen) {
+            LetterPad(
+                apps = apps.orEmpty(),
+                picked = picked,
+                onPick = { picked = if (picked == it) null else it },
+                onEmpty = { if (picked != null) picked = null else lettersOpen = false },
+                onOpen = open,
+            )
+        }
+    }
+}
+
+/**
+ * Harfle arama: ekranın altında klavye yerinde harf kutuları; yalnız uygulaması
+ * olan harfler var, boş kutuya basıp hiçbir şey çıkmaması olmasın diye.
+ * Seçilen harfin uygulamaları ızgaranın hemen üstünde, başparmağın yetiştiği yerde.
+ */
+@Composable
+private fun LetterPad(
+    apps: List<LauncherApp>,
+    picked: String?,
+    onPick: (String) -> Unit,
+    onEmpty: () -> Unit,
+    onOpen: (String) -> Unit,
+) {
+    val letters = remember(apps) { AppIndex.sections(apps) { it.label }.map { it.first } }
+    val shown = remember(apps, picked) { picked?.let { AppIndex.startingWith(apps, it) { a -> a.label } }.orEmpty() }
+    val none = remember { MutableInteractionSource() }
+    BoxWithConstraints(
+        Modifier
+            .fillMaxSize()
+            // Boş yere dokunuş alttaki çekmeceye geçmesin; listeyi ya da ızgarayı kapatsın.
+            .clickable(interactionSource = none, indication = null, onClick = onEmpty),
+    ) {
+        val padHeight = maxHeight * 0.4f
+        Column(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.safeDrawing),
+        ) {
+            if (shown.isNotEmpty()) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(4),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.4f),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    shown.forEach { app ->
+                        item(key = app.pkg) { AppCard(app, onOpen = { onOpen(app.pkg) }, onLong = null) }
+                    }
+                }
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(7),
+                modifier = Modifier.fillMaxWidth().height(padHeight),
+                contentPadding = PaddingValues(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
+            ) {
+                letters.forEach { letter ->
+                    item(key = letter) {
+                        Box(
+                            Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (letter == picked) Vurgu.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.55f))
+                                .clickable { onPick(letter) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(letter, color = Yazi, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
         }
     }
 }
