@@ -34,11 +34,6 @@
 # jsoup: EPUB ayrıştırma. Kendi kuralları yok.
 -dontwarn org.jsoup.**
 
-# PDFBox (PDF'in metin katmanı): JPEG 2000 resimlerini açan kitaplık isteğe
-# bağlı ve eklenmedi; metin okurken resim açılmıyor. Şifre çözücülerin
-# yansımayla kurulması için gereken kural kitaplığın kendi kurallarında.
--dontwarn com.gemalto.jp2.**
-
 # slf4j: readability4j (makale okuyucu) günlükleme için slf4j arayüzünü
 # kullanıyor ama yanında bir bağlayıcı getirmiyor. StaticLoggerBinder
 # yalnızca LoggerFactory'nin bağlayıcı arama koduyla anılıyor; çalışma

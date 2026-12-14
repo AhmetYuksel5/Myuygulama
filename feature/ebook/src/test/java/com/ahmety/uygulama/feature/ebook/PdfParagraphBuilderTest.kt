@@ -280,32 +280,6 @@ class PdfParagraphBuilderTest {
     }
 
     @Test
-    fun sagdanSola_harfKutulariOkumaSirasina() {
-        // Chrome'un bastığı "الفصل الأول": kutular ekrandaki soldan sağa sırayla.
-        val title = listOf("ل", "و", "ﻷ", "ا", " ", "ﻞ", "ﺼ", "ﻔ", "ﻟ", "ا")
-        assertEquals("الفصل الأول", cleanLine(PdfTextLayer.logicalOrderOf(title)!!))
-        // Sayı soldan sağa kalıyor: "عام 2024 م".
-        val mixed = listOf("م", " ", "2", "0", "2", "4", " ", "م", "ا", "ع")
-        assertEquals("عام 2024 م", PdfTextLayer.logicalOrderOf(mixed))
-        // "لا" bitişik harfi açılınca "ال" olmuyor.
-        assertEquals("لا مكان", cleanLine(PdfTextLayer.logicalOrderOf(listOf("ن", "ا", "ك", "م", " ", "ﻻ"))!!))
-        // Soldan sağa yazıya dokunulmuyor.
-        assertNull(PdfTextLayer.logicalOrderOf(listOf("a", "b", " ", "1")))
-        assertNull(PdfTextLayer.logicalOrderOf(emptyList()))
-    }
-
-    @Test
-    fun akisSirasiKarisik_taninir_ikiSutunKarisikSayilmaz() {
-        fun at(top: Float, left: Float = 0.1f) = PdfLine("x", left, top, left + 0.3f, top + 0.015f, 10f)
-        val ordered = (0 until 12).map { at(0.1f + it * 0.02f) }
-        assertFalse(PdfTextLayer.outOfOrder(ordered))
-        val twoColumns = (0 until 6).map { at(0.1f + it * 0.02f) } + (0 until 6).map { at(0.1f + it * 0.02f, 0.55f) }
-        assertFalse(PdfTextLayer.outOfOrder(twoColumns))
-        val shuffled = listOf(5, 1, 9, 3, 11, 0, 7, 2, 10, 4, 8, 6).map { at(0.1f + it * 0.02f) }
-        assertTrue(PdfTextLayer.outOfOrder(shuffled))
-    }
-
-    @Test
     fun yaziTanimaSatirlari_tanimaninSirasiyla() {
         fun word(text: String, line: String, left: Float, top: Float, block: Int, row: Int) =
             OcrWord(text, left, top, left + 0.1f, top + 0.02f, line, block, row)

@@ -63,13 +63,6 @@ dependencies {
     // tanıyarak bulabiliyoruz.
     implementation(libs.mlkit.text.recognition)
 
-    // Android 15 öncesinde PDF'in metin katmanı. BouncyCastle yalnız sertifikayla
-    // şifrelenmiş PDF ve imza için; o PDF'leri PdfRenderer zaten açamıyor.
-    // Dışarıda bırakılıyor: uygulamada başka bir modülün getirdiği sürüm var,
-    // iki sürüm yan yana girmesin.
-    implementation(libs.pdfbox.android) {
-        exclude(group = "org.bouncycastle")
-    }
 
     testImplementation(libs.junit)
 }

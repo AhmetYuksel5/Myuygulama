@@ -278,25 +278,6 @@ class PdfTextStyleTest {
     }
 
     @Test
-    fun yaziTipiAdlari() {
-        assertTrue(PdfTextLayer.isBold("ABCDEF+Arial-BoldMT", 0f, false, false))
-        assertTrue(PdfTextLayer.isBold("MinionPro-Semibold", 0f, false, false))
-        assertTrue(PdfTextLayer.isBold("Font", 700f, false, false))
-        assertTrue(PdfTextLayer.isBold("Font", 0f, true, false))
-        assertTrue(PdfTextLayer.isBold("Font", 0f, false, true))
-        assertFalse(PdfTextLayer.isBold("TimesNewRomanPSMT", 400f, false, false))
-        assertTrue(PdfTextLayer.isItalic("Arial-ItalicMT", false, 0f))
-        assertTrue(PdfTextLayer.isItalic("Helvetica-Oblique", false, 0f))
-        assertTrue(PdfTextLayer.isItalic("X", true, 0f))
-        assertTrue(PdfTextLayer.isItalic("X", false, -12f))
-        assertFalse(PdfTextLayer.isItalic("X", false, Float.NaN))
-        assertFalse(PdfTextLayer.isItalic("Georgia", false, 0f))
-        assertEquals(11f, PdfTextLayer.roundedSize(11.04f))
-        assertEquals(10.75f, PdfTextLayer.roundedSize(10.8f))
-        assertEquals(0f, PdfTextLayer.roundedSize(Float.NaN))
-    }
-
-    @Test
     fun satirGorunusu() {
         val line = ln(0.1f, "Kalın" to bodyBold, " düz yazı" to body)
         assertEquals(5f / 12f, line.boldShare(), 0.001f)

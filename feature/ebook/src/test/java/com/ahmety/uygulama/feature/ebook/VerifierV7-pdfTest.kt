@@ -63,18 +63,6 @@ class `VerifierV7-pdfTest` {
                 looksGarbled(out)
                 out.hasReadableText()
             }
-            PdfTextLayer.outOfOrder(lines)
-        }
-    }
-
-    @Test
-    fun rastgeleHarfKutulari_sagdanSolaSiralamaIstisnasiz() {
-        val r = Random(11)
-        val units = listOf("ا", "ل", "ﻷ", "لأ", "و", "1", "2", " ", "a", "B", ".", "(", ")", "‏", "", "😀", "ש")
-        repeat(3000) {
-            val list = (0 until r.nextInt(0, 30)).map { units[r.nextInt(units.size)] }
-            val out = PdfTextLayer.logicalOrderOf(list)
-            if (out != null) assertEquals(list.joinToString("").length, out.length)
         }
     }
 
@@ -118,7 +106,7 @@ class `VerifierV7-pdfTest` {
     /**
      * Taban çizgisi [baseline], [size] puntoluk yazı, A4 (842 pt) sayfa;
      * okuyucunun kurduğu kutu. [sizeOf] okuyucunun harften aldığı boy
-     * (puntodan); kutu da o boydan kuruluyor, PdfTextLayer'daki gibi.
+     * (puntodan); kutu da o boydan kuruluyor.
      */
     private fun ln(
         text: String,
@@ -167,44 +155,6 @@ class `VerifierV7-pdfTest` {
     @Test
     fun yalnizBoslukla_ayrilanParagraflar_gercekPuntoda() {
         assertEquals(deltaParagraphs, pdfParagraphsOf(deltaPage(), PdfLineSource.LAYER))
-    }
-
-    /**
-     * Yazı boyu CTM ile verilen PDF (eski Ghostscript çıktısı: `0.1 0 0 0.1 0 0
-     * cm` + `/R7 100 Tf`; ya da `1 Tf` + büyüten CTM). Denetçinin ilk hâli
-     * paragraf kurucuya on kat büyük/küçük satırlar veriyordu; o satırlar
-     * hatanın kendisiydi, kurucunun değil okuyucunun: boy `fontSizeInPt`'ten
-     * alınıyordu (CTM yok, tamsayıya kırpılmış). Okuyucu artık boyu metin
-     * çizim matrisinin ölçeğinden alıyor ([PdfTextLayer.glyphSize]); test de
-     * satırları o seçimden geçiriyor. Değerler harness'ta gerçek PDFBox
-     * çıktısından (reportlab, `c.scale(0.1)` / `c.scale(10)`): yScale üç
-     * sayfada da gerçek punto, fontSizeInPt 14 / 140 / 1.
-     */
-    @Test
-    fun ctmIleOlceklenmisYazi_paragraflarYineDogru() {
-        listOf(1f, 0.1f, 10f).forEach { ctm ->
-            val lines = deltaPage { size ->
-                PdfTextLayer.glyphSize(
-                    yScale = size,
-                    heightDir = size * 0.68f,
-                    fontSizeInPt = (size / ctm).toInt().toFloat(),
-                )!!
-            }
-            assertEquals("CTM $ctm", deltaParagraphs, pdfParagraphsOf(lines, PdfLineSource.LAYER))
-        }
-    }
-
-    @Test
-    fun harfBoyu_olcekSonraKutuSonraPunto() {
-        assertEquals(14f, PdfTextLayer.glyphSize(14f, 9.5f, 140f))
-        // Ters çevrilmiş yazıda ölçek eksi.
-        assertEquals(12f, PdfTextLayer.glyphSize(-12f, 8f, 12f))
-        // Ölçek okunamadı: harfin kutusundan.
-        assertEquals(14f, PdfTextLayer.glyphSize(Float.NaN, 10f, 1f)!!, 0.001f)
-        assertEquals(14f, PdfTextLayer.glyphSize(0f, 10f, 1f)!!, 0.001f)
-        // Kutu da yok: kırpılmış punto.
-        assertEquals(9f, PdfTextLayer.glyphSize(Float.POSITIVE_INFINITY, 0f, 9f))
-        assertEquals(null, PdfTextLayer.glyphSize(Float.NaN, Float.NaN, 0f))
     }
 
     @Test

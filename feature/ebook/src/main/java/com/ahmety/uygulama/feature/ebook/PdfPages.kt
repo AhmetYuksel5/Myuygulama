@@ -236,26 +236,9 @@ sealed interface OcrOutcome {
 class PdfPages private constructor(
     private val descriptor: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
-    /** PDF'in metin katmanı (PDFBox); Android 15 öncesinde metnin asıl kaynağı. */
-    private val textLayer: PdfTextLayer?,
 ) : Closeable {
 
     private val mutex = Mutex()
-
-    /**
-     * Metin katmanının kilidi; PDFBox aynı anda tek sayfa okuyabiliyor.
-     * Sayfa çizmenin kilidinden ayrı: belge açılırken ya da ağır bir sayfa
-     * okunurken sayfalar çizilmeye devam etsin.
-     */
-    private val layerMutex = Mutex()
-
-    /**
-     * Metin katmanı okumaları burada çalışıyor, çağıranın içinde değil:
-     * PDFBox'ın okuması kesilemeyen bir iş. Çağıran süresi dolunca
-     * beklemeyi bırakıyor (sayfa yazı tanımaya geçiyor), okuma arkada
-     * kendi sınırına kadar sürüyor. Belge kapanınca hepsi bırakılıyor.
-     */
-    private val work = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
      * OCR'ın kendi kilidi. Sayfa çizmenin kilidiyle aynı olamaz: tanıma
@@ -572,10 +555,9 @@ class PdfPages private constructor(
      */
     suspend fun textSample(maxPages: Int = 6, maxChars: Int = 8000): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            // Android 15 öncesinde metin katmanından; o da yoksa boş (dil
-            // kararı eskisi gibi verilmiyor).
-            val layer = textLayer ?: return ""
-            return layerCall(SAMPLE_WAIT_MS) { stop -> layer.sample(maxPages, maxChars, stop) }.orEmpty()
+            // Android 15 öncesinde PDF'in metni okunamıyor (metin kütüphanesi
+            // uygulamayı ~1 MB büyüttüğü için çıkarıldı); dil kararı verilmiyor.
+            return ""
         }
         return mutex.withLock {
             withContext(Dispatchers.IO) {
@@ -668,52 +650,12 @@ class PdfPages private constructor(
                 garbled = page
             }
         }
-        val layer = textLayer
-        if (layer != null && !layer.unusable) {
-            val lines = layerCall(PAGE_WAIT_MS) { stop -> layer.lines(index, stop) }
-            if (lines != null) {
-                // Görünüş (boy, kalınlık, renk) okunurken bir şey ters giderse
-                // sayfa düz yazıyla gösteriliyor; metin aynı.
-                val page = runCatching { PdfPageText.of(pdfPageOf(lines, PdfLineSource.LAYER)) }
-                    .getOrElse { PdfPageText(pdfParagraphsOf(lines.map { it.copy(runs = emptyList()) }, PdfLineSource.LAYER)) }
-                if (page.paragraphs.hasReadableText()) {
-                    if (!looksGarbled(page.paragraphs)) return page
-                    garbled = garbled ?: page
-                }
-            }
-        }
         // Metin katmanı yok, boş ya da bozuk: taranmış sayfa gibi görüntüden okunuyor.
         val words = ocrWords(index).getOrElse {
             return garbled ?: PdfPageText(emptyList(), failed = true)
         }
         val recognized = PdfPageText.of(pdfPageOf(ocrLines(words), PdfLineSource.OCR))
         return if (recognized.paragraphs.hasReadableText() || garbled == null) recognized else garbled
-    }
-
-    /**
-     * Metin katmanında bir iş: [PdfTextLayer] kilidin altında, [work]
-     * içinde çalışıyor; çağıran en çok [waitMs] bekliyor. Çağıran iptal
-     * edilirse (sayfa ekrandan çıktı) iş de bırakılıyor: PDFBox her birkaç
-     * işlemde bir [stop]'a bakıyor.
-     */
-    private suspend fun <T> layerCall(waitMs: Long, block: (stop: () -> Boolean) -> T): T? {
-        val job = work.async {
-            layerMutex.withLock {
-                val scope = this
-                block { !scope.isActive }
-            }
-        }
-        return try {
-            withTimeoutOrNull(waitMs) { job.await() }.also { if (it == null) job.cancel() }
-        } catch (cancelled: CancellationException) {
-            job.cancel()
-            // Çağıran iptal edildiyse iptal yukarı gidiyor; işin kendi
-            // hatası (belge kapandı) boş sonuç sayılıyor.
-            if (!coroutineContext.isActive) throw cancelled
-            null
-        } catch (t: Throwable) {
-            null
-        }
     }
 
     /**
@@ -1189,16 +1131,6 @@ class PdfPages private constructor(
     }
 
     override fun close() {
-        // Metin katmanı ana iş parçacığında kapatılmıyor: o sırada bir sayfa
-        // okunuyor olabilir ve kapanmak okumanın bitmesini beklemek demek.
-        // Okuma durduruluyor, belge kilit boşalınca arkada kapanıyor.
-        textLayer?.let { layer ->
-            layer.stop()
-            CoroutineScope(Dispatchers.IO).launch(NonCancellable) {
-                layerMutex.withLock { layer.close() }
-            }
-        }
-        work.cancel()
         runCatching { ocr.close() }
         runCatching { renderer.close() }
         runCatching { descriptor.close() }
@@ -1259,10 +1191,8 @@ class PdfPages private constructor(
          * Metin katmanından bir sayfayı bekleme süresi. İlk sayfada belgenin
          * açılması da bunun içinde; aşılırsa sayfa yazı tanımaya geçiyor.
          */
-        private const val PAGE_WAIT_MS = 12_000L
 
         /** Dil kararı için ilk sayfaları bekleme süresi. */
-        private const val SAMPLE_WAIT_MS = 15_000L
 
         /** Bellekte tutulacak satır çerçevesi sayfası. */
         private const val BAND_CACHE = 8
@@ -1286,17 +1216,13 @@ class PdfPages private constructor(
         /** Bir kelimenin en çok kaç parçadan oluşabileceği (her yön için). */
         private const val MAX_MERGE = 4
 
-        /**
-         * PDF'i açar. [textTemp]: metin katmanının geçici dosyaları için
-         * klasör; null ise metin katmanı kullanılmıyor (yalnız Android 15
-         * metni ve yazı tanıma).
-         */
-        fun open(file: File, textTemp: File? = null): PdfPages? {
+        /** PDF'i açar. Metin Android 15'te PDF'in kendisinden, öncesinde yazı tanımadan. */
+        fun open(file: File): PdfPages? {
             val descriptor = runCatching {
                 ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             }.getOrNull() ?: return null
             return runCatching {
-                PdfPages(descriptor, PdfRenderer(descriptor), textTemp?.let { PdfTextLayer(file, it) })
+                PdfPages(descriptor, PdfRenderer(descriptor))
             }.getOrElse {
                 // PdfRenderer açamadı (bozuk, parolalı): dosya tutamağı açık kalmasın.
                 runCatching { descriptor.close() }

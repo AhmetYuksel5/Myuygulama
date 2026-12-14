@@ -96,18 +96,6 @@ android {
         checkReleaseBuilds = false
     }
 
-    // PDF metin kitaplığının Çince/Japonca/Korece karakter tabloları (~4 MB):
-    // bu dillerde PDF okunmuyor; tabloyu isteyen PDF'te metin, yazı tanımaya
-    // düşüyor. Identity-H/V (Unicode yazı tipli PDF'ler) kalıyor.
-    androidResources {
-        ignoreAssetsPattern = listOf(
-            "!.svn", "!.git", "!.ds_store", "!*.scc", "!CVS", "!thumbs.db", "!picasa.ini", "!*~",
-            // Kalıpta joker yalnız başta ya da sonda olabiliyor.
-            "!Uni*", "!Adobe-*", "!GB*", "!CNS-*", "!KSC*", "!ETen*", "!HKscs*", "!B5pc*",
-            "!EUC-*", "!Add-*", "!Ext-*", "!83pv*", "!90m*", "!90p*", "!H", "!V",
-        ).joinToString(":")
-    }
-
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"

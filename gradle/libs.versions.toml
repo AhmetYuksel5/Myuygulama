@@ -30,11 +30,6 @@ readability4j = "1.0.8"
 # Taranmış PDF'te yazı tanıma. Play Hizmetleri'nden çalışan sürüm: model
 # APK'da taşınmıyor, telefonun kendisinden geliyor.
 mlkitTextRecognition = "19.0.1"
-# PDF'in metin katmanını Android 15'ten önce okumak için. PdfRenderer metni
-# yalnız Android 15'te veriyor; daha eski telefonda her sayfa yazı tanımaya
-# düşüyor, yavaş ve harf hatalı. 2.0.27.0 son sürüm (2023), Apache PDFBox
-# 2.0.27'nin Android uyarlaması.
-pdfboxAndroid = "2.0.27.0"
 shizuku = "13.1.5"
 libadb = "3.1.1"
 conscrypt = "2.5.3"
@@ -84,7 +79,6 @@ okhttp = { group = "com.squareup.okhttp3", name = "okhttp", version.ref = "okhtt
 jsoup = { group = "org.jsoup", name = "jsoup", version.ref = "jsoup" }
 readability4j = { group = "net.dankito.readability4j", name = "readability4j", version.ref = "readability4j" }
 mlkit-text-recognition = { group = "com.google.android.gms", name = "play-services-mlkit-text-recognition", version.ref = "mlkitTextRecognition" }
-pdfbox-android = { group = "com.tom-roush", name = "pdfbox-android", version.ref = "pdfboxAndroid" }
 shizuku-api = { group = "dev.rikka.shizuku", name = "api", version.ref = "shizuku" }
 shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref = "shizuku" }
 libadb-android = { group = "com.github.MuntashirAkon", name = "libadb-android", version.ref = "libadb" }
