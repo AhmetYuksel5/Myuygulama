@@ -108,8 +108,7 @@
             Başlatıcı: telefonun ana ekranında ayrı simgeyle açılan kendi
             ana sayfamız. Ayrı görev (taskAffinity) ki uygulamanın ayarlarıyla
             aynı yığına binmesin, son uygulamalarda ayrı kart olsun. HOME
-            kategorisi bilerek yok: sistem "varsayılan ana ekran" seçicisini
-            açar, deneme süresinde telefonun kendi ana ekranı yerinde kalsın.
+            kategorisi var ki varsayılan ana ekran olarak seçilebilsin.
         -->
         <activity
             android:name=".launcher.LauncherActivity"
@@ -125,6 +124,13 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Kullanıcı isterse telefon ayarlarından varsayılan ana ekran
+                 seçebilsin diye; singleTask zaten var, ev tuşu yeni kopya açmaz. -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 

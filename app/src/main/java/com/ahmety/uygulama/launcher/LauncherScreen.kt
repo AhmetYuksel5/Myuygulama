@@ -1,5 +1,10 @@
 package com.ahmety.uygulama.launcher
 
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
 import android.Manifest
 import android.app.Activity
 import android.widget.Toast
@@ -146,10 +151,14 @@ fun LauncherScreen(homeTick: Int) {
     val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         activity?.let { LauncherWidgets.afterBind(it, r.resultCode == Activity.RESULT_OK) }
     }
+    // Sayfa durumu burada: Ana tuşu ve çekmeceden ekleme açık sayfayı bilmeli.
+    val pager = rememberPagerState { state.pages }
     LaunchedEffect(homeTick) {
         if (homeTick > 0) {
             layer = Layer.NONE
             editing = null
+            openFolder = null
+            pager.animateScrollToPage(0)
         }
     }
     BackHandler(enabled = layer != Layer.NONE) { layer = Layer.NONE }
@@ -160,7 +169,7 @@ fun LauncherScreen(homeTick: Int) {
     val scope = rememberCoroutineScope()
     val askCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val addContact = { c: ContactShortcut ->
-        LauncherStore.addContact(c)
+        LauncherStore.addContact(c, pager.currentPage)
         pendingContact = null
         waChoices = emptyList()
         // Çift dokunuş aramayı doğrudan yapsın; izin yoksa arama ekranı açılır.
@@ -174,34 +183,97 @@ fun LauncherScreen(homeTick: Int) {
     // Liste yüklenene kadar kayıttakiler olduğu gibi; sonra yalnız kurulu olanlar.
     val visible = state.items.filter { it.contact != null || installed == null || it.pkg in installed }
     val labelOfItem = { item: HomeItem ->
-        if (item.isFolder) HomeFolders.title(item) else item.contact?.label ?: labels[item.pkg] ?: ""
+        if (item.isFolder) HomeFolders.title(item) else item.shownLabel(item.contact?.label ?: labels[item.pkg] ?: "")
     }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val screenH = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
     CompositionLocalProvider(LocalMerkezSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
-            HomePage(
-                allItems = visible,
-                state = state,
-                labelOf = labelOfItem,
-                onOpenDrawer = { layer = Layer.DRAWER },
-                onOpenContacts = { layer = Layer.CONTACTS },
-                onOpenSearch = { layer = Layer.SEARCH },
-                onOpenSettings = { layer = Layer.SETTINGS },
-                onOpenWidgets = { layer = Layer.WIDGETS },
-                onEdit = { editing = it },
-                onOpenFolder = { openFolder = it },
-            )
+            // Kenarda bekleyen sürükleme: yön değişince ya da bırakılınca eski sayaç iptal.
+            var edgeDir by remember { mutableStateOf(0) }
+            var dragging by remember { mutableStateOf(false) }
+            val edgePx = with(density) { 24.dp.toPx() }
+            val screenPx = with(density) { screenW.dp.toPx() }
+            LaunchedEffect(edgeDir) {
+                val dir = edgeDir
+                if (dir == 0) return@LaunchedEffect
+                delay(600)
+                val cur = pager.currentPage
+                // Sağ kenarda son sayfadaysak yeni sayfa açılıyor; solda ilk sayfanın ötesi yok.
+                if (dir > 0 && cur >= state.pages - 1) LauncherStore.addPage()
+                if (dir < 0 && cur == 0) return@LaunchedEffect
+                // Yeni sayfanın sayfa sayısına yansıması bir kare sürebiliyor.
+                snapshotFlow { pager.pageCount }.first { cur + dir < it }
+                // Kenara her girişte tek sayfa: bir sayfadan fazla gidilirse sürüklemenin
+                // başladığı sayfa bellekten atılıyor ve sürükleme yarıda kalıyor.
+                pager.animateScrollToPage(cur + dir)
+            }
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1,
+                // Sürüklenen öğe sayfayı kendisi kaydırıyor; parmak sayfayı ayrıca sürüklemesin.
+                userScrollEnabled = !dragging,
+                key = { it },
+            ) { page ->
+                HomePage(
+                    allItems = visible,
+                    state = state,
+                    labelOf = labelOfItem,
+                    onOpenDrawer = { layer = Layer.DRAWER },
+                    onOpenContacts = { layer = Layer.CONTACTS },
+                    onOpenSearch = { layer = Layer.SEARCH },
+                    onOpenSettings = { layer = Layer.SETTINGS },
+                    onOpenWidgets = { layer = Layer.WIDGETS },
+                    onEdit = { editing = it },
+                    onOpenFolder = { openFolder = it },
+                    page = page,
+                    onDragX = { x ->
+                        dragging = x != null
+                        edgeDir = when {
+                            x == null -> 0
+                            x < edgePx -> -1
+                            x > screenPx - edgePx -> 1
+                            else -> 0
+                        }
+                    },
+                    shownPage = { pager.currentPage },
+                )
+            }
+            if (state.pages > 1) {
+                Row(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(bottom = MerkezSpacing.xs),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    repeat(state.pages) { i ->
+                        Box(
+                            Modifier
+                                .size(6.dp)
+                                .background(
+                                    androidx.compose.ui.graphics.Color.White.copy(alpha = if (i == pager.currentPage) 0.95f else 0.4f),
+                                    androidx.compose.foundation.shape.CircleShape,
+                                ),
+                        )
+                    }
+                }
+            }
             when (layer) {
                 Layer.DRAWER -> AppDrawerCards(
-                    apps = apps,
+                    // Gizlenenler yalnız çekmeceden ve aramadan düşüyor; ana ekrandaki simgesi yerinde kalır.
+                    apps = apps?.filterNot { it.pkg in state.hidden },
                     onClose = { layer = Layer.NONE },
                     onAdd = { pkg ->
-                        LauncherStore.add(pkg)
+                        LauncherStore.add(pkg, pager.currentPage)
                         layer = Layer.NONE
                     },
                 )
                 Layer.SEARCH -> SearchCards(
-                    apps = apps.orEmpty(),
+                    apps = apps.orEmpty().filterNot { it.pkg in state.hidden },
                     contactsAsked = state.contactsAsked,
                     onClose = { layer = Layer.NONE },
                 )
@@ -237,6 +309,29 @@ fun LauncherScreen(homeTick: Int) {
                     LauncherSettingsContent()
                 }
                 Layer.NONE -> Unit
+            }
+            val folder = openFolder?.let { id -> state.items.firstOrNull { it.pkg == id && it.isFolder } }
+            if (folder != null) {
+                FolderCard(
+                    folder = folder,
+                    iconDp = state.iconDp,
+                    labelOf = labelOfItem,
+                    onClose = { openFolder = null },
+                    onTakeOut = { id, xPx, yPx ->
+                        // Ana sayfanın kenar boşlukları burada bilinmiyor; parmak hücrenin ortasına gelsin diye yarım hücre geri alınıyor.
+                        val cellW = HomeLayout.cellWidth(state.iconDp)
+                        val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
+                        val spot = HomeLayout.dropSpot(
+                            screenW, screenH, cellW, cellH,
+                            (xPx / density.density).roundToInt() - cellW / 2,
+                            (yPx / density.density).roundToInt() - cellH / 2,
+                        )
+                        LauncherStore.edit { HomeFolders.takeOut(it, id, spot) }
+                    },
+                )
+            } else if (openFolder != null) {
+                // Klasör dağıldıysa açık kalan kimlik temizleniyor.
+                SideEffect { openFolder = null }
             }
             MerkezSnackbarHost(
                 snackHost,
@@ -287,6 +382,10 @@ private fun HomePage(
     onOpenFolder: (String) -> Unit = {},
     /** Gösterilen ana ekran sayfası; sayfalar arası kaydırma her sayfa için bunu ayrı çağırıyor. */
     page: Int = 0,
+    /** Sürüklenen öğenin parmak hizası (ekran pikseli); bırakınca null. Kenarda bekleyince sayfa döner. */
+    onDragX: (Float?) -> Unit = {},
+    /** Bırakma anında ekranda duran sayfa: sürükleme sırasında sayfa döndüyse öğe oraya taşınır. */
+    shownPage: () -> Int = { page },
 ) {
     // Yerleşim ve çakışma hesabı yalnız bu sayfanın öğeleriyle: öbür sayfadaki simge burada yer tutmasın.
     val items = remember(allItems, page) { HomePages.itemsOn(allItems, page) }
@@ -330,6 +429,7 @@ private fun HomePage(
         val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
         val widgets = HomePages.widgetsOn(state.widgets, page)
         val manager = remember { LauncherWidgets.manager(context) }
+        val padPx = with(density) { MerkezSpacing.xs.toPx() }
         // Sağlayıcı bilgisi bir kez okunuyor (sisteme gidip gelme); liste
         // değişince ve her öne gelişte (arada uygulama güncellenmiş olabilir) tazeleniyor.
         var resumed by remember { mutableStateOf(0) }
@@ -397,6 +497,7 @@ private fun HomePage(
                 HomeIcon(
                     item = item,
                     label = labelOf(item),
+                    originalLabel = labelOf(item.copy(name = "")),
                     iconDp = state.iconDp,
                     labels = state.labels,
                     cellW = cellW,
@@ -412,9 +513,19 @@ private fun HomePage(
                             LauncherPlatform.run(context, item.actionFor(gesture), item.contact)
                         }
                     },
-                    onDragAt = { leftPx, topPx -> hover = targetUnder(item.pkg, leftPx, topPx) },
+                    onDragAt = { leftPx, topPx ->
+                        hover = targetUnder(item.pkg, leftPx, topPx)
+                        onDragX(leftPx + padPx + with(density) { (cellW / 2).dp.toPx() })
+                    },
                     onDropAt = { leftPx, topPx ->
                         hover = null
+                        onDragX(null)
+                        val there = shownPage()
+                        if (there != page) {
+                            // Öbür sayfada yeri hesaplanmadı; boş bir yere kendiliğinden yerleşsin.
+                            LauncherStore.moveToPage(item.pkg, there)
+                            return@HomeIcon
+                        }
                         val target = targetUnder(item.pkg, leftPx, topPx)
                         if (target != null) {
                             // Öbür simgeler durdukları yere sabitleniyor: klasör kurulunca boşalan yere kaymasınlar.
@@ -530,6 +641,24 @@ private fun HomePage(
                         },
                     )
                     DropdownMenuItem(
+                        text = { Text("Sayfa ekle") },
+                        leadingIcon = { Icon(MerkezIcons.Add, null) },
+                        onClick = {
+                            menuAt = null
+                            LauncherStore.addPage()
+                        },
+                    )
+                    if (state.pages > 1 && HomePages.isEmpty(state, page)) {
+                        DropdownMenuItem(
+                            text = { Text("Sayfayı kaldır") },
+                            leadingIcon = { Icon(MerkezIcons.Trash, null) },
+                            onClick = {
+                                menuAt = null
+                                LauncherStore.removePage(page)
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
                         text = { Text("Ara") },
                         leadingIcon = { Icon(MerkezIcons.Search, null) },
                         onClick = {
@@ -567,12 +696,15 @@ private fun HomeIcon(
     labelOf: (HomeItem) -> String = { "" },
     highlighted: Boolean = false,
     onDragAt: (leftPx: Float, topPx: Float) -> Unit = { _, _ -> },
+    originalLabel: String = label,
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     var lifted by remember { mutableStateOf(false) }
     var drag by remember { mutableStateOf(Offset.Zero) }
     var menu by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf(false) }
+    var changingIcon by remember { mutableStateOf(false) }
     val context = LocalContext.current
     // Hareket algılayıcısı yalnız simge değişince yeniden kuruluyor; arada
     // boy ya da öbür simgelerin yeri değişirse eski değerlerle bırakmasın.
@@ -652,22 +784,48 @@ private fun HomeIcon(
             }
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(
-                text = { Text("Düzenle hareketleri") },
-                leadingIcon = { Icon(MerkezIcons.Edit, null) },
-                onClick = {
-                    menu = false
-                    onEdit()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("Adını değiştir") },
-                leadingIcon = { Icon(MerkezIcons.TextSize, null) },
-                onClick = {
-                    menu = false
-                    renaming = true
-                },
-            )
+            if (!item.isFolder) AppShortcutMenuItems(item.pkg) { menu = false }
+            // Klasörün hareketi yok; dokunuşu her zaman açmak.
+            if (!item.isFolder) {
+                DropdownMenuItem(
+                    text = { Text("Düzenle hareketleri") },
+                    leadingIcon = { Icon(MerkezIcons.Edit, null) },
+                    onClick = {
+                        menu = false
+                        onEdit()
+                    },
+                )
+            }
+            if (item.isFolder) {
+                DropdownMenuItem(
+                    text = { Text("Klasörü dağıt") },
+                    leadingIcon = { Icon(MerkezIcons.Edit, null) },
+                    onClick = {
+                        menu = false
+                        LauncherStore.dissolve(item.pkg)
+                    },
+                )
+            }
+            run {
+                DropdownMenuItem(
+                    text = { Text("Adını değiştir") },
+                    leadingIcon = { Icon(MerkezIcons.TextSize, null) },
+                    onClick = {
+                        menu = false
+                        renaming = true
+                    },
+                )
+            }
+            if (item.isApp) {
+                DropdownMenuItem(
+                    text = { Text("Simgeyi değiştir") },
+                    leadingIcon = { Icon(MerkezIcons.Image, null) },
+                    onClick = {
+                        menu = false
+                        changingIcon = true
+                    },
+                )
+            }
             if (item.isApp) {
                 DropdownMenuItem(
                     text = { Text("Uygulama bilgisi") },
@@ -697,6 +855,9 @@ private fun HomeIcon(
                     },
                 )
             }
+        }
+        if (changingIcon) {
+            ChangeIconSheet(item.pkg, onDismiss = { changingIcon = false })
         }
         if (renaming) {
             // Kutu verilen adla açılıyor; asıl ad yalnız yer tutucu, silince ona dönülsün diye.
@@ -756,7 +917,7 @@ private val HomeLabelStyle = TextStyle(
 )
 
 @Composable
-private fun AppIcon(pkg: String, sizeDp: Int) {
+internal fun AppIcon(pkg: String, sizeDp: Int) {
     val icon = LauncherPlatform.rememberIcon(pkg)
     if (icon != null) {
         Image(icon, contentDescription = null, modifier = Modifier.size(sizeDp.dp))

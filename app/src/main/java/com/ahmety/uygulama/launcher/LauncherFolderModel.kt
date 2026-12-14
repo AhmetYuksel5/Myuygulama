@@ -71,8 +71,9 @@ object HomeFolders {
         val out = detach(items, draggedId).map { t ->
             when {
                 t.pkg != targetId -> t
-                t.isFolder -> t.copy(children = t.children + clean)
-                else -> HomeItem(pkg = newId, spot = t.spot, children = listOf(t.copy(spot = null), clean))
+                t.isFolder -> t.copy(children = t.children + clean.copy(page = t.page))
+                // Klasör hedefin sayfasında kuruluyor; yoksa varsayılan 0'a düşüp öğeler açık sayfadan kayboluyor.
+                else -> HomeItem(pkg = newId, spot = t.spot, page = t.page, children = listOf(t.copy(spot = null), clean.copy(page = t.page)))
             }
         }
         return normalize(out)
@@ -81,8 +82,9 @@ object HomeFolders {
     /** Klasördeki öğe ana sayfaya, [spot]'a çıkıyor. */
     fun takeOut(items: List<HomeItem>, id: String, spot: FreePlacement.Spot?): List<HomeItem> {
         val item = find(items, id) ?: return items
-        if (folderOf(items, id) == null) return items
-        return normalize(detach(items, id)) + item.copy(spot = spot)
+        // Çıkan öğe klasörün açık olduğu sayfaya iner, içerideyken taşıdığı eski sayfaya değil.
+        val folder = folderOf(items, id) ?: return items
+        return normalize(detach(items, id)) + item.copy(spot = spot, page = folder.page)
     }
 
     /**
@@ -93,7 +95,7 @@ object HomeFolders {
         val index = items.indexOfFirst { it.pkg == folderId && it.isFolder }
         if (index < 0) return items
         val f = items[index]
-        val kids = f.children.mapIndexed { i, c -> c.copy(spot = if (i == 0) f.spot else null) }
+        val kids = f.children.mapIndexed { i, c -> c.copy(spot = if (i == 0) f.spot else null, page = f.page) }
         return items.take(index) + kids + items.drop(index + 1)
     }
 

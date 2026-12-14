@@ -5,11 +5,13 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.ContactsContract
 import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
@@ -58,15 +60,26 @@ object LauncherPlatform {
     }
 
     @Composable
-    fun rememberIcon(pkg: String): ImageBitmap? {
+    fun rememberIcon(pkg: String, original: Boolean = false): ImageBitmap? {
         val context = LocalContext.current
-        val icon by produceState(icons.get(pkg), pkg) {
+        val customs by LauncherStore.customIcons.collectAsState()
+        val customOn by LauncherStore.customIconsOn.collectAsState()
+        val custom = if (customOn && !original) customs[pkg] else null
+        // Önbellek anahtarı kaynağa göre: aynı uygulamanın asıl ve özel simgesi karışmasın.
+        val key = custom?.let { CustomIcons.cacheKey(it) } ?: pkg
+        val icon by produceState(icons.get(key), key) {
             if (value == null) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {
                         val px = (LauncherStore.ICON_RANGE.last * context.resources.displayMetrics.density).toInt()
-                        context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap()
-                    }.getOrNull()?.also { icons.put(pkg, it) }
+                        when (custom) {
+                            is CustomIcon.Image -> BitmapFactory.decodeFile(LauncherIconFiles.file(context, custom.id).path)
+                                ?.asImageBitmap()
+                            is CustomIcon.OtherApp -> context.packageManager.getApplicationIcon(custom.pkg)
+                                .toBitmap(px, px).asImageBitmap()
+                            null -> context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap()
+                        }
+                    }.getOrNull()?.also { icons.put(key, it) }
                 }
             }
         }

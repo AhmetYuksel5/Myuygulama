@@ -36,6 +36,8 @@ object LauncherStore {
     private const val K_CONTACTS = "rehber_soruldu"
     private const val K_HIDDEN = "gizli_uygulamalar"
     private const val K_PAGES = "sayfa_sayisi"
+    private const val K_CUSTOM = "ozel_simgeler"
+    private const val K_CUSTOM_ON = "ozel_simgeler_acik"
 
     const val DEFAULT_ICON = 52
     const val DEFAULT_GAP = 8
@@ -64,8 +66,29 @@ object LauncherStore {
                 hidden = p.getString(K_HIDDEN, null).orEmpty().split('\n').filter { it.isNotBlank() }.toSet(),
                 pages = runCatching { p.getInt(K_PAGES, 1) }.getOrDefault(1),
             ))
+            _customIcons.value = CustomIcons.decode(p.getString(K_CUSTOM, null))
+            _customIconsOn.value = p.getBoolean(K_CUSTOM_ON, true)
             prefs = p
         }
+    }
+
+    // Özel simgeler ana durumdan ayrı akışta: simge değişince bütün
+    // ızgara değil yalnız simgeyi okuyan çizim yeniden kurulsun.
+    private val _customIcons = MutableStateFlow<Map<String, CustomIcon>>(emptyMap())
+    val customIcons: StateFlow<Map<String, CustomIcon>> = _customIcons.asStateFlow()
+    private val _customIconsOn = MutableStateFlow(true)
+    val customIconsOn: StateFlow<Boolean> = _customIconsOn.asStateFlow()
+
+    /** [icon] null ise asıl simgeye dönülür. */
+    fun setCustomIcon(pkg: String, icon: CustomIcon?) {
+        _customIcons.update { if (icon == null) it - pkg else it + (pkg to icon) }
+        prefs?.edit()?.putString(K_CUSTOM, CustomIcons.encode(_customIcons.value))?.apply()
+    }
+
+    /** Kapatmak kaydı silmiyor; açınca seçilen simgeler geri geliyor. */
+    fun setCustomIconsOn(on: Boolean) {
+        _customIconsOn.value = on
+        prefs?.edit()?.putBoolean(K_CUSTOM_ON, on)?.apply()
     }
 
     private fun save(change: (LauncherState) -> LauncherState) {

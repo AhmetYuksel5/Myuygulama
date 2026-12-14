@@ -7,7 +7,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,6 +44,10 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
     LaunchedEffect(Unit) { LauncherStore.load(context) }
     val state by LauncherStore.state.collectAsStateWithLifecycle()
     val snackbar = rememberMerkezSnackbar()
+    var showHidden by remember { mutableStateOf(false) }
+    // Son gizli uygulama geri gelince liste boş kalmasın diye pencere kendiliğinden kapanıyor.
+    if (showHidden && state.hidden.isEmpty()) showHidden = false
+    if (showHidden) HiddenAppsDialog(state.hidden, onDismiss = { showHidden = false })
     Column(Modifier.padding(horizontal = MerkezSpacing.gutter)) {
         SettingsGroup {
             SettingsSliderRow(
@@ -60,6 +75,12 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 checked = state.labels,
                 onCheckedChange = LauncherStore::setLabels,
             )
+            val customOn by LauncherStore.customIconsOn.collectAsStateWithLifecycle()
+            SettingsSwitchRow(
+                title = "Özel simgeler",
+                checked = customOn,
+                onCheckedChange = LauncherStore::setCustomIconsOn,
+            )
         }
         SettingsGroup {
             if (showOpen) {
@@ -75,6 +96,15 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                     },
                 )
             }
+            // Durum ayardan dönünce yenilensin diye her çizimde soruluyor; ucuz bir çözümleme.
+            val isHome = isDefaultHome(context)
+            SettingsNavRow(
+                title = "Varsayılan ana ekran",
+                icon = MerkezIcons.Home,
+                value = if (isHome) "Açık" else "Kapalı",
+                external = true,
+                onClick = { openHomeSettings(context) },
+            )
             if (LauncherPlatform.canPin(context)) {
                 SettingsActionRow(
                     title = "Ana ekrana kısayol ekle",
@@ -86,6 +116,13 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                     },
                 )
             }
+            SettingsNavRow(
+                title = "Gizli uygulamalar",
+                icon = MerkezIcons.Apps,
+                value = state.hidden.size.toString(),
+                enabled = state.hidden.isNotEmpty(),
+                onClick = { showHidden = true },
+            )
             SettingsActionRow(
                 title = "Yerleri sıfırla",
                 icon = MerkezIcons.Refresh,
@@ -105,4 +142,31 @@ fun LauncherSettingsScreen(onBack: () -> Unit) {
     MerkezScreenColumn(title = "Başlatıcı", onBack = onBack, gutter = false) {
         LauncherSettingsContent(showOpen = true)
     }
+}
+
+/** Gizli uygulamalar: satıra dokununca uygulama çekmeceye ve aramaya geri döner. */
+@Composable
+private fun HiddenAppsDialog(hidden: Set<String>, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    // Ad yüklenene kadar paket adı görünür; kaldırılmış bir paket de böylece listede tanınır kalır.
+    var labels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    LaunchedEffect(Unit) { labels = LauncherPlatform.apps(context).associate { it.pkg to it.label } }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Gizli uygulamalar") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                hidden.sortedBy { (labels[it] ?: it).lowercase() }.forEach { pkg ->
+                    Text(
+                        labels[pkg] ?: pkg,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { LauncherStore.setHidden(pkg, false) }
+                            .padding(vertical = 12.dp),
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
+    )
 }

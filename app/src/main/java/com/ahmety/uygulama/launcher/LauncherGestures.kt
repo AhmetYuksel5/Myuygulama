@@ -130,6 +130,7 @@ fun Modifier.emptyAreaGestures(
             MOVE -> {
                 var total = Offset.Zero
                 var lifted = false
+                var horizontal = false
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id }
                     if (change == null) {
@@ -138,6 +139,11 @@ fun Modifier.emptyAreaGestures(
                     }
                     total = change.position - down.position
                     val up = change.changedToUp()
+                    // Yatay kayış sayfa değiştirsin diye çevreleyen sayfalayıcıya bırakılıyor.
+                    if (abs(total.x) > abs(total.y)) {
+                        horizontal = true
+                        break
+                    }
                     change.consume()
                     if (up) {
                         lifted = true
@@ -151,7 +157,7 @@ fun Modifier.emptyAreaGestures(
                     IconGesture.UP -> onSwipeUp()
                     else -> Unit
                 }
-                if (!lifted) consumeUntilUp(down.id)
+                if (!lifted && !horizontal) consumeUntilUp(down.id)
             }
             else -> {
                 val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {

@@ -35,6 +35,8 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -189,6 +191,7 @@ internal fun SearchBox(
 internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd: (String) -> Unit) {
     val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
+    var menuFor by remember { mutableStateOf<String?>(null) }
     val sections = remember(apps, query) {
         val all = apps.orEmpty()
         if (query.isBlank()) AppIndex.sections(all) { it.label } else listOf("" to LauncherSearch.rank(all, query) { it.label })
@@ -228,7 +231,24 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
                     }
                     list.forEach { app ->
                         item(key = app.pkg) {
-                            AppCard(app, onOpen = { open(app.pkg) }, onLong = { onAdd(app.pkg) })
+                            // Menü kartın kendi kutusunda: açıldığı yer basılan kartın hemen altı olsun.
+                            Box {
+                                AppCard(app, onOpen = { open(app.pkg) }, onLong = { menuFor = app.pkg })
+                                DropdownMenu(expanded = menuFor == app.pkg, onDismissRequest = { menuFor = null }) {
+                                    DropdownMenuItem(text = { Text("Ana ekrana ekle") }, onClick = {
+                                        menuFor = null
+                                        onAdd(app.pkg)
+                                    })
+                                    DropdownMenuItem(text = { Text("Gizle") }, onClick = {
+                                        menuFor = null
+                                        LauncherStore.setHidden(app.pkg, true)
+                                    })
+                                    DropdownMenuItem(text = { Text("Uygulama bilgisi") }, onClick = {
+                                        menuFor = null
+                                        LauncherPlatform.appInfo(context, app.pkg)
+                                    })
+                                }
+                            }
                         }
                     }
                 }
@@ -347,9 +367,14 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
         LauncherPlatform.run(context, action)
         onClose()
     }
-    Box(Modifier.fillMaxSize().background(Zemin)) {
+    val dismiss = {
+        keyboard?.hide()
+        onClose()
+    }
+    // Sonuç kartları kendi dokunuşlarını tüketiyor; buraya yalnız boş alana dokunuş ulaşır.
+    Box(Modifier.fillMaxSize().background(Zemin).pointerInput(Unit) { detectTapGestures { dismiss() } }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            SearchBox(query, { query = it }, onClose, focus)
+            SearchBox(query, { query = it }, dismiss, focus)
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 modifier = Modifier.fillMaxSize(),
