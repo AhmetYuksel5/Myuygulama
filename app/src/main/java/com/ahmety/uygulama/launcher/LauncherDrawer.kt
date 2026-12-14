@@ -568,7 +568,7 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
                                 Icon(MerkezIcons.Phone, contentDescription = "Ara", tint = Yazi)
                             }
                             IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }, modifier = Modifier.size(40.dp)) {
-                                Icon(MerkezIcons.Chat, contentDescription = "WhatsApp", tint = Yazi)
+                                WhatsAppGlyph(tint = Yazi)
                             }
                         }
                     }
@@ -576,5 +576,22 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
                 item(span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(24.dp)) }
             }
         }
+    }
+}
+
+/**
+ * WhatsApp düğmesinin simgesi: telefondaki WhatsApp'ın kendi simgesi (yoksa
+ * Business'ınki). Düz konuşma balonu SMS sanılıyordu (kullanıcı 2026-12-14).
+ * İkisi de kurulu değilse balon kalıyor.
+ */
+@Composable
+internal fun WhatsAppGlyph(tint: Color = Color.Unspecified) {
+    val wa = LauncherPlatform.rememberIcon("com.whatsapp", original = true)
+    val biz = LauncherPlatform.rememberIcon("com.whatsapp.w4b", original = true)
+    val icon = wa ?: biz
+    if (icon != null) {
+        Image(icon, contentDescription = "WhatsApp", modifier = Modifier.size(26.dp))
+    } else {
+        Icon(MerkezIcons.Chat, contentDescription = "WhatsApp", tint = tint)
     }
 }

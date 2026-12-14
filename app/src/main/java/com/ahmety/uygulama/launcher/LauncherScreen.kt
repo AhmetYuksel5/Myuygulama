@@ -1183,7 +1183,7 @@ private fun SearchOverlay(apps: List<LauncherApp>, contactsAsked: Boolean, onClo
                             Icon(MerkezIcons.Phone, contentDescription = "Ara")
                         }
                         IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }) {
-                            Icon(MerkezIcons.Chat, contentDescription = "WhatsApp")
+                            WhatsAppGlyph()
                         }
                     }
                 }
