@@ -98,6 +98,9 @@ data class HomeItem(
     /** Uygulama simgesi mi (kişi ya da klasör değil): uygulama bilgisi/kaldırma yalnız bunda anlamlı. */
     val isApp: Boolean get() = contact == null && !isFolder
 
+    /** Verilen ad varsa o; ad silinince (boş) simge yeniden kendi adına dönsün diye ayrı tutuluyor. */
+    fun shownLabel(original: String): String = name.trim().ifBlank { original }
+
     fun actionFor(gesture: IconGesture): IconAction =
         if (isFolder) IconAction.None
         else actions[gesture] ?: if (gesture == IconGesture.TAP) defaultTap() else IconAction.None

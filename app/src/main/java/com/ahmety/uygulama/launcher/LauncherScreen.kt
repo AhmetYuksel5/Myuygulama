@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -113,6 +114,8 @@ fun LauncherScreen(homeTick: Int) {
     var refresh by remember { mutableStateOf(0) }
     var layer by rememberSaveable { mutableStateOf(Layer.NONE) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
+    // Açık klasörün kimliği; kartı ayrı yazılıyor, burada yalnız durum tutuluyor.
+    var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
     val snackHost = remember { SnackbarHostState() }
     val snackbar = rememberHostSnackbar(snackHost)
 
@@ -170,7 +173,9 @@ fun LauncherScreen(homeTick: Int) {
     val installed = remember(apps) { apps?.mapTo(HashSet()) { it.pkg } }
     // Liste yüklenene kadar kayıttakiler olduğu gibi; sonra yalnız kurulu olanlar.
     val visible = state.items.filter { it.contact != null || installed == null || it.pkg in installed }
-    val labelOfItem = { item: HomeItem -> item.contact?.label ?: labels[item.pkg] ?: "" }
+    val labelOfItem = { item: HomeItem ->
+        if (item.isFolder) HomeFolders.title(item) else item.contact?.label ?: labels[item.pkg] ?: ""
+    }
 
     CompositionLocalProvider(LocalMerkezSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
@@ -184,6 +189,7 @@ fun LauncherScreen(homeTick: Int) {
                 onOpenSettings = { layer = Layer.SETTINGS },
                 onOpenWidgets = { layer = Layer.WIDGETS },
                 onEdit = { editing = it },
+                onOpenFolder = { openFolder = it },
             )
             when (layer) {
                 Layer.DRAWER -> AppDrawerCards(
@@ -278,6 +284,7 @@ private fun HomePage(
     onOpenSettings: () -> Unit,
     onOpenWidgets: () -> Unit,
     onEdit: (String) -> Unit,
+    onOpenFolder: (String) -> Unit = {},
     /** Gösterilen ana ekran sayfası; sayfalar arası kaydırma her sayfa için bunu ayrı çağırıyor. */
     page: Int = 0,
 ) {
@@ -363,6 +370,27 @@ private fun HomePage(
             if (widgetId != null) pins[widgetId] = mine
             LauncherStore.placeAll(icons, pins)
         }
+        // Sürüklenen simgenin altındaki bırakma hedefi: o simge büyüyüp halka alıyor.
+        var hover by remember { mutableStateOf<String?>(null) }
+        /** Sol üst köşesi px olarak verilen sürüklenen simgenin altındaki hedef; yoksa null. */
+        fun targetUnder(draggedPkg: String, leftPx: Float, topPx: Float): String? {
+            val dragged = items.firstOrNull { it.pkg == draggedPkg } ?: return null
+            if (!HomeFolders.canEnter(dragged)) return null
+            val half = with(density) { cellW.dp.toPx() / 2f to cellH.dp.toPx() / 2f }
+            val centers = items.mapIndexedNotNull { i, other ->
+                if (other.pkg == draggedPkg) return@mapIndexedNotNull null
+                val s = spots.getOrNull(i) ?: return@mapIndexedNotNull null
+                with(density) {
+                    HomeFolders.Center(
+                        other.pkg,
+                        (widthDp - s.right - cellW).dp.toPx() + half.first,
+                        (heightDp - s.bottom - cellH).dp.toPx() + half.second,
+                    )
+                }
+            }
+            val radius = with(density) { (cellW * HomeFolders.TARGET_FRACTION).dp.toPx() }
+            return HomeFolders.dropTarget(leftPx + half.first, topPx + half.second, centers, radius)
+        }
         items.forEachIndexed { index, item ->
             val spot = spots.getOrNull(index) ?: return@forEachIndexed
             androidx.compose.runtime.key(item.pkg) {
@@ -375,8 +403,28 @@ private fun HomePage(
                     cellH = cellH,
                     left = widthDp - spot.right - cellW,
                     top = heightDp - spot.bottom - cellH,
-                    onRun = { gesture -> LauncherPlatform.run(context, item.actionFor(gesture), item.contact) },
+                    labelOf = labelOf,
+                    highlighted = hover == item.pkg,
+                    onRun = { gesture ->
+                        if (item.isFolder) {
+                            if (gesture == IconGesture.TAP) onOpenFolder(item.pkg)
+                        } else {
+                            LauncherPlatform.run(context, item.actionFor(gesture), item.contact)
+                        }
+                    },
+                    onDragAt = { leftPx, topPx -> hover = targetUnder(item.pkg, leftPx, topPx) },
                     onDropAt = { leftPx, topPx ->
+                        hover = null
+                        val target = targetUnder(item.pkg, leftPx, topPx)
+                        if (target != null) {
+                            // Öbür simgeler durdukları yere sabitleniyor: klasör kurulunca boşalan yere kaymasınlar.
+                            val pins = HashMap<String, FreePlacement.Spot>()
+                            items.forEachIndexed { i, other ->
+                                if (placed.fits.getOrElse(i) { false }) spots.getOrNull(i)?.let { pins[other.pkg] = it }
+                            }
+                            LauncherStore.edit(pins) { HomeFolders.merge(it, item.pkg, target) }
+                            return@HomeIcon
+                        }
                         val mine = with(density) {
                             HomeLayout.dropSpot(
                                 widthDp, heightDp, cellW, cellH,
@@ -516,6 +564,9 @@ private fun HomeIcon(
     onRun: (IconGesture) -> Unit,
     onDropAt: (leftPx: Float, topPx: Float) -> Unit,
     onEdit: () -> Unit,
+    labelOf: (HomeItem) -> String = { "" },
+    highlighted: Boolean = false,
+    onDragAt: (leftPx: Float, topPx: Float) -> Unit = { _, _ -> },
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -527,6 +578,7 @@ private fun HomeIcon(
     // boy ya da öbür simgelerin yeri değişirse eski değerlerle bırakmasın.
     val run by rememberUpdatedState(onRun)
     val dropAt by rememberUpdatedState(onDropAt)
+    val dragAt by rememberUpdatedState(onDragAt)
     val leftNow by rememberUpdatedState(left)
     val topNow by rememberUpdatedState(top)
     Box(
@@ -536,7 +588,7 @@ private fun HomeIcon(
             }
             .size(cellW.dp, cellH.dp)
             .graphicsLayer {
-                val s = if (lifted) 1.12f else 1f
+                val s = if (lifted || highlighted) 1.12f else 1f
                 scaleX = s
                 scaleY = s
                 alpha = if (lifted) 0.9f else 1f
@@ -550,7 +602,10 @@ private fun HomeIcon(
                     lifted = true
                     drag = Offset.Zero
                 },
-                onDrag = { drag += it },
+                onDrag = {
+                    drag += it
+                    with(density) { dragAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
+                },
                 onDrop = { moved ->
                     if (moved) {
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
@@ -567,9 +622,19 @@ private fun HomeIcon(
             Modifier.padding(top = HomeLayout.CELL_PAD.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box {
+            Box(
+                if (highlighted) {
+                    Modifier.border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(iconDp.dp * 0.28f))
+                } else {
+                    Modifier
+                },
+            ) {
                 val contact = item.contact
-                if (contact != null) ContactAvatar(contact, iconDp) else AppIcon(item.pkg, iconDp)
+                when {
+                    item.isFolder -> FolderIcon(item, iconDp, labelOf)
+                    contact != null -> ContactAvatar(contact, iconDp)
+                    else -> AppIcon(item.pkg, iconDp)
+                }
                 val badge = DoubleTapBadge.of(item)
                 if (badge != DoubleTapBadge.None) {
                     BadgeView(badge, iconDp, Modifier.align(Alignment.BottomStart))
@@ -596,6 +661,24 @@ private fun HomeIcon(
                 },
             )
             DropdownMenuItem(
+                text = { Text("Adını değiştir") },
+                leadingIcon = { Icon(MerkezIcons.TextSize, null) },
+                onClick = {
+                    menu = false
+                    renaming = true
+                },
+            )
+            if (item.isApp) {
+                DropdownMenuItem(
+                    text = { Text("Uygulama bilgisi") },
+                    leadingIcon = { Icon(MerkezIcons.Info, null) },
+                    onClick = {
+                        menu = false
+                        LauncherPlatform.appInfo(context, item.pkg)
+                    },
+                )
+            }
+            DropdownMenuItem(
                 text = { Text("Kaldır") },
                 leadingIcon = { Icon(MerkezIcons.Trash, null) },
                 onClick = {
@@ -604,6 +687,62 @@ private fun HomeIcon(
                     Toast.makeText(context, "$label kaldırıldı", Toast.LENGTH_SHORT).show()
                 },
             )
+            if (item.isApp) {
+                DropdownMenuItem(
+                    text = { Text("Uygulamayı kaldır") },
+                    leadingIcon = { Icon(MerkezIcons.Trash, null) },
+                    onClick = {
+                        menu = false
+                        LauncherPlatform.uninstall(context, item.pkg)
+                    },
+                )
+            }
+        }
+        if (renaming) {
+            // Kutu verilen adla açılıyor; asıl ad yalnız yer tutucu, silince ona dönülsün diye.
+            var text by remember { mutableStateOf(item.name) }
+            MerkezConfirmDialog(
+                title = "Adını değiştir",
+                confirmLabel = "Kaydet",
+                onDismiss = { renaming = false },
+                onConfirm = {
+                    LauncherStore.rename(item.pkg, text)
+                    renaming = false
+                },
+            ) {
+                MerkezTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = "Ad",
+                    placeholder = originalLabel,
+                )
+            }
+        }
+    }
+}
+
+/** Klasör simgesi: yarı saydam karede ilk dört öğe 2x2; içini açmadan ne olduğu görünsün. */
+@Composable
+private fun FolderIcon(folder: HomeItem, sizeDp: Int, labelOf: (HomeItem) -> String) {
+    val pad = (sizeDp * 0.1f).toInt()
+    val gap = (sizeDp * 0.06f).toInt()
+    val mini = ((sizeDp - 2 * pad - gap) / 2).coerceAtLeast(1)
+    Box(
+        Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape(sizeDp.dp * 0.28f))
+            .background(Color.White.copy(alpha = 0.28f))
+            .padding(pad.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(gap.dp)) {
+            folder.children.take(4).chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(gap.dp)) {
+                    row.forEach { child ->
+                        val contact = child.contact
+                        if (contact != null) ContactAvatar(contact, mini) else AppIcon(child.pkg, mini)
+                    }
+                }
+            }
         }
     }
 }
