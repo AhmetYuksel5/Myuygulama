@@ -75,7 +75,8 @@ fun FolderCard(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.35f))
+            // Perde burada değil, ekranda ayrı çiziliyor: kartla birlikte büyüyünce ikisi
+            // aynı anda açılıyormuş gibi duruyordu; perde yalnız yavaşça beliriyor.
             // Dışarı dokunuş kartı kapatıyor; kartın kendisi dokunuşu yutuyor.
             .pointerInput(Unit) { detectTapGestures { onClose() } },
         contentAlignment = Alignment.Center,

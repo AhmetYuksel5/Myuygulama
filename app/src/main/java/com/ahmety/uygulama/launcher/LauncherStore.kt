@@ -144,6 +144,11 @@ object LauncherStore {
         if (HomeFolders.contains(s.items, item.pkg)) s else s.copy(items = s.items + item)
     }
 
+    /** Sabitlenen kısayol açık sayfaya değil ilk sayfanın ilk boş yerine; aynısı ikinci kez eklenmiyor. */
+    fun addShortcut(id: String, label: String) = save { s ->
+        if (HomeFolders.contains(s.items, id)) s else s.copy(items = s.items + HomeItem(id, name = label))
+    }
+
     fun remove(pkg: String) = save { s -> s.copy(items = HomeFolders.remove(s.items, pkg)) }
 
     /**
@@ -264,7 +269,7 @@ object LauncherStore {
      */
     fun prune(installed: Set<String>) {
         if (installed.isEmpty()) return
-        val keep = { item: HomeItem -> item.contact != null || item.isFolder || item.pkg in installed }
+        val keep = { item: HomeItem -> item.contact != null || item.isFolder || item.isShortcut || item.pkg in installed }
         val items = _state.value.items
         if (items.all { keep(it) && it.children.all(keep) }) return
         save { s ->

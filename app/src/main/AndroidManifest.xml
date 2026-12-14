@@ -119,6 +119,18 @@
             android:excludeFromRecents="true"
             android:taskAffinity="com.ahmety.uygulama.simgesec"
             android:theme="@style/Theme.Merkez.Dialog" />
+        <!-- Başka uygulamanın "ana ekrana ekle" isteği (WhatsApp grubu kısayolu); yalnız
+             varsayılan ana ekransak sistem buraya gönderiyor. -->
+        <activity
+            android:name=".launcher.LauncherPinActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.ahmety.uygulama.kisayol"
+            android:theme="@style/Theme.Merkez.Dialog">
+            <intent-filter>
+                <action android:name="android.content.pm.action.CONFIRM_PIN_SHORTCUT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".launcher.LauncherActivity"
             android:exported="true"

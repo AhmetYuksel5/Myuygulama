@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -679,10 +680,15 @@ internal fun WhatsAppGlyph(tint: Color = Color.Unspecified) {
  */
 @Composable
 internal fun ArkaBulaniklik(oran: () -> Float) {
-    if (android.os.Build.VERSION.SDK_INT < 31) return
-    val window = (LocalContext.current as? android.app.Activity)?.window ?: return
+    val window = (LocalContext.current as? android.app.Activity)?.window
+    if (android.os.Build.VERSION.SDK_INT < 31 || window == null) {
+        KoyuPerde(oran)
+        return
+    }
     val wm = window.windowManager
     var acik by remember { mutableStateOf(wm.isCrossWindowBlurEnabled) }
+    // Üretici bulanıklığı kapattıysa (pil tasarrufu, ayar) aynı yerde koyulaşma.
+    if (!acik) KoyuPerde(oran)
     androidx.compose.runtime.DisposableEffect(wm) {
         val dinle = java.util.function.Consumer<Boolean> { acik = it }
         wm.addCrossWindowBlurEnabledListener(dinle)
@@ -699,4 +705,20 @@ internal fun ArkaBulaniklik(oran: () -> Float) {
             window.attributes = window.attributes.also { it.blurBehindRadius = r }
         }
     }
+}
+
+/**
+ * Bulanıklık olmayan telefonda (Android 12 öncesi; Samsung Note 8 Android 9)
+ * duvar kâğıdı aynı oranda koyulaşıyor (kullanıcı 2026-12-14: "Samsung'da
+ * çekmeceye geçince arka planda blurlama olmuyor"). Pencere bulanıklığı
+ * Android 12 ile geldi, eskisinde yapılabilecek en yakın şey bu.
+ */
+@Composable
+private fun KoyuPerde(oran: () -> Float) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .graphicsLayer { alpha = oran().coerceIn(0f, 1f) }
+            .background(Color.Black.copy(alpha = 0.55f)),
+    )
 }

@@ -64,7 +64,8 @@ object LauncherPlatform {
         val context = LocalContext.current
         val customs by LauncherStore.customIcons.collectAsState()
         val customOn by LauncherStore.customIconsOn.collectAsState()
-        val custom = if (customOn && !original) customs[pkg] else null
+        // Sabitlenen kısayolun tek simgesi kaydedilen resim; özel simgeler kapalıyken de o çiziliyor.
+        val custom = if ((customOn || pkg.startsWith(PinnedShortcuts.PREFIX)) && !original) customs[pkg] else null
         // Önbellek anahtarı kaynağa göre: aynı uygulamanın asıl ve özel simgesi karışmasın.
         val key = custom?.let { CustomIcons.cacheKey(it) } ?: pkg
         val icon by produceState(icons.get(key), key) {
@@ -91,6 +92,11 @@ object LauncherPlatform {
         when (action) {
             IconAction.None -> Unit
             is IconAction.App -> {
+                // Sabitlenmiş kısayol da dokununca App(kimlik) olarak geliyor.
+                if (action.pkg.startsWith(PinnedShortcuts.PREFIX)) {
+                    if (!PinnedShortcuts.start(context, action.pkg)) toast(context, "Kısayol açılamadı")
+                    return
+                }
                 val intent = context.packageManager.getLaunchIntentForPackage(action.pkg)
                 if (intent == null) toast(context, "Uygulama bulunamadı") else start(context, intent)
             }

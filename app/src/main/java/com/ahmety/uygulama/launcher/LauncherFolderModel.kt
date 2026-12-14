@@ -135,7 +135,7 @@ object HomeFolders {
      */
     fun visible(items: List<HomeItem>, installed: Set<String>?): List<HomeItem> {
         if (installed == null) return items
-        val keep = { item: HomeItem -> item.contact != null || item.pkg in installed }
+        val keep = { item: HomeItem -> item.contact != null || item.isShortcut || item.pkg in installed }
         return items.mapNotNull { item ->
             when {
                 !item.isFolder -> item.takeIf(keep)
@@ -148,5 +148,5 @@ object HomeFolders {
     fun canEnter(item: HomeItem): Boolean = !item.isFolder
 
     /** Hedef yarıçapı: hücre genişliğinin bu kesri. */
-    const val TARGET_FRACTION = 0.45f
+    const val TARGET_FRACTION = 0.3f
 }

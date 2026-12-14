@@ -107,6 +107,15 @@ object LauncherIconFiles {
         }.getOrNull()
     }
 
+    /** Hazır bir resim (sabitlenen kısayolun simgesi) dosyaya. */
+    fun saveBitmap(context: Context, pkg: String, bitmap: Bitmap): CustomIcon.Image? = runCatching {
+        val id = pkg.replace(Regex("[^A-Za-z0-9._]"), "_") + "_" + System.currentTimeMillis()
+        val out = file(context, id)
+        out.parentFile?.mkdirs()
+        out.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        CustomIcon.Image(id)
+    }.getOrNull()
+
     /** Eski resim dosyası artık kullanılmıyorsa yer kaplamasın. */
     fun deleteUnused(context: Context, old: CustomIcon?) {
         if (old is CustomIcon.Image) runCatching { file(context, old.id).delete() }

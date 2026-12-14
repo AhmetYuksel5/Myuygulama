@@ -45,12 +45,16 @@ private fun hasHostPermission(context: Context) =
 private fun loadShortcuts(context: Context, pkg: String): List<LoadedShortcut> {
     val la = launcherApps(context) ?: return emptyList()
     if (!hasHostPermission(context)) return emptyList()
+    // Android 11+'da sohbet kısayolları (WhatsApp'ın son sohbetleri gibi) "önbellekte"
+    // tutuluyor; bu bayrak olmadan liste o uygulamalarda boş geliyordu.
+    val cached = if (android.os.Build.VERSION.SDK_INT >= 30) LauncherApps.ShortcutQuery.FLAG_MATCH_CACHED else 0
     val query = LauncherApps.ShortcutQuery()
         .setPackage(pkg)
         .setQueryFlags(
             LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
                 LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
-                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
+                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or
+                cached,
         )
     val infos = runCatching { la.getShortcuts(query, Process.myUserHandle()) }.getOrNull().orEmpty()
         .filter { it.isEnabled }

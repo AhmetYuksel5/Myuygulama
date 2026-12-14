@@ -96,7 +96,10 @@ data class HomeItem(
     val isFolder: Boolean get() = pkg.startsWith(HomeFolders.PREFIX)
 
     /** Uygulama simgesi mi (kişi ya da klasör değil): uygulama bilgisi/kaldırma yalnız bunda anlamlı. */
-    val isApp: Boolean get() = contact == null && !isFolder
+    /** Başka uygulamanın ana ekrana sabitlediği kısayol (WhatsApp grubu gibi). */
+    val isShortcut: Boolean get() = pkg.startsWith(PinnedShortcuts.PREFIX)
+
+    val isApp: Boolean get() = contact == null && !isFolder && !isShortcut
 
     /** Verilen ad varsa o; ad silinince (boş) simge yeniden kendi adına dönsün diye ayrı tutuluyor. */
     fun shownLabel(original: String): String = name.trim().ifBlank { original }
@@ -197,7 +200,8 @@ object HomeCodec {
         }
         // Paket adında ':' olmaz; önekli kimlik ileride eklenecek bir tür ya da
         // bozuk kişi kaydı demek. Çalıştırılamayacağı için sessizce düşüyor.
-        if (pkg.contains(':') && contact == null && !pkg.startsWith(HomeFolders.PREFIX)) return null
+        // Sabitlenmiş kısayol da önekli ama tanınan bir tür.
+        if (pkg.contains(':') && contact == null && !pkg.startsWith(HomeFolders.PREFIX) && PinnedShortcuts.parse(pkg) == null) return null
         val actions = parts.drop(3).mapNotNull { field ->
             val eq = field.indexOf('=')
             if (eq <= 0) return@mapNotNull null
