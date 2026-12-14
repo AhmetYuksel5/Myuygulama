@@ -115,7 +115,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
 /** Ana sayfada üstte açık kalan katman. */
-private enum class Layer { NONE, DRAWER, SEARCH, SETTINGS, WIDGETS, CONTACTS }
+private enum class Layer { NONE, DRAWER, ADD, SEARCH, SETTINGS, WIDGETS, CONTACTS }
 
 @Composable
 fun LauncherScreen(homeTick: Int) {
@@ -283,6 +283,7 @@ fun LauncherScreen(homeTick: Int) {
                     state = state,
                     labelOf = labelOfItem,
                     onOpenDrawer = { layer = Layer.DRAWER },
+                    onOpenAdd = { layer = Layer.ADD },
                     onOpenContacts = { layer = Layer.CONTACTS },
                     onOpenSearch = { layer = Layer.SEARCH },
                     onOpenSettings = { layer = Layer.SETTINGS },
@@ -336,6 +337,18 @@ fun LauncherScreen(homeTick: Int) {
                     onClose = { layer = Layer.NONE },
                     onAdd = { pkg ->
                         LauncherStore.add(pkg, pager.currentPage)
+                        layer = Layer.NONE
+                    },
+                )
+                Layer.ADD -> AppDrawerCards(
+                    apps = apps?.filterNot { it.pkg in state.hidden },
+                    onClose = { layer = Layer.NONE },
+                    onAdd = { pkg ->
+                        LauncherStore.add(pkg, pager.currentPage)
+                        layer = Layer.NONE
+                    },
+                    onAddMany = { pkgs ->
+                        pkgs.forEach { LauncherStore.add(it, pager.currentPage) }
                         layer = Layer.NONE
                     },
                 )
@@ -441,6 +454,7 @@ private fun HomePage(
     state: LauncherState,
     labelOf: (HomeItem) -> String,
     onOpenDrawer: () -> Unit,
+    onOpenAdd: () -> Unit,
     onOpenContacts: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -711,7 +725,7 @@ private fun HomePage(
                         leadingIcon = { Icon(MerkezIcons.Add, null) },
                         onClick = {
                             menuAt = null
-                            onOpenDrawer()
+                            onOpenAdd()
                         },
                     )
                     DropdownMenuItem(

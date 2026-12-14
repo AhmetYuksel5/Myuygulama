@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -130,13 +132,14 @@ private fun DrawerIcon(pkg: String, sizeDp: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?) {
+private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?, selected: Boolean = false) {
     val haptic = LocalHapticFeedback.current
     Column(
         Modifier
             .padding(3.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Kart)
+            .then(if (selected) Modifier.border(2.dp, Vurgu, RoundedCornerShape(16.dp)) else Modifier)
             .combinedClickable(
                 onClick = onOpen,
                 onLongClick = onLong?.let { long ->
@@ -206,8 +209,15 @@ internal fun SearchBox(
 
 /** Bütün uygulamalar: kartlar, harf başlıkları, altta harf çubuğu. */
 @Composable
-internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd: (String) -> Unit) {
+internal fun AppDrawerCards(
+    apps: List<LauncherApp>?,
+    onClose: () -> Unit,
+    onAdd: (String) -> Unit,
+    onAddMany: ((List<String>) -> Unit)? = null,
+) {
     val context = LocalContext.current
+    // Seçim kipi ("Uygulama ekle"den gelindi): dokunuş açmıyor, işaretliyor; seçim sırası korunuyor ki simgeler o sırayla dizilsin.
+    var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var lettersOpen by rememberSaveable { mutableStateOf(false) }
@@ -276,7 +286,16 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
                         item(key = app.pkg) {
                             // Menü kartın kendi kutusunda: açıldığı yer basılan kartın hemen altı olsun.
                             Box {
-                                AppCard(app, onOpen = { open(app.pkg) }, onLong = { menuFor = app.pkg })
+                                if (onAddMany != null) {
+                                    AppCard(
+                                        app,
+                                        onOpen = { chosen = if (app.pkg in chosen) chosen - app.pkg else chosen + app.pkg },
+                                        onLong = null,
+                                        selected = app.pkg in chosen,
+                                    )
+                                } else {
+                                    AppCard(app, onOpen = { open(app.pkg) }, onLong = { menuFor = app.pkg })
+                                }
                                 DropdownMenu(expanded = menuFor == app.pkg, onDismissRequest = { menuFor = null }) {
                                     DropdownMenuItem(text = { Text("Ana ekrana ekle") }, onClick = {
                                         menuFor = null
@@ -302,6 +321,12 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
             }
             if (query.isBlank() && railCategories.size > 2) {
                 CategoryRail(railCategories, category) { CategoryStore.select(it) }
+            }
+            if (onAddMany != null && chosen.isNotEmpty()) {
+                Button(
+                    onClick = { onAddMany(chosen) },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                ) { Text("Ekle (${chosen.size})") }
             }
         }
         categoryFor?.let { pkg ->
