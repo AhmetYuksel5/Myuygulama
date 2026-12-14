@@ -33,6 +33,8 @@ fun Modifier.homeIconGestures(
     val swipe = SWIPE_DP.dp.toPx()
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        // Simgenin üstündeki "−" düğmesi basışı almış: dokunuş simgenin değil.
+        if (down.isConsumed) return@awaitEachGesture
         down.consume()
         var total = Offset.Zero
         val settled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
@@ -51,7 +53,12 @@ fun Modifier.homeIconGestures(
         when (settled) {
             null -> {
                 onLift()
-                var travelled = 0f
+                // Kat edilen yol değil net uzaklık: basılı tutan parmak hep biraz
+                // titriyor, yolun toplamı eşiği geçip menüyü hiç açtırmıyordu
+                // (kullanıcı 2026-12-14: "silme yok"). Simge parmağı izlediği için
+                // yerel konum sabit kalıyor; uzaklık adımların toplamından.
+                var net = Offset.Zero
+                val moveSlop = slop * MOVE_SLOP_FACTOR
                 var dropped = false
                 try {
                     while (true) {
@@ -61,15 +68,15 @@ fun Modifier.homeIconGestures(
                             break
                         }
                         val delta = change.positionChange()
-                        travelled += delta.getDistance()
+                        net += delta
                         change.consume()
                         onDrag(delta)
                     }
                     dropped = true
-                    onDrop(travelled > slop)
+                    onDrop(net.getDistance() > moveSlop)
                 } finally {
                     // İptal (döndürme, sistem hareketi) simgeyi havada bırakmasın.
-                    if (!dropped) onDrop(travelled > slop)
+                    if (!dropped) onDrop(net.getDistance() > moveSlop)
                 }
             }
             MOVE -> {
@@ -243,4 +250,7 @@ private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
 private const val UP = 1
 private const val MOVE = 2
 private const val SWIPE_DP = 40
+
+/** Kalkan simge bu kadar (dokunma eşiğinin katı) uzaklaşmadıkça taşınmış sayılmıyor. */
+private const val MOVE_SLOP_FACTOR = 2f
 private const val DOUBLE_TAP_DP = 48

@@ -1,12 +1,8 @@
 package com.ahmety.uygulama.launcher
 
-import androidx.compose.runtime.snapshotFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.pager.HorizontalPager
 import android.Manifest
 import android.app.Activity
+import android.os.SystemClock
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -17,7 +13,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -40,6 +39,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
@@ -59,23 +61,25 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -108,6 +112,8 @@ import com.ahmety.uygulama.core.designsystem.rememberHostSnackbar
 import com.ahmety.uygulama.feature.gestures.FreePlacement
 import com.ahmety.uygulama.ui.gestures.loadPickerApps
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Ana sayfada üstte açık kalan katman. */
@@ -807,6 +813,8 @@ private fun HomeIcon(
     var renaming by remember { mutableStateOf(false) }
     var changingIcon by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val menuCancelPx = with(density) { 16.dp.toPx() }
+    var minusAt by remember { mutableStateOf(0L) }
     // Hareket algılayıcısı yalnız simge değişince yeniden kuruluyor; arada
     // boy ya da öbür simgelerin yeri değişirse eski değerlerle bırakmasın.
     val run by rememberUpdatedState(onRun)
@@ -849,17 +857,22 @@ private fun HomeIcon(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     lifted = true
                     drag = Offset.Zero
+                    // Menü kalkış anında açılıyor (kısayol panelindeki gibi); simge
+                    // gerçekten götürülürse kapanıyor.
+                    menu = true
                     with(density) { onLift(leftNow.dp.toPx(), topNow.dp.toPx()) }
                 },
                 onDrag = {
                     drag += it
+                    if (menu && drag.getDistance() > menuCancelPx) menu = false
                     with(density) { dragAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                 },
                 onDrop = { moved ->
                     if (moved) {
+                        menu = false
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
-                    } else {
-                        menu = true
+                        // Taşıdıktan sonra kısa süre "−" düğmesi: menüye gitmeden kaldırmak için.
+                        minusAt = SystemClock.uptimeMillis()
                     }
                     lifted = false
                     drag = Offset.Zero
@@ -868,6 +881,34 @@ private fun HomeIcon(
         contentAlignment = Alignment.TopCenter,
     ) {
         IconFace(item, label, iconDp, labels, cellW, highlighted, labelOf)
+        val minusStamp = minusAt
+        if (minusStamp != 0L) {
+            LaunchedEffect(minusStamp) {
+                delay(MINUS_SHOW_MS)
+                if (minusAt == minusStamp) minusAt = 0L
+            }
+            Box(
+                Modifier
+                    .align(Alignment.TopStart)
+                    .size(26.dp)
+                    .shadow(3.dp, CircleShape)
+                    .background(Color(0xFFE53935), CircleShape)
+                    .pointerInput(item) {
+                        awaitEachGesture {
+                            // Basış burada tüketiliyor; simgenin algılayıcısı tüketilmiş basışa bakmıyor.
+                            awaitFirstDown().consume()
+                            val up = waitForUpOrCancellation() ?: return@awaitEachGesture
+                            up.consume()
+                            minusAt = 0L
+                            LauncherStore.remove(item.pkg)
+                            Toast.makeText(context, "$label kaldırıldı", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(width = 12.dp, height = 2.5.dp).background(Color.White, RoundedCornerShape(2.dp)))
+            }
+        }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (!item.isFolder) AppShortcutMenuItems(item.pkg) { menu = false }
             // Klasörün hareketi yok; dokunuşu her zaman açmak.
@@ -1206,3 +1247,6 @@ private fun DragGhostView(
         IconFace(ghost.item, ghost.label, iconDp, labels, cellW, false, labelOf)
     }
 }
+
+/** Taşınan simgenin "−" düğmesi bu kadar kalıyor. */
+private const val MINUS_SHOW_MS = 2_500L
