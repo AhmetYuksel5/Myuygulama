@@ -58,6 +58,8 @@ fun Modifier.homeIconGestures(
             @Suppress("UNREACHABLE_CODE")
             UP
         }
+        // Sayfa kayarken parmak durdu: basılı tutma değil, sayfa elde kalsın.
+        if (settled == null && HomeMotion.moving) return@awaitEachGesture
         when (settled) {
             null -> {
                 onLift()
@@ -143,6 +145,7 @@ fun Modifier.emptyAreaGestures(
             @Suppress("UNREACHABLE_CODE")
             UP
         }
+        if (settled == null && HomeMotion.moving) return@awaitEachGesture
         when (settled) {
             null -> {
                 onLongPress(down.position)
@@ -236,7 +239,7 @@ fun Modifier.widgetHoldGestures(
             @Suppress("UNREACHABLE_CODE")
             true
         }
-        if (released != null) return@awaitEachGesture
+        if (released != null || HomeMotion.moving) return@awaitEachGesture
         onLift()
         // Kalkıştan önceki küçük oynama da yola katılıyor; yoksa bırakınca kayıyordu.
         if (before != Offset.Zero) onDrag(before)

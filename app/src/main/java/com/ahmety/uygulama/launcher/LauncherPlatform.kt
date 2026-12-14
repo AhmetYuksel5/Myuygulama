@@ -98,7 +98,19 @@ object LauncherPlatform {
                     return
                 }
                 val intent = context.packageManager.getLaunchIntentForPackage(action.pkg)
-                if (intent == null) toast(context, "Uygulama bulunamadı") else start(context, intent)
+                val component = intent?.component
+                if (intent == null || component == null) {
+                    toast(context, "Uygulama bulunamadı")
+                    return
+                }
+                // Başlatıcıların yolu: sistem uygulamanın açık görevini öne getiriyor. Düz
+                // startActivity bazı uygulamalarda (Claude) ikinci bir görev açıyor, son
+                // uygulamalarda aynı uygulama iki kez görünüyordu (kullanıcı 2026-12-14).
+                val la = context.getSystemService(android.content.pm.LauncherApps::class.java)
+                val ok = la != null && runCatching {
+                    la.startMainActivity(component, android.os.Process.myUserHandle(), null, null)
+                }.isSuccess
+                if (!ok) start(context, intent.addFlags(Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED))
             }
             is IconAction.Call -> call(context, action.number)
             is IconAction.WhatsApp -> whatsApp(context, action.number, hint)

@@ -100,6 +100,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalViewConfiguration
+import com.ahmety.uygulama.core.designsystem.LowSlopConfig
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.AppPickerSheet
 import com.ahmety.uygulama.core.designsystem.Choice
@@ -130,6 +131,16 @@ internal object HorizontalSwipeOwner {
     var right = false
 }
 
+/**
+ * Sayfa ya da çekmece şu an parmakla kayıyor mu. Kayarken basılı tutma
+ * (menü, simge kaldırma) devreye girmiyor: azıcık çekip parmağı tutunca
+ * 0,4 sn sonra basılı tutma sayılıyor, sayfa elden kaçıp yerine dönüyordu
+ * (kullanıcı 2026-12-14: "parmağımı tutuyorsam sayfa elimden kaçmamalı").
+ */
+internal object HomeMotion {
+    @Volatile var moving = false
+}
+
 private enum class Layer { NONE, DRAWER, ADD, SEARCH, SETTINGS, WIDGETS, CONTACTS }
 
 @Composable
@@ -145,9 +156,14 @@ fun LauncherScreen(homeTick: Int) {
     /** Ana ekran hareketinin işi ayarlardan; varsayılanlar eski davranış. */
     // Pager aşağıda kuruluyor; sonraki sayfa işi ona sonradan bağlanıyor.
     var nextPage: () -> Unit = {}
+    // Yukarı çekişle açılan çekmece aşağıdan gelir (kullanıcı 2026-12-14); yana çekişte yandan.
+    var drawerFromBottom by rememberSaveable { mutableStateOf(false) }
     fun runHome(g: HomeGesture) {
         when (HomeGestureStore.of(g)) {
-            HomeAction.DRAWER -> layer = Layer.DRAWER
+            HomeAction.DRAWER -> {
+                drawerFromBottom = g == HomeGesture.UP
+                layer = Layer.DRAWER
+            }
             HomeAction.SEARCH -> layer = Layer.SEARCH
             HomeAction.NOTIFICATIONS -> com.ahmety.uygulama.feature.gestures.QuickCursorService.globalAction(
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,
@@ -201,7 +217,10 @@ fun LauncherScreen(homeTick: Int) {
     }
     // Sayfa durumu burada: Ana tuşu ve çekmeceden ekleme açık sayfayı bilmeli.
     val pager = rememberPagerState { state.pages }
-    val normalConfig = LocalViewConfiguration.current
+    // Tema eşiği zaten yarıya indirdi; simgeler sistemin kendi eşiğine dönüyor (basılı tutan
+    // parmağın titremesi taşıma sayılmasın), sayfa kaydırma dörtte birde.
+    val themeConfig = LocalViewConfiguration.current
+    val normalConfig = (themeConfig as? LowSlopConfig)?.base ?: themeConfig
     val lowSlopConfig = remember(normalConfig) { LowSlopConfig(normalConfig, 0.25f) }
     LaunchedEffect(homeTick) {
         if (homeTick > 0) {
@@ -286,7 +305,9 @@ fun LauncherScreen(homeTick: Int) {
             // Yön kararı için kısa eşik; karar verilince çekmece parmağı izliyor (kullanıcı
             // 2026-12-14: "sola kaydırdıkça bulanıklaşma başlayacak"). Eşik kısa olmazsa ilk
             // santimetrede hiçbir şey kıpırdamıyor, çekmece sonradan zıplıyormuş gibi görünüyor.
-            val drawerPullPx = with(density) { 16.dp.toPx() }
+            // 16 dp'lik karar eşiği çekmecede "tutulma" gibi hissediliyordu (kullanıcı 2026-12-14);
+            // sayfa kaydırmasıyla aynı kısalıkta.
+            val drawerPullPx = with(density) { 4.dp.toPx() }
             // Çekmece ile ana sayfa tek şerit gibi kayıyor (kullanıcı 2026-12-14: "film rulosu gibi");
             // şerit parmağın altında bire bir dursun diye yol ekran genişliği kadar.
             val drawerTravelPx = screenPx
@@ -325,6 +346,9 @@ fun LauncherScreen(homeTick: Int) {
             // çekmece yine açılıyordu, kapanış çekişinde de yarı açık takılı kalıyordu.
             LaunchedEffect(homeTick) { if (homeTick > 0) drawerPulling = false }
             LaunchedEffect(layer) { drawerPulling = false }
+            LaunchedEffect(Unit) {
+                snapshotFlow { pager.isScrollInProgress || drawerPulling }.collect { HomeMotion.moving = it }
+            }
             // Döndürmede ekran genişliği değişiyor; pointerInput(Unit) eski yolu tutmasın.
             val drawerTravel by androidx.compose.runtime.rememberUpdatedState(drawerTravelPx)
             val searchProgress = androidx.compose.animation.core.animateFloatAsState(
@@ -435,6 +459,7 @@ fun LauncherScreen(homeTick: Int) {
                                                 }
                                             } else if (edgeOk && !owned) {
                                                 drawerFromLeft = !toLeft
+                                                drawerFromBottom = false
                                                 drawerKind = Layer.DRAWER
                                                 pullDir = if (toLeft) -1 else 1
                                                 // Eşik yolu sayılmasın diye başlangıç şimdiki nokta değil, ilk dokunuş.
@@ -460,9 +485,10 @@ fun LauncherScreen(homeTick: Int) {
                     // Öteleme dokunuş okuyucusunun içinde: sayfa parmakla kayarken okunan yer de kaymasın,
                     // çekiş oranı ekrana göre çıksın.
                     .graphicsLayer {
-                        alpha = homeAlpha()
+                        // Aşağıdan gelen çekmecede sayfa yerinde soluyor; yandan gelende kenara itiliyor.
+                        alpha = homeAlpha() * (if (drawerFromBottom) 1f - drawerProgress.value else 1f)
                         // Çekmece hangi yandan geliyorsa sayfa öbür yana, çekmeceyle bitişik kayıyor.
-                        translationX = drawerProgress.value * size.width * (if (drawerFromLeft) 1f else -1f) +
+                        translationX = (if (drawerFromBottom) 0f else drawerProgress.value * size.width * (if (drawerFromLeft) 1f else -1f)) +
                             (if (drawerProgress.value == 0f) stretch.value else 0f)
                     },
                 // Sürüklemeyi başlatan sayfa bellekten atılırsa hareket yarıda kalıyor; sürükleme
@@ -492,6 +518,7 @@ fun LauncherScreen(homeTick: Int) {
                     onDoubleTapEmpty = { runHome(HomeGesture.DOUBLE) },
                     onOpenAdd = {
                         drawerFromLeft = false
+                        drawerFromBottom = true
                         layer = Layer.ADD
                     },
                     onOpenContacts = { layer = Layer.CONTACTS },
@@ -631,13 +658,18 @@ fun LauncherScreen(homeTick: Int) {
                                 // Yalnız ana sayfaya doğru çekiş kapatıyor: soldaki çekmece sola, sağdaki
                                 // sağa itilerek. Öbür yön şeridin ucu, esneme (kullanıcı 2026-12-14:
                                 // "sonsuz döngü olmamalı").
-                                val towardHome = if (drawerFromLeft) d.x < 0f else d.x > 0f
+                                // Aşağıdan gelen çekmece iki yana da kapanıyor, parmağın gittiği yana kayarak.
+                                val towardHome = drawerFromBottom || (if (drawerFromLeft) d.x < 0f else d.x > 0f)
                                 if (abs(d.x) > drawerPullPx && abs(d.x) > abs(d.y) * 1.5f && !towardHome) {
                                     start = null
                                     stretchX = s0.x
                                     c.consume()
                                 } else if (abs(d.x) > drawerPullPx && abs(d.x) > abs(d.y) * 1.5f) {
                                     start = null
+                                    if (drawerFromBottom) {
+                                        drawerFromBottom = false
+                                        drawerFromLeft = d.x < 0f
+                                    }
                                     closeDir = if (d.x < 0f) -1 else 1
                                     closeX = s0.x
                                     hiz.resetTracking()
@@ -664,7 +696,15 @@ fun LauncherScreen(homeTick: Int) {
                 }.graphicsLayer {
                     // Çekişin geldiği taraftan, açıklık oranı kadar içeri.
                     val p = drawerProgress.value
-                    translationX = (1f - p) * size.width * (if (drawerFromLeft) -1f else 1f) + stretch.value
+                    if (drawerFromBottom) {
+                        translationY = (1f - p) * size.height * 0.35f
+                        alpha = p
+                        translationX = stretch.value
+                    } else {
+                        translationY = 0f
+                        alpha = 1f
+                        translationX = (1f - p) * size.width * (if (drawerFromLeft) -1f else 1f) + stretch.value
+                    }
                 },
             ) {
                 if (drawerKind == Layer.ADD) {
@@ -1703,10 +1743,3 @@ private fun DragGhostView(
 /** Sağdaki sayfaların bulanıklığı, çekmecenin tam bulanıklığına göre oran. */
 private const val SAYFA_BULANIKLIK = 0.6f
 
-/** Kaydırma eşiği küçültülmüş görünüm ayarı; geri kalan her şey sistemin. */
-internal class LowSlopConfig(
-    private val base: androidx.compose.ui.platform.ViewConfiguration,
-    factor: Float,
-) : androidx.compose.ui.platform.ViewConfiguration by base {
-    override val touchSlop: Float = base.touchSlop * factor
-}

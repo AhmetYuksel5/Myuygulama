@@ -170,6 +170,11 @@ internal object AppHistory {
      */
     private var atHome = false
 
+    /** Son uygulamalar ekranını çizen paket mi (sistem arayüzü ya da ana ekran uygulaması). */
+    @Synchronized
+    fun isRecentsHost(context: Context, pkg: String): Boolean =
+        pkg == "com.android.systemui" || pkg in launchers(context)
+
     /** Ana ekranda mıyız (son öne gelen pencere ana ekran uygulamasıydı). */
     fun isAtHome(): Boolean = atHome
 

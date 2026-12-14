@@ -131,7 +131,7 @@ private fun CardFace(icon: ImageVector, label: String, tint: androidx.compose.ui
 
 private fun HomeAction.icon(): ImageVector = when (this) {
     HomeAction.DRAWER -> MerkezIcons.Apps
-    HomeAction.PAGES -> MerkezIcons.Cards
+    HomeAction.PAGES -> MerkezIcons.ArrowRight
     HomeAction.SEARCH -> MerkezIcons.Search
     HomeAction.NOTIFICATIONS -> MerkezIcons.Bell
     HomeAction.QUICK_SETTINGS -> MerkezIcons.Settings

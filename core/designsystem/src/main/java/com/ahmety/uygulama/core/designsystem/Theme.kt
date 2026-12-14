@@ -495,9 +495,14 @@ fun MerkezTheme(
         }
     }
 
+    // Kaydırma parmağı hemen izlesin (kullanıcı 2026-12-14: "milimetrik oynama bile
+    // hissettirmeli, uygulama genelinde su gibi"): sistemin ~8 dp bekleme eşiği yarıya.
+    val baseConfig = androidx.compose.ui.platform.LocalViewConfiguration.current
+    val fluid = remember(baseConfig) { if (baseConfig is LowSlopConfig) baseConfig else LowSlopConfig(baseConfig, 0.5f) }
     CompositionLocalProvider(
         LocalMerkezColors provides extended,
         LocalDesignStyle provides designStyle,
+        androidx.compose.ui.platform.LocalViewConfiguration provides fluid,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
@@ -506,4 +511,16 @@ fun MerkezTheme(
             content = content,
         )
     }
+}
+
+/**
+ * Kaydırma eşiği küçültülmüş görünüm ayarı; geri kalan her şey sistemin.
+ * [base] sistemin kendi ayarı: basılı tutma gibi titremeye duyarlı yerler
+ * eski eşiğe onunla dönüyor.
+ */
+class LowSlopConfig(
+    val base: androidx.compose.ui.platform.ViewConfiguration,
+    factor: Float,
+) : androidx.compose.ui.platform.ViewConfiguration by base {
+    override val touchSlop: Float = base.touchSlop * factor
 }

@@ -72,8 +72,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalViewConfiguration
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -297,12 +295,12 @@ internal fun AppDrawerCards(
                 )
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
-            // Liste de parmağı hemen izlesin (kullanıcı 2026-12-14: "su gibi"); eşik yarıya iniyor.
-            val normal = LocalViewConfiguration.current
-            CompositionLocalProvider(LocalViewConfiguration provides remember(normal) { LowSlopConfig(normal, 0.5f) }) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
+                // Liste ekrandan kısaysa (kategoride çoğu zaman) uygulamalar alta, başparmağın
+                // yetiştiği yere diziliyor (kullanıcı 2026-12-14: "tek elle kullanım").
+                verticalArrangement = Arrangement.Bottom,
                 // Kartın kendi basılı tutuşu dokunuşu üstleniyor; bu yalnız kartların dışında
                 // (boşluk, başlık, listenin altı) çalışıyor. Kaydırma bozulmasın diye ızgaranın
                 // dışında, kaydırma kendi işini bitirdikten sonra okunuyor.
@@ -361,7 +359,6 @@ internal fun AppDrawerCards(
                         }
                     }
                 }
-            }
             }
                 drawerMenuAt?.let { at ->
                     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
