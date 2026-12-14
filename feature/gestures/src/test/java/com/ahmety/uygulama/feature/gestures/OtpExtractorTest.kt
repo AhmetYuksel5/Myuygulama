@@ -13,6 +13,10 @@ class OtpExtractorTest {
             OtpExtractor.extract("735446 Guzel Hosting dogrulama kodu ile musteri paneline giris yapabilirsiniz. Kimseyle paylasmayin. B021"),
         )
         assertEquals(
+            "663191",
+            OtpExtractor.extract("GuzelHsting\n663191 Guzel Hosting dogrulama kodu ile musteri paneline giris yapabilirsiniz. Kimseyle paylasmayin. B021"),
+        )
+        assertEquals(
             "685566",
             OtpExtractor.extract("Play Console doğrulama kodunuz: 685566 B040"),
         )

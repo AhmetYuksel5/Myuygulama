@@ -26,8 +26,15 @@ object OtpExtractor {
         setOf(RegexOption.IGNORE_CASE),
     )
 
-    // Başta kod: "735446 Guzel Hosting dogrulama kodu...", "763798 doğrulama kodunuz."
-    private val LEADING_CODE = Regex("""^\s*(\d{4,8})\b""")
+    // Satır başında kod: bildirim metninde ilk satır gönderici adı ("GuzelHsting\n663191 ..."),
+    // bu yüzden MULTILINE gerekli.
+    private val LEADING_CODE = Regex("""^\s*(\d{4,8})\b""", setOf(RegexOption.MULTILINE))
+
+    // Gönderici adıyla aynı satırda gelen biçim: "GuzelHsting: 663191 Guzel Hosting dogrulama kodu..."
+    private val CODE_BEFORE_CONTEXT = Regex(
+        """\b(\d{4,8})\s+(?:[\p{L}0-9.]+\s+){0,3}(?:doğrulama|dogrulama|onay\s+kod|güvenlik\s+kod|guvenlik\s+kod|tek\s+kullan[ıi]ml[ıi]k)""",
+        setOf(RegexOption.IGNORE_CASE),
+    )
 
     // Başta kod olduğunda mesajın gerçekten doğrulama mesajı olduğunu kanıtlayan ifadeler.
     private val LEADING_CONTEXT = Regex(
@@ -71,9 +78,10 @@ object OtpExtractor {
         // 4) Bilgilendirme / kampanya mesajıysa gevşek eşleşmeye geçme.
         if (NON_OTP_SIGNALS.containsMatchIn(raw.lowercase(TR))) return null
 
-        // 5) Mesajın başındaki kod + doğrulama bağlamı ("735446 Guzel Hosting dogrulama kodu...").
+        // 5) Satır başındaki veya doğrulama ifadesinin hemen önündeki kod ("GuzelHsting\n663191 Guzel Hosting dogrulama kodu...").
         if (LEADING_CONTEXT.containsMatchIn(cleaned)) {
-            LEADING_CODE.find(cleaned)?.groupValues?.getOrNull(1)?.let { code ->
+            LEADING_CODE.findAll(cleaned).map { it.groupValues[1] }.firstOrNull { !isLikelyYear(it) }?.let { return it }
+            CODE_BEFORE_CONTEXT.find(cleaned)?.groupValues?.getOrNull(1)?.let { code ->
                 if (!isLikelyYear(code)) return code
             }
         }
