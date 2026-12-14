@@ -29,9 +29,14 @@ fun Modifier.homeIconGestures(
     onDrag: (Offset) -> Unit,
     onDrop: (moved: Boolean) -> Unit,
     onCancel: (() -> Unit)? = null,
-): Modifier = pointerInput(key, hasDoubleTap) {
+    ownsLeft: Boolean = true,
+    ownsRight: Boolean = true,
+): Modifier = pointerInput(key, hasDoubleTap, ownsLeft, ownsRight) {
     val slop = viewConfiguration.touchSlop
     val swipe = SWIPE_DP.dp.toPx()
+    // Simgenin o yöne işi yoksa yana kaydırma sayfanındır (sayfa geçişi, çekmece).
+    // Kullanıcı 2026-12-14: "basılı kalıyor sanki üzerinde bir şey varmış gibi".
+    fun owned(d: Offset) = kotlin.math.abs(d.x) <= kotlin.math.abs(d.y) || (if (d.x < 0f) ownsLeft else ownsRight)
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         // Simgenin üstündeki "−" düğmesi basışı almış: dokunuş simgenin değil.
@@ -43,9 +48,11 @@ fun Modifier.homeIconGestures(
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull UP
                 // Önce kalkışa bak: tüketilmiş kalkışı changedToUp() kalkış saymıyor.
                 val up = change.changedToUp()
-                change.consume()
-                if (up) return@withTimeoutOrNull UP
                 total = change.position - down.position
+                // Sahipsiz yana kayış tüketilmiyor: sayfanın kaydırma algılayıcısı eşiği
+                // kendisi görsün, tüketilmiş olay onu iptal ediyordu.
+                if (up || owned(total)) change.consume()
+                if (up) return@withTimeoutOrNull UP
                 if (total.getDistance() > slop) return@withTimeoutOrNull MOVE
             }
             @Suppress("UNREACHABLE_CODE")
@@ -82,6 +89,7 @@ fun Modifier.homeIconGestures(
                 }
             }
             MOVE -> {
+                if (!owned(total)) return@awaitEachGesture
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     val up = change.changedToUp()

@@ -94,7 +94,6 @@ import kotlinx.coroutines.launch
 internal val Zemin = Color(0x8C101114)
 // Kişi seçici ana sayfanın üstüne geçişsiz açılıyor, arkası gizlenmiyor; okunurluk için opak kalıyor.
 internal val ZeminOpak = Color(0xF2101114)
-internal val ZeminFircasi = Brush.verticalGradient(listOf(Color(0x40000000), Color(0x8C000000)))
 internal val Kart = Color(0x59202328)
 internal val Yazi = Color.White
 internal val SolukYazi = Color.White.copy(alpha = 0.62f)
@@ -266,7 +265,8 @@ internal fun AppDrawerCards(
         LauncherPlatform.run(context, IconAction.App(pkg))
         onClose()
     }
-    Box(Modifier.fillMaxSize().background(ZeminFircasi)) {
+    // Zemin şeffaf: arkada siyah perde değil, pencere bulanıklığı var (ArkaBulaniklik); yazı gölgesi okunurluğu taşıyor.
+    Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
             if (query.isBlank() && category != AppCategory.ALL) {
@@ -565,7 +565,7 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
         onClose()
     }
     // Sonuç kartları kendi dokunuşlarını tüketiyor; buraya yalnız boş alana dokunuş ulaşır.
-    Box(Modifier.fillMaxSize().background(ZeminFircasi).pointerInput(Unit) { detectTapGestures { dismiss() } }) {
+    Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { dismiss() } }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, dismiss, focus)
             LazyVerticalGrid(
@@ -628,5 +628,36 @@ internal fun WhatsAppGlyph(tint: Color = Color.Unspecified) {
         Image(icon, contentDescription = "WhatsApp", modifier = Modifier.size(26.dp))
     } else {
         Icon(MerkezIcons.Chat, contentDescription = "WhatsApp", tint = tint)
+    }
+}
+
+/**
+ * Çekmece ve arama açıkken duvar kâğıdını bulanıklaştırır (kullanıcı 2026-12-14: "arka plan
+ * değişmeyecek, sadece biraz bulanıklaşacak"). Pencere bulanıklığı Android 12'den beri var;
+ * öncesinde ya da cihaz pencereler arası bulanıklığı kapattıysa (pil tasarrufu, geliştirici
+ * ayarı) hiçbir şey yapılmaz, zemin şeffaf kalır. Oran lambda ile okunuyor: her karede
+ * değişiyor, bütün ekranı yeniden oluşturmasın.
+ */
+@Composable
+internal fun ArkaBulaniklik(oran: () -> Float) {
+    if (android.os.Build.VERSION.SDK_INT < 31) return
+    val window = (LocalContext.current as? android.app.Activity)?.window ?: return
+    val wm = window.windowManager
+    var acik by remember { mutableStateOf(wm.isCrossWindowBlurEnabled) }
+    androidx.compose.runtime.DisposableEffect(wm) {
+        val dinle = java.util.function.Consumer<Boolean> { acik = it }
+        wm.addCrossWindowBlurEnabledListener(dinle)
+        onDispose { wm.removeCrossWindowBlurEnabledListener(dinle) }
+    }
+    LaunchedEffect(window, acik) {
+        androidx.compose.runtime.snapshotFlow {
+            // 6 px'lik basamaklar: her karede pencere yeniden yerleşmesin (WindowManager çağrısı
+            // pahalı), çekiş boyunca en çok on güncelleme.
+            if (acik) (oran().coerceIn(0f, 1f) * 10f).toInt() * 6 else 0
+        }.collect { r ->
+            val f = android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            if (r > 0) window.addFlags(f) else window.clearFlags(f)
+            window.attributes = window.attributes.also { it.blurBehindRadius = r }
+        }
     }
 }

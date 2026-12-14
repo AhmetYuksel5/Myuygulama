@@ -90,6 +90,16 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 endLabel = "${LauncherStore.DRAWER_COLUMN_RANGE.last}",
                 step = 1f,
             )
+            SettingsSliderRow(
+                title = "Widget köşeleri",
+                value = state.widgetCornerDp.toFloat(),
+                onValueChange = { LauncherStore.setWidgetCorner(Math.round(it)) },
+                valueRange = LauncherStore.WIDGET_CORNER_RANGE.first.toFloat()..LauncherStore.WIDGET_CORNER_RANGE.last.toFloat(),
+                valueLabel = { "${Math.round(it)}" },
+                startLabel = "Keskin",
+                endLabel = "Yuvarlak",
+                step = 4f,
+            )
             SettingsSwitchRow(
                 title = "Simge adları",
                 checked = state.labels,

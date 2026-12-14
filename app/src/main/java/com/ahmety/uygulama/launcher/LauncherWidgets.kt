@@ -50,6 +50,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.shape.RoundedCornerShape
+import android.graphics.Outline
+import android.view.View
+import android.view.ViewOutlineProvider
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -345,15 +351,28 @@ fun HostedWidget(
     reportH: Int = hDp,
     modifier: Modifier = Modifier,
 ) {
+    val corner = LauncherStore.state.collectAsState().value.widgetCornerDp
+    val cornerPx = with(LocalDensity.current) { corner.dp.toPx() }
     AndroidView(
-        modifier = modifier.size(wDp.dp, hDp.dp),
+        // Compose kırpması AndroidView'ın çizimini her sürümde kesmiyor; görünümün
+        // kendi dış çizgisiyle birlikte ikisi birden köşeyi garanti ediyor.
+        modifier = modifier.size(wDp.dp, hDp.dp).clip(RoundedCornerShape(corner.dp)),
         factory = { ctx ->
             LauncherWidgets.host(ctx).createView(ctx, widget.id, info).apply {
                 // Kenar boşluğunu biz veriyoruz; sistemin eski varsayılan payı widget'ı küçültüyordu.
                 setPadding(0, 0, 0, 0)
             }
         },
-        update = { view -> LauncherWidgets.applySize(view, reportW, reportH) },
+        update = { view ->
+            LauncherWidgets.applySize(view, reportW, reportH)
+            view.outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(v: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, v.width, v.height, cornerPx)
+                }
+            }
+            view.clipToOutline = cornerPx > 0f
+            view.invalidateOutline()
+        },
     )
 }
 

@@ -34,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -131,7 +132,7 @@ internal fun HomeWidgetBox(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(LauncherStore.state.collectAsState().value.widgetCornerDp.dp))
                     .background(Color.White.copy(alpha = 0.15f)),
             )
         }
@@ -164,6 +165,7 @@ internal fun ResizeFrame(
     val commit by rememberUpdatedState(onCommit)
     val dismiss by rememberUpdatedState(onDismiss)
     val color = MaterialTheme.colorScheme.primary
+    val corner = LauncherStore.state.collectAsState().value.widgetCornerDp
     val handles = WidgetSizing.Handle.entries.filter { handle ->
         val horizontal = handle.left || handle.right
         val vertical = handle.top || handle.bottom
@@ -240,7 +242,8 @@ internal fun ResizeFrame(
             Modifier
                 .offset { IntOffset(left.dp.roundToPx(), top.dp.roundToPx()) }
                 .size(frame.w.dp, frame.h.dp)
-                .border(2.dp, color, RoundedCornerShape(8.dp)),
+                // Çerçeve widget'ın köşesine otursun; farklı yarıçap köşede boşluk bırakıyordu.
+                .border(2.dp, color, RoundedCornerShape(corner.dp)),
         )
         handles.forEach { handle ->
             val (cx, cy) = handleCenter(frame, handle, areaW, areaH)

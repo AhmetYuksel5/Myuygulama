@@ -268,28 +268,76 @@ fun LauncherScreen(homeTick: Int) {
             // Son sayfadan öteye sola, ilk sayfadan öteye sağa çekiş çekmeceyi açıyor (tek
             // sayfada iki yön de). Pager tek sayfada ya da sınırda kaydırma göndermediği için
             // iç içe kaydırma zinciri telefonda tetiklenmiyordu; parmak doğrudan izleniyor.
-            val drawerPullPx = with(density) { 60.dp.toPx() }
+            // Yön kararı için kısa eşik; karar verilince çekmece parmağı izliyor (kullanıcı
+            // 2026-12-14: "sola kaydırdıkça bulanıklaşma başlayacak"). Eşik kısa olmazsa ilk
+            // santimetrede hiçbir şey kıpırdamıyor, çekmece sonradan zıplıyormuş gibi görünüyor.
+            val drawerPullPx = with(density) { 16.dp.toPx() }
+            // Tam açıklık için gereken yol: ekranın %60'ı. Tam genişlik parmağı fazla yoruyordu.
+            val drawerTravelPx = screenPx * 0.6f
+            val drawerFlingPx = with(density) { 600.dp.toPx() }
             var pullStart by remember { mutableStateOf<Offset?>(null) }
-            // Çekmece/arama yarı saydam; arkada ana sayfanın simgeleri kartlarla üst üste binmesin,
-            // yalnız duvar kağıdı kalsın. Geçişle aynı sürede soluyor.
-            val homeAlpha by androidx.compose.animation.core.animateFloatAsState(
-                if (layer == Layer.DRAWER || layer == Layer.ADD || layer == Layer.SEARCH) 0f else 1f,
+            val drawerShown = layer == Layer.DRAWER || layer == Layer.ADD
+            // 0 kapalı, 1 açık. Çekişte parmak sürüyor, bırakınca ve düğme/geri tuşuyla animasyon.
+            val drawerProgress = remember { androidx.compose.animation.core.Animatable(0f) }
+            var drawerPulling by remember { mutableStateOf(false) }
+            LaunchedEffect(drawerShown, drawerPulling) {
+                if (!drawerPulling) drawerProgress.animateTo(if (drawerShown) 1f else 0f, androidx.compose.animation.core.tween(250))
+            }
+            // Çekiş sürerken ana tuşu ya da geri gelirse çekiş bırakılıyor: yoksa parmak kalkınca
+            // çekmece yine açılıyordu, kapanış çekişinde de yarı açık takılı kalıyordu.
+            LaunchedEffect(homeTick) { if (homeTick > 0) drawerPulling = false }
+            LaunchedEffect(layer) { drawerPulling = false }
+            // Döndürmede ekran genişliği değişiyor; pointerInput(Unit) eski yolu tutmasın.
+            val drawerTravel by androidx.compose.runtime.rememberUpdatedState(drawerTravelPx)
+            val searchProgress = androidx.compose.animation.core.animateFloatAsState(
+                if (layer == Layer.SEARCH) 1f else 0f,
                 androidx.compose.animation.core.tween(250),
-                label = "homeAlpha",
+                label = "searchProgress",
             )
+            // Ana sayfa simgeleri çekmeceyle aynı oranda soluyor: arkada yalnız bulanık duvar kâğıdı
+            // kalsın, kartlarla üst üste binmesin. Lambda: her karede değişiyor, yeniden oluşturmasın.
+            val arkaOran = { maxOf(drawerProgress.value, searchProgress.value) }
+            val homeAlpha = { 1f - arkaOran() }
+            ArkaBulaniklik(arkaOran)
+            var drawerKind by remember { mutableStateOf(Layer.DRAWER) }
             HorizontalPager(
                 state = pager,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = homeAlpha }
+                    .graphicsLayer { alpha = homeAlpha() }
                     .onGloballyPositioned { pagerOrigin = it.positionInRoot() }
                     .pointerInput(Unit) {
                         // Initial geçişte yalnız okunuyor, tüketilmiyor: simge hareketleri bozulmasın.
                         awaitPointerEventScope {
+                            val hiz = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            var pullX = 0f
+                            var pullDir = 0
                             while (true) {
                                 val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                                 val c = e.changes.firstOrNull() ?: continue
                                 finger = c.position
+                                if (pullDir != 0) {
+                                    // Çekiş bizim: sayfa ve simgeler (uzun basış) bu dokunuşu görmesin.
+                                    c.consume()
+                                    // Dışarıdan bırakıldıysa (ana tuşu) parmak kalkana dek yalnız yutuluyor.
+                                    if (!drawerPulling) {
+                                        if (!c.pressed) pullDir = 0
+                                        continue
+                                    }
+                                    hiz.addPosition(c.uptimeMillis, c.position)
+                                    val p = ((c.position.x - pullX) * -pullDir / drawerTravel).coerceIn(0f, 1f)
+                                    if (c.pressed) {
+                                        scope.launch { drawerProgress.snapTo(p) }
+                                    } else {
+                                        val v = hiz.calculateVelocity().x * -pullDir
+                                        val acilsin = v > drawerFlingPx || (p > 0.35f && v > -drawerFlingPx)
+                                        pullDir = 0
+                                        if (acilsin) layer = Layer.DRAWER
+                                        // Açılmıyorsa geri dönüşü LaunchedEffect animasyonla yapıyor.
+                                        drawerPulling = false
+                                    }
+                                    continue
+                                }
                                 if (c.pressed && !c.previousPressed) {
                                     // Simgeler kendi bayrağını bu geçişten sonra koyuyor.
                                     HorizontalSwipeOwner.left = false
@@ -312,7 +360,14 @@ fun LauncherScreen(homeTick: Int) {
                                             pullStart = null
                                             if (edgeOk && !owned) {
                                                 drawerFromLeft = !toLeft
-                                                layer = Layer.DRAWER
+                                                drawerKind = Layer.DRAWER
+                                                pullDir = if (toLeft) -1 else 1
+                                                // Eşik yolu sayılmasın diye başlangıç şimdiki nokta değil, ilk dokunuş.
+                                                pullX = s0.x
+                                                hiz.resetTracking()
+                                                hiz.addPosition(c.uptimeMillis, c.position)
+                                                drawerPulling = true
+                                                c.consume()
                                             }
                                         }
                                     }
@@ -405,7 +460,7 @@ fun LauncherScreen(homeTick: Int) {
                 Row(
                     Modifier
                         .align(Alignment.BottomCenter)
-                        .graphicsLayer { alpha = homeAlpha }
+                        .graphicsLayer { alpha = homeAlpha() }
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = MerkezSpacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -425,11 +480,9 @@ fun LauncherScreen(homeTick: Int) {
             // Çekmece bir anda açılınca "başka bir uygulama açılıyor gibi" duruyordu (kullanıcı 2026-12-14):
             // çekişin geldiği taraftan kayarak gelir, kapanırken aynı yoldan döner. Hep sağdan
             // gelince sağa çekişte ters işliyordu (kullanıcı 2026-12-14: "sağ sol karışmış").
-            val drawerShown = layer == Layer.DRAWER || layer == Layer.ADD
-            var drawerKind by remember { mutableStateOf(Layer.DRAWER) }
             if (drawerShown) drawerKind = layer
-            androidx.compose.animation.AnimatedVisibility(
-                visible = drawerShown,
+            val drawerVisible by remember { derivedStateOf { drawerProgress.value > 0f } }
+            if (drawerShown || drawerVisible) Box(
                 // Boş yerlere dokunuş alttaki sayfaya geçmesin; kapanış sırasında da kartlara
                 // dokunulup yanlışlıkla uygulama açılmasın (Initial geçişte tüketiliyor).
                 modifier = Modifier.fillMaxSize().pointerInput(drawerShown) {
@@ -439,9 +492,32 @@ fun LauncherScreen(homeTick: Int) {
                     // dokunma ve basılı tutma olduğu gibi çalışsın; eşik aşılınca kapanıyor.
                     awaitPointerEventScope {
                         var start: Offset? = null
+                        val hiz = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                        var closeX = 0f
+                        var closeDir = 0
                         while (true) {
                             val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                                 .changes.firstOrNull() ?: continue
+                            if (closeDir != 0) {
+                                // Kapanış da parmağı izliyor; liste kaymasın, karta dokunuş sayılmasın.
+                                c.consume()
+                                if (!drawerPulling) {
+                                    if (!c.pressed) closeDir = 0
+                                    continue
+                                }
+                                hiz.addPosition(c.uptimeMillis, c.position)
+                                val p = (1f - (c.position.x - closeX) * closeDir / drawerTravel).coerceIn(0f, 1f)
+                                if (c.pressed) {
+                                    scope.launch { drawerProgress.snapTo(p) }
+                                } else {
+                                    val v = hiz.calculateVelocity().x * closeDir
+                                    val kapansin = v > drawerFlingPx || (p < 0.65f && v > -drawerFlingPx)
+                                    closeDir = 0
+                                    if (kapansin) layer = Layer.NONE
+                                    drawerPulling = false
+                                }
+                                continue
+                            }
                             if (c.pressed && !c.previousPressed) {
                                 start = c.position
                             } else if (!c.pressed) {
@@ -454,9 +530,13 @@ fun LauncherScreen(homeTick: Int) {
                                 if (abs(d.x) > drawerPullPx && abs(d.x) > abs(d.y) * 1.5f) {
                                     start = null
                                     drawerFromLeft = d.x < 0f
+                                    closeDir = if (d.x < 0f) -1 else 1
+                                    closeX = s0.x
+                                    hiz.resetTracking()
+                                    hiz.addPosition(c.uptimeMillis, c.position)
+                                    drawerPulling = true
                                     // Kartın dokunuşu da iptal: çekmece kapanırken uygulama açılmasın.
                                     c.consume()
-                                    layer = Layer.NONE
                                 }
                             }
                         }
@@ -473,15 +553,12 @@ fun LauncherScreen(homeTick: Int) {
                                 .changes.forEach { it.consume() }
                         }
                     }
+                }.graphicsLayer {
+                    // Çekişin geldiği taraftan, açıklık oranı kadar içeri.
+                    val p = drawerProgress.value
+                    translationX = (1f - p) * size.width * (if (drawerFromLeft) -1f else 1f)
+                    alpha = p
                 },
-                enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(250)) {
-                    if (drawerFromLeft) -it else it
-                } +
-                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(250)),
-                exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(250)) {
-                    if (drawerFromLeft) -it else it
-                } +
-                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(250)),
             ) {
                 if (drawerKind == Layer.ADD) {
                     AppDrawerCards(
@@ -558,7 +635,33 @@ fun LauncherScreen(homeTick: Int) {
                 }
                 Layer.NONE -> Unit
             }
-            val folder = openFolder?.let { id -> state.items.firstOrNull { it.pkg == id && it.isFolder } }
+            val folderNow = openFolder?.let { id -> state.items.firstOrNull { it.pkg == id && it.isFolder } }
+            // Kapanırken kart son haliyle küçülerek gitsin diye son açık klasör tutuluyor.
+            var lastFolder by remember { mutableStateOf<HomeItem?>(null) }
+            if (folderNow != null) lastFolder = folderNow
+            val shownFolder = folderNow ?: lastFolder
+            // Kart klasör simgesinin yerinden büyüyerek açılıyor, aynı yere küçülerek kapanıyor;
+            // yay yumuşak ve sekmesiz (kullanıcı 2026-12-14: "aşırı yumuşak geçiş").
+            val origin = shownFolder?.spot?.let { sp ->
+                val cw = HomeLayout.cellWidth(state.iconDp)
+                val ch = HomeLayout.cellHeight(state.iconDp, state.labels)
+                androidx.compose.ui.graphics.TransformOrigin(
+                    ((screenW - sp.right - cw / 2f) / screenW.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    ((screenH - sp.bottom - ch / 2f) / screenH.coerceAtLeast(1)).coerceIn(0f, 1f),
+                )
+            } ?: androidx.compose.ui.graphics.TransformOrigin.Center
+            val folderSpring = androidx.compose.animation.core.spring<Float>(
+                dampingRatio = 0.9f,
+                stiffness = androidx.compose.animation.core.Spring.StiffnessLow,
+            )
+            androidx.compose.animation.AnimatedVisibility(
+                visible = folderNow != null,
+                enter = androidx.compose.animation.scaleIn(folderSpring, initialScale = 0.25f, transformOrigin = origin) +
+                    androidx.compose.animation.fadeIn(folderSpring),
+                exit = androidx.compose.animation.scaleOut(folderSpring, targetScale = 0.25f, transformOrigin = origin) +
+                    androidx.compose.animation.fadeOut(folderSpring),
+            ) {
+            val folder = shownFolder
             if (folder != null) {
                 FolderCard(
                     folder = folder,
@@ -577,7 +680,9 @@ fun LauncherScreen(homeTick: Int) {
                         LauncherStore.edit { HomeFolders.takeOut(it, id, spot) }
                     },
                 )
-            } else if (openFolder != null) {
+            }
+            }
+            if (folderNow == null && openFolder != null) {
                 // Klasör dağıldıysa açık kalan kimlik temizleniyor.
                 SideEffect { openFolder = null }
             }
@@ -773,8 +878,14 @@ private fun HomePage(
                     labelOf = labelOf,
                     highlighted = hover == item.pkg,
                     onRun = { gesture ->
+                        val action = item.actionFor(gesture)
                         if (item.isFolder && gesture == IconGesture.TAP) {
                             onOpenFolder(item.pkg)
+                        } else if (action == IconAction.None && gesture == IconGesture.DOWN) {
+                            // Simgeye atanmamış dikey kaydırma boş alandaki gibi davranıyor.
+                            onOpenSearch()
+                        } else if (action == IconAction.None && gesture == IconGesture.UP) {
+                            onOpenDrawer()
                         } else {
                             LauncherPlatform.run(context, item.actionFor(gesture), item.contact)
                         }
@@ -1059,6 +1170,8 @@ private fun HomeIcon(
             .homeIconGestures(
                 key = item,
                 hasDoubleTap = item.hasDoubleTap,
+                ownsLeft = item.actionFor(IconGesture.LEFT) != IconAction.None,
+                ownsRight = item.actionFor(IconGesture.RIGHT) != IconAction.None,
                 onGesture = { run(it) },
                 onLift = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)

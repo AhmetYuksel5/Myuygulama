@@ -22,6 +22,8 @@ data class LauncherState(
     /** Çekmece ızgarası ana ekrandan ayrı ayarlanıyor: çekmecede daha çok uygulama sığsın isteniyor. */
     val drawerIconDp: Int = LauncherStore.DEFAULT_DRAWER_ICON,
     val drawerColumns: Int = LauncherStore.DEFAULT_DRAWER_COLUMNS,
+    /** Widget köşe yarıçapı (dp); 0 keskin. Başka başlatıcılar gibi varsayılan yuvarlak. */
+    val widgetCornerDp: Int = LauncherStore.DEFAULT_WIDGET_CORNER,
 )
 
 /**
@@ -43,6 +45,7 @@ object LauncherStore {
     private const val K_CUSTOM_ON = "ozel_simgeler_acik"
     private const val K_DRAWER_ICON = "cekmece_simge_boyu"
     private const val K_DRAWER_COLUMNS = "cekmece_sutun"
+    private const val K_WIDGET_CORNER = "widget_kosesi"
 
     const val DEFAULT_ICON = 52
     const val DEFAULT_GAP = 8
@@ -52,6 +55,8 @@ object LauncherStore {
     const val DEFAULT_DRAWER_COLUMNS = 4
     val DRAWER_ICON_RANGE = 36..64
     val DRAWER_COLUMN_RANGE = 3..6
+    const val DEFAULT_WIDGET_CORNER = 16
+    val WIDGET_CORNER_RANGE = 0..32
 
     private val _state = MutableStateFlow(LauncherState())
     val state: StateFlow<LauncherState> = _state.asStateFlow()
@@ -79,6 +84,8 @@ object LauncherStore {
                     .coerceIn(DRAWER_ICON_RANGE.first, DRAWER_ICON_RANGE.last),
                 drawerColumns = runCatching { p.getInt(K_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMNS) }.getOrDefault(DEFAULT_DRAWER_COLUMNS)
                     .coerceIn(DRAWER_COLUMN_RANGE.first, DRAWER_COLUMN_RANGE.last),
+                widgetCornerDp = runCatching { p.getInt(K_WIDGET_CORNER, DEFAULT_WIDGET_CORNER) }.getOrDefault(DEFAULT_WIDGET_CORNER)
+                    .coerceIn(WIDGET_CORNER_RANGE.first, WIDGET_CORNER_RANGE.last),
             ))
             _customIcons.value = CustomIcons.decode(p.getString(K_CUSTOM, null))
             _customIconsOn.value = p.getBoolean(K_CUSTOM_ON, true)
@@ -119,6 +126,7 @@ object LauncherStore {
             ?.putInt(K_PAGES, s.pages)
             ?.putInt(K_DRAWER_ICON, s.drawerIconDp)
             ?.putInt(K_DRAWER_COLUMNS, s.drawerColumns)
+            ?.putInt(K_WIDGET_CORNER, s.widgetCornerDp)
             ?.apply()
     }
 
@@ -228,6 +236,8 @@ object LauncherStore {
     fun setDrawerIcon(dp: Int) = save { it.copy(drawerIconDp = dp.coerceIn(DRAWER_ICON_RANGE.first, DRAWER_ICON_RANGE.last)) }
 
     fun setDrawerColumns(n: Int) = save { it.copy(drawerColumns = n.coerceIn(DRAWER_COLUMN_RANGE.first, DRAWER_COLUMN_RANGE.last)) }
+
+    fun setWidgetCorner(dp: Int) = save { it.copy(widgetCornerDp = dp.coerceIn(WIDGET_CORNER_RANGE.first, WIDGET_CORNER_RANGE.last)) }
 
     fun markContactsAsked() = save { it.copy(contactsAsked = true) }
 
