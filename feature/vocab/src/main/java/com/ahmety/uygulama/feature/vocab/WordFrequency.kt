@@ -14,9 +14,10 @@ import javax.inject.Singleton
  *
  * Derlem OpenSubtitles: ölçmek istediğimiz şey tam olarak film dili.
  *
- * Eskiden burada bir de seviye tespit sınavı vardı — kelimeler tek tek
- * gösterilip "biliyorum/bilmiyorum" işaretleniyordu. Kaldırıldı; listeler
- * kaldı, çünkü asıl işi gören onlar.
+ * Liste dosyaları uygulamayı ~0,5 MB büyüttüğü için kullanıcı isteğiyle
+ * silindi (2026-12-14). Dosya yoksa okuma boş liste veriyor; zorluk ve
+ * kapsam o zaman yalnız kullanıcının kendi kelime kayıtlarına bakıyor.
+ * Listeler geri konursa kod olduğu gibi yine çalışır.
  */
 @Singleton
 class WordFrequencyStore @Inject constructor(
