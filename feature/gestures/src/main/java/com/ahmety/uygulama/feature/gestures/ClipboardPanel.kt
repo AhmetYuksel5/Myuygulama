@@ -98,8 +98,11 @@ internal object ClipboardPanel {
         // Dışarı dokunuş (Pano butonuna tekrar basma) paneli az önce kapattıysa
         // aynı dokunuşun ACTION_UP'ı paneli geri açmasın.
         if (SystemClock.uptimeMillis() - lastClosedAt < REOPEN_GUARD_MS) return true
-        ClipboardWatcher.captureNow(service)
-        show(service)
+        // Panel açılırken son kopya okunuyor: kopyalama düğmesi tanınmayan
+        // uygulamaların (Claude gibi) kopyası da böylece listeye giriyor. Arkadaki
+        // uygulama panoyu okuyamadığı için önce bir anlığına odak alınıyor; düz
+        // captureNow burada hep boş dönüyordu (kullanıcı 2026-12-14).
+        ClipboardWatcher.readWithFocus(service) { if (!showing) show(service) }
         return true
     }
 

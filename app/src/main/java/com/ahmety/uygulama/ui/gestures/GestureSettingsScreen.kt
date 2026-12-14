@@ -226,9 +226,9 @@ fun GestureSettingsScreen(
                         settings.widthDp = n
                     }
                 },
-                valueRange = 2f..16f,
+                valueRange = 2f..24f,
                 step = 1f,
-                valueLabel = { MerkezFormat.word(it.roundToInt(), 2..16, listOf("Çok ince", "İnce", "Orta", "Kalın", "Çok kalın")) },
+                valueLabel = { MerkezFormat.word(it.roundToInt(), 2..24, listOf("Çok ince", "İnce", "Orta", "Kalın", "Çok kalın")) },
                 startLabel = "İnce",
                 endLabel = "Kalın",
                 enabled = enabled,

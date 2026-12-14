@@ -259,8 +259,13 @@ internal object ClipboardWatcher {
         val type = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
         if (type.startsWith("image/") || type.startsWith("video/") || type.startsWith("audio/")) return false
         if (type.startsWith("text/")) return true
-        return desc != null && (0 until desc.mimeTypeCount).any { desc.getMimeType(it).startsWith("text/") } &&
-            (0 until desc.mimeTypeCount).none { desc.getMimeType(it).startsWith("image/") }
+        // Türünü söylemeyen ya da "belge" diye veren kopya (Claude uzun yazıyı
+        // böyle koyuyor) da yazı sayılıyor; resim baytı olup olmadığına
+        // ClipboardStore.looksLikeBinaryJunk ayrıca bakıyor.
+        return desc == null || (0 until desc.mimeTypeCount).none {
+            val m = desc.getMimeType(it)
+            m.startsWith("image/") || m.startsWith("video/") || m.startsWith("audio/")
+        }
     }
 
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
