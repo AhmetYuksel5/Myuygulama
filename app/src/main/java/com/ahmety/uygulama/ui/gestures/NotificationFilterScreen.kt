@@ -51,6 +51,7 @@ import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.designsystem.SettingsButtonRow
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsNavRow
+import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.settingsGroup
@@ -58,6 +59,7 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.NotificationFilterService
 import com.ahmety.uygulama.feature.gestures.NotificationFilterStore
 import com.ahmety.uygulama.feature.gestures.NotificationRule
+import com.ahmety.uygulama.feature.gestures.OtpOverlay
 import com.ahmety.uygulama.feature.gestures.SeenNotification
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -75,6 +77,7 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
     val snackbar = rememberMerkezSnackbar()
     val store = remember { NotificationFilterStore(context) }
     var enabled by remember { mutableStateOf(NotificationFilterStore.isEnabled(context)) }
+    var otpOverlay by remember { mutableStateOf(OtpOverlay.isEnabled(context)) }
     var rules by remember { mutableStateOf(store.rules()) }
     var recent by remember { mutableStateOf(NotificationFilterService.recent()) }
     var hidden by remember { mutableIntStateOf(store.hiddenCount) }
@@ -130,6 +133,17 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
                 enabled = enabled,
                 onOpen = openAccess,
                 restrictedHint = true,
+            )
+        }
+
+        settingsGroup(key = "otp") {
+            SettingsSwitchRow(
+                title = "Doğrulama kodu penceresi",
+                checked = otpOverlay,
+                onCheckedChange = {
+                    otpOverlay = it
+                    OtpOverlay.setEnabled(context, it)
+                },
             )
         }
 

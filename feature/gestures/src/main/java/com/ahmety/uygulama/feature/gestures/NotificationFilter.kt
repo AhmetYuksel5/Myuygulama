@@ -110,7 +110,7 @@ class NotificationFilterService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         // Gelen arama: başparmak hizasında Cevapla / Reddet (süzgeçten bağımsız).
         sbn?.let { runCatching { CallButtons.onPosted(this, it) } }
-        handle(sbn ?: return)
+        handle(sbn ?: return, fresh = true)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
@@ -122,7 +122,7 @@ class NotificationFilterService : NotificationListenerService() {
         runCatching { activeNotifications }.getOrNull()?.forEach { handle(it) }
     }
 
-    private fun handle(sbn: StatusBarNotification) {
+    private fun handle(sbn: StatusBarNotification, fresh: Boolean = false) {
         if (sbn.packageName == packageName) return
         val extras = sbn.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -130,7 +130,17 @@ class NotificationFilterService : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT)
             )?.toString().orEmpty()
-        if (rules.none { matches(it, sbn.packageName, everything(sbn.notification, title, text)) }) {
+        val content = everything(sbn.notification, title, text)
+        // SMS ile doğrulama kodu geldiyse üstteki bildirimi kaldırıp yerine büyük kod kartı göster.
+        if (fresh && OtpOverlay.isEnabled(this) && OtpOverlay.isSmsPackage(sbn.packageName)) {
+            val code = OtpExtractor.extract(content)
+            if (code != null) {
+                runCatching { cancelNotification(sbn.key) }
+                OtpOverlay.show(this, code)
+                return
+            }
+        }
+        if (rules.none { matches(it, sbn.packageName, content) }) {
             remember(sbn.packageName, title, text)
             return
         }
