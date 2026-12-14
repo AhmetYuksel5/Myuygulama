@@ -221,7 +221,9 @@ fun Modifier.widgetHoldGestures(
         }
         if (released != null) return@awaitEachGesture
         onLift()
-        var travelled = 0f
+        // Simgedeki gibi net uzaklık: basılı tutan parmağın titremesi taşıma sayılmasın.
+        var net = Offset.Zero
+        val moveSlop = slop * MOVE_SLOP_FACTOR
         var dropped = false
         try {
             while (true) {
@@ -230,13 +232,13 @@ fun Modifier.widgetHoldGestures(
                 val delta = change.position - change.previousPosition
                 change.consume()
                 if (up) break
-                travelled += delta.getDistance()
+                net += delta
                 onDrag(delta)
             }
             dropped = true
-            onDrop(travelled > slop)
+            onDrop(net.getDistance() > moveSlop)
         } finally {
-            if (!dropped) onCancel?.invoke() ?: onDrop(travelled > slop)
+            if (!dropped) onCancel?.invoke() ?: onDrop(net.getDistance() > moveSlop)
         }
     }
 }

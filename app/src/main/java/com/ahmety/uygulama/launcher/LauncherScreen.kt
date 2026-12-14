@@ -462,11 +462,15 @@ fun LauncherScreen(homeTick: Int) {
                         }
                     }
                 }.pointerInput(drawerShown) {
+                    // Açıkken hiçbir şey tüketilmiyor: üst katmanın tüketmesi ızgaranın kaydırma
+                    // algılayıcısını iptal ediyordu, çekmece bazen hiç kaymıyordu (kullanıcı
+                    // 2026-12-14, iki telefonda). Alttaki sayfaya dokunuş zaten geçmiyor: bu katman
+                    // en üstte ve tam ekran. Yalnız kapanırken kartlara dokunuş engelleniyor.
+                    if (drawerShown) return@pointerInput
                     awaitPointerEventScope {
                         while (true) {
-                            val pass = if (drawerShown) androidx.compose.ui.input.pointer.PointerEventPass.Main
-                            else androidx.compose.ui.input.pointer.PointerEventPass.Initial
-                            awaitPointerEvent(pass).changes.forEach { it.consume() }
+                            awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                .changes.forEach { it.consume() }
                         }
                     }
                 },
