@@ -197,6 +197,16 @@ object WidgetSizing {
         return Frame(right, bottom, w, h)
     }
 
+    /**
+     * Çerçeveyi boyu değişmeden [dx]/[dy] dp kaydırır; ekranın dışına taşmıyor.
+     * Yer sağ alt köşeye uzaklık olduğu için sağa/aşağı gitmek onu küçültüyor.
+     */
+    fun moveBy(start: Frame, dx: Int, dy: Int, areaW: Int, areaH: Int): Frame {
+        val right = (start.right - dx).coerceIn(0, (areaW - start.w).coerceAtLeast(0))
+        val bottom = (start.bottom - dy).coerceIn(0, (areaH - start.h).coerceAtLeast(0))
+        return start.copy(right = right, bottom = bottom)
+    }
+
     /** Ekran küçüldüyse (döndürme) widget ekrandan büyük çizilmesin. */
     fun fit(w: Int, h: Int, areaW: Int, areaH: Int): Pair<Int, Int> =
         w.coerceAtMost(areaW.coerceAtLeast(FLOOR)) to h.coerceAtMost(areaH.coerceAtLeast(FLOOR))

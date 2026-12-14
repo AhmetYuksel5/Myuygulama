@@ -1,5 +1,7 @@
 package com.ahmety.uygulama.launcher
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Rect
 import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -63,6 +65,8 @@ internal fun HomeWidgetBox(
     onDropAt: (leftPx: Float, topPx: Float) -> Unit,
     onResize: () -> Unit,
     onRemove: () -> Unit,
+    /** Taşıma başlayınca true, bırakınca false: ana ekran Kaldır alanını gösteriyor. */
+    onMoving: (Boolean) -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -91,8 +95,12 @@ internal fun HomeWidgetBox(
                     lifted = true
                     drag = Offset.Zero
                 },
-                onDrag = { drag += it },
+                onDrag = {
+                    drag += it
+                    onMoving(true)
+                },
                 onDrop = { moved ->
+                    onMoving(false)
                     if (moved) {
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                     } else {
@@ -162,6 +170,31 @@ internal fun ResizeFrame(
                         .filter { it.second <= reach }
                         .minByOrNull { it.second }
                         ?.first
+                    val inside = Rect(
+                        Offset(((areaW - start.right - start.w).dp).toPx(), ((areaH - start.bottom - start.h).dp).toPx()),
+                        Size(start.w.dp.toPx(), start.h.dp.toPx()),
+                    ).contains(down.position)
+                    if (handle == null && inside) {
+                        // Widget'ın gövdesinden tutup sürükleyince taşınıyor (kullanıcı
+                        // 2026-12-14: yalnız yana boyutlanan widget aşağı indirilemiyordu).
+                        down.consume()
+                        val slop = viewConfiguration.touchSlop
+                        var moved = false
+                        var last = start
+                        while (true) {
+                            val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                            if (!c.pressed) break
+                            c.consume()
+                            val total = c.position - down.position
+                            if (!moved && total.getDistance() > slop) moved = true
+                            if (moved) {
+                                last = WidgetSizing.moveBy(start, total.x.toDp().value.roundToInt(), total.y.toDp().value.roundToInt(), areaW, areaH)
+                                change(last)
+                            }
+                        }
+                        if (moved) commit(last)
+                        return@awaitEachGesture
+                    }
                     if (handle == null) {
                         // Düğmeler dokunuşu kendileri tüketiyor; tüketilmemiş dokunuş dışarıya demek.
                         val up = waitForUpOrCancellation()

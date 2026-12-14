@@ -110,6 +110,14 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     /** Düğme ilk kez çizilecekse klavye yerine oturdu mu; oturmadıysa bekletir. */
     private fun mayAppear(): Boolean {
+        // Kapanmanın hemen ardından kayan klavyenin son karelerinde düğme
+        // yeniden kurulmasın; süre bitince bir kez daha bakılıyor.
+        val wait = KeyboardButtonGate.waitMs(SystemClock.uptimeMillis(), closedAt)
+        if (wait > 0L) {
+            handler.removeCallbacks(refresh)
+            handler.postDelayed(refresh, wait)
+            return false
+        }
         if (appearReady) return true
         if (!appearPending) {
             appearPending = true
@@ -176,23 +184,45 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private fun sizePx() = (buttonSizeDp(prefs) * density).toInt()
 
+    /** Düğmelerin yerleştiği andaki klavye üst kenarı; düğme yoksa null. */
+    private var placedTop: Int? = null
+
+    /** Klavyenin son kapandığı an; ardından kısa süre düğme kurulmuyor. */
+    private var closedAt = 0L
+
     private fun hideIfClosing() {
         if (button == null && clipButton == null) return
-        val shownTop = keyboard.top
         val kb = findKeyboard()
-        if (!kb || keyboard.top > shownTop) {
-            if (button?.state == MicButton.IDLE) hideMic()
-            hideClip()
-            if (!kb) resetAppear()
+        if (KeyboardButtonGate.closing(placedTop, if (kb) keyboard.top else null)) {
+            closeButtons()
             return
         }
         if (button?.state == MicButton.IDLE && (!enabled() || !speakable())) hideMic()
         if (!clipboardButtonEnabled() || !clipAllowed()) hideClip()
     }
 
+    /**
+     * Klavye kapanıyor: düğmeler gidiyor ve klavye yeniden yerine oturana
+     * kadar hiç kurulmuyor. Eskiden yalnız gizleniyordu; kayan klavye birkaç
+     * kare daha "açık" göründüğü için sonraki yenileme düğmeyi daha aşağıda
+     * yeniden kuruyordu, bu da kapanırken titreme gibi görünüyordu.
+     */
+    private fun closeButtons() {
+        if (button?.state == MicButton.IDLE) hideMic()
+        hideClip()
+        resetAppear()
+        closedAt = SystemClock.uptimeMillis()
+        if (button == null) placedTop = null
+    }
+
     private fun update() {
         val state = button?.state ?: MicButton.IDLE
         val kb = findKeyboard()
+        // Yenileme de kapanmayı yakalasın: düğmeyi aşağı kaydırmak yerine kaldırır.
+        if (KeyboardButtonGate.closing(placedTop, if (kb) keyboard.top else null)) {
+            closeButtons()
+            if (!kb) return
+        }
         if (!kb) resetAppear()
         // Kayıt ya da çeviri sürerken mikrofon yerinde kalıyor: klavye bir an
         // kapanıp açılsa da iş yarıda kesilmesin.
@@ -295,6 +325,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 lp.height = size
                 runCatching { windowManager.updateViewLayout(shown, lp) }
             }
+            placedTop = keyboard.top
             return
         }
         if (!mayAppear()) return
@@ -313,6 +344,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         runCatching { windowManager.addView(view, newParams) }.onSuccess {
             button = view
             params = newParams
+            placedTop = keyboard.top
             // Yerleşmiş klavyenin üstünde yavaşça belirsin.
             view.alpha = 0f
             view.animate().alpha(1f).setDuration(APPEAR_FADE_MS).start()
@@ -338,6 +370,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 lp.height = size
                 runCatching { windowManager.updateViewLayout(shown, lp) }
             }
+            placedTop = keyboard.top
             return
         }
         if (!mayAppear()) return
@@ -348,6 +381,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         runCatching { windowManager.addView(view, newParams) }.onSuccess {
             clipButton = view
             clipParams = newParams
+            placedTop = keyboard.top
             view.alpha = 0f
             view.animate().alpha(1f).setDuration(APPEAR_FADE_MS).start()
         }
@@ -377,12 +411,14 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         button?.let { fadeAway(it) }
         button = null
         params = null
+        if (clipButton == null) placedTop = null
     }
 
     private fun hideClip() {
         clipButton?.let { fadeAway(it) }
         clipButton = null
         clipParams = null
+        if (button == null) placedTop = null
     }
 
     /**
