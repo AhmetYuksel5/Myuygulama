@@ -543,24 +543,31 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
                 }
                 contactHits.forEachIndexed { i, person ->
                     item(key = "k$i|${person.name}|${person.number}", span = { GridItemSpan(maxLineSpan) }) {
+                        // Kullanıcı tek kişinin fazla yer kapladığını söyledi: satır 52 dp'ye
+                        // sabit, düğmeler de 40 dp; böylece ekrana daha çok kişi sığıyor.
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .padding(3.dp)
-                                .clip(RoundedCornerShape(16.dp))
+                                .padding(horizontal = 3.dp, vertical = 2.dp)
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(Kart)
                                 .clickable { open(IconAction.Call(person.number)) }
-                                .padding(start = 14.dp, end = 4.dp),
+                                .padding(start = 8.dp, end = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                                Text(person.name, color = Yazi, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(person.number, color = SolukYazi, fontSize = 13.sp)
+                            ContactAvatar(ContactShortcut(person.contactId, person.lookupKey, person.name, person.number), 36)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(person.name, color = Yazi, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (person.number.isNotBlank()) {
+                                    Text(person.number, color = SolukYazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
                             }
-                            IconButton(onClick = { open(IconAction.Call(person.number)) }) {
+                            IconButton(onClick = { open(IconAction.Call(person.number)) }, modifier = Modifier.size(40.dp)) {
                                 Icon(MerkezIcons.Phone, contentDescription = "Ara", tint = Yazi)
                             }
-                            IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }) {
+                            IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }, modifier = Modifier.size(40.dp)) {
                                 Icon(MerkezIcons.Chat, contentDescription = "WhatsApp", tint = Yazi)
                             }
                         }
