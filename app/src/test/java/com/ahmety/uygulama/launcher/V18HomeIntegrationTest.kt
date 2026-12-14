@@ -85,8 +85,8 @@ class V18HomeIntegrationTest {
         val own = WhatsAppRoute.DataRow(1, WhatsAppRoute.MIME_WHATSAPP, "905321112233@s.whatsapp.net")
         val other = WhatsAppRoute.DataRow(2, WhatsAppRoute.MIME_BUSINESS, "905339998877@s.whatsapp.net")
         val steps = WhatsAppRoute.plan(listOf(other, own), x, null, inst)
-        assertEquals(WhatsAppRoute.Step.Row(1, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP), steps.first())
-        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP), steps[1])
+        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP), steps.first())
+        assertEquals(WhatsAppRoute.Step.Row(1, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP), steps[1])
         assertEquals(WhatsAppRoute.Step.Row(2, WhatsAppRoute.MIME_BUSINESS, WhatsAppRoute.BUSINESS), steps.last())
         // Satır yoksa doğrudan whatsapp://, seçilen Business önde.
         val none = WhatsAppRoute.plan(emptyList(), x, WhatsAppRoute.BUSINESS, inst)

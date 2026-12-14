@@ -111,6 +111,12 @@
             kategorisi var ki varsayılan ana ekran olarak seçilebilsin.
         -->
         <activity
+            android:name=".launcher.LauncherIconPickActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="com.ahmety.uygulama.simgesec"
+            android:theme="@style/Theme.Merkez.Dialog" />
+        <activity
             android:name=".launcher.LauncherActivity"
             android:exported="true"
             android:icon="@mipmap/ic_baslatici"

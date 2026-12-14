@@ -125,17 +125,14 @@ fun ChangeIconSheet(pkg: String, onDismiss: () -> Unit) {
         if (old != icon) LauncherIconFiles.deleteUnused(context, old)
         onDismiss()
     }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch { LauncherIconFiles.save(context, pkg, uri)?.let(::apply) }
-    }
     if (pickingApp) {
         AppIconPicker(onDismiss = onDismiss, onPick = { apply(CustomIcon.OtherApp(it)) })
         return
     }
     MerkezSheet(onDismiss = onDismiss, title = "Simgeyi değiştir", edgeToEdge = true) {
         SheetRow(MerkezIcons.Image, "Galeriden") {
-            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            onDismiss()
+            LauncherIconPickActivity.open(context, pkg)
         }
         SheetRow(MerkezIcons.Apps, "Başka uygulamanın simgesi") { pickingApp = true }
         SheetRow(MerkezIcons.Refresh, "Asıl simge") { apply(null) }

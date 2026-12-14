@@ -70,6 +70,38 @@ open class EdgeGestureService : AccessibilityService() {
         ClipboardWatcher.start(this)
         lock.start()
         rebuild()
+        waCevirmen = com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen(this).also { it.start() }
+        waPrefs = getSharedPreferences("waai_prefs", MODE_PRIVATE).also {
+            it.registerOnSharedPreferenceChangeListener(waListener)
+        }
+        applyWaEvents()
+    }
+
+    private var waCevirmen: com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen? = null
+    private var waPrefs: android.content.SharedPreferences? = null
+    private val waListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == "assistantActive") mainHandler.post { applyWaEvents() }
+    }
+
+    /**
+     * WhatsApp çevirmeni mesaja dokunmayı, uzun basmayı ve ekran içeriğini
+     * izlemek zorunda. Bunlar yalnız çevirmen açıkken dinleniyor: kapalıyken
+     * her ekran değişikliğinde servisi uyandırmak pil harcardı.
+     */
+    private fun applyWaEvents() {
+        val info = serviceInfo ?: return
+        val extra = AccessibilityEvent.TYPE_VIEW_LONG_CLICKED or
+            AccessibilityEvent.TYPE_VIEW_SCROLLED or
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+        val on = waPrefs?.getBoolean("assistantActive", false) == true
+        info.eventTypes = if (on) info.eventTypes or extra else info.eventTypes and extra.inv()
+        info.flags = if (on) {
+            info.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        } else {
+            info.flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()
+        }
+        runCatching { serviceInfo = info }
     }
 
     /**
@@ -83,6 +115,7 @@ open class EdgeGestureService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         ClipboardWatcher.onAccessibilityEvent(this, event)
         WhatsAppMessageBar.onEvent(this, event)
+        waCevirmen?.let { wa -> runCatching { wa.onAccessibilityEvent(event) } }
         // Öne gelen uygulama buradan öğreniliyor; "önceki uygulamaya geç"
         // bu sıraya bakıyor. Yalnız pencere değişiminde: sesli yazma için
         // gelen odak ve klavye haberleri uygulama değişimi değil, sayılsa
@@ -159,6 +192,9 @@ open class EdgeGestureService : AccessibilityService() {
             settings.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         }
         ClipboardWatcher.stop(this)
+        waPrefs?.unregisterOnSharedPreferenceChangeListener(waListener)
+        waCevirmen?.let { runCatching { it.stop() } }
+        waCevirmen = null
         ClipboardPanel.close(this, animated = false)
         lock.stop()
         mainHandler.removeCallbacksAndMessages(null)
