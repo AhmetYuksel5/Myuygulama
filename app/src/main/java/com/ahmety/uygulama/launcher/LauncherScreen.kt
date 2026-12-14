@@ -137,6 +137,9 @@ fun LauncherScreen(homeTick: Int) {
     var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var layer by rememberSaveable { mutableStateOf(Layer.NONE) }
+    // Çekmeceyi açan çekişin yönü: sağa çekilince çekmece "solda" sayılır, soldan gelir ve
+    // sola itilerek kapanır. Düğmeden açılınca (Uygulama ekle) varsayılan sağ.
+    var drawerFromLeft by rememberSaveable { mutableStateOf(false) }
     var editing by rememberSaveable { mutableStateOf<String?>(null) }
     // Açık klasörün kimliği; kartı ayrı yazılıyor, burada yalnız durum tutuluyor.
     var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
@@ -307,7 +310,10 @@ fun LauncherScreen(homeTick: Int) {
                                             // O yöne işi atanmış simgede simgenin hareketi çalışsın.
                                             val owned = if (toLeft) HorizontalSwipeOwner.left else HorizontalSwipeOwner.right
                                             pullStart = null
-                                            if (edgeOk && !owned) layer = Layer.DRAWER
+                                            if (edgeOk && !owned) {
+                                                drawerFromLeft = !toLeft
+                                                layer = Layer.DRAWER
+                                            }
                                         }
                                     }
                                 }
@@ -332,8 +338,14 @@ fun LauncherScreen(homeTick: Int) {
                     allItems = visible,
                     state = state,
                     labelOf = labelOfItem,
-                    onOpenDrawer = { layer = Layer.DRAWER },
-                    onOpenAdd = { layer = Layer.ADD },
+                    onOpenDrawer = {
+                        drawerFromLeft = false
+                        layer = Layer.DRAWER
+                    },
+                    onOpenAdd = {
+                        drawerFromLeft = false
+                        layer = Layer.ADD
+                    },
                     onOpenContacts = { layer = Layer.CONTACTS },
                     onOpenSearch = { layer = Layer.SEARCH },
                     onOpenSettings = { layer = Layer.SETTINGS },
@@ -411,7 +423,8 @@ fun LauncherScreen(homeTick: Int) {
                 }
             }
             // Çekmece bir anda açılınca "başka bir uygulama açılıyor gibi" duruyordu (kullanıcı 2026-12-14):
-            // sola çekişle açıldığı için sağdan kayarak gelir, kapanırken aynı yoldan döner.
+            // çekişin geldiği taraftan kayarak gelir, kapanırken aynı yoldan döner. Hep sağdan
+            // gelince sağa çekişte ters işliyordu (kullanıcı 2026-12-14: "sağ sol karışmış").
             val drawerShown = layer == Layer.DRAWER || layer == Layer.ADD
             var drawerKind by remember { mutableStateOf(Layer.DRAWER) }
             if (drawerShown) drawerKind = layer
@@ -420,6 +433,35 @@ fun LauncherScreen(homeTick: Int) {
                 // Boş yerlere dokunuş alttaki sayfaya geçmesin; kapanış sırasında da kartlara
                 // dokunulup yanlışlıkla uygulama açılmasın (Initial geçişte tüketiliyor).
                 modifier = Modifier.fillMaxSize().pointerInput(drawerShown) {
+                    if (!drawerShown) return@pointerInput
+                    // Yana çekiş çekmeceyi kapatsın (kullanıcı 2026-12-14: "sağa çekince
+                    // tekrar çıkılmıyor"). Initial geçişte yalnız okunuyor: dikey kaydırma, harf çubuğu,
+                    // dokunma ve basılı tutma olduğu gibi çalışsın; eşik aşılınca kapanıyor.
+                    awaitPointerEventScope {
+                        var start: Offset? = null
+                        while (true) {
+                            val c = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                .changes.firstOrNull() ?: continue
+                            if (c.pressed && !c.previousPressed) {
+                                start = c.position
+                            } else if (!c.pressed) {
+                                start = null
+                            } else {
+                                val s0 = start ?: continue
+                                val d = c.position - s0
+                                // Her iki yön de kapatıyor: kullanıcı hangi yöne çekeceğini düşünmesin.
+                                // Çekmece parmağın gittiği yöne kayıp gidiyor.
+                                if (abs(d.x) > drawerPullPx && abs(d.x) > abs(d.y) * 1.5f) {
+                                    start = null
+                                    drawerFromLeft = d.x < 0f
+                                    // Kartın dokunuşu da iptal: çekmece kapanırken uygulama açılmasın.
+                                    c.consume()
+                                    layer = Layer.NONE
+                                }
+                            }
+                        }
+                    }
+                }.pointerInput(drawerShown) {
                     awaitPointerEventScope {
                         while (true) {
                             val pass = if (drawerShown) androidx.compose.ui.input.pointer.PointerEventPass.Main
@@ -428,9 +470,13 @@ fun LauncherScreen(homeTick: Int) {
                         }
                     }
                 },
-                enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(250)) { it } +
+                enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(250)) {
+                    if (drawerFromLeft) -it else it
+                } +
                     androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(250)),
-                exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(250)) { it } +
+                exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(250)) {
+                    if (drawerFromLeft) -it else it
+                } +
                     androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(250)),
             ) {
                 if (drawerKind == Layer.ADD) {
@@ -1145,13 +1191,17 @@ private fun HomeIcon(
 /** Klasör simgesi: yarı saydam karede ilk dört öğe 2x2; içini açmadan ne olduğu görünsün. */
 @Composable
 private fun FolderIcon(folder: HomeItem, sizeDp: Int, labelOf: (HomeItem) -> String) {
-    val pad = (sizeDp * 0.1f).toInt()
-    val gap = (sizeDp * 0.06f).toInt()
-    val mini = ((sizeDp - 2 * pad - gap) / 2).coerceAtLeast(1)
+    // Klasör kutusu uygulama simgesinden iri duruyordu (kullanıcı 2026-12-14: %15 küçült);
+    // hücre aynı boyda kalıyor ki ızgara ve yazı hizası bozulmasın, kutu ortada.
+    val box = (sizeDp * 0.85f).roundToInt().coerceAtLeast(1)
+    val pad = (box * 0.1f).toInt()
+    val gap = (box * 0.06f).toInt()
+    val mini = ((box - 2 * pad - gap) / 2).coerceAtLeast(1)
+    Box(Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
     Box(
         Modifier
-            .size(sizeDp.dp)
-            .clip(RoundedCornerShape(sizeDp.dp * 0.28f))
+            .size(box.dp)
+            .clip(RoundedCornerShape(box.dp * 0.28f))
             .background(Color.White.copy(alpha = 0.28f))
             .padding(pad.dp),
     ) {
@@ -1166,6 +1216,7 @@ private fun FolderIcon(folder: HomeItem, sizeDp: Int, labelOf: (HomeItem) -> Str
             }
         }
     }
+}
 }
 
 /** Duvar kâğıdı açık da olabilir; gölge yazıyı her zeminde okunur tutuyor. */

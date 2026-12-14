@@ -19,6 +19,9 @@ data class LauncherState(
     val hidden: Set<String> = emptySet(),
     /** Ana ekran sayfa sayısı (en az 1); öğeler [HomeItem.page] ile sayfasını taşıyor. */
     val pages: Int = 1,
+    /** Çekmece ızgarası ana ekrandan ayrı ayarlanıyor: çekmecede daha çok uygulama sığsın isteniyor. */
+    val drawerIconDp: Int = LauncherStore.DEFAULT_DRAWER_ICON,
+    val drawerColumns: Int = LauncherStore.DEFAULT_DRAWER_COLUMNS,
 )
 
 /**
@@ -38,11 +41,17 @@ object LauncherStore {
     private const val K_PAGES = "sayfa_sayisi"
     private const val K_CUSTOM = "ozel_simgeler"
     private const val K_CUSTOM_ON = "ozel_simgeler_acik"
+    private const val K_DRAWER_ICON = "cekmece_simge_boyu"
+    private const val K_DRAWER_COLUMNS = "cekmece_sutun"
 
     const val DEFAULT_ICON = 52
     const val DEFAULT_GAP = 8
     val ICON_RANGE = 36..72
     val GAP_RANGE = 0..32
+    const val DEFAULT_DRAWER_ICON = 48
+    const val DEFAULT_DRAWER_COLUMNS = 4
+    val DRAWER_ICON_RANGE = 36..64
+    val DRAWER_COLUMN_RANGE = 3..6
 
     private val _state = MutableStateFlow(LauncherState())
     val state: StateFlow<LauncherState> = _state.asStateFlow()
@@ -65,6 +74,11 @@ object LauncherStore {
                 contactsAsked = p.getBoolean(K_CONTACTS, false),
                 hidden = p.getString(K_HIDDEN, null).orEmpty().split('\n').filter { it.isNotBlank() }.toSet(),
                 pages = runCatching { p.getInt(K_PAGES, 1) }.getOrDefault(1),
+                // Eski kayıtta anahtar yok; varsayılan bugünkü görünümle aynı.
+                drawerIconDp = runCatching { p.getInt(K_DRAWER_ICON, DEFAULT_DRAWER_ICON) }.getOrDefault(DEFAULT_DRAWER_ICON)
+                    .coerceIn(DRAWER_ICON_RANGE.first, DRAWER_ICON_RANGE.last),
+                drawerColumns = runCatching { p.getInt(K_DRAWER_COLUMNS, DEFAULT_DRAWER_COLUMNS) }.getOrDefault(DEFAULT_DRAWER_COLUMNS)
+                    .coerceIn(DRAWER_COLUMN_RANGE.first, DRAWER_COLUMN_RANGE.last),
             ))
             _customIcons.value = CustomIcons.decode(p.getString(K_CUSTOM, null))
             _customIconsOn.value = p.getBoolean(K_CUSTOM_ON, true)
@@ -103,6 +117,8 @@ object LauncherStore {
             ?.putBoolean(K_CONTACTS, s.contactsAsked)
             ?.putString(K_HIDDEN, s.hidden.sorted().joinToString("\n"))
             ?.putInt(K_PAGES, s.pages)
+            ?.putInt(K_DRAWER_ICON, s.drawerIconDp)
+            ?.putInt(K_DRAWER_COLUMNS, s.drawerColumns)
             ?.apply()
     }
 
@@ -208,6 +224,10 @@ object LauncherStore {
     fun setGap(dp: Int) = save { it.copy(gapDp = dp.coerceIn(GAP_RANGE.first, GAP_RANGE.last)) }
 
     fun setLabels(on: Boolean) = save { it.copy(labels = on) }
+
+    fun setDrawerIcon(dp: Int) = save { it.copy(drawerIconDp = dp.coerceIn(DRAWER_ICON_RANGE.first, DRAWER_ICON_RANGE.last)) }
+
+    fun setDrawerColumns(n: Int) = save { it.copy(drawerColumns = n.coerceIn(DRAWER_COLUMN_RANGE.first, DRAWER_COLUMN_RANGE.last)) }
 
     fun markContactsAsked() = save { it.copy(contactsAsked = true) }
 

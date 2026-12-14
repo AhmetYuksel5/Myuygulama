@@ -70,6 +70,26 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 endLabel = "Geniş",
                 step = 2f,
             )
+            SettingsSliderRow(
+                title = "Çekmecede simge boyutu",
+                value = state.drawerIconDp.toFloat(),
+                onValueChange = { LauncherStore.setDrawerIcon(it.toInt()) },
+                valueRange = LauncherStore.DRAWER_ICON_RANGE.first.toFloat()..LauncherStore.DRAWER_ICON_RANGE.last.toFloat(),
+                valueLabel = { "${it.toInt()}" },
+                startLabel = "Küçük",
+                endLabel = "Büyük",
+                step = 4f,
+            )
+            SettingsSliderRow(
+                title = "Çekmecede sütun sayısı",
+                value = state.drawerColumns.toFloat(),
+                onValueChange = { LauncherStore.setDrawerColumns(Math.round(it)) },
+                valueRange = LauncherStore.DRAWER_COLUMN_RANGE.first.toFloat()..LauncherStore.DRAWER_COLUMN_RANGE.last.toFloat(),
+                valueLabel = { "${Math.round(it)}" },
+                startLabel = "${LauncherStore.DRAWER_COLUMN_RANGE.first}",
+                endLabel = "${LauncherStore.DRAWER_COLUMN_RANGE.last}",
+                step = 1f,
+            )
             SettingsSwitchRow(
                 title = "Simge adları",
                 checked = state.labels,

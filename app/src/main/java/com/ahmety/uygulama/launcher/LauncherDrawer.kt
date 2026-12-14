@@ -70,6 +70,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -139,13 +141,13 @@ private fun DrawerIcon(pkg: String, sizeDp: Int) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?, selected: Boolean = false) {
+private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?, selected: Boolean = false, iconDp: Int = LauncherStore.DEFAULT_DRAWER_ICON) {
     val haptic = LocalHapticFeedback.current
+    // Kutu arka planı yok, simge doğrudan duvar kâğıdında; kırpma yalnız basınca çıkan dalga köşeli taşmasın diye.
     Column(
         Modifier
             .padding(3.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Kart)
             .then(if (selected) Modifier.border(2.dp, Vurgu, RoundedCornerShape(16.dp)) else Modifier)
             .combinedClickable(
                 onClick = onOpen,
@@ -159,16 +161,20 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
             .padding(top = 10.dp, bottom = 8.dp, start = 4.dp, end = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        DrawerIcon(app.pkg, 44)
+        DrawerIcon(app.pkg, iconDp)
+        // Ad her zaman iki satırlık yer kaplıyor: kısa/uzun ad hücre boyunu değiştirip satırdaki simgeleri kaydırmasın.
+        // Gölge, açık duvar kâğıdında beyaz yazı kaybolmasın diye.
         Text(
             app.label,
             color = Yazi,
+            style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1.5f), 4f)),
             fontSize = 12.sp,
             lineHeight = 15.sp,
+            minLines = 2,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
-            modifier = Modifier.padding(top = 6.dp),
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         )
     }
 }
@@ -255,6 +261,7 @@ internal fun AppDrawerCards(
     }
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    val look by LauncherStore.state.collectAsState()
     val open = { pkg: String ->
         LauncherPlatform.run(context, IconAction.App(pkg))
         onClose()
@@ -272,7 +279,7 @@ internal fun AppDrawerCards(
                 )
             }
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
+                columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 // Sağda harf çubuğuna yer.
@@ -300,9 +307,10 @@ internal fun AppDrawerCards(
                                         onOpen = { chosen = if (app.pkg in chosen) chosen - app.pkg else chosen + app.pkg },
                                         onLong = null,
                                         selected = app.pkg in chosen,
+                                        iconDp = look.drawerIconDp,
                                     )
                                 } else {
-                                    AppCard(app, onOpen = { open(app.pkg) }, onLong = { menuFor = app.pkg })
+                                    AppCard(app, onOpen = { open(app.pkg) }, onLong = { menuFor = app.pkg }, iconDp = look.drawerIconDp)
                                 }
                                 DropdownMenu(expanded = menuFor == app.pkg, onDismissRequest = { menuFor = null }) {
                                     DropdownMenuItem(text = { Text("Ana ekrana ekle") }, onClick = {
@@ -399,6 +407,7 @@ private fun LetterPad(
     val letters = remember(apps) { AppIndex.sections(apps) { it.label }.map { it.first } }
     val shown = remember(apps, picked) { picked?.let { AppIndex.startingWith(apps, it) { a -> a.label } }.orEmpty() }
     val none = remember { MutableInteractionSource() }
+    val look by LauncherStore.state.collectAsState()
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
@@ -414,12 +423,12 @@ private fun LetterPad(
         ) {
             if (shown.isNotEmpty()) {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(look.drawerColumns),
                     modifier = Modifier.fillMaxWidth().heightIn(max = padHeight),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     shown.forEach { app ->
-                        item(key = app.pkg) { AppCard(app, onOpen = { onOpen(app.pkg) }, onLong = null) }
+                        item(key = app.pkg) { AppCard(app, onOpen = { onOpen(app.pkg) }, onLong = null, iconDp = look.drawerIconDp) }
                     }
                 }
             }
@@ -519,6 +528,7 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
     var granted by remember { mutableStateOf(LauncherPlatform.hasContacts(context)) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
+    val look by LauncherStore.state.collectAsState()
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok }
     LaunchedEffect(Unit) {
         runCatching { focus.requestFocus() }
@@ -532,7 +542,10 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
     LaunchedEffect(granted) {
         if (granted) contacts = LauncherPlatform.contacts(context)
     }
-    val appHits = remember(apps, query) { if (query.isBlank()) emptyList() else LauncherSearch.rank(apps, query) { it.label }.take(16) }
+    // Dört tam satır: sütun sayısı değişince son satır yarım kalmasın.
+    val appHits = remember(apps, query, look.drawerColumns) {
+        if (query.isBlank()) emptyList() else LauncherSearch.rank(apps, query) { it.label }.take(look.drawerColumns * 4)
+    }
     val contactHits = remember(contacts, query) {
         if (query.isBlank()) {
             emptyList()
@@ -556,12 +569,12 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, dismiss, focus)
             LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
+                columns = GridCells.Fixed(look.drawerColumns),
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
             ) {
                 appHits.forEach { app ->
-                    item(key = "a" + app.pkg) { AppCard(app, onOpen = { open(IconAction.App(app.pkg)) }, onLong = null) }
+                    item(key = "a" + app.pkg) { AppCard(app, onOpen = { open(IconAction.App(app.pkg)) }, onLong = null, iconDp = look.drawerIconDp) }
                 }
                 contactHits.forEachIndexed { i, person ->
                     item(key = "k$i|${person.name}|${person.number}", span = { GridItemSpan(maxLineSpan) }) {
