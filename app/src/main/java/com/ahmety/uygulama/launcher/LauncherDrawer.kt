@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
@@ -167,6 +168,9 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
         DrawerIcon(app.pkg, iconDp)
         // Ad tek satır: her hücre aynı boyda kalsın, satırdaki simgeler kaymasın.
         // Gölge, açık duvar kâğıdında beyaz yazı kaybolmasın diye.
+        // Taşan ad baştan başlayıp sığdığı yerde kesiliyor, üç nokta yok (kullanıcı 2026-12-14:
+        // "ne kadar sığıyorsa o kadar"); ortalı kalsaydı iki ucundan kırpılırdı.
+        var tasti by remember(app.label) { mutableStateOf(false) }
         Text(
             app.label,
             color = Yazi,
@@ -175,8 +179,10 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
             lineHeight = 15.sp,
             // Tek satır: ikinci satıra taşan ad hizayı ve görünümü bozuyordu (kullanıcı 2026-12-14).
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            onTextLayout = { if (it.hasVisualOverflow) tasti = true },
+            textAlign = if (tasti) TextAlign.Start else TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         )
     }
@@ -392,17 +398,27 @@ internal fun AppDrawerCards(
                 onDismiss = { categoryFor = null },
             )
         }
-        if (query.isBlank() && sections.size > 1) {
+        // Harf çubuğu açılışta yok, liste kaydırılmaya başlayınca beliriyor ve çekmece açık
+        // kaldıkça duruyor (kullanıcı 2026-12-14: "ilk etapta göstermesin").
+        var railShown by remember { mutableStateOf(false) }
+        LaunchedEffect(grid.isScrollInProgress) { if (grid.isScrollInProgress) railShown = true }
+        androidx.compose.animation.AnimatedVisibility(
+            visible = railShown && query.isBlank() && sections.size > 1,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                // A'dan Z'ye hepsi sığsın diye uzun; harf boyu çubuğa göre küçülüyor.
+                .fillMaxHeight(0.8f)
+                // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
+                .padding(end = 2.dp, bottom = if (railCategories.size > 2) 72.dp else 16.dp),
+            enter = androidx.compose.animation.fadeIn(),
+            exit = androidx.compose.animation.fadeOut(),
+        ) {
             LetterRail(
                 letters = sections.map { it.first },
                 onLetter = { letter -> headerIndex[letter]?.let { scope.launch { grid.scrollToItem(it) } } },
                 onActive = { railLetter = it },
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .fillMaxHeight(0.55f)
-                    // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
-                    .padding(end = 2.dp, bottom = if (railCategories.size > 2) 72.dp else 16.dp),
+                modifier = Modifier.fillMaxHeight(),
             )
         }
         // Başparmak sağdaki çubuktayken harf yanda parmağın altında kalıyordu (kullanıcı 2026-12-14):
@@ -547,11 +563,15 @@ private fun LetterRail(
             verticalArrangement = Arrangement.SpaceEvenly,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // Harfler çubuğa sığacak boyda: sabit 11 sp'de 0.55 boyunda K'den sonrası kesiliyordu.
+            val perLetter = with(LocalDensity.current) { (heightPx / letters.size.coerceAtLeast(1)).toSp() }
+            val size = minOf(13f, perLetter.value * 0.7f).sp
             letters.forEach { letter ->
                 Text(
                     letter,
                     color = if (letter == active) Vurgu else SolukYazi,
-                    fontSize = 11.sp,
+                    fontSize = size,
+                    lineHeight = size,
                     fontWeight = if (letter == active) FontWeight.Bold else FontWeight.Medium,
                 )
             }

@@ -204,13 +204,17 @@ private fun FolderEntry(
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             val contact = item.contact
             if (contact != null) ContactAvatar(contact, iconDp) else AppIcon(item.pkg, iconDp)
+            // Üç nokta yok, sığdığı kadar; taşarsa baştan başlıyor (kullanıcı 2026-12-14).
+            var tasti by remember(label) { mutableStateOf(false) }
             Text(
                 label,
                 color = Color.White,
                 fontSize = 12.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                onTextLayout = { if (it.hasVisualOverflow) tasti = true },
+                textAlign = if (tasti) TextAlign.Start else TextAlign.Center,
                 modifier = Modifier.width((iconDp + 16).dp).padding(top = 4.dp),
             )
         }

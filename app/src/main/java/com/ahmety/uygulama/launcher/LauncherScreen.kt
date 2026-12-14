@@ -287,7 +287,8 @@ fun LauncherScreen(homeTick: Int) {
             // Çekmece ile ana sayfa tek şerit gibi kayıyor (kullanıcı 2026-12-14: "film rulosu gibi");
             // şerit parmağın altında bire bir dursun diye yol ekran genişliği kadar.
             val drawerTravelPx = screenPx
-            val drawerFlingPx = with(density) { 600.dp.toPx() }
+            // Kısa ama hızlı bir fiske de yetsin (kullanıcı 2026-12-14: "azıcık çekince geçsin").
+            val drawerFlingPx = with(density) { 300.dp.toPx() }
             var pullStart by remember { mutableStateOf<Offset?>(null) }
             val drawerShown = layer == Layer.DRAWER || layer == Layer.ADD
             // 0 kapalı, 1 açık. Çekişte parmak sürüyor, bırakınca ve düğme/geri tuşuyla animasyon.
@@ -386,7 +387,7 @@ fun LauncherScreen(homeTick: Int) {
                                         scope.launch { drawerProgress.snapTo(p) }
                                     } else {
                                         val v = hiz.calculateVelocity().x * pullDir
-                                        val acilsin = v > drawerFlingPx || (p > 0.35f && v > -drawerFlingPx)
+                                        val acilsin = v > drawerFlingPx || (p > 0.15f && v > -drawerFlingPx)
                                         pullDir = 0
                                         if (acilsin) layer = Layer.DRAWER
                                         // Açılmıyorsa geri dönüşü LaunchedEffect animasyonla yapıyor.
@@ -460,6 +461,12 @@ fun LauncherScreen(homeTick: Int) {
                 // Sürüklemeyi başlatan sayfa bellekten atılırsa hareket yarıda kalıyor; sürükleme
                 // boyunca bütün sayfalar tutuluyor.
                 beyondViewportPageCount = if (dragging || widgetMoving) maxOf(1, state.pages) else 1,
+                // Sayfanın %10'u kadar çekiş de sonraki sayfaya geçiriyor (kullanıcı 2026-12-14:
+                // "azıcık çekince geçsin"); varsayılan yarı yoldu.
+                flingBehavior = androidx.compose.foundation.pager.PagerDefaults.flingBehavior(
+                    state = pager,
+                    snapPositionalThreshold = 0.1f,
+                ),
                 // Sürüklenen öğe sayfayı kendisi kaydırıyor; parmak sayfayı ayrıca sürüklemesin.
                 userScrollEnabled = !dragging && !widgetMoving && !resizingAny,
                 key = { it },
@@ -595,7 +602,7 @@ fun LauncherScreen(homeTick: Int) {
                                     scope.launch { drawerProgress.snapTo(p) }
                                 } else {
                                     val v = hiz.calculateVelocity().x * closeDir
-                                    val kapansin = v > drawerFlingPx || (p < 0.65f && v > -drawerFlingPx)
+                                    val kapansin = v > drawerFlingPx || (p < 0.85f && v > -drawerFlingPx)
                                     closeDir = 0
                                     if (kapansin) layer = Layer.NONE
                                     drawerPulling = false
@@ -1648,7 +1655,8 @@ private fun IconFace(
                     modifier = Modifier.width(cellW.dp).padding(top = 2.dp, start = 2.dp, end = 2.dp),
                     style = HomeLabelStyle,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+                    // Üç nokta yok, sığdığı kadar (kullanıcı 2026-12-14).
+                    overflow = TextOverflow.Clip,
                     textAlign = TextAlign.Center,
                 )
             }
