@@ -59,6 +59,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -225,11 +226,24 @@ fun LauncherScreen(homeTick: Int) {
             // Pager'ın ve Kaldır alanının kökteki yeri: parmak pager'a göre okunuyor, alan köke göre.
             var pagerOrigin by remember { mutableStateOf(Offset.Zero) }
             var zoneRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-            val overRemove = {
-                val p = finger + pagerOrigin
-                val r = zoneRect
-                RemoveZone.contains(p.x, p.y, r.left, r.top, r.right, r.bottom)
+            val inZone by remember {
+                derivedStateOf {
+                    val p = finger + pagerOrigin
+                    val r = zoneRect
+                    (dragging || widgetMoving) && RemoveZone.contains(p.x, p.y, r.left, r.top, r.right, r.bottom)
+                }
             }
+            // Alan alt sıra simgelerinin üstünde: oraya taşınan simgenin parmağı da alandan
+            // geçiyor. Kaldırma ancak parmak alanda biraz durunca kuruluyor, geçip bırakmak taşıma.
+            var removeArmed by remember { mutableStateOf(false) }
+            LaunchedEffect(inZone) {
+                removeArmed = false
+                if (inZone) {
+                    delay(RemoveZone.ARM_MS)
+                    removeArmed = true
+                }
+            }
+            val overRemove = { removeArmed && inZone }
             LaunchedEffect(edgeDir) {
                 val dir = edgeDir
                 if (dir == 0) return@LaunchedEffect
@@ -715,6 +729,7 @@ private fun HomePage(
                     onDropAt = { leftPx, topPx ->
                         if (overRemove()) {
                             LauncherWidgets.remove(context, widget.id)
+                            Toast.makeText(context, "Widget kaldırıldı", Toast.LENGTH_SHORT).show()
                             return@HomeWidgetBox
                         }
                         val mine = with(density) {
@@ -914,6 +929,13 @@ private fun HomeIcon(
                         menu = false
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                     }
+                    lifted = false
+                    drag = Offset.Zero
+                },
+                // İptal bırakma değil: simge yerinde kalıyor, Kaldır alanının üstünde olsa da gitmiyor.
+                onCancel = {
+                    menu = false
+                    onStay()
                     lifted = false
                     drag = Offset.Zero
                 },
@@ -1259,8 +1281,6 @@ private fun DragGhostView(
         IconFace(ghost.item, ghost.label, iconDp, labels, cellW, false, labelOf)
     }
 }
-
-/** Taşınan simgenin "−" düğmesi bu kadar kalıyor. */
 
 /** Sürükleme sırasında altta beliren Kaldır alanı; parmak içindeyken kırmızı ve biraz büyük. */
 @Composable

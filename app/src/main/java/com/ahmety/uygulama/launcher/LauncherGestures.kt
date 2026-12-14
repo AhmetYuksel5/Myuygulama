@@ -28,6 +28,7 @@ fun Modifier.homeIconGestures(
     onLift: () -> Unit,
     onDrag: (Offset) -> Unit,
     onDrop: (moved: Boolean) -> Unit,
+    onCancel: (() -> Unit)? = null,
 ): Modifier = pointerInput(key, hasDoubleTap) {
     val slop = viewConfiguration.touchSlop
     val swipe = SWIPE_DP.dp.toPx()
@@ -75,8 +76,9 @@ fun Modifier.homeIconGestures(
                     dropped = true
                     onDrop(net.getDistance() > moveSlop)
                 } finally {
-                    // İptal (döndürme, sistem hareketi) simgeyi havada bırakmasın.
-                    if (!dropped) onDrop(net.getDistance() > moveSlop)
+                    // İptal (döndürme, sistem hareketi) simgeyi havada bırakmasın; bırakma
+                    // sayılmasın diye ayrı haber veriliyor (Kaldır alanında simge gitmesin).
+                    if (!dropped) onCancel?.invoke() ?: onDrop(net.getDistance() > moveSlop)
                 }
             }
             MOVE -> {
@@ -200,6 +202,7 @@ fun Modifier.widgetHoldGestures(
     onLift: () -> Unit,
     onDrag: (Offset) -> Unit,
     onDrop: (moved: Boolean) -> Unit,
+    onCancel: (() -> Unit)? = null,
 ): Modifier = pointerInput(key) {
     val slop = viewConfiguration.touchSlop
     awaitEachGesture {
@@ -233,7 +236,7 @@ fun Modifier.widgetHoldGestures(
             dropped = true
             onDrop(travelled > slop)
         } finally {
-            if (!dropped) onDrop(travelled > slop)
+            if (!dropped) onCancel?.invoke() ?: onDrop(travelled > slop)
         }
     }
 }

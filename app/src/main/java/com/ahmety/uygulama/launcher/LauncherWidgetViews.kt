@@ -100,13 +100,20 @@ internal fun HomeWidgetBox(
                     onMoving(true)
                 },
                 onDrop = { moved ->
-                    onMoving(false)
+                    // Kaldır alanı taşıma sürerken ölçülüyor; bırakma yeri ondan önce okunmalı.
                     if (moved) {
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                     } else {
                         // Basılı tutup bırakmak doğrudan çerçeveyi açıyor; Kaldır da orada.
                         if (info != null) onResize() else onRemove()
                     }
+                    onMoving(false)
+                    lifted = false
+                    drag = Offset.Zero
+                },
+                // İptal edilen taşıma yerinde kalıyor; çerçeve de açılmıyor.
+                onCancel = {
+                    onMoving(false)
                     lifted = false
                     drag = Offset.Zero
                 },

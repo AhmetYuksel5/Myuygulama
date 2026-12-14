@@ -11,6 +11,9 @@ internal object RemoveZone {
     /** Kenarlardan boşluk (dp); ekran kenarındaki sayfa geçiş şeridi alanın dışında kalsın. */
     const val SIDE_DP = 16
 
+    /** Parmağın alanda durma süresi (ms); alt sıraya giderken alandan geçen simge kaldırılmasın. */
+    const val ARM_MS = 350L
+
     /** Parmak alanın içinde mi; sınır çizgisi de içeri sayılıyor (alt kenarda titrememesi için). */
     fun contains(x: Float, y: Float, left: Float, top: Float, right: Float, bottom: Float): Boolean =
         right > left && bottom > top && x >= left && x <= right && y >= top && y <= bottom
