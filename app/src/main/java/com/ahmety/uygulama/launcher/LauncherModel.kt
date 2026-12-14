@@ -85,9 +85,20 @@ data class HomeItem(
     val spot: FreePlacement.Spot? = null,
     val actions: Map<IconGesture, IconAction> = emptyMap(),
     val contact: ContactShortcut? = null,
+    /** Kullanıcının verdiği ad; boşsa uygulamanın/kişinin kendi adı. Klasörde klasörün adı. */
+    val name: String = "",
+    /** Klasörün içindekiler (yalnız klasörde dolu); sırası klasördeki sıra. */
+    val children: List<HomeItem> = emptyList(),
 ) {
+    /** Klasör kendi kimlik önekiyle ayrılıyor: ayrı bir tür açılsaydı bütün kayıt/yerleşim kodu ikiye bölünürdü. */
+    val isFolder: Boolean get() = pkg.startsWith(HomeFolders.PREFIX)
+
+    /** Uygulama simgesi mi (kişi ya da klasör değil): uygulama bilgisi/kaldırma yalnız bunda anlamlı. */
+    val isApp: Boolean get() = contact == null && !isFolder
+
     fun actionFor(gesture: IconGesture): IconAction =
-        actions[gesture] ?: if (gesture == IconGesture.TAP) defaultTap() else IconAction.None
+        if (isFolder) IconAction.None
+        else actions[gesture] ?: if (gesture == IconGesture.TAP) defaultTap() else IconAction.None
 
     private fun defaultTap(): IconAction = contact?.let { IconAction.WhatsApp(it.number) } ?: IconAction.App(pkg)
 
@@ -116,51 +127,82 @@ data class HomeItem(
  */
 object HomeCodec {
 
-    fun encode(items: List<HomeItem>): String = items.joinToString("\n") { item ->
-        buildList {
-            add(escape(item.pkg))
-            add(item.spot?.right?.toString().orEmpty())
-            add(item.spot?.bottom?.toString().orEmpty())
-            item.actions.forEach { (g, a) -> if (keeps(g, a)) add(g.key + "=" + escape(a.encode())) }
-            // Kişi alanı kendi kaçışını yapıyor (sekme/satır sonu dahil); ikinci kez kaçırılmıyor.
-            item.contact?.let { add(CONTACT_KEY + "=" + it.encode()) }
-        }.joinToString("\t")
-    }
+    /**
+     * Klasörün içindekiler klasör satırının hemen ardından kendi satırlarında,
+     * "in=klasör" alanıyla: eski sürüm bu alanı tanımadığı hareket sayıp
+     * atlıyor, öğeler ana sayfada görünüyor — kayıt hiçbir sürümde kaybolmuyor.
+     */
+    fun encode(items: List<HomeItem>): String = items.flatMap { item ->
+        listOf(line(item, null)) + item.children.map { line(it, item.pkg) }
+    }.joinToString("\n")
+
+    private fun line(item: HomeItem, parent: String?): String = buildList {
+        add(escape(item.pkg))
+        add(item.spot?.right?.toString().orEmpty())
+        add(item.spot?.bottom?.toString().orEmpty())
+        item.actions.forEach { (g, a) -> if (keeps(g, a)) add(g.key + "=" + escape(a.encode())) }
+        // Kişi alanı kendi kaçışını yapıyor (sekme/satır sonu dahil); ikinci kez kaçırılmıyor.
+        item.contact?.let { add(CONTACT_KEY + "=" + it.encode()) }
+        if (item.name.isNotBlank()) add(NAME_KEY + "=" + escape(item.name))
+        if (parent != null) add(PARENT_KEY + "=" + escape(parent))
+    }.joinToString("\t")
 
     fun decode(raw: String?): List<HomeItem> {
         if (raw.isNullOrBlank()) return emptyList()
-        return raw.split('\n').mapNotNull { line ->
-            val parts = line.split('\t')
-            val pkg = unescape(parts.getOrNull(0).orEmpty()).trim()
-            if (pkg.isEmpty()) return@mapNotNull null
-            val right = parts.getOrNull(1)?.toIntOrNull()
-            val bottom = parts.getOrNull(2)?.toIntOrNull()
-            val spot = if (right != null && bottom != null) FreePlacement.Spot(right, bottom) else null
-            val contact = if (!pkg.startsWith(ContactShortcut.PREFIX)) {
-                null
+        val rows = raw.split('\n').mapNotNull { line -> decodeLine(line) }
+        // Klasörü bulunamayan öğe ana sayfaya düşüyor: bozuk kayıt veri silmesin.
+        val folders = rows.filter { it.first.isFolder && it.second == null }.map { it.first.pkg }.toSet()
+        val inside = LinkedHashMap<String, MutableList<HomeItem>>()
+        val top = ArrayList<HomeItem>()
+        rows.forEach { (item, parent) ->
+            if (parent != null && parent in folders && !item.isFolder) {
+                inside.getOrPut(parent) { mutableListOf() } += item.copy(spot = null)
             } else {
-                parts.drop(3).firstOrNull { it.startsWith("$CONTACT_KEY=") }
-                    ?.let { ContactShortcut.decode(it.substring(CONTACT_KEY.length + 1)) }
+                top += item
             }
-            // Paket adında ':' olmaz; önekli kimlik ileride eklenecek bir tür ya da
-            // bozuk kişi kaydı demek. Çalıştırılamayacağı için sessizce düşüyor.
-            if (pkg.contains(':') && contact == null) return@mapNotNull null
-            val actions = parts.drop(3).mapNotNull { field ->
-                val eq = field.indexOf('=')
-                if (eq <= 0) return@mapNotNull null
-                if (field.substring(0, eq) == CONTACT_KEY) return@mapNotNull null
-                val gesture = IconGesture.of(field.substring(0, eq)) ?: return@mapNotNull null
-                val text = unescape(field.substring(eq + 1))
-                val action = IconAction.decode(text)
-                // Tanınmayan tür dokunmayı kapatmasın; yalnız açık "none" kapatır.
-                if (action == IconAction.None && text != IconAction.None.encode()) null
-                else if (keeps(gesture, action)) gesture to action else null
-            }.toMap()
-            HomeItem(pkg, spot, actions, contact)
-        }.distinctBy { it.pkg }
+        }
+        val seen = HashSet<String>()
+        val built = top.map { item ->
+            if (!item.isFolder) return@map item
+            item.copy(children = inside[item.pkg].orEmpty().filter { seen.add(it.pkg) })
+        }.filter { it.isFolder || seen.add(it.pkg) }
+        return HomeFolders.normalize(built).distinctBy { it.pkg }
+    }
+
+    private fun decodeLine(line: String): Pair<HomeItem, String?>? {
+        val parts = line.split('\t')
+        val pkg = unescape(parts.getOrNull(0).orEmpty()).trim()
+        if (pkg.isEmpty()) return null
+        val right = parts.getOrNull(1)?.toIntOrNull()
+        val bottom = parts.getOrNull(2)?.toIntOrNull()
+        val spot = if (right != null && bottom != null) FreePlacement.Spot(right, bottom) else null
+        val contact = if (!pkg.startsWith(ContactShortcut.PREFIX)) {
+            null
+        } else {
+            parts.drop(3).firstOrNull { it.startsWith("$CONTACT_KEY=") }
+                ?.let { ContactShortcut.decode(it.substring(CONTACT_KEY.length + 1)) }
+        }
+        // Paket adında ':' olmaz; önekli kimlik ileride eklenecek bir tür ya da
+        // bozuk kişi kaydı demek. Çalıştırılamayacağı için sessizce düşüyor.
+        if (pkg.contains(':') && contact == null && !pkg.startsWith(HomeFolders.PREFIX)) return null
+        val actions = parts.drop(3).mapNotNull { field ->
+            val eq = field.indexOf('=')
+            if (eq <= 0) return@mapNotNull null
+            if (field.substring(0, eq) in setOf(CONTACT_KEY, NAME_KEY, PARENT_KEY)) return@mapNotNull null
+            val gesture = IconGesture.of(field.substring(0, eq)) ?: return@mapNotNull null
+            val text = unescape(field.substring(eq + 1))
+            val action = IconAction.decode(text)
+            // Tanınmayan tür dokunmayı kapatmasın; yalnız açık "none" kapatır.
+            if (action == IconAction.None && text != IconAction.None.encode()) null
+            else if (keeps(gesture, action)) gesture to action else null
+        }.toMap()
+        fun field(key: String) = parts.drop(3).firstOrNull { it.startsWith("$key=") }?.let { unescape(it.substring(key.length + 1)) }
+        return HomeItem(pkg, spot, actions, contact, name = field(NAME_KEY).orEmpty().trim()) to field(PARENT_KEY)
     }
 
     private const val CONTACT_KEY = "k"
+    private const val NAME_KEY = "ad"
+    private const val PARENT_KEY = "in"
 
     /** Hiçbiri yalnız dokunmada anlamlı; öbür hareketlerde zaten varsayılan. */
     fun keeps(gesture: IconGesture, action: IconAction): Boolean =
