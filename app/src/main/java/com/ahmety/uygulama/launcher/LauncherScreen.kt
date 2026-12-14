@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.delay
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -74,6 +73,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -201,6 +202,13 @@ fun LauncherScreen(homeTick: Int) {
             var dragging by remember { mutableStateOf(false) }
             val edgePx = with(density) { 24.dp.toPx() }
             val screenPx = with(density) { screenW.dp.toPx() }
+            // Parmağın ekrandaki yeri pager'ın üstünde izleniyor: sayfa kayınca sayfa içi
+            // koordinatlar da kayıyor, kenar ve bırakma yeri ancak böyle doğru çıkıyor.
+            var finger by remember { mutableStateOf(Offset.Zero) }
+            // Sürüklenen simgenin görüntüsü: sayfası kayıp gitse de parmakla birlikte görünsün.
+            var ghost by remember { mutableStateOf<DragGhost?>(null) }
+            // Widget boyutlandırılırken parmak çerçevede; sayfa da kaymasın.
+            var resizingAny by remember { mutableStateOf(false) }
             LaunchedEffect(edgeDir) {
                 val dir = edgeDir
                 if (dir == 0) return@LaunchedEffect
@@ -243,10 +251,31 @@ fun LauncherScreen(homeTick: Int) {
             }
             HorizontalPager(
                 state = pager,
-                modifier = Modifier.fillMaxSize().nestedScroll(drawerPull),
-                beyondViewportPageCount = 1,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(drawerPull)
+                    .pointerInput(Unit) {
+                        // Initial geçişte yalnız okunuyor, tüketilmiyor: simge hareketleri bozulmasın.
+                        awaitPointerEventScope {
+                            while (true) {
+                                val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                                val c = e.changes.firstOrNull() ?: continue
+                                finger = c.position
+                                if (dragging) {
+                                    edgeDir = when {
+                                        c.position.x < edgePx -> -1
+                                        c.position.x > screenPx - edgePx -> 1
+                                        else -> 0
+                                    }
+                                }
+                            }
+                        }
+                    },
+                // Sürüklemeyi başlatan sayfa bellekten atılırsa hareket yarıda kalıyor; sürükleme
+                // boyunca bütün sayfalar tutuluyor.
+                beyondViewportPageCount = if (dragging) maxOf(1, state.pages) else 1,
                 // Sürüklenen öğe sayfayı kendisi kaydırıyor; parmak sayfayı ayrıca sürüklemesin.
-                userScrollEnabled = !dragging,
+                userScrollEnabled = !dragging && !resizingAny,
                 key = { it },
             ) { page ->
                 HomePage(
@@ -263,15 +292,22 @@ fun LauncherScreen(homeTick: Int) {
                     page = page,
                     onDragX = { x ->
                         dragging = x != null
-                        edgeDir = when {
-                            x == null -> 0
-                            x < edgePx -> -1
-                            x > screenPx - edgePx -> 1
-                            else -> 0
+                        if (x == null) {
+                            edgeDir = 0
+                            ghost = null
                         }
                     },
                     shownPage = { pager.currentPage },
+                    onLiftIcon = { item, label, iconTopLeft ->
+                        ghost = DragGhost(item, label, finger - iconTopLeft)
+                    },
+                    // Bırakılan simgenin sol üst köşesi, sayfa alanına göre (sayfalar aynı boyda).
+                    ghostTopLeft = { area -> ghost?.let { finger - it.grab - area } },
+                    onResizing = { resizingAny = it },
                 )
+            }
+            ghost?.let { g ->
+                DragGhostView(g, state.iconDp, state.labels, labelOfItem) { finger - g.grab }
             }
             if (state.pages > 1) {
                 Row(
@@ -417,6 +453,11 @@ private fun HomePage(
     onDragX: (Float?) -> Unit = {},
     /** Bırakma anında ekranda duran sayfa: sürükleme sırasında sayfa döndüyse öğe oraya taşınır. */
     shownPage: () -> Int = { page },
+    /** Simge kalkınca: öğe, adı ve ekrandaki sol üst köşesi; görüntüsü sayfanın üstünde çiziliyor. */
+    onLiftIcon: (HomeItem, String, Offset) -> Unit = { _, _, _ -> },
+    /** Sayfa alanının ekrandaki köşesi verilince görüntünün bu alana göre sol üst köşesi. */
+    ghostTopLeft: (Offset) -> Offset? = { null },
+    onResizing: (Boolean) -> Unit = {},
 ) {
     // Yerleşim ve çakışma hesabı yalnız bu sayfanın öğeleriyle: öbür sayfadaki simge burada yer tutmasın.
     val items = remember(allItems, page) { HomePages.itemsOn(allItems, page) }
@@ -433,11 +474,16 @@ private fun HomePage(
         reported = null
     }
     BackHandler(enabled = resizing != null) { finishResize() }
+    val resizingNow = resizing != null
+    LaunchedEffect(resizingNow) { onResizing(resizingNow) }
+    // Sayfa alanının ekrandaki köşesi; kalkış anında sayfa yerinde durduğu için doğru.
+    var area by remember { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = MerkezSpacing.xs),
+            .padding(horizontal = MerkezSpacing.xs)
+            .onGloballyPositioned { area = it.positionInRoot() },
     ) {
         val widthDp = maxWidth.value.toInt()
         val heightDp = maxHeight.value.toInt()
@@ -548,13 +594,26 @@ private fun HomePage(
                         hover = targetUnder(item.pkg, leftPx, topPx)
                         onDragX(leftPx + padPx + with(density) { (cellW / 2).dp.toPx() })
                     },
+                    onLift = { leftPx, topPx -> onLiftIcon(item, labelOf(item), area + Offset(leftPx, topPx)) },
                     onDropAt = { leftPx, topPx ->
                         hover = null
-                        onDragX(null)
                         val there = shownPage()
+                        // Görüntü kalkmadan okunuyor; sayfa dönmüşse yer parmaktan hesaplanıyor.
+                        val ghostAt = ghostTopLeft(area)
+                        onDragX(null)
                         if (there != page) {
-                            // Öbür sayfada yeri hesaplanmadı; boş bir yere kendiliğinden yerleşsin.
-                            LauncherStore.moveToPage(item.pkg, there)
+                            if (ghostAt == null) {
+                                LauncherStore.moveToPage(item.pkg, there)
+                            } else {
+                                // Sayfaların hepsi aynı boyda: bu sayfanın ölçüsüyle hedef sayfadaki yer bulunuyor.
+                                val spot = with(density) {
+                                    HomeLayout.dropSpot(
+                                        widthDp, heightDp, cellW, cellH,
+                                        ghostAt.x.toDp().value.roundToInt(), ghostAt.y.toDp().value.roundToInt(),
+                                    )
+                                }
+                                LauncherStore.moveToPageAt(item.pkg, there, spot)
+                            }
                             return@HomeIcon
                         }
                         val target = targetUnder(item.pkg, leftPx, topPx)
@@ -728,6 +787,7 @@ private fun HomeIcon(
     highlighted: Boolean = false,
     onDragAt: (leftPx: Float, topPx: Float) -> Unit = { _, _ -> },
     originalLabel: String = label,
+    onLift: (leftPx: Float, topPx: Float) -> Unit = { _, _ -> },
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -754,7 +814,8 @@ private fun HomeIcon(
                 val s = if (lifted || highlighted) 1.12f else 1f
                 scaleX = s
                 scaleY = s
-                alpha = if (lifted) 0.9f else 1f
+                // Kalkan simge sayfanın üstündeki katmanda çiziliyor; burada görünmez kalıyor.
+                alpha = if (lifted) 0f else 1f
             }
             .homeIconGestures(
                 key = item,
@@ -764,6 +825,7 @@ private fun HomeIcon(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     lifted = true
                     drag = Offset.Zero
+                    with(density) { onLift(leftNow.dp.toPx(), topNow.dp.toPx()) }
                 },
                 onDrag = {
                     drag += it
@@ -781,39 +843,7 @@ private fun HomeIcon(
             ),
         contentAlignment = Alignment.TopCenter,
     ) {
-        Column(
-            Modifier.padding(top = HomeLayout.CELL_PAD.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                if (highlighted) {
-                    Modifier.border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(iconDp.dp * 0.28f))
-                } else {
-                    Modifier
-                },
-            ) {
-                val contact = item.contact
-                when {
-                    item.isFolder -> FolderIcon(item, iconDp, labelOf)
-                    contact != null -> ContactAvatar(contact, iconDp)
-                    else -> AppIcon(item.pkg, iconDp)
-                }
-                val badge = DoubleTapBadge.of(item)
-                if (badge != DoubleTapBadge.None) {
-                    BadgeView(badge, iconDp, Modifier.align(Alignment.BottomStart))
-                }
-            }
-            if (labels) {
-                Text(
-                    label,
-                    modifier = Modifier.width(cellW.dp).padding(top = 2.dp, start = 2.dp, end = 2.dp),
-                    style = HomeLabelStyle,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        }
+        IconFace(item, label, iconDp, labels, cellW, highlighted, labelOf)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (!item.isFolder) AppShortcutMenuItems(item.pkg) { menu = false }
             // Klasörün hareketi yok; dokunuşu her zaman açmak.
@@ -1252,5 +1282,79 @@ private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) 
                 ),
             )
         }
+    }
+}
+
+/** Sürüklenen simge ve kalkıştaki parmak payı (ekran pikseli): parmak simgenin neresinden tuttuysa orada kalsın. */
+private data class DragGhost(val item: HomeItem, val label: String, val grab: Offset)
+
+/** Sayfa ile görüntü aynı çizimi kullanıyor; kalkınca simge değişmiş gibi görünmesin. */
+@Composable
+private fun IconFace(
+    item: HomeItem,
+    label: String,
+    iconDp: Int,
+    labels: Boolean,
+    cellW: Int,
+    highlighted: Boolean,
+    labelOf: (HomeItem) -> String,
+) {
+        Column(
+            Modifier.padding(top = HomeLayout.CELL_PAD.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                if (highlighted) {
+                    Modifier.border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(iconDp.dp * 0.28f))
+                } else {
+                    Modifier
+                },
+            ) {
+                val contact = item.contact
+                when {
+                    item.isFolder -> FolderIcon(item, iconDp, labelOf)
+                    contact != null -> ContactAvatar(contact, iconDp)
+                    else -> AppIcon(item.pkg, iconDp)
+                }
+                val badge = DoubleTapBadge.of(item)
+                if (badge != DoubleTapBadge.None) {
+                    BadgeView(badge, iconDp, Modifier.align(Alignment.BottomStart))
+                }
+            }
+            if (labels) {
+                Text(
+                    label,
+                    modifier = Modifier.width(cellW.dp).padding(top = 2.dp, start = 2.dp, end = 2.dp),
+                    style = HomeLabelStyle,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+}
+
+@Composable
+private fun DragGhostView(
+    ghost: DragGhost,
+    iconDp: Int,
+    labels: Boolean,
+    labelOf: (HomeItem) -> String,
+    topLeft: () -> Offset,
+) {
+    val cellW = HomeLayout.cellWidth(iconDp)
+    val cellH = HomeLayout.cellHeight(iconDp, labels)
+    Box(
+        Modifier
+            .offset { topLeft().let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+            .size(cellW.dp, cellH.dp)
+            .graphicsLayer {
+                scaleX = 1.12f
+                scaleY = 1.12f
+                alpha = 0.9f
+            },
+        contentAlignment = Alignment.TopCenter,
+    ) {
+        IconFace(ghost.item, ghost.label, iconDp, labels, cellW, false, labelOf)
     }
 }

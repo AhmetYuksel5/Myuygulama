@@ -58,7 +58,7 @@ object HomePages {
     }
 
     /** Kenarda sayfa dönünce bırakılan simge, yeni sayfada parmağın altındaki yere konuyor; boş yer aramasına bırakılmıyor. */
-    fun moveItemTo(state: LauncherState, pkg: String, page: Int, spot: FreePlacement.Spot): LauncherState {
+    fun moveItemTo(state: LauncherState, pkg: String, page: Int, spot: com.ahmety.uygulama.feature.gestures.FreePlacement.Spot): LauncherState {
         val target = clamp(page, state.pages)
         return state.copy(
             items = state.items.map { if (it.pkg == pkg) it.copy(page = target, spot = spot) else it },

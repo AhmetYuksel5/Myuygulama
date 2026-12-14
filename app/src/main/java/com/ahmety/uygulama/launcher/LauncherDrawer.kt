@@ -45,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,11 @@ internal val Kart = Color.White.copy(alpha = 0.07f)
 internal val Yazi = Color.White
 internal val SolukYazi = Color.White.copy(alpha = 0.62f)
 internal val Vurgu = Color(0xFFFFB59A)
+
+/** Son sayfadan öteye çekişin çekmeceyi açıp açmayacağı; eşik küçük tutuldu ki yarım çekiş sayfayı bırakmasın. */
+object DrawerPull {
+    fun reached(pulledPx: Float, thresholdPx: Float): Boolean = pulledPx >= thresholdPx
+}
 
 /** Harf başlıklarına bölme; Android'e bağlı değil, bilgisayarda sınanıyor. */
 object AppIndex {
@@ -209,9 +215,20 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
     // İlk geri harfin listesini kapatıp ızgaraya döner, ikincisi ızgarayı kapatır;
     // çekmecenin kendi geri işleyicisinden sonra kurulduğu için önce bu çalışıyor.
     BackHandler(enabled = lettersOpen) { if (picked != null) picked = null else lettersOpen = false }
-    val sections = remember(apps, query) {
+    val categories = rememberAppCategories(apps)
+    val selectedCategory by CategoryStore.selected.collectAsState()
+    var categoryFor by remember { mutableStateOf<String?>(null) }
+    val railCategories = remember(categories) { AppCategories.nonEmpty(categories.values) }
+    // Kaydedilen kategori boşaldıysa (uygulama kaldırıldı) Tümü'ne düşülsün, boş ekran kalmasın.
+    val category = if (selectedCategory in railCategories) selectedCategory else AppCategory.ALL
+    val sections = remember(apps, query, category, categories) {
         val all = apps.orEmpty()
-        if (query.isBlank()) AppIndex.sections(all) { it.label } else listOf("" to LauncherSearch.rank(all, query) { it.label })
+        when {
+            query.isNotBlank() -> listOf("" to LauncherSearch.rank(all, query) { it.label })
+            category == AppCategory.ALL -> AppIndex.sections(all) { it.label }
+            // Kategoride harf başlığı yok: liste zaten kısa, başlıklar yalnız yer kaplıyor.
+            else -> listOf("" to all.filter { categories[it.pkg] == category }.sortedBy { it.label.lowercase() })
+        }
     }
     // Her harfin ızgaradaki başlık sırası: harf çubuğu oraya atlıyor.
     val headerIndex = remember(sections) {
@@ -227,10 +244,19 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
     Box(Modifier.fillMaxSize().background(Zemin)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
+            if (query.isBlank() && category != AppCategory.ALL) {
+                Text(
+                    category.title,
+                    color = Yazi,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 4.dp),
+                )
+            }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(4),
                 state = grid,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxWidth().weight(1f),
                 // Sağda harf çubuğuna yer.
                 contentPadding = PaddingValues(start = 10.dp, end = 34.dp, bottom = 24.dp),
             ) {
@@ -264,12 +290,26 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
                                         menuFor = null
                                         LauncherPlatform.appInfo(context, app.pkg)
                                     })
+                                    DropdownMenuItem(text = { Text("Kategoriyi değiştir") }, onClick = {
+                                        menuFor = null
+                                        categoryFor = app.pkg
+                                    })
                                 }
                             }
                         }
                     }
                 }
             }
+            if (query.isBlank() && railCategories.size > 2) {
+                CategoryRail(railCategories, category) { CategoryStore.select(it) }
+            }
+        }
+        categoryFor?.let { pkg ->
+            CategoryPickerDialog(
+                current = categories[pkg],
+                onPick = { CategoryStore.assign(pkg, it); categoryFor = null },
+                onDismiss = { categoryFor = null },
+            )
         }
         if (query.isBlank() && sections.size > 1) {
             LetterRail(
@@ -279,7 +319,8 @@ internal fun AppDrawerCards(apps: List<LauncherApp>?, onClose: () -> Unit, onAdd
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
                     .fillMaxHeight(0.55f)
-                    .padding(end = 2.dp, bottom = 16.dp),
+                    // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
+                    .padding(end = 2.dp, bottom = if (railCategories.size > 2) 72.dp else 16.dp),
             )
         }
         if (lettersOpen) {
@@ -326,7 +367,7 @@ private fun LetterPad(
             if (shown.isNotEmpty()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(4),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight * 0.4f),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = padHeight),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     shown.forEach { app ->
