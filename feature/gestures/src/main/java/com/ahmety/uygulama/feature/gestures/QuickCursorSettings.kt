@@ -48,6 +48,11 @@ class QuickCursorSettings(context: Context) {
         get() = prefs.getInt(KEY_OFFSET, 0)
         set(value) = prefs.edit().putInt(KEY_OFFSET, value.coerceAtLeast(0)).apply()
 
+    /** Yükseklik gezinme çubuğu dahil ölçülmeye geçildi mi (bir kez düzeltiliyor). */
+    var navLevelMigrated: Boolean
+        get() = prefs.getBoolean("cubuk_gezinme_duzeyi", false)
+        set(value) = prefs.edit().putBoolean("cubuk_gezinme_duzeyi", value).apply()
+
     /**
      * Çubuğun yatay kayması (dp), ekranın ortasına göre. Eksi değer sola,
      * artı değer sağa. 0 = tam ortada.

@@ -1,5 +1,7 @@
 package com.ahmety.uygulama.feature.gestures
 
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
+import android.os.Build
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Context
@@ -195,8 +197,19 @@ class QuickCursorService : EdgeGestureService() {
 
         val metrics = resources.displayMetrics
         screenW = metrics.widthPixels
-        screenH = metrics.heightPixels
+        // Çubuk gezinme tuşlarının hizasına da inebilsin (kullanıcı 2026-12-14): pencere
+        // sistem çubuklarına sığdırılmıyor, yükseklik de gezinme çubuğu dahil tam ekran.
+        screenH = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            manager.currentWindowMetrics.bounds.height()
+        } else {
+            metrics.heightPixels
+        }
         val density = metrics.density
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !settings.navLevelMigrated) {
+            // Eski yükseklik gezinme çubuğunun üstünden ölçülüyordu; çubuk yerinden oynamasın.
+            settings.bottomOffsetDp += (OverlayStyle.navBarHeight(this) / density).toInt()
+            settings.navLevelMigrated = true
+        }
         val barW = (settings.handleWidthDp * density).toInt()
         val barH = (settings.handleHeightDp * density).toInt()
 
@@ -216,6 +229,7 @@ class QuickCursorService : EdgeGestureService() {
         ).apply {
             // Çubuk dipte ve yatayda ortalı; x merkeze göre kayma.
             gravity = Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
             // Ayarda çok büyük bir değer kalmışsa çubuk ekran dışında doğar
             // ve kullanıcı onu bir daha bulamaz; ekrana kırpıyoruz.
             x = (settings.centerOffsetDp * density).toInt()

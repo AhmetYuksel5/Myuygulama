@@ -161,7 +161,7 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         DrawerIcon(app.pkg, iconDp)
-        // Ad her zaman iki satırlık yer kaplıyor: kısa/uzun ad hücre boyunu değiştirip satırdaki simgeleri kaydırmasın.
+        // Ad tek satır: her hücre aynı boyda kalsın, satırdaki simgeler kaymasın.
         // Gölge, açık duvar kâğıdında beyaz yazı kaybolmasın diye.
         Text(
             app.label,
@@ -169,8 +169,8 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
             style = TextStyle(shadow = Shadow(Color.Black.copy(alpha = 0.75f), Offset(0f, 1.5f), 4f)),
             fontSize = 12.sp,
             lineHeight = 15.sp,
-            minLines = 2,
-            maxLines = 2,
+            // Tek satır: ikinci satıra taşan ad hizayı ve görünümü bozuyordu (kullanıcı 2026-12-14).
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
