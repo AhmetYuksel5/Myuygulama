@@ -4,7 +4,12 @@ import android.appwidget.AppWidgetProviderInfo
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -14,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -62,7 +68,6 @@ internal fun HomeWidgetBox(
     val density = LocalDensity.current
     var lifted by remember { mutableStateOf(false) }
     var drag by remember { mutableStateOf(Offset.Zero) }
-    var menu by remember { mutableStateOf(false) }
     val left = areaW - frame.right - frame.w
     val top = areaH - frame.bottom - frame.h
     // Algılayıcı yalnız widget değişince yeniden kuruluyor; yer sonradan değişirse güncel değer okunsun.
@@ -91,7 +96,8 @@ internal fun HomeWidgetBox(
                     if (moved) {
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                     } else {
-                        menu = true
+                        // Basılı tutup bırakmak doğrudan çerçeveyi açıyor; Kaldır da orada.
+                        if (info != null) onResize() else onRemove()
                     }
                     lifted = false
                     drag = Offset.Zero
@@ -109,35 +115,15 @@ internal fun HomeWidgetBox(
                     .background(Color.White.copy(alpha = 0.15f)),
             )
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (info != null && (info.resizeMode and (AppWidgetProviderInfo.RESIZE_HORIZONTAL or AppWidgetProviderInfo.RESIZE_VERTICAL)) != 0) {
-                DropdownMenuItem(
-                    text = { Text("Boyutlandır") },
-                    leadingIcon = { Icon(MerkezIcons.Crop, null) },
-                    onClick = {
-                        menu = false
-                        onResize()
-                    },
-                )
-            }
-            DropdownMenuItem(
-                text = { Text("Kaldır") },
-                leadingIcon = { Icon(MerkezIcons.Trash, null) },
-                onClick = {
-                    menu = false
-                    onRemove()
-                },
-            )
-        }
     }
 }
 
 /**
- * Boyutlandırma çerçevesi: kenar ve köşelerde tutamak, parmak 1 dp
- * hassasiyetinde izleniyor, 4 dp'ye yaslanıyor. Sağlayıcı yalnız bir
- * eksende boyutlandırmaya izin veriyorsa öbür eksenin tutamakları yok.
- * Sağlayıcıya yeni boy parmak kalkınca bildiriliyor (çizim sürerken
- * sürekli bildirim sağlayıcıyı boğardı); görünüm ise anında büyüyor.
+ * Boyutlandırma çerçevesi. Tutamak başına ayrı algılayıcı yerine tam
+ * ekran tek katman: tutamaklar çerçeveyle birlikte yer değiştirdiği için
+ * kendi algılayıcıları sürükleme sırasında yeniden kurulup hareketi
+ * kaybediyordu. Sabit katmanda kayma hep aynı başlangıca göre ölçülüyor.
+ * Sağlayıcıya yeni boy parmak kalkınca bildiriliyor; görünüm anında büyüyor.
  */
 @Composable
 internal fun ResizeFrame(
@@ -147,85 +133,115 @@ internal fun ResizeFrame(
     areaH: Int,
     onChange: (WidgetSizing.Frame) -> Unit,
     onCommit: (WidgetSizing.Frame) -> Unit,
+    onDismiss: () -> Unit,
+    onRemove: () -> Unit,
+    onConfigure: (() -> Unit)?,
 ) {
-    val handlePad = HANDLE_DP / 2
     val left = areaW - frame.right - frame.w
     val top = areaH - frame.bottom - frame.h
     val current by rememberUpdatedState(frame)
     val change by rememberUpdatedState(onChange)
     val commit by rememberUpdatedState(onCommit)
+    val dismiss by rememberUpdatedState(onDismiss)
     val color = MaterialTheme.colorScheme.primary
+    val handles = WidgetSizing.Handle.entries.filter { handle ->
+        val horizontal = handle.left || handle.right
+        val vertical = handle.top || handle.bottom
+        (!horizontal || limits.horizontal) && (!vertical || limits.vertical)
+    }
     Box(
         Modifier
-            .offset { IntOffset((left - handlePad).dp.roundToPx(), (top - handlePad).dp.roundToPx()) }
-            .size((frame.w + HANDLE_DP).dp, (frame.h + HANDLE_DP).dp),
+            .fillMaxSize()
+            .pointerInput(limits, areaW, areaH) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val start = current
+                    val reach = HANDLE_REACH_DP.dp.toPx()
+                    val handle = handles
+                        .map { it to (down.position - handleCenter(start, it, areaW, areaH).let { c -> Offset(c.first.dp.toPx(), c.second.dp.toPx()) }).getDistance() }
+                        .filter { it.second <= reach }
+                        .minByOrNull { it.second }
+                        ?.first
+                    if (handle == null) {
+                        // Düğmeler dokunuşu kendileri tüketiyor; tüketilmemiş dokunuş dışarıya demek.
+                        val up = waitForUpOrCancellation()
+                        if (up != null && !up.isConsumed) dismiss()
+                        return@awaitEachGesture
+                    }
+                    down.consume()
+                    var last = start
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val c = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!c.pressed) break
+                        c.consume()
+                        val total = c.position - down.position
+                        last = WidgetSizing.resize(
+                            start,
+                            handle,
+                            total.x.toDp().value.roundToInt(),
+                            total.y.toDp().value.roundToInt(),
+                            limits,
+                            areaW,
+                            areaH,
+                        )
+                        change(last)
+                    }
+                    commit(last)
+                }
+            },
     ) {
         Box(
             Modifier
-                .padding(handlePad.dp)
-                .fillMaxSize()
+                .offset { IntOffset(left.dp.roundToPx(), top.dp.roundToPx()) }
+                .size(frame.w.dp, frame.h.dp)
                 .border(2.dp, color, RoundedCornerShape(8.dp)),
         )
-        WidgetSizing.Handle.entries.forEach { handle ->
-            val horizontal = handle.left || handle.right
-            val vertical = handle.top || handle.bottom
-            val usable = (!horizontal || limits.horizontal) && (!vertical || limits.vertical)
-            if (!usable) return@forEach
-            val align = when (handle) {
-                WidgetSizing.Handle.LEFT -> Alignment.CenterStart
-                WidgetSizing.Handle.TOP -> Alignment.TopCenter
-                WidgetSizing.Handle.RIGHT -> Alignment.CenterEnd
-                WidgetSizing.Handle.BOTTOM -> Alignment.BottomCenter
-                WidgetSizing.Handle.TOP_LEFT -> Alignment.TopStart
-                WidgetSizing.Handle.TOP_RIGHT -> Alignment.TopEnd
-                WidgetSizing.Handle.BOTTOM_LEFT -> Alignment.BottomStart
-                WidgetSizing.Handle.BOTTOM_RIGHT -> Alignment.BottomEnd
-            }
+        handles.forEach { handle ->
+            val (cx, cy) = handleCenter(frame, handle, areaW, areaH)
             Box(
                 Modifier
-                    .align(align)
-                    .size(HANDLE_DP.dp)
-                    .pointerInput(handle, limits, areaW, areaH) {
-                        var start = current
-                        var total = Offset.Zero
-                        detectDragGestures(
-                            onDragStart = {
-                                start = current
-                                total = Offset.Zero
-                            },
-                            onDragEnd = { commit(current) },
-                            onDragCancel = { commit(current) },
-                        ) { change0, amount ->
-                            change0.consume()
-                            total += amount
-                            change(
-                                WidgetSizing.resize(
-                                    start,
-                                    handle,
-                                    total.x.toDp().value.roundToInt(),
-                                    total.y.toDp().value.roundToInt(),
-                                    limits,
-                                    areaW,
-                                    areaH,
-                                ),
-                            )
-                        }
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    Modifier
-                        .size(14.dp)
-                        .shadow(2.dp, CircleShape)
-                        .background(Color.White, CircleShape)
-                        .border(2.dp, color, CircleShape),
-                )
+                    .offset { IntOffset((cx - 7).dp.roundToPx(), (cy - 7).dp.roundToPx()) }
+                    .size(14.dp)
+                    .shadow(2.dp, CircleShape)
+                    .background(Color.White, CircleShape)
+                    .border(2.dp, color, CircleShape),
+            )
+        }
+        // Üstte yer yoksa düğmeler alt kenarın altına; tutamağın erişiminden uzak duruyorlar.
+        val above = top >= BUTTON_GAP_DP + 40
+        val rowY = if (above) top - BUTTON_GAP_DP - 36 else top + frame.h + BUTTON_GAP_DP
+        Row(
+            Modifier.offset { IntOffset(left.dp.roundToPx(), rowY.dp.roundToPx()) },
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            FilledTonalButton(onClick = onRemove, modifier = Modifier.height(36.dp)) { Text("Kaldır") }
+            if (onConfigure != null) {
+                FilledTonalButton(onClick = onConfigure, modifier = Modifier.height(36.dp)) { Text("Ayarla") }
             }
         }
     }
 }
 
-private const val HANDLE_DP = 36
+/** Tutamağın merkezi, alanın sol üstüne göre dp. */
+private fun handleCenter(f: WidgetSizing.Frame, h: WidgetSizing.Handle, areaW: Int, areaH: Int): Pair<Int, Int> {
+    val left = areaW - f.right - f.w
+    val top = areaH - f.bottom - f.h
+    val x = when {
+        h.left -> left
+        h.right -> left + f.w
+        else -> left + f.w / 2
+    }
+    val y = when {
+        h.top -> top
+        h.bottom -> top + f.h
+        else -> top + f.h / 2
+    }
+    return x to y
+}
+
+private const val HANDLE_REACH_DP = 28
+private const val BUTTON_GAP_DP = 32
 
 /**
  * Çift dokunuş hedefinin rozeti: simgenin sol alt köşesine biraz taşarak

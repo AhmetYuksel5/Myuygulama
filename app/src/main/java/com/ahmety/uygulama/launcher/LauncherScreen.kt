@@ -288,9 +288,12 @@ private fun HomePage(
     // Boyutlandırılan widget ve parmak oynarken anlık çerçevesi.
     var resizing by remember { mutableStateOf<Int?>(null) }
     var live by remember { mutableStateOf<WidgetSizing.Frame?>(null) }
+    // Sağlayıcıya en son bildirilen boy: parmak kalkınca içerik kayıt beklemeden yeni boya uysun.
+    var reported by remember { mutableStateOf<WidgetSizing.Frame?>(null) }
     val finishResize = {
         resizing = null
         live = null
+        reported = null
     }
     BackHandler(enabled = resizing != null) { finishResize() }
     BoxWithConstraints(
@@ -395,8 +398,8 @@ private fun HomePage(
                     widget = widget,
                     info = infos[widget.id],
                     frame = frame,
-                    reportW = w0,
-                    reportH = h0,
+                    reportW = reported?.takeIf { resizing == widget.id }?.w ?: w0,
+                    reportH = reported?.takeIf { resizing == widget.id }?.h ?: h0,
                     areaW = widthDp,
                     areaH = heightDp,
                     onDropAt = { leftPx, topPx ->
@@ -411,6 +414,7 @@ private fun HomePage(
                     onResize = {
                         resizing = widget.id
                         live = frame
+                        reported = null
                     },
                     onRemove = { LauncherWidgets.remove(context, widget.id) },
                 )
@@ -420,12 +424,6 @@ private fun HomePage(
         val resizingInfo = resizingId?.let { infos[it] }
         val frameNow = live
         if (resizingId != null && resizingInfo != null && frameNow != null) {
-            // Dışarı dokununca biter; bu katman açıkken alttaki hareketler (çekiş, widget) çalışmıyor.
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .pointerInput(Unit) { detectTapGestures { finishResize() } },
-            )
             val limits = remember(resizingId) { LauncherWidgets.limits(context, resizingInfo) }
             ResizeFrame(
                 frame = frameNow,
@@ -435,6 +433,21 @@ private fun HomePage(
                 onChange = { live = it },
                 onCommit = { f ->
                     LauncherStore.setWidgetFrame(resizingId, FreePlacement.Spot(f.right, f.bottom), f.w, f.h)
+                    reported = f
+                },
+                // Tam ekran katman dışarı dokunuşu da alıyor; alttaki hareketler bu sırada çalışmıyor.
+                onDismiss = finishResize,
+                onRemove = {
+                    finishResize()
+                    LauncherWidgets.remove(context, resizingId)
+                },
+                onConfigure = resizingInfo.configure?.let {
+                    {
+                        val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+                            .filterIsInstance<android.app.Activity>().firstOrNull()
+                        if (activity != null) LauncherWidgets.reconfigure(activity, resizingId)
+                        finishResize()
+                    }
                 },
             )
         } else if (resizingId != null && resizingInfo == null) {

@@ -176,6 +176,18 @@ object LauncherWidgets {
         if (!started) finish()
     }
 
+    /**
+     * Konmuş widget'ın kurulum ekranını yeniden açıyor. Bekleyen ekleme
+     * olmadığı için dönüş [onActivityResult]'ta sessizce yutuluyor.
+     */
+    fun reconfigure(activity: Activity, id: Int): Boolean {
+        val info = manager(activity).getAppWidgetInfo(id) ?: return false
+        if (info.configure == null) return false
+        return runCatching {
+            host(activity).startAppWidgetConfigureActivityForResult(activity, id, 0, REQ_CONFIGURE, null)
+        }.isSuccess
+    }
+
     /** Etkinliğin onActivityResult'ı buraya yönlendiriyor. */
     fun onActivityResult(context: Context, requestCode: Int, resultCode: Int): Boolean {
         if (requestCode != REQ_CONFIGURE) return false
