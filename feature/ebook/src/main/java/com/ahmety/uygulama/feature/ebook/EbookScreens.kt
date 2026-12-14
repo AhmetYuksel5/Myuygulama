@@ -295,7 +295,6 @@ fun BookShelfRoute(
                 coverVersion = viewModel.coverVersion,
                 onOpen = { open(item) },
                 onBrief = { viewModel.openBrief(item.entry) },
-                onCoverage = { viewModel.openCoverage(item.entry) },
                 onRefresh = if (item.canRefresh) {
                     { viewModel.refresh(item.entry) }
                 } else {
@@ -352,16 +351,6 @@ fun BookShelfRoute(
                     ),
                 ),
             ),
-        )
-    }
-
-    val coverage by viewModel.coverage.collectAsStateWithLifecycle()
-    coverage?.let { current ->
-        CoverageSheet(
-            state = current,
-            onAssumed = viewModel::setAssumedKnown,
-            onAddWord = viewModel::addUnknownWord,
-            onDismiss = viewModel::closeCoverage,
         )
     }
 
@@ -460,175 +449,6 @@ private fun EntryTitle(title: String, minLines: Int = 1) {
 }
 
 /**
- * "Ne kadarını anlarım" penceresi: bilinen kelime yüzdesi ve kitapta en
- * sık geçen bilinmeyen kelimeler — okumadan önce onları öğrenmek, kitabın
- * geri kalanını kolaylaştırıyor.
- */
-@Composable
-private fun CoverageSheet(
-    state: CoverageUiState,
-    onAssumed: (Int) -> Unit,
-    onAddWord: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    MerkezSheet(
-        onDismiss = onDismiss,
-        title = "Ne kadarını anlarım?",
-        subtitle = state.title.ifBlank { "Adsız" },
-    ) {
-        val result = state.result
-        when {
-            state.busy -> LoadingState(text = "Kelimeler sayılıyor…")
-            state.failed || result == null -> ErrorState(
-                message = "Bu eserin metni okunamadı.",
-                inline = true,
-            )
-
-            else -> CoverageVerdict(result)
-        }
-
-        SettingsGroup {
-            SettingsStepperRow(
-                title = "Bildiğin kelime sayısı",
-                summary = "Destende olmayan kelimelerden en sık kullanılanların kaçını bildiğin",
-                value = state.assumedKnown,
-                onValueChange = onAssumed,
-                range = 0..15_000,
-                step = 500,
-                valueLabel = { "${MerkezFormat.thousands(it.toLong())} kelime" },
-                enabled = !state.busy,
-            )
-        }
-
-        if (result != null && !state.busy && result.unknown.isNotEmpty()) {
-            SettingsGroup(title = "En sık geçen bilmediğin kelimeler") {
-                // Satırlar grubun doğrudan çocukları: aralarındaki çizgiyi
-                // grup çiziyor.
-                result.unknown.forEach { (word, count) ->
-                        val added = word in state.added
-                        Row(
-                            modifier = Modifier
-                                .settingsRow()
-                                .fillMaxWidth()
-                                .heightIn(min = MerkezSizes.rowOneLine)
-                                .padding(start = MerkezSpacing.md, end = MerkezSpacing.xxs),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                word,
-                                style = MerkezReadingType.chapter,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                "$count kez",
-                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            IconButton(onClick = { onAddWord(word) }, enabled = !added) {
-                                Icon(
-                                    if (added) MerkezIcons.Check else MerkezIcons.Add,
-                                    contentDescription = if (added) "Eklendi: $word" else "Kelimelere ekle: $word",
-                                    tint = if (added) {
-                                        MaterialTheme.merkezColors.success
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                )
-                            }
-                        }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Büyük yüzde, karar ve eşikli çubuk.
- *
- * Karar renk, simge ve sözle birlikte veriliyor: yalnız renkle verilen
- * 'iyi / kötü' renk körlüğünde kayboluyordu.
- */
-@Composable
-private fun CoverageVerdict(result: BookCoverage) {
-    val m = MaterialTheme.merkezColors
-    val (tone, icon, verdict) = when {
-        result.percent >= 98 -> Triple(m.success, MerkezIcons.CheckCircle, "Rahat okursun")
-        result.percent >= 95 -> Triple(m.warning, MerkezIcons.Warning, "Biraz zorlanırsın")
-        else -> Triple(MaterialTheme.colorScheme.error, MerkezIcons.Warning, "Zor gelir")
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs)) {
-        Text(
-            MerkezFormat.percent(result.percent),
-            style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
-        ) {
-            Icon(icon, contentDescription = null, tint = tone, modifier = Modifier.size(MerkezSizes.iconSmall))
-            Text(verdict, style = MaterialTheme.typography.titleMedium, color = tone)
-        }
-        CoverageBar(percent = result.percent, color = tone)
-        Text(
-            "Metindeki ${MerkezFormat.thousands(result.counted.toLong())} kelimenin ne kadarını bildiğin. " +
-                "Rahat okumak için %98, en az %95 gerekiyor.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-/** Çubuğun başladığı yüzde. Eşikler %95 ve %98'de; tam ölçekte sağ uca sıkışıyorlardı. */
-private const val BAR_FROM = 80
-
-/**
- * %80–%100 arasını gösteren çubuk; %95 ve %98'de çentik, altında uç
- * etiketleri. Okuyucu için ilginç olan bu dar aralık.
- */
-@Composable
-private fun CoverageBar(percent: Int, color: Color) {
-    val track = MaterialTheme.colorScheme.surfaceContainerHighest
-    val tick = MaterialTheme.colorScheme.onSurfaceVariant
-    val fraction = ((percent - BAR_FROM).toFloat() / (100 - BAR_FROM)).coerceIn(0f, 1f)
-    Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs)) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(MerkezSpacing.sm)
-                .semantics {
-                    contentDescription = "${MerkezFormat.percent(percent)}; eşikler %95 ve %98"
-                },
-        ) {
-            val barH = size.height / 2f
-            val top = (size.height - barH) / 2f
-            val r = CornerRadius(barH / 2f, barH / 2f)
-            drawRoundRect(track, topLeft = Offset(0f, top), size = Size(size.width, barH), cornerRadius = r)
-            if (fraction > 0f) {
-                drawRoundRect(color, topLeft = Offset(0f, top), size = Size(size.width * fraction, barH), cornerRadius = r)
-            }
-            listOf(95, 98).forEach { mark ->
-                val x = size.width * (mark - BAR_FROM) / (100 - BAR_FROM).toFloat()
-                drawLine(tick, Offset(x, 0f), Offset(x, size.height), strokeWidth = 2.dp.toPx())
-            }
-        }
-        Box(Modifier.fillMaxWidth()) {
-            val labelStyle = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum")
-            val muted = MaterialTheme.colorScheme.onSurfaceVariant
-            Text(MerkezFormat.percent(BAR_FROM), style = labelStyle, color = muted, modifier = Modifier.align(Alignment.CenterStart))
-            Text(MerkezFormat.percent(95), style = labelStyle, color = muted, modifier = Modifier.align(biasAt(95)))
-            Text(MerkezFormat.percent(100), style = labelStyle, color = muted, modifier = Modifier.align(Alignment.CenterEnd))
-        }
-    }
-}
-
-/** Çubuktaki bir yüzdeye denk gelen yatay hizalama. */
-private fun biasAt(mark: Int): Alignment =
-    androidx.compose.ui.BiasAlignment(
-        horizontalBias = (mark - BAR_FROM).toFloat() / (100 - BAR_FROM) * 2f - 1f,
-        verticalBias = 0f,
-    )
-
-/**
  * Eser bilgisi penceresi (eski adı 'Künye').
  *
  * Eser bilgisi kelime sorgularına sessizce ekleniyor; modelin eseri nasıl
@@ -679,7 +499,6 @@ private fun BookCard(
     modifier: Modifier = Modifier,
     onOpen: () -> Unit,
     onBrief: () -> Unit,
-    onCoverage: () -> Unit,
     onRefresh: (() -> Unit)?,
     onDelete: (withWords: Boolean) -> Unit,
     countWords: suspend () -> Int,
@@ -754,9 +573,6 @@ private fun BookCard(
         }
         val bilgi = buildList {
             add(SheetAction("Eser bilgisi", MerkezIcons.Info, onBrief))
-            // PDF'in metni sayfa resminden okunuyor; kelime sayımı için
-            // güvenilir bir metin yok.
-            if (!pdf) add(SheetAction("Ne kadarını anlarım?", MerkezIcons.Translate, onCoverage))
         }
         val duzen = buildList {
             add(SheetAction("Yeniden adlandır", MerkezIcons.Edit, { renaming = true }))

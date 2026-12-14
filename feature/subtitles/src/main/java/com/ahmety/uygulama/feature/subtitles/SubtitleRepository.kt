@@ -5,7 +5,6 @@ import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.feature.ebook.BookRepository
-import com.ahmety.uygulama.feature.vocab.WordFrequencyStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
@@ -25,7 +24,6 @@ data class SubtitlePair(
 class SubtitleRepository @Inject constructor(
     private val client: OpenSubtitlesClient,
     private val entryRepository: EntryRepository,
-    private val frequency: WordFrequencyStore,
     private val bookRepository: BookRepository,
 ) {
 
@@ -102,13 +100,9 @@ class SubtitleRepository @Inject constructor(
         } else {
             pair.english.language.take(2).lowercase().ifBlank { "en" }
         }
-        // Sıklık listesi yalnız Arapçada adları elemek için gerekiyor; başka
-        // dilde boşuna on binlik liste yüklemiyoruz.
-        val ranks = if (code == "ar") {
-            frequency.wordsFor(code).withIndex().associate { (index, word) -> word to index + 1 }
-        } else {
-            emptyMap()
-        }
+        // Sıklık listeleri uygulamayı büyüttüğü için silindi (2026-12-14);
+        // zorluk ve ad eleme artık yalnız altyazının kendisine bakıyor.
+        val ranks = emptyMap<String, Int>()
         val seen = entryRepository.listByType(EntryType.HIGHLIGHT)
             .map { it.title.trim().lowercase() }
             .toSet()
