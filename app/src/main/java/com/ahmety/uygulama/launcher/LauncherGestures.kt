@@ -165,7 +165,10 @@ fun Modifier.emptyAreaGestures(
                         horizontal = true
                         break
                     }
-                    change.consume()
+                    // Yalnız açıkça dikey çekiş tüketiliyor: çapraz başlayan kayışı yutmak sayfanın
+                    // kaydırma algılayıcısını iptal ediyor, sayfa bir an "tutuluyordu"
+                    // (kullanıcı 2026-12-14: "tutulma olmasın").
+                    if (abs(total.y) > abs(total.x) * 1.5f) change.consume()
                     if (up) {
                         lifted = true
                         break

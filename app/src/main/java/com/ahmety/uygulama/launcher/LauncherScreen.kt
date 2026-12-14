@@ -99,6 +99,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.AppPickerSheet
 import com.ahmety.uygulama.core.designsystem.Choice
@@ -200,6 +201,8 @@ fun LauncherScreen(homeTick: Int) {
     }
     // Sayfa durumu burada: Ana tuşu ve çekmeceden ekleme açık sayfayı bilmeli.
     val pager = rememberPagerState { state.pages }
+    val normalConfig = LocalViewConfiguration.current
+    val lowSlopConfig = remember(normalConfig) { LowSlopConfig(normalConfig, 0.25f) }
     LaunchedEffect(homeTick) {
         if (homeTick > 0) {
             layer = Layer.NONE
@@ -342,6 +345,10 @@ fun LauncherScreen(homeTick: Int) {
                 maxOf(arkaOran(), sayfa * SAYFA_BULANIKLIK)
             }
             var drawerKind by remember { mutableStateOf(Layer.DRAWER) }
+            // Sayfa parmağı ilk milimetreden izlesin (kullanıcı 2026-12-14: "azıcık oynatsan
+            // tepki vermeli, tutulma olmasın"): sistemin kaydırma eşiği (~8 dp) beklenmeden
+            // dörtte birinde kayma başlıyor.
+            CompositionLocalProvider(LocalViewConfiguration provides lowSlopConfig) {
             HorizontalPager(
                 state = pager,
                 modifier = Modifier
@@ -471,6 +478,9 @@ fun LauncherScreen(homeTick: Int) {
                 userScrollEnabled = !dragging && !widgetMoving && !resizingAny,
                 key = { it },
             ) { page ->
+                // Sayfanın içi eski eşikte: simgede dokunma, basılı tutma, kaydırma ayrımı titreyen
+                // parmakla bozulmasın; düşük eşik yalnız sayfa kaydırmasında.
+                CompositionLocalProvider(LocalViewConfiguration provides normalConfig) {
                 HomePage(
                     allItems = visible,
                     state = state,
@@ -518,6 +528,8 @@ fun LauncherScreen(homeTick: Int) {
                     // Kalkıştaki sayfa köşesine göre: kaynak sayfa kaydıkça kendi köşesi de kayıyor.
                     widgetGhostTopLeft = { widgetGhost?.let { finger - it.grab - it.area } },
                 )
+            }
+            }
             }
             ghost?.let { g ->
                 DragGhostView(g, state.iconDp, state.labels, labelOfItem) { finger - g.grab }
@@ -1690,3 +1702,11 @@ private fun DragGhostView(
 
 /** Sağdaki sayfaların bulanıklığı, çekmecenin tam bulanıklığına göre oran. */
 private const val SAYFA_BULANIKLIK = 0.6f
+
+/** Kaydırma eşiği küçültülmüş görünüm ayarı; geri kalan her şey sistemin. */
+internal class LowSlopConfig(
+    private val base: androidx.compose.ui.platform.ViewConfiguration,
+    factor: Float,
+) : androidx.compose.ui.platform.ViewConfiguration by base {
+    override val touchSlop: Float = base.touchSlop * factor
+}

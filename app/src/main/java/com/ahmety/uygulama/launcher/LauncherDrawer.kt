@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -71,6 +72,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -294,6 +297,9 @@ internal fun AppDrawerCards(
                 )
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
+            // Liste de parmağı hemen izlesin (kullanıcı 2026-12-14: "su gibi"); eşik yarıya iniyor.
+            val normal = LocalViewConfiguration.current
+            CompositionLocalProvider(LocalViewConfiguration provides remember(normal) { LowSlopConfig(normal, 0.5f) }) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
@@ -356,6 +362,7 @@ internal fun AppDrawerCards(
                     }
                 }
             }
+            }
                 drawerMenuAt?.let { at ->
                     Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
                         DropdownMenu(expanded = true, onDismissRequest = { drawerMenuAt = null }) {
@@ -407,8 +414,11 @@ internal fun AppDrawerCards(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                // A'dan Z'ye hepsi sığsın diye uzun; harf boyu çubuğa göre küçülüyor.
+                // Boy harf sayısına göre: harf başına 18 dp, ekranın %80'ini geçmiyor; az harfte
+                // boşluk kalmasın (kullanıcı 2026-12-14: "durduk yere fazla boşluk var").
                 .fillMaxHeight(0.8f)
+                .wrapContentHeight(Alignment.Bottom)
+                .heightIn(max = (sections.size * 18).dp)
                 // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
                 .padding(end = 2.dp, bottom = if (railCategories.size > 2) 72.dp else 16.dp),
             enter = androidx.compose.animation.fadeIn(),
@@ -565,7 +575,7 @@ private fun LetterRail(
         ) {
             // Harfler çubuğa sığacak boyda: sabit 11 sp'de 0.55 boyunda K'den sonrası kesiliyordu.
             val perLetter = with(LocalDensity.current) { (heightPx / letters.size.coerceAtLeast(1)).toSp() }
-            val size = minOf(13f, perLetter.value * 0.7f).sp
+            val size = minOf(12f, perLetter.value * 0.75f).sp
             letters.forEach { letter ->
                 Text(
                     letter,
