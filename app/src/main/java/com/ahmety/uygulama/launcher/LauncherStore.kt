@@ -173,6 +173,8 @@ object LauncherStore {
 
     fun moveWidgetToPage(id: Int, page: Int) = save { HomePages.moveWidget(it, id, page) }
 
+    fun moveWidgetToPageAt(id: Int, page: Int, spot: FreePlacement.Spot) = save { HomePages.moveWidgetTo(it, id, page, spot) }
+
     fun addWidget(widget: HomeWidget) = save { s ->
         if (s.widgets.any { it.id == widget.id }) s else s.copy(widgets = s.widgets + widget)
     }

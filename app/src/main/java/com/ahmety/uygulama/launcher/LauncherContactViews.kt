@@ -121,7 +121,7 @@ internal fun ContactPickerCards(onClose: () -> Unit, onPick: (ContactShortcut) -
     val rawNumber = PhoneNumbers.e164Digits(query)?.takeIf {
         query.none { c -> c.isLetter() } && shown.none { c -> PhoneNumbers.same(c.number, query) }
     }
-    Box(Modifier.fillMaxSize().background(Zemin)) {
+    Box(Modifier.fillMaxSize().background(ZeminOpak)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, onClose)
             LazyColumn(

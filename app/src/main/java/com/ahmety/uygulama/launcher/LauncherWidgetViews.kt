@@ -67,6 +67,8 @@ internal fun HomeWidgetBox(
     onRemove: () -> Unit,
     /** Taşıma başlayınca true, bırakınca false: ana ekran Kaldır alanını gösteriyor. */
     onMoving: (Boolean) -> Unit = {},
+    /** Basılı tutunca kalkış: ana ekran sayfa dönerse widget'ın gölgesini üstte çiziyor. */
+    onLift: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -78,6 +80,8 @@ internal fun HomeWidgetBox(
     val leftNow by rememberUpdatedState(left)
     val topNow by rememberUpdatedState(top)
     val dropAt by rememberUpdatedState(onDropAt)
+    // Kaldırış da güncel yer/boyutla hesaplansın; yoksa ilk çizimdeki köşe kullanılır, başka sayfaya bırakınca kayar.
+    val liftNow by rememberUpdatedState(onLift)
     Box(
         Modifier
             .offset { IntOffset(left.dp.roundToPx() + drag.x.roundToInt(), top.dp.roundToPx() + drag.y.roundToInt()) }
@@ -94,6 +98,7 @@ internal fun HomeWidgetBox(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     lifted = true
                     drag = Offset.Zero
+                    liftNow()
                 },
                 onDrag = {
                     drag += it

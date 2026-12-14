@@ -65,6 +65,14 @@ object HomePages {
         )
     }
 
+    /** Kenarda sayfa dönünce bırakılan widget da yeni sayfada parmağın altındaki yere konuyor. */
+    fun moveWidgetTo(state: LauncherState, id: Int, page: Int, spot: com.ahmety.uygulama.feature.gestures.FreePlacement.Spot): LauncherState {
+        val target = clamp(page, state.pages)
+        return state.copy(
+            widgets = state.widgets.map { if (it.id == id) it.copy(page = target, spot = spot) else it },
+        )
+    }
+
     fun moveWidget(state: LauncherState, id: Int, page: Int): LauncherState {
         val target = clamp(page, state.pages)
         return state.copy(

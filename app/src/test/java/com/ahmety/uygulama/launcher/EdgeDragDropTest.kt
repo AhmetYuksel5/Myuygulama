@@ -19,4 +19,18 @@ class EdgeDragDropTest {
         val s = LauncherState(pages = 2, items = listOf(HomeItem("a")))
         assertEquals(1, HomePages.moveItemTo(s, "a", 9, Spot(0, 0)).items[0].page)
     }
+
+    @Test fun widgetYeniSayfadaParmaginAltinaKonuyor() {
+        val s = LauncherState(
+            pages = 3,
+            widgets = listOf(HomeWidget(7, Spot(5, 5), 200, 100), HomeWidget(8, Spot(0, 0), 100, 100)),
+        )
+        val out = HomePages.moveWidgetTo(s, 7, 2, Spot(30, 90))
+        assertEquals(2, out.widgets[0].page)
+        assertEquals(Spot(30, 90), out.widgets[0].spot)
+        // Boyu korunuyor, öbür widget'a dokunulmuyor.
+        assertEquals(200, out.widgets[0].widthDp)
+        assertEquals(s.widgets[1], out.widgets[1])
+        assertEquals(2, HomePages.moveWidgetTo(s, 7, 9, Spot(0, 0)).widgets[0].page)
+    }
 }

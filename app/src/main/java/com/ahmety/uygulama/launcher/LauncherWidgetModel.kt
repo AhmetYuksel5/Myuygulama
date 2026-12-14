@@ -95,8 +95,8 @@ sealed interface DoubleTapBadge {
 object WidgetSizing {
 
     /**
-     * Sağlayıcının izin verdiği aralık (dp). [horizontal]/[vertical]
-     * sağlayıcının resizeMode'u: kapalı eksende boy değişmiyor.
+     * İzin verilen aralık (dp). [horizontal]/[vertical] kapalı eksende
+     * boy değişmiyor; sağlayıcıdan gelen sınırlarda ikisi de hep açık.
      */
     data class Limits(
         val minW: Int,
@@ -123,25 +123,21 @@ object WidgetSizing {
     }
 
     /**
-     * Sağlayıcının bildirdiği değerlerden sınırlar (hepsi dp). minResize
-     * yoksa (0) en küçük boy minWidth; o da yoksa [FLOOR]. maxResize yalnız
-     * Android 12'den beri var, 0 ise sınır yok.
+     * Sağlayıcının bildirdiği değerlerden sınırlar (hepsi dp). Yalnız en
+     * küçük boy sağlayıcıdan: minResize yoksa (0) minWidth, o da yoksa
+     * [FLOOR]. resizeMode ve maxResize bilerek yok sayılıyor; kullanıcı her
+     * widget'ı her yöne büyütmek istiyor (YouTube Music yalnız yatay
+     * bildiriyordu, aşağı çekilemiyordu).
      */
     fun limits(
         minWidth: Int,
         minHeight: Int,
         minResizeWidth: Int,
         minResizeHeight: Int,
-        maxResizeWidth: Int,
-        maxResizeHeight: Int,
-        horizontal: Boolean,
-        vertical: Boolean,
     ): Limits {
         val minW = (if (minResizeWidth > 0) minResizeWidth else minWidth).coerceAtLeast(FLOOR)
         val minH = (if (minResizeHeight > 0) minResizeHeight else minHeight).coerceAtLeast(FLOOR)
-        val maxW = if (maxResizeWidth > 0) maxResizeWidth.coerceAtLeast(minW) else Int.MAX_VALUE
-        val maxH = if (maxResizeHeight > 0) maxResizeHeight.coerceAtLeast(minH) else Int.MAX_VALUE
-        return Limits(minW, minH, maxW, maxH, horizontal, vertical)
+        return Limits(minW, minH)
     }
 
     /** Eklenirken ilk boy: sağlayıcının önerdiği, ekrana sığdırılmış. */

@@ -77,16 +77,17 @@ class LauncherWidgetModelTest {
 
     @Test
     fun sinirlarSaglayicidanGeliyor() {
-        val l = WidgetSizing.limits(250, 110, 0, 40, 0, 300, horizontal = true, vertical = false)
+        val l = WidgetSizing.limits(250, 110, 0, 40)
         assertEquals(250, l.minW)
         assertEquals(40, l.minH)
+        // Sağlayıcı ne derse desin her iki yön açık, üst sınır yok.
         assertEquals(Int.MAX_VALUE, l.maxW)
-        assertEquals(300, l.maxH)
-        assertFalse(l.vertical)
-        // Hiç değer yoksa en küçük boy taban; max min'den küçük olamaz.
-        val z = WidgetSizing.limits(0, 0, 0, 0, 20, 0, horizontal = true, vertical = true)
+        assertEquals(Int.MAX_VALUE, l.maxH)
+        assertTrue(l.horizontal)
+        assertTrue(l.vertical)
+        val z = WidgetSizing.limits(0, 0, 0, 0)
         assertEquals(WidgetSizing.FLOOR, z.minW)
-        assertEquals(WidgetSizing.FLOOR, z.maxW)
+        assertEquals(WidgetSizing.FLOOR, z.minH)
     }
 
     @Test

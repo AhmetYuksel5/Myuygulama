@@ -37,7 +37,7 @@ class V16WidgetResizeTest {
 
     @Test
     fun v16MaxSmallerThanRoomWins() {
-        val lim = WidgetSizing.limits(110, 40, 0, 0, 250, 0, true, true)
+        val lim = WidgetSizing.Limits(110, 40, maxW = 250)
         assertEquals(110, lim.minW)
         val f = WidgetSizing.resize(WidgetSizing.Frame(0, 0, 120, 100), WidgetSizing.Handle.LEFT, -300, 0, lim, 400, 800)
         assertEquals(250, f.w)

@@ -115,6 +115,7 @@ import com.ahmety.uygulama.core.designsystem.SettingsNavRow
 import com.ahmety.uygulama.core.designsystem.rememberHostSnackbar
 import com.ahmety.uygulama.feature.gestures.FreePlacement
 import com.ahmety.uygulama.ui.gestures.loadPickerApps
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -223,6 +224,9 @@ fun LauncherScreen(homeTick: Int) {
             var resizingAny by remember { mutableStateOf(false) }
             // Widget taşınırken de Kaldır alanı çıksın; widget kenar geçişine katılmıyor, ayrı bayrak.
             var widgetMoving by remember { mutableStateOf(false) }
+            // Taşınan widget'ın gölgesi: sayfa dönünce widget kaynak sayfayla kayıp gidiyor,
+            // parmağın altında boyu kadar bir dikdörtgen kalsın.
+            var widgetGhost by remember { mutableStateOf<WidgetGhost?>(null) }
             // Pager'ın ve Kaldır alanının kökteki yeri: parmak pager'a göre okunuyor, alan köke göre.
             var pagerOrigin by remember { mutableStateOf(Offset.Zero) }
             var zoneRect by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -263,10 +267,18 @@ fun LauncherScreen(homeTick: Int) {
             // iç içe kaydırma zinciri telefonda tetiklenmiyordu; parmak doğrudan izleniyor.
             val drawerPullPx = with(density) { 60.dp.toPx() }
             var pullStart by remember { mutableStateOf<Offset?>(null) }
+            // Çekmece/arama yarı saydam; arkada ana sayfanın simgeleri kartlarla üst üste binmesin,
+            // yalnız duvar kağıdı kalsın. Geçişle aynı sürede soluyor.
+            val homeAlpha by androidx.compose.animation.core.animateFloatAsState(
+                if (layer == Layer.DRAWER || layer == Layer.ADD || layer == Layer.SEARCH) 0f else 1f,
+                androidx.compose.animation.core.tween(250),
+                label = "homeAlpha",
+            )
             HorizontalPager(
                 state = pager,
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { alpha = homeAlpha }
                     .onGloballyPositioned { pagerOrigin = it.positionInRoot() }
                     .pointerInput(Unit) {
                         // Initial geçişte yalnız okunuyor, tüketilmiyor: simge hareketleri bozulmasın.
@@ -284,7 +296,7 @@ fun LauncherScreen(homeTick: Int) {
                                     pullStart = null
                                 } else {
                                     val s0 = pullStart
-                                    if (s0 != null && !dragging && !resizingAny && layer == Layer.NONE) {
+                                    if (s0 != null && !dragging && !widgetMoving && !resizingAny && layer == Layer.NONE) {
                                         val d = c.position - s0
                                         if (kotlin.math.abs(d.x) > drawerPullPx && kotlin.math.abs(d.x) > kotlin.math.abs(d.y) * 1.5f) {
                                             val single = pager.pageCount <= 1
@@ -299,7 +311,7 @@ fun LauncherScreen(homeTick: Int) {
                                         }
                                     }
                                 }
-                                if (dragging) {
+                                if (dragging || widgetMoving) {
                                     edgeDir = when {
                                         c.position.x < edgePx -> -1
                                         c.position.x > screenPx - edgePx -> 1
@@ -311,9 +323,9 @@ fun LauncherScreen(homeTick: Int) {
                     },
                 // Sürüklemeyi başlatan sayfa bellekten atılırsa hareket yarıda kalıyor; sürükleme
                 // boyunca bütün sayfalar tutuluyor.
-                beyondViewportPageCount = if (dragging) maxOf(1, state.pages) else 1,
+                beyondViewportPageCount = if (dragging || widgetMoving) maxOf(1, state.pages) else 1,
                 // Sürüklenen öğe sayfayı kendisi kaydırıyor; parmak sayfayı ayrıca sürüklemesin.
-                userScrollEnabled = !dragging && !resizingAny,
+                userScrollEnabled = !dragging && !widgetMoving && !resizingAny,
                 key = { it },
             ) { page ->
                 HomePage(
@@ -344,7 +356,18 @@ fun LauncherScreen(homeTick: Int) {
                     ghostTopLeft = { area -> ghost?.let { finger - it.grab - area } },
                     onResizing = { resizingAny = it },
                     overRemove = overRemove,
-                    onWidgetMoving = { widgetMoving = it },
+                    onWidgetMoving = {
+                        widgetMoving = it
+                        if (!it) {
+                            edgeDir = 0
+                            widgetGhost = null
+                        }
+                    },
+                    onLiftWidget = { from, topLeft, area, w, h ->
+                        widgetGhost = WidgetGhost(from, finger - topLeft, area, w, h)
+                    },
+                    // Kalkıştaki sayfa köşesine göre: kaynak sayfa kaydıkça kendi köşesi de kayıyor.
+                    widgetGhostTopLeft = { widgetGhost?.let { finger - it.grab - it.area } },
                 )
             }
             if (dragging || widgetMoving) {
@@ -353,10 +376,24 @@ fun LauncherScreen(homeTick: Int) {
             ghost?.let { g ->
                 DragGhostView(g, state.iconDp, state.labels, labelOfItem) { finger - g.grab }
             }
+            // Kaynak sayfada widget parmakla birlikte zaten görünüyor; gölge yalnız başka sayfada.
+            widgetGhost?.takeIf {
+                // Kaydırma başlar başlamaz göster: currentPage ancak yarı yolda değişiyor, arada widget kayboluyordu.
+                widgetMoving && (pager.currentPage != it.page || abs(pager.currentPageOffsetFraction) > 0.01f)
+            }?.let { g ->
+                Box(
+                    Modifier
+                        .offset { (finger - g.grab).let { IntOffset(it.x.roundToInt(), it.y.roundToInt()) } }
+                        .size(g.wDp.dp, g.hDp.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.3f)),
+                )
+            }
             if (state.pages > 1) {
                 Row(
                     Modifier
                         .align(Alignment.BottomCenter)
+                        .graphicsLayer { alpha = homeAlpha }
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = MerkezSpacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -373,17 +410,31 @@ fun LauncherScreen(homeTick: Int) {
                     }
                 }
             }
-            when (layer) {
-                Layer.DRAWER -> AppDrawerCards(
-                    // Gizlenenler yalnız çekmeceden ve aramadan düşüyor; ana ekrandaki simgesi yerinde kalır.
-                    apps = apps?.filterNot { it.pkg in state.hidden },
-                    onClose = { layer = Layer.NONE },
-                    onAdd = { pkg ->
-                        LauncherStore.add(pkg, pager.currentPage)
-                        layer = Layer.NONE
-                    },
-                )
-                Layer.ADD -> AppDrawerCards(
+            // Çekmece bir anda açılınca "başka bir uygulama açılıyor gibi" duruyordu (kullanıcı 2026-12-14):
+            // sola çekişle açıldığı için sağdan kayarak gelir, kapanırken aynı yoldan döner.
+            val drawerShown = layer == Layer.DRAWER || layer == Layer.ADD
+            var drawerKind by remember { mutableStateOf(Layer.DRAWER) }
+            if (drawerShown) drawerKind = layer
+            androidx.compose.animation.AnimatedVisibility(
+                visible = drawerShown,
+                // Boş yerlere dokunuş alttaki sayfaya geçmesin; kapanış sırasında da kartlara
+                // dokunulup yanlışlıkla uygulama açılmasın (Initial geçişte tüketiliyor).
+                modifier = Modifier.fillMaxSize().pointerInput(drawerShown) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val pass = if (drawerShown) androidx.compose.ui.input.pointer.PointerEventPass.Main
+                            else androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                            awaitPointerEvent(pass).changes.forEach { it.consume() }
+                        }
+                    }
+                },
+                enter = androidx.compose.animation.slideInHorizontally(androidx.compose.animation.core.tween(250)) { it } +
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(250)),
+                exit = androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(250)) { it } +
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(250)),
+            ) {
+                if (drawerKind == Layer.ADD) {
+                    AppDrawerCards(
                     apps = apps?.filterNot { it.pkg in state.hidden },
                     onClose = { layer = Layer.NONE },
                     onAdd = { pkg ->
@@ -395,11 +446,35 @@ fun LauncherScreen(homeTick: Int) {
                         layer = Layer.NONE
                     },
                 )
-                Layer.SEARCH -> SearchCards(
+                } else {
+                    AppDrawerCards(
+                    // Gizlenenler yalnız çekmeceden ve aramadan düşüyor; ana ekrandaki simgesi yerinde kalır.
+                    apps = apps?.filterNot { it.pkg in state.hidden },
+                    onClose = { layer = Layer.NONE },
+                    onAdd = { pkg ->
+                        LauncherStore.add(pkg, pager.currentPage)
+                        layer = Layer.NONE
+                    },
+                )
+                }
+            }
+            // Arama aşağı çekişle açılıyor; yukarıdan iner.
+            androidx.compose.animation.AnimatedVisibility(
+                visible = layer == Layer.SEARCH,
+                modifier = Modifier.fillMaxSize(),
+                enter = androidx.compose.animation.slideInVertically(androidx.compose.animation.core.tween(250)) { -it / 3 } +
+                    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(250)),
+                exit = androidx.compose.animation.slideOutVertically(androidx.compose.animation.core.tween(200)) { -it / 3 } +
+                    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(200)),
+            ) {
+                SearchCards(
                     apps = apps.orEmpty().filterNot { it.pkg in state.hidden },
                     contactsAsked = state.contactsAsked,
                     onClose = { layer = Layer.NONE },
                 )
+            }
+            when (layer) {
+                Layer.DRAWER, Layer.ADD, Layer.SEARCH -> Unit
                 Layer.WIDGETS -> WidgetPicker(
                     onClose = { layer = Layer.NONE },
                     onPick = { info ->
@@ -518,6 +593,10 @@ private fun HomePage(
     /** Parmak şu an alttaki Kaldır alanında mı; bırakma anında sorulur. */
     overRemove: () -> Boolean = { false },
     onWidgetMoving: (Boolean) -> Unit = {},
+    /** Widget kalkınca: sayfası, ekrandaki sol üst köşesi, sayfa alanının köşesi, boyu (dp). */
+    onLiftWidget: (Int, Offset, Offset, Int, Int) -> Unit = { _, _, _, _, _ -> },
+    /** Bırakılan widget'ın sol üst köşesi, sayfa alanına göre; gölge yoksa null. */
+    widgetGhostTopLeft: () -> Offset? = { null },
 ) {
     // Yerleşim ve çakışma hesabı yalnız bu sayfanın öğeleriyle: öbür sayfadaki simge burada yer tutmasın.
     val items = remember(allItems, page) { HomePages.itemsOn(allItems, page) }
@@ -726,10 +805,32 @@ private fun HomePage(
                     areaW = widthDp,
                     areaH = heightDp,
                     onMoving = onWidgetMoving,
+                    onLift = {
+                        val wl = with(density) { (widthDp - frame.right - frame.w).dp.toPx() }
+                        val wt = with(density) { (heightDp - frame.bottom - frame.h).dp.toPx() }
+                        onLiftWidget(page, area + Offset(wl, wt), area, frame.w, frame.h)
+                    },
                     onDropAt = { leftPx, topPx ->
                         if (overRemove()) {
                             LauncherWidgets.remove(context, widget.id)
                             Toast.makeText(context, "Widget kaldırıldı", Toast.LENGTH_SHORT).show()
+                            return@HomeWidgetBox
+                        }
+                        val there = shownPage()
+                        if (there != page) {
+                            // Kenarda sayfa döndü: widget yeni sayfada parmağın altındaki yere.
+                            val at = widgetGhostTopLeft()
+                            if (at == null) {
+                                LauncherStore.moveWidgetToPage(widget.id, there)
+                            } else {
+                                val spot = with(density) {
+                                    HomeLayout.dropSpot(
+                                        widthDp, heightDp, frame.w, frame.h,
+                                        at.x.toDp().value.roundToInt(), at.y.toDp().value.roundToInt(),
+                                    )
+                                }
+                                LauncherStore.moveWidgetToPageAt(widget.id, there, spot)
+                            }
                             return@HomeWidgetBox
                         }
                         val mine = with(density) {
@@ -1209,6 +1310,9 @@ private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) 
 }
 
 /** Sürüklenen simge ve kalkıştaki parmak payı (ekran pikseli): parmak simgenin neresinden tuttuysa orada kalsın. */
+/** Taşınan widget: kalktığı sayfa, parmağın köşeye uzaklığı, o anki sayfa köşesi, boy (dp). */
+private data class WidgetGhost(val page: Int, val grab: Offset, val area: Offset, val wDp: Int, val hDp: Int)
+
 private data class DragGhost(val item: HomeItem, val label: String, val grab: Offset)
 
 /** Sayfa ile görüntü aynı çizimi kullanıyor; kalkınca simge değişmiş gibi görünmesin. */

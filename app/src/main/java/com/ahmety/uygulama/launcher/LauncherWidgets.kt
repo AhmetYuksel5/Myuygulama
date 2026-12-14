@@ -244,16 +244,11 @@ object LauncherWidgets {
     fun limits(context: Context, info: AppWidgetProviderInfo): WidgetSizing.Limits {
         val d = context.resources.displayMetrics.density
         fun dp(px: Int) = (px / d).roundToInt()
-        val s = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         return WidgetSizing.limits(
             minWidth = dp(info.minWidth),
             minHeight = dp(info.minHeight),
             minResizeWidth = dp(info.minResizeWidth),
             minResizeHeight = dp(info.minResizeHeight),
-            maxResizeWidth = if (s) dp(info.maxResizeWidth) else 0,
-            maxResizeHeight = if (s) dp(info.maxResizeHeight) else 0,
-            horizontal = info.resizeMode and AppWidgetProviderInfo.RESIZE_HORIZONTAL != 0,
-            vertical = info.resizeMode and AppWidgetProviderInfo.RESIZE_VERTICAL != 0,
         )
     }
 

@@ -56,10 +56,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -85,8 +87,13 @@ import kotlinx.coroutines.launch
  * yarısında duran harf çubuğu.
  */
 
-internal val Zemin = Color(0xF2101114)
-internal val Kart = Color.White.copy(alpha = 0.07f)
+// Duvar kâğıdı arkada görünsün diye opak değil (kullanıcı 2026-12-14: çekmece simsiyahtı);
+// üst hafif, alt daha koyu ki kartlar ve harf çubuğu okunur kalsın.
+internal val Zemin = Color(0x8C101114)
+// Kişi seçici ana sayfanın üstüne geçişsiz açılıyor, arkası gizlenmiyor; okunurluk için opak kalıyor.
+internal val ZeminOpak = Color(0xF2101114)
+internal val ZeminFircasi = Brush.verticalGradient(listOf(Color(0x40000000), Color(0x8C000000)))
+internal val Kart = Color(0x59202328)
 internal val Yazi = Color.White
 internal val SolukYazi = Color.White.copy(alpha = 0.62f)
 internal val Vurgu = Color(0xFFFFB59A)
@@ -221,6 +228,7 @@ internal fun AppDrawerCards(
     var query by rememberSaveable { mutableStateOf("") }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var lettersOpen by rememberSaveable { mutableStateOf(false) }
+    var railLetter by remember { mutableStateOf<String?>(null) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
     // İlk geri harfin listesini kapatıp ızgaraya döner, ikincisi ızgarayı kapatır;
     // çekmecenin kendi geri işleyicisinden sonra kurulduğu için önce bu çalışıyor.
@@ -251,7 +259,7 @@ internal fun AppDrawerCards(
         LauncherPlatform.run(context, IconAction.App(pkg))
         onClose()
     }
-    Box(Modifier.fillMaxSize().background(Zemin)) {
+    Box(Modifier.fillMaxSize().background(ZeminFircasi)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
             if (query.isBlank() && category != AppCategory.ALL) {
@@ -340,6 +348,7 @@ internal fun AppDrawerCards(
             LetterRail(
                 letters = sections.map { it.first },
                 onLetter = { letter -> headerIndex[letter]?.let { scope.launch { grid.scrollToItem(it) } } },
+                onActive = { railLetter = it },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -347,6 +356,20 @@ internal fun AppDrawerCards(
                     // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
                     .padding(end = 2.dp, bottom = if (railCategories.size > 2) 72.dp else 16.dp),
             )
+        }
+        // Başparmak sağdaki çubuktayken harf yanda parmağın altında kalıyordu (kullanıcı 2026-12-14):
+        // yatayda tam ortada, dikeyde ekranın ~%40'ında duruyor.
+        railLetter?.let { shown ->
+            Box(
+                Modifier
+                    .align(BiasAlignment(0f, -0.2f))
+                    .size(80.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color(0xE626282D)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(shown, color = Vurgu, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         if (lettersOpen) {
             LetterPad(
@@ -432,9 +455,18 @@ private fun LetterPad(
  * solunda büyük harf baloncuğu görünüyor.
  */
 @Composable
-private fun LetterRail(letters: List<String>, onLetter: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun LetterRail(
+    letters: List<String>,
+    onLetter: (String) -> Unit,
+    onActive: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val haptic = LocalHapticFeedback.current
     var active by remember { mutableStateOf<String?>(null) }
+    // Büyük harf göstergesi çubuğun yanında değil ekranın ortasında çiziliyor; durum oraya bildiriliyor.
+    LaunchedEffect(active) { onActive(active) }
+    // Parmak çubuktayken çubuk ekrandan kalkarsa (liste değişti, arama doldu) son null hiç gitmiyordu.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onActive(null) } }
     BoxWithConstraints(modifier.width(30.dp)) {
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         fun pick(y: Float) {
@@ -452,7 +484,8 @@ private fun LetterRail(letters: List<String>, onLetter: (String) -> Unit, modifi
                 .clip(RoundedCornerShape(15.dp))
                 .background(if (active != null) Kart else Color.Transparent)
                 .pointerInput(letters) {
-                    detectTapGestures(onPress = { pick(it.y); tryAwaitRelease(); active = null })
+                    // Sürükleme dokunuşu tükettiğinde (false) silinmiyor: gösterge sürüklemenin başında yanıp sönmesin.
+                    detectTapGestures(onPress = { pick(it.y); if (tryAwaitRelease()) active = null })
                 }
                 .pointerInput(letters) {
                     detectDragGestures(
@@ -472,17 +505,6 @@ private fun LetterRail(letters: List<String>, onLetter: (String) -> Unit, modifi
                     fontSize = 11.sp,
                     fontWeight = if (letter == active) FontWeight.Bold else FontWeight.Medium,
                 )
-            }
-        }
-    }
-    val shown = active
-    if (shown != null) {
-        Box(modifier.padding(end = 44.dp), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(Color(0xFF26282D)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(shown, color = Vurgu, fontSize = 30.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -530,7 +552,7 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
         onClose()
     }
     // Sonuç kartları kendi dokunuşlarını tüketiyor; buraya yalnız boş alana dokunuş ulaşır.
-    Box(Modifier.fillMaxSize().background(Zemin).pointerInput(Unit) { detectTapGestures { dismiss() } }) {
+    Box(Modifier.fillMaxSize().background(ZeminFircasi).pointerInput(Unit) { detectTapGestures { dismiss() } }) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, dismiss, focus)
             LazyVerticalGrid(
