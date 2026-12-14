@@ -619,6 +619,13 @@ private fun HomePage(
                         onDragX(leftPx + padPx + with(density) { (cellW / 2).dp.toPx() })
                     },
                     onLift = { leftPx, topPx -> onLiftIcon(item, labelOf(item), area + Offset(leftPx, topPx)) },
+                    // Yerinden oynamadan bırakılan simge (menü açık kalıyor): üstteki
+                    // görüntü kalkmalı, sayfa kaydırma geri açılmalı. Yoksa simgenin
+                    // ikinci bir kopyası ekranda asılı kalıyordu (kullanıcı 2026-12-14).
+                    onStay = {
+                        hover = null
+                        onDragX(null)
+                    },
                     onDropAt = { leftPx, topPx ->
                         hover = null
                         val there = shownPage()
@@ -804,6 +811,7 @@ private fun HomeIcon(
     onDragAt: (leftPx: Float, topPx: Float) -> Unit = { _, _ -> },
     originalLabel: String = label,
     onLift: (leftPx: Float, topPx: Float) -> Unit = { _, _ -> },
+    onStay: () -> Unit = {},
 ) {
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -868,6 +876,7 @@ private fun HomeIcon(
                     with(density) { dragAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
                 },
                 onDrop = { moved ->
+                    if (!moved) onStay()
                     if (moved) {
                         menu = false
                         with(density) { dropAt(leftNow.dp.toPx() + drag.x, topNow.dp.toPx() + drag.y) }
