@@ -5,6 +5,9 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Uygulama içi güncelleme: indirilen APK'yı sistem kurulum ekranına verebilmek için. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Başlatıcının "Uygulamayı kaldır"ı: bu izin bildirilmeyince Android 9+ kaldırma
+         isteğini sessizce yok sayıyor (kullanıcı 2026-12-14: "kaldır diyorum kaldırmıyor"). -->
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!--
         Aynı ağdaki ikinci telefonu bulmak için: cihazlar birbirine yayın
