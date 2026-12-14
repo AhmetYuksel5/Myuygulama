@@ -138,6 +138,27 @@ fun LauncherScreen(homeTick: Int) {
     var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var layer by rememberSaveable { mutableStateOf(Layer.NONE) }
+    val homeContext = LocalContext.current
+    LaunchedEffect(Unit) { HomeGestureStore.load(homeContext) }
+
+    /** Ana ekran hareketinin işi ayarlardan; varsayılanlar eski davranış. */
+    fun runHome(g: HomeGesture) {
+        when (HomeGestureStore.of(g)) {
+            HomeAction.DRAWER -> layer = Layer.DRAWER
+            HomeAction.SEARCH -> layer = Layer.SEARCH
+            HomeAction.NOTIFICATIONS -> com.ahmety.uygulama.feature.gestures.QuickCursorService.globalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS,
+            )
+            HomeAction.QUICK_SETTINGS -> com.ahmety.uygulama.feature.gestures.QuickCursorService.globalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS,
+            )
+            HomeAction.RECENTS -> com.ahmety.uygulama.feature.gestures.QuickCursorService.globalAction(
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS,
+            )
+            HomeAction.LOCK -> LauncherPlatform.lockScreen()
+            HomeAction.NONE -> Unit
+        }
+    }
     // Çekmeceyi açan çekişin yönü: sağa çekilince çekmece "solda" sayılır, soldan gelir ve
     // sola itilerek kapanır. Düğmeden açılınca (Uygulama ekle) varsayılan sağ.
     var drawerFromLeft by rememberSaveable { mutableStateOf(false) }
@@ -348,7 +369,14 @@ fun LauncherScreen(homeTick: Int) {
                                             // O yöne işi atanmış simgede simgenin hareketi çalışsın.
                                             val owned = if (toLeft) HorizontalSwipeOwner.left else HorizontalSwipeOwner.right
                                             pullStart = null
-                                            if (edgeOk && !owned) {
+                                            val sideAction = HomeGestureStore.of(if (toLeft) HomeGesture.LEFT else HomeGesture.RIGHT)
+                                            if (edgeOk && !owned && sideAction != HomeAction.DRAWER) {
+                                                // Çekmece dışındaki işler parmağı izlemiyor; eşik aşılınca bir kez.
+                                                if (sideAction != HomeAction.NONE) {
+                                                    c.consume()
+                                                    runHome(if (toLeft) HomeGesture.LEFT else HomeGesture.RIGHT)
+                                                }
+                                            } else if (edgeOk && !owned) {
                                                 drawerFromLeft = !toLeft
                                                 drawerKind = Layer.DRAWER
                                                 pullDir = if (toLeft) -1 else 1
@@ -385,14 +413,15 @@ fun LauncherScreen(homeTick: Int) {
                     labelOf = labelOfItem,
                     onOpenDrawer = {
                         drawerFromLeft = false
-                        layer = Layer.DRAWER
+                        runHome(HomeGesture.UP)
                     },
+                    onDoubleTapEmpty = { runHome(HomeGesture.DOUBLE) },
                     onOpenAdd = {
                         drawerFromLeft = false
                         layer = Layer.ADD
                     },
                     onOpenContacts = { layer = Layer.CONTACTS },
-                    onOpenSearch = { layer = Layer.SEARCH },
+                    onOpenSearch = { runHome(HomeGesture.DOWN) },
                     onOpenSettings = { layer = Layer.SETTINGS },
                     onOpenWidgets = { layer = Layer.WIDGETS },
                     onEdit = { editing = it },
@@ -716,6 +745,7 @@ private fun HomePage(
     onOpenAdd: () -> Unit,
     onOpenContacts: () -> Unit,
     onOpenSearch: () -> Unit,
+    onDoubleTapEmpty: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenWidgets: () -> Unit,
     onEdit: (String) -> Unit,
@@ -775,6 +805,7 @@ private fun HomePage(
                     onPullDown = onOpenSearch,
                     onSwipeUp = onOpenDrawer,
                     onLongPress = { menuAt = it },
+                    onDoubleTap = onDoubleTapEmpty,
                 ),
         )
         LaunchedEffect(widthDp, heightDp) {

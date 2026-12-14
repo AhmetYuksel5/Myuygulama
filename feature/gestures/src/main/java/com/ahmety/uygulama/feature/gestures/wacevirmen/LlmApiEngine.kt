@@ -71,6 +71,8 @@ class LlmApiEngine {
 
         return if (settings.provider == AiProvider.GEMINI) {
             callGemini(settings, key, systemInstruction, userPrompt)
+        } else if (settings.provider == AiProvider.CLAUDE) {
+            callClaude(settings, key, systemInstruction, userPrompt)
         } else {
             callOpenAICompatible(settings, key, systemInstruction, userPrompt)
         }
@@ -300,12 +302,44 @@ class LlmApiEngine {
         return LlmJsonParser.parseOutcome(rawText, "${settings.provider.label} ($model)")
     }
 
-    private fun httpPost(url: URL, jsonBody: String, extraHeaders: Map<String, String>): String {
+    /** Anthropic Messages API; cevap metnindeki JSON nesnesi ayıklanıyor. */
+    private fun callClaude(
+        settings: AppSettings,
+        apiKey: String,
+        systemInstruction: String,
+        userPrompt: String
+    ): TranslationOutcome {
+        val model = settings.model.ifBlank { AiProvider.CLAUDE.defaultModel }.trim()
+        val sys = "$systemInstruction\nYalnız tek bir JSON nesnesi döndür; anahtarlar: detectedLang, languageNameTr, turkishTranslation, replyInCustomerLanguage, replyTurkishMeaning."
+        val payload = JSONObject().apply {
+            put("model", model)
+            put("max_tokens", 2000)
+            put("system", sys)
+            put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", userPrompt)))
+        }
+        val raw = httpPost(
+            URL("${AiProvider.CLAUDE.baseUrl}/messages"),
+            payload.toString(),
+            mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01"),
+            readTimeoutMs = 60_000,
+        )
+        val blocks = JSONObject(raw).optJSONArray("content") ?: JSONArray()
+        val text = buildString {
+            for (i in 0 until blocks.length()) {
+                val b = blocks.optJSONObject(i) ?: continue
+                if (b.optString("type") == "text") append(b.optString("text"))
+            }
+        }.trim()
+        if (text.isEmpty()) throw IllegalStateException("API boş yanıt döndürdü.")
+        return LlmJsonParser.parseOutcome(text, "Claude ($model)")
+    }
+
+    private fun httpPost(url: URL, jsonBody: String, extraHeaders: Map<String, String>, readTimeoutMs: Int = 25_000): String {
         val conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
             connectTimeout = 15_000
-            readTimeout = 25_000
+            readTimeout = readTimeoutMs
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
         }

@@ -48,7 +48,21 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
     // Son gizli uygulama geri gelince liste boş kalmasın diye pencere kendiliğinden kapanıyor.
     if (showHidden && state.hidden.isEmpty()) showHidden = false
     if (showHidden) HiddenAppsDialog(state.hidden, onDismiss = { showHidden = false })
+    LaunchedEffect(Unit) { HomeGestureStore.load(context) }
+    val homeActions by HomeGestureStore.actions.collectAsStateWithLifecycle()
     Column(Modifier.padding(horizontal = MerkezSpacing.gutter)) {
+        // Ana ekrandaki kaydırma ve çift dokunuşun işi (kullanıcı 2026-12-14: "ne olacağı
+        // kullanıcının tercihine bırakılsın").
+        SettingsGroup(title = "Hareketler") {
+            HomeGesture.entries.forEach { g ->
+                com.ahmety.uygulama.core.designsystem.SettingsChoiceRow(
+                    title = g.label,
+                    choices = HomeAction.entries.map { com.ahmety.uygulama.core.designsystem.Choice(it, it.label) },
+                    selected = homeActions[g] ?: HomeGestureStore.DEFAULTS.getValue(g),
+                    onSelect = { HomeGestureStore.set(context, g, it) },
+                )
+            }
+        }
         SettingsGroup {
             SettingsSliderRow(
                 title = "Simge boyutu",

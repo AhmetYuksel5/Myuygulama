@@ -608,6 +608,9 @@ class QuickCursorService : EdgeGestureService() {
          * erişilebilirlik hizmetinin elinden yapılabiliyor (cihaz yöneticisi
          * istemeden); hizmet bağlı değilse ya da Android 9'dan eskiyse false.
          */
+        /** Bildirimler, hızlı ayarlar, son uygulamalar gibi sistem işleri; servis kapalıysa false. */
+        fun globalAction(action: Int): Boolean = instance?.get()?.performGlobalAction(action) == true
+
         fun lockScreen(): Boolean {
             if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) return false
             return instance?.get()?.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN) == true

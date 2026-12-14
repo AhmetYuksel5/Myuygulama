@@ -9,6 +9,19 @@ enum class AiProvider(
     val baseUrl: String,
     val models: List<Pair<String, String>>
 ) {
+    // Varsayılan Claude Opus (kullanıcı 2026-12-14); anahtar uygulamanın Yapay zekâ
+    // anahtarlarındaki Claude anahtarından da gelebiliyor.
+    CLAUDE(
+        id = "claude",
+        label = "Anthropic Claude",
+        defaultModel = "claude-opus-5-5",
+        baseUrl = "https://api.anthropic.com/v1",
+        models = listOf(
+            "claude-opus-5-5" to "Claude Opus 5.5",
+            "claude-sonnet-5-5" to "Claude Sonnet 5.5",
+            "claude-haiku-5-5" to "Claude Haiku 5.5",
+        )
+    ),
     GEMINI(
         id = "gemini",
         label = "Google Gemini API",
@@ -62,7 +75,7 @@ enum class AiProvider(
     );
 
     companion object {
-        fun fromId(id: String?): AiProvider = entries.firstOrNull { it.id == id } ?: GEMINI
+        fun fromId(id: String?): AiProvider = entries.firstOrNull { it.id == id } ?: CLAUDE
     }
 }
 
@@ -78,9 +91,9 @@ enum class ReplyTone(val id: String, val label: String) {
 }
 
 data class AppSettings(
-    val provider: AiProvider = AiProvider.GEMINI,
+    val provider: AiProvider = AiProvider.CLAUDE,
     val apiKey: String = "",
-    val model: String = "gemini-3.5-flash-lite",
+    val model: String = "claude-opus-5-5",
     val customBaseUrl: String = "",
     val tone: ReplyTone = ReplyTone.WARM_PROFESSIONAL,
     val businessName: String = DEFAULT_BUSINESS_NAME,
@@ -120,12 +133,22 @@ data class AppSettings(
 
 class SettingsRepository(context: Context) {
     private val prefs = context.getSharedPreferences("waai_prefs", Context.MODE_PRIVATE)
+    private val shared = context.getSharedPreferences("merkez_yapay_zeka", Context.MODE_PRIVATE)
+
+    /** Çevirmenin kendi anahtar kutusu; boşsa Claude'da uygulamanın ortak anahtarı kullanılıyor. */
+    fun ownKey(): String = prefs.getString("apiKey", "") ?: ""
 
     fun load(): AppSettings {
-        val provider = AiProvider.fromId(prefs.getString("provider", AiProvider.GEMINI.id))
+        val provider = AiProvider.fromId(prefs.getString("provider", AiProvider.CLAUDE.id))
+        val own = ownKey()
+        val key = if (own.isBlank() && provider == AiProvider.CLAUDE) {
+            shared.getString("claude_key", null).orEmpty().trim()
+        } else {
+            own
+        }
         return AppSettings(
             provider = provider,
-            apiKey = prefs.getString("apiKey", "") ?: "",
+            apiKey = key,
             model = prefs.getString("model", provider.defaultModel) ?: provider.defaultModel,
             customBaseUrl = prefs.getString("customBaseUrl", "") ?: "",
             tone = ReplyTone.fromId(prefs.getString("tone", ReplyTone.WARM_PROFESSIONAL.id)),
@@ -139,6 +162,8 @@ class SettingsRepository(context: Context) {
         )
     }
 
+    private fun sharedClaude(): String = shared.getString("claude_key", null).orEmpty().trim()
+
     fun isAssistantActive(): Boolean = prefs.getBoolean("assistantActive", false)
 
     fun saveAssistantActive(active: Boolean) {
@@ -150,7 +175,8 @@ class SettingsRepository(context: Context) {
         val siteChanged = oldSite.trim() != settings.websiteUrl.trim()
         prefs.edit()
             .putString("provider", settings.provider.id)
-            .putString("apiKey", settings.apiKey.trim())
+            // Ortak Claude anahtarı çevirmenin kendi kutusuna kopyalanmasın: orada değişince eskisi kalırdı.
+            .putString("apiKey", if (settings.apiKey.trim() == sharedClaude()) ownKey() else settings.apiKey.trim())
             .putString("model", settings.model.trim())
             .putString("customBaseUrl", settings.customBaseUrl.trim())
             .putString("tone", settings.tone.id)
