@@ -178,14 +178,12 @@ object WhatsAppRoute {
         val order = listOf(lead) + known.filter { it != lead }
         val steps = ArrayList<Step>()
         order.forEach { pkg ->
-            // Numara biliniyorsa önce numarayla: rehberdeki WhatsApp satırı eskiyebiliyor,
-            // o satırla açılan WhatsApp hemen kapanıyordu (kullanıcı 2026-12-14: iki kişiden
-            // biri açılıp geri çıkıyor). Satır yalnız numara olmadığında ya da yedek olarak.
-            if (digits != null) steps += Step.Scheme(digits, pkg)
+            // Numarası tutan satır, jid'i bilinmeyenden önce.
             own.filter { packageOf(it.mime) == pkg }
                 .sortedByDescending { matches(it.jid, digits) }
                 .firstOrNull()
                 ?.let { steps += Step.Row(it.id, it.mime, pkg) }
+            if (digits != null) steps += Step.Scheme(digits, pkg)
         }
         order.forEach { pkg ->
             (usable - own.toSet()).firstOrNull { packageOf(it.mime) == pkg }

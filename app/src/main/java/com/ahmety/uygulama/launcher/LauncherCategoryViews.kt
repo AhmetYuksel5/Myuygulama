@@ -47,24 +47,42 @@ object CategoryStore {
     private const val PREFS = "baslatici_kategori"
     private const val K_MANUAL = "elle"
     private const val K_SELECTED = "secili"
+    private const val K_RAIL = "serit"
 
     private var prefs: SharedPreferences? = null
     private val _manual = MutableStateFlow<Map<String, AppCategory>>(emptyMap())
     val manual: StateFlow<Map<String, AppCategory>> = _manual
     private val _selected = MutableStateFlow(AppCategory.ALL)
     val selected: StateFlow<AppCategory> = _selected
+    // Çekmecenin altındaki kategori şeridi; çekmece menüsünden kapatılabiliyor.
+    private val _railOn = MutableStateFlow(true)
+    val railOn: StateFlow<Boolean> = _railOn
 
     fun load(context: Context) {
         if (prefs != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _manual.value = AppCategories.decode(p.getString(K_MANUAL, null))
         _selected.value = AppCategory.entries.firstOrNull { it.name == p.getString(K_SELECTED, null) } ?: AppCategory.ALL
+        _railOn.value = p.getBoolean(K_RAIL, true)
         prefs = p
     }
 
     fun select(category: AppCategory) {
         _selected.value = category
         prefs?.edit()?.putString(K_SELECTED, category.name)?.apply()
+    }
+
+    fun setRail(on: Boolean) {
+        _railOn.value = on
+        // Şerit kapanınca seçili kategoride takılı kalınmasın, bütün uygulamalar görünsün.
+        if (!on) select(AppCategory.ALL)
+        prefs?.edit()?.putBoolean(K_RAIL, on)?.apply()
+    }
+
+    /** Elle verilen kategoriler unutuluyor; uygulamalar kendi türlerine döner. */
+    fun resetManual() {
+        _manual.value = emptyMap()
+        prefs?.edit()?.remove(K_MANUAL)?.apply()
     }
 
     fun assign(pkg: String, category: AppCategory) {

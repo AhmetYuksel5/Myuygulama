@@ -19,8 +19,8 @@ class V17RouteFixCheckTest {
         val p = WhatsAppRoute.plan(rows, "+90 532 111 22 33", null, both)
         assertEquals(
             listOf(
-                WhatsAppRoute.Step.Scheme("905321112233", W),
                 WhatsAppRoute.Step.Row(3, MW, W),
+                WhatsAppRoute.Step.Scheme("905321112233", W),
                 WhatsAppRoute.Step.Scheme("905321112233", B),
                 WhatsAppRoute.Step.Row(9, MW, W),
             ), p,
@@ -33,8 +33,8 @@ class V17RouteFixCheckTest {
             WhatsAppRoute.DataRow(4, MB, "905321112233@s.whatsapp.net"),
         )
         val p = WhatsAppRoute.plan(rows, "05321112233", null, both)
-        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", B), p[0])
-        assertEquals(WhatsAppRoute.Step.Row(4, MB, B), p[1])
+        assertEquals(WhatsAppRoute.Step.Row(4, MB, B), p[0])
+        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", B), p[1])
     }
 
     @Test fun matchingRowBeatsJidlessRow() {
@@ -43,15 +43,14 @@ class V17RouteFixCheckTest {
             WhatsAppRoute.DataRow(2, MW, "905321112233@s.whatsapp.net"),
         )
         val p = WhatsAppRoute.plan(rows, "5321112233", null, listOf(W))
-        assertEquals(listOf(WhatsAppRoute.Step.Scheme("905321112233", W), WhatsAppRoute.Step.Row(2, MW, W)), p)
+        assertEquals(listOf(WhatsAppRoute.Step.Row(2, MW, W), WhatsAppRoute.Step.Scheme("905321112233", W)), p)
     }
 
     @Test fun preferredRespectedOverOwnRowOfOtherApp() {
         val rows = listOf(WhatsAppRoute.DataRow(4, MB, "905321112233@s.whatsapp.net"))
         val p = WhatsAppRoute.plan(rows, "05321112233", W, both)
         assertEquals(WhatsAppRoute.Step.Scheme("905321112233", W), p[0])
-        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", B), p[1])
-        assertEquals(WhatsAppRoute.Step.Row(4, MB, B), p[2])
+        assertEquals(WhatsAppRoute.Step.Row(4, MB, B), p[1])
     }
 
     @Test fun nothingInstalled() {

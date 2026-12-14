@@ -7,8 +7,10 @@ import com.ahmety.uygulama.feature.gestures.FreePlacement
  * [HomeItem]: kimliği [PREFIX] önekli, içindekiler [HomeItem.children]'da.
  * Böylece yerleşim, sürükleme ve kayıt simgeyle aynı yoldan yürüyor.
  *
- * Kural: klasörde en az iki öğe olur. Tek öğe kalınca klasör kalkıyor,
- * öğe klasörün yerine geçiyor; boşalan klasör siliniyor ([normalize]).
+ * Klasör yalnız elle kuruluyor (boş alan menüsü › Klasör oluştur) ve elle
+ * kaldırılana dek duruyor; boşalsa da tek öğe kalsa da dağılmıyor. Simge
+ * simgenin üstüne bırakılınca klasör kurulmuyor (kullanıcı 2026-12-14:
+ * "otomatik klasör oluşturmasın, sadece klasörün içine atmak olsun").
  */
 object HomeFolders {
     const val PREFIX = "klasor:"
@@ -23,14 +25,13 @@ object HomeFolders {
         return PREFIX + (max + 1)
     }
 
-    /** Tek öğeli klasör öğeye dönüşüyor (klasörün yerinde), boş klasör kalkıyor. */
-    fun normalize(items: List<HomeItem>): List<HomeItem> = items.mapNotNull { item ->
-        if (!item.isFolder) return@mapNotNull item
-        when (item.children.size) {
-            0 -> null
-            1 -> item.children[0].copy(spot = item.spot)
-            else -> item
-        }
+    /** Boş klasör [page] sayfasında, [spot]'ta (null: ilk boş yer). */
+    fun create(items: List<HomeItem>, page: Int, spot: FreePlacement.Spot?): List<HomeItem> =
+        items + HomeItem(pkg = newId(items), spot = spot, page = page)
+
+    /** Eski kural (tek öğeli klasör dağılırdı) kalktı; yalnız klasör içindeki klasör ayıklanıyor. */
+    fun normalize(items: List<HomeItem>): List<HomeItem> = items.map { item ->
+        if (item.isFolder) item.copy(children = item.children.filterNot { it.isFolder }) else item
     }
 
     /** Ana sayfada ya da bir klasörün içinde. */
@@ -56,25 +57,18 @@ object HomeFolders {
         }
 
     /**
-     * [draggedId] [targetId]'nin üstüne bırakıldı. Hedef klasörse içine
-     * giriyor; değilse ikisinden hedefin yerinde yeni klasör kuruluyor.
-     * Klasör başka bir şeyin üstüne bırakılınca birleşme yok (iç içe klasör
-     * yok); hedef yalnız ana sayfadaki bir öğe olabilir.
+     * [draggedId] [targetId] klasörünün üstüne bırakıldı, içine giriyor.
+     * Hedef klasör değilse hiçbir şey olmuyor (klasör elle kuruluyor);
+     * klasör klasöre girmiyor.
      */
     fun merge(items: List<HomeItem>, draggedId: String, targetId: String): List<HomeItem> {
         if (draggedId == targetId) return items
         val dragged = find(items, draggedId) ?: return items
         if (dragged.isFolder) return items
-        if (items.none { it.pkg == targetId }) return items
-        val newId = newId(items)
+        if (items.none { it.pkg == targetId && it.isFolder }) return items
         val clean = dragged.copy(spot = null)
         val out = detach(items, draggedId).map { t ->
-            when {
-                t.pkg != targetId -> t
-                t.isFolder -> t.copy(children = t.children + clean.copy(page = t.page))
-                // Klasör hedefin sayfasında kuruluyor; yoksa varsayılan 0'a düşüp öğeler açık sayfadan kayboluyor.
-                else -> HomeItem(pkg = newId, spot = t.spot, page = t.page, children = listOf(t.copy(spot = null), clean.copy(page = t.page)))
-            }
+            if (t.pkg == targetId) t.copy(children = t.children + clean.copy(page = t.page)) else t
         }
         return normalize(out)
     }
@@ -135,7 +129,8 @@ object HomeFolders {
      * Ana sayfada çizilecekler: kişi, kurulu uygulama ve klasör. Klasörün
      * kimliği paket değil; kurulu-uygulama süzgecinden geçirilince yeni
      * kurulan klasör bırakıldığı anda ekrandan kayboluyordu. İçindekiler de
-     * aynı süzgeçten geçiyor; görünür öğesi kalmayan klasör çizilmiyor.
+     * aynı süzgeçten geçiyor; boş klasör de çiziliyor (elle kuruldu, içine
+     * simge atılacak).
      * [installed] null ise (liste daha yüklenmedi) kayıt olduğu gibi.
      */
     fun visible(items: List<HomeItem>, installed: Set<String>?): List<HomeItem> {
@@ -144,7 +139,7 @@ object HomeFolders {
         return items.mapNotNull { item ->
             when {
                 !item.isFolder -> item.takeIf(keep)
-                else -> item.copy(children = item.children.filter(keep)).takeIf { it.children.isNotEmpty() }
+                else -> item.copy(children = item.children.filter(keep))
             }
         }
     }

@@ -44,6 +44,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.layout.offset
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -241,9 +244,14 @@ internal fun AppDrawerCards(
     val categories = rememberAppCategories(apps)
     val selectedCategory by CategoryStore.selected.collectAsState()
     var categoryFor by remember { mutableStateOf<String?>(null) }
-    val railCategories = remember(categories) { AppCategories.nonEmpty(categories.values) }
+    val railOn by CategoryStore.railOn.collectAsState()
+    val railCategories = remember(categories, railOn) { if (railOn) AppCategories.nonEmpty(categories.values) else emptyList() }
     // Kaydedilen kategori boşaldıysa (uygulama kaldırıldı) Tümü'ne düşülsün, boş ekran kalmasın.
     val category = if (selectedCategory in railCategories) selectedCategory else AppCategory.ALL
+    // Boş yere basılı tutunca açılan menü (kullanıcı 2026-12-14: "sağ tuşa basmış gibi").
+    var drawerMenuAt by remember { mutableStateOf<Offset?>(null) }
+    var drawerSettings by remember { mutableStateOf(false) }
+    if (drawerSettings) DrawerSettingsSheet(onDismiss = { drawerSettings = false })
     val sections = remember(apps, query, category, categories) {
         val all = apps.orEmpty()
         when {
@@ -278,10 +286,16 @@ internal fun AppDrawerCards(
                     modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 4.dp),
                 )
             }
+            Box(Modifier.fillMaxWidth().weight(1f)) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
-                modifier = Modifier.fillMaxWidth().weight(1f),
+                // Kartın kendi basılı tutuşu dokunuşu üstleniyor; bu yalnız kartların dışında
+                // (boşluk, başlık, listenin altı) çalışıyor. Kaydırma bozulmasın diye ızgaranın
+                // dışında, kaydırma kendi işini bitirdikten sonra okunuyor.
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures(onLongPress = { drawerMenuAt = it })
+                },
                 // Sağda harf çubuğuna yer.
                 contentPadding = PaddingValues(start = 10.dp, end = 34.dp, bottom = 24.dp),
             ) {
@@ -330,6 +344,31 @@ internal fun AppDrawerCards(
                                         categoryFor = app.pkg
                                     })
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+                drawerMenuAt?.let { at ->
+                    Box(Modifier.offset { IntOffset(at.x.roundToInt(), at.y.roundToInt()) }) {
+                        DropdownMenu(expanded = true, onDismissRequest = { drawerMenuAt = null }) {
+                            DropdownMenuItem(
+                                text = { Text("Çekmece ayarları") },
+                                leadingIcon = { Icon(MerkezIcons.Settings, null) },
+                                onClick = {
+                                    drawerMenuAt = null
+                                    drawerSettings = true
+                                },
+                            )
+                            if (railOn && category != AppCategory.ALL) {
+                                DropdownMenuItem(
+                                    text = { Text("Bütün uygulamalar") },
+                                    leadingIcon = { Icon(MerkezIcons.Apps, null) },
+                                    onClick = {
+                                        drawerMenuAt = null
+                                        CategoryStore.select(AppCategory.ALL)
+                                    },
+                                )
                             }
                         }
                     }

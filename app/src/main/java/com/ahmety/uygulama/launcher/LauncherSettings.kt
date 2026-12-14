@@ -54,14 +54,13 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
         // Ana ekrandaki kaydırma ve çift dokunuşun işi (kullanıcı 2026-12-14: "ne olacağı
         // kullanıcının tercihine bırakılsın").
         SettingsGroup(title = "Hareketler") {
-            HomeGesture.entries.forEach { g ->
-                com.ahmety.uygulama.core.designsystem.SettingsChoiceRow(
-                    title = g.label,
-                    choices = HomeAction.entries.map { com.ahmety.uygulama.core.designsystem.Choice(it, it.label) },
-                    selected = homeActions[g] ?: HomeGestureStore.DEFAULTS.getValue(g),
-                    onSelect = { HomeGestureStore.set(context, g, it) },
-                )
-            }
+            HomeGestureCross(context, homeActions)
+            com.ahmety.uygulama.core.designsystem.SettingsChoiceRow(
+                title = HomeGesture.DOUBLE.label,
+                choices = HomeAction.entries.map { com.ahmety.uygulama.core.designsystem.Choice(it, it.label) },
+                selected = homeActions[HomeGesture.DOUBLE] ?: HomeGestureStore.DEFAULTS.getValue(HomeGesture.DOUBLE),
+                onSelect = { HomeGestureStore.set(context, HomeGesture.DOUBLE, it) },
+            )
         }
         SettingsGroup {
             SettingsSliderRow(
@@ -83,26 +82,6 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 startLabel = "Sık",
                 endLabel = "Geniş",
                 step = 2f,
-            )
-            SettingsSliderRow(
-                title = "Çekmecede simge boyutu",
-                value = state.drawerIconDp.toFloat(),
-                onValueChange = { LauncherStore.setDrawerIcon(it.toInt()) },
-                valueRange = LauncherStore.DRAWER_ICON_RANGE.first.toFloat()..LauncherStore.DRAWER_ICON_RANGE.last.toFloat(),
-                valueLabel = { "${it.toInt()}" },
-                startLabel = "Küçük",
-                endLabel = "Büyük",
-                step = 4f,
-            )
-            SettingsSliderRow(
-                title = "Çekmecede sütun sayısı",
-                value = state.drawerColumns.toFloat(),
-                onValueChange = { LauncherStore.setDrawerColumns(Math.round(it)) },
-                valueRange = LauncherStore.DRAWER_COLUMN_RANGE.first.toFloat()..LauncherStore.DRAWER_COLUMN_RANGE.last.toFloat(),
-                valueLabel = { "${Math.round(it)}" },
-                startLabel = "${LauncherStore.DRAWER_COLUMN_RANGE.first}",
-                endLabel = "${LauncherStore.DRAWER_COLUMN_RANGE.last}",
-                step = 1f,
             )
             SettingsSliderRow(
                 title = "Widget köşeleri",
@@ -190,7 +169,7 @@ fun LauncherSettingsScreen(onBack: () -> Unit) {
 
 /** Gizli uygulamalar: satıra dokununca uygulama çekmeceye ve aramaya geri döner. */
 @Composable
-private fun HiddenAppsDialog(hidden: Set<String>, onDismiss: () -> Unit) {
+internal fun HiddenAppsDialog(hidden: Set<String>, onDismiss: () -> Unit) {
     val context = LocalContext.current
     // Ad yüklenene kadar paket adı görünür; kaldırılmış bir paket de böylece listede tanınır kalır.
     var labels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }

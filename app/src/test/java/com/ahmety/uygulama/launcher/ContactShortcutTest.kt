@@ -124,8 +124,8 @@ class ContactShortcutTest {
         val plan = WhatsAppRoute.plan(rows, "0532 111 22 33", null, listOf(WhatsAppRoute.WHATSAPP))
         assertEquals(
             listOf(
-                WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP),
                 WhatsAppRoute.Step.Row(9, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP),
+                WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP),
             ),
             plan,
         )
@@ -149,8 +149,8 @@ class ContactShortcutTest {
             WhatsAppRoute.DataRow(2, WhatsAppRoute.MIME_BUSINESS, "905321112233@s.whatsapp.net"),
         )
         val plan = WhatsAppRoute.plan(rows, "05321112233", WhatsAppRoute.BUSINESS, both)
-        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.BUSINESS), plan[0])
-        assertEquals(WhatsAppRoute.Step.Row(2, WhatsAppRoute.MIME_BUSINESS, WhatsAppRoute.BUSINESS), plan[1])
+        assertEquals(WhatsAppRoute.Step.Row(2, WhatsAppRoute.MIME_BUSINESS, WhatsAppRoute.BUSINESS), plan[0])
+        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.BUSINESS), plan[1])
         assertEquals(WhatsAppRoute.WHATSAPP, plan[2].pkg)
     }
 
@@ -159,8 +159,7 @@ class ContactShortcutTest {
         val rows = listOf(WhatsAppRoute.DataRow(2, WhatsAppRoute.MIME_BUSINESS, null))
         val plan = WhatsAppRoute.plan(rows, "05321112233", null, both)
         assertEquals(WhatsAppRoute.BUSINESS, plan[0].pkg)
-        assertTrue(plan[0] is WhatsAppRoute.Step.Scheme)
-        assertTrue(plan[1] is WhatsAppRoute.Step.Row)
+        assertTrue(plan[0] is WhatsAppRoute.Step.Row)
     }
 
     @Test
@@ -170,9 +169,7 @@ class ContactShortcutTest {
             WhatsAppRoute.DataRow(2, WhatsAppRoute.MIME_WHATSAPP, "905321112233@s.whatsapp.net"),
         )
         val plan = WhatsAppRoute.plan(rows, "0532 111 22 33", null, listOf(WhatsAppRoute.WHATSAPP))
-        // Önce numara; satırlardan bu numaranınki öbüründen önce.
-        assertEquals(WhatsAppRoute.Step.Scheme("905321112233", WhatsAppRoute.WHATSAPP), plan[0])
-        assertEquals(WhatsAppRoute.Step.Row(2, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP), plan[1])
+        assertEquals(WhatsAppRoute.Step.Row(2, WhatsAppRoute.MIME_WHATSAPP, WhatsAppRoute.WHATSAPP), plan[0])
     }
 
     @Test

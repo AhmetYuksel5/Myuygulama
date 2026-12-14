@@ -142,6 +142,8 @@ fun LauncherScreen(homeTick: Int) {
     LaunchedEffect(Unit) { HomeGestureStore.load(homeContext) }
 
     /** Ana ekran hareketinin işi ayarlardan; varsayılanlar eski davranış. */
+    // Pager aşağıda kuruluyor; sonraki sayfa işi ona sonradan bağlanıyor.
+    var nextPage: () -> Unit = {}
     fun runHome(g: HomeGesture) {
         when (HomeGestureStore.of(g)) {
             HomeAction.DRAWER -> layer = Layer.DRAWER
@@ -156,6 +158,7 @@ fun LauncherScreen(homeTick: Int) {
                 android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_RECENTS,
             )
             HomeAction.LOCK -> LauncherPlatform.lockScreen()
+            HomeAction.PAGES -> nextPage()
             HomeAction.NONE -> Unit
         }
     }
@@ -211,6 +214,18 @@ fun LauncherScreen(homeTick: Int) {
     var pendingContact by remember { mutableStateOf<ContactShortcut?>(null) }
     var waChoices by remember { mutableStateOf<List<String>>(emptyList()) }
     val scope = rememberCoroutineScope()
+    nextPage = {
+        scope.launch {
+            val cur = pager.currentPage
+            // Son sayfadaysa ve sayfa doluysa yeni boş sayfa açılıyor; boş son sayfada durur.
+            if (cur >= state.pages - 1) {
+                if (HomePages.isEmpty(state, cur)) return@launch
+                LauncherStore.addPage()
+                snapshotFlow { pager.pageCount }.first { cur + 1 < it }
+            }
+            pager.animateScrollToPage(cur + 1)
+        }
+    }
     val askCall = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     val addContact = { c: ContactShortcut ->
         LauncherStore.addContact(c, pager.currentPage)
@@ -275,8 +290,9 @@ fun LauncherScreen(homeTick: Int) {
             // 2026-12-14: "sola kaydırdıkça bulanıklaşma başlayacak"). Eşik kısa olmazsa ilk
             // santimetrede hiçbir şey kıpırdamıyor, çekmece sonradan zıplıyormuş gibi görünüyor.
             val drawerPullPx = with(density) { 16.dp.toPx() }
-            // Tam açıklık için gereken yol: ekranın %60'ı. Tam genişlik parmağı fazla yoruyordu.
-            val drawerTravelPx = screenPx * 0.6f
+            // Çekmece ile ana sayfa tek şerit gibi kayıyor (kullanıcı 2026-12-14: "film rulosu gibi");
+            // şerit parmağın altında bire bir dursun diye yol ekran genişliği kadar.
+            val drawerTravelPx = screenPx
             val drawerFlingPx = with(density) { 600.dp.toPx() }
             var pullStart by remember { mutableStateOf<Offset?>(null) }
             val drawerShown = layer == Layer.DRAWER || layer == Layer.ADD
@@ -300,7 +316,9 @@ fun LauncherScreen(homeTick: Int) {
             // Ana sayfa simgeleri çekmeceyle aynı oranda soluyor: arkada yalnız bulanık duvar kâğıdı
             // kalsın, kartlarla üst üste binmesin. Lambda: her karede değişiyor, yeniden oluşturmasın.
             val arkaOran = { maxOf(drawerProgress.value, searchProgress.value) }
-            val homeAlpha = { 1f - arkaOran() }
+            // Çekmece açılırken ana sayfa solmuyor, kenara itiliyor; yalnız arama soldurur.
+            val homeAlpha = { 1f - searchProgress.value }
+            val dotsAlpha = { 1f - arkaOran() }
             // Sağdaki sayfalara geçerken de duvar kâğıdı bulanıklaşıyor, parmağı izleyerek; ilk
             // sayfa net (kullanıcı 2026-12-14: "sağ sekmeye geçince de blurlanmalı").
             ArkaBulaniklik {
@@ -312,7 +330,6 @@ fun LauncherScreen(homeTick: Int) {
                 state = pager,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = homeAlpha() }
                     .onGloballyPositioned { pagerOrigin = it.positionInRoot() }
                     .pointerInput(Unit) {
                         // Initial geçişte yalnız okunuyor, tüketilmiyor: simge hareketleri bozulmasın.
@@ -399,6 +416,13 @@ fun LauncherScreen(homeTick: Int) {
                                 }
                             }
                         }
+                    }
+                    // Öteleme dokunuş okuyucusunun içinde: sayfa parmakla kayarken okunan yer de kaymasın,
+                    // çekiş oranı ekrana göre çıksın.
+                    .graphicsLayer {
+                        alpha = homeAlpha()
+                        // Çekmece hangi yandan geliyorsa sayfa öbür yana, çekmeceyle bitişik kayıyor.
+                        translationX = drawerProgress.value * size.width * (if (drawerFromLeft) 1f else -1f)
                     },
                 // Sürüklemeyi başlatan sayfa bellekten atılırsa hareket yarıda kalıyor; sürükleme
                 // boyunca bütün sayfalar tutuluyor.
@@ -475,7 +499,7 @@ fun LauncherScreen(homeTick: Int) {
                 Row(
                     Modifier
                         .align(Alignment.BottomCenter)
-                        .graphicsLayer { alpha = homeAlpha() }
+                        .graphicsLayer { alpha = dotsAlpha() }
                         .windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(bottom = MerkezSpacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -572,7 +596,6 @@ fun LauncherScreen(homeTick: Int) {
                     // Çekişin geldiği taraftan, açıklık oranı kadar içeri.
                     val p = drawerProgress.value
                     translationX = (1f - p) * size.width * (if (drawerFromLeft) -1f else 1f)
-                    alpha = p
                 },
             ) {
                 if (drawerKind == Layer.ADD) {
@@ -864,8 +887,10 @@ private fun HomePage(
             val dragged = items.firstOrNull { it.pkg == draggedPkg } ?: return null
             if (!HomeFolders.canEnter(dragged)) return null
             val half = with(density) { cellW.dp.toPx() / 2f to cellH.dp.toPx() / 2f }
+            // Yalnız klasörler hedef: simge simgenin üstüne bırakılınca klasör kurulmuyor, iki simge
+            // üst üste durabiliyor (kullanıcı 2026-12-14: "itme çekme etkisi hiçbir şekilde olmasın").
             val centers = items.mapIndexedNotNull { i, other ->
-                if (other.pkg == draggedPkg) return@mapIndexedNotNull null
+                if (other.pkg == draggedPkg || !other.isFolder) return@mapIndexedNotNull null
                 val s = spots.getOrNull(i) ?: return@mapIndexedNotNull null
                 with(density) {
                     HomeFolders.Center(
@@ -1074,6 +1099,26 @@ private fun HomePage(
                         onClick = {
                             menuAt = null
                             onOpenWidgets()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Klasör oluştur") },
+                        leadingIcon = { Icon(MerkezIcons.Folder, null) },
+                        onClick = {
+                            menuAt = null
+                            // Basılan yer klasörün ortası; öbürleri durdukları yere sabitleniyor ki
+                            // yeni klasör yer kaplayınca kaymasınlar.
+                            val spot = with(density) {
+                                HomeLayout.dropSpot(
+                                    widthDp, heightDp, cellW, cellH,
+                                    (at.x.toDp().value - cellW / 2f).roundToInt(), (at.y.toDp().value - cellH / 2f).roundToInt(),
+                                )
+                            }
+                            val pins = HashMap<String, FreePlacement.Spot>()
+                            items.forEachIndexed { i, other ->
+                                if (placed.fits.getOrElse(i) { false }) spots.getOrNull(i)?.let { pins[other.pkg] = it }
+                            }
+                            LauncherStore.edit(pins) { HomeFolders.create(it, page, spot) }
                         },
                     )
                     DropdownMenuItem(

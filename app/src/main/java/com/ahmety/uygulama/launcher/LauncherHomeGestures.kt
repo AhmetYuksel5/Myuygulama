@@ -17,6 +17,7 @@ enum class HomeGesture(val key: String, val label: String) {
 /** Bir harekete bağlanabilen işler. */
 enum class HomeAction(val key: String, val label: String) {
     DRAWER("cekmece", "Uygulama çekmecesi"),
+    PAGES("sayfa", "Sonraki sayfa"),
     SEARCH("ara", "Arama"),
     NOTIFICATIONS("bildirim", "Bildirimler"),
     QUICK_SETTINGS("hizli", "Hızlı ayarlar"),
@@ -33,8 +34,8 @@ enum class HomeAction(val key: String, val label: String) {
 /**
  * Hareket ayarlarının kaydı. Başlatıcının büyük kaydından ayrı: yeni bir ayar
  * eklenince simge ve widget kaydının biçimine dokunmak gerekmesin.
- * Varsayılanlar bugünkü davranış (kullanıcı 2026-12-14: "solda çekmece,
- * yukarıda arama, altta çekmece; ama değiştirebilmeliyiz").
+ * Varsayılanlar: çekmece solda (parmak sağa), sağda sayfalar (parmak sola)
+ * (kullanıcı 2026-12-14: "sağa kaydırınca ikinci sayfa veya sayfalar").
  */
 object HomeGestureStore {
     private const val PREFS = "baslatici_hareket"
@@ -42,7 +43,7 @@ object HomeGestureStore {
     val DEFAULTS = mapOf(
         HomeGesture.UP to HomeAction.DRAWER,
         HomeGesture.DOWN to HomeAction.SEARCH,
-        HomeGesture.LEFT to HomeAction.DRAWER,
+        HomeGesture.LEFT to HomeAction.PAGES,
         HomeGesture.RIGHT to HomeAction.DRAWER,
         HomeGesture.DOUBLE to HomeAction.LOCK,
     )

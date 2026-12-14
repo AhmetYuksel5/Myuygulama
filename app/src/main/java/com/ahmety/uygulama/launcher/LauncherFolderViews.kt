@@ -134,11 +134,8 @@ fun FolderCard(
                                         if (other != null) LauncherStore.swapInFolder(folder.pkg, child.pkg, other)
                                     }
                                 },
-                                onRemove = {
-                                    // Tek öğe kalırsa model klasörü dağıtıyor; kart da boşa açık kalmasın.
-                                    if (folder.children.size <= 2) onClose()
-                                    LauncherStore.remove(child.pkg)
-                                },
+                                // Klasör boşalsa da duruyor (elle kaldırılana dek); kart açık kalıyor.
+                                onRemove = { LauncherStore.remove(child.pkg) },
                             )
                         }
                     }
