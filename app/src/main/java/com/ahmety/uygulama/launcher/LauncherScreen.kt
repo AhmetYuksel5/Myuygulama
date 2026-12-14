@@ -608,8 +608,8 @@ private fun HomePage(
                     labelOf = labelOf,
                     highlighted = hover == item.pkg,
                     onRun = { gesture ->
-                        if (item.isFolder) {
-                            if (gesture == IconGesture.TAP) onOpenFolder(item.pkg)
+                        if (item.isFolder && gesture == IconGesture.TAP) {
+                            onOpenFolder(item.pkg)
                         } else {
                             LauncherPlatform.run(context, item.actionFor(gesture), item.contact)
                         }
@@ -911,8 +911,7 @@ private fun HomeIcon(
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             if (!item.isFolder) AppShortcutMenuItems(item.pkg) { menu = false }
-            // Klasörün hareketi yok; dokunuşu her zaman açmak.
-            if (!item.isFolder) {
+            run {
                 DropdownMenuItem(
                     text = { Text("Düzenle hareketleri") },
                     leadingIcon = { Icon(MerkezIcons.Edit, null) },
@@ -1076,7 +1075,8 @@ private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) 
     var pickerApps by remember { mutableStateOf<List<PickerApp>?>(null) }
     val scope = rememberCoroutineScope()
     MerkezSheet(onDismiss = onDismiss, title = title, edgeToEdge = true) {
-        IconGesture.entries.forEach { g ->
+        // Klasörün tek dokunuşu klasörü açıyor; değiştirilemiyor.
+        IconGesture.entries.filter { !(item.isFolder && it == IconGesture.TAP) }.forEach { g ->
             SettingsNavRow(
                 title = g.label,
                 value = describe(item.actionFor(g), labelOf),

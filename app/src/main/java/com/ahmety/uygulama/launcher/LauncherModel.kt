@@ -101,9 +101,15 @@ data class HomeItem(
     /** Verilen ad varsa o; ad silinince (boş) simge yeniden kendi adına dönsün diye ayrı tutuluyor. */
     fun shownLabel(original: String): String = name.trim().ifBlank { original }
 
-    fun actionFor(gesture: IconGesture): IconAction =
-        if (isFolder) IconAction.None
-        else actions[gesture] ?: if (gesture == IconGesture.TAP) defaultTap() else IconAction.None
+    /**
+     * Klasörün tek dokunuşu hep klasörü açar (ekran ele alıyor), öbür hareketleri
+     * simgedeki gibi atanabiliyor (kullanıcı 2026-12-14: "klasörlere de çift tıklama hakkı").
+     */
+    fun actionFor(gesture: IconGesture): IconAction = when {
+        isFolder && gesture == IconGesture.TAP -> IconAction.None
+        isFolder -> actions[gesture] ?: IconAction.None
+        else -> actions[gesture] ?: if (gesture == IconGesture.TAP) defaultTap() else IconAction.None
+    }
 
     private fun defaultTap(): IconAction = contact?.let { IconAction.WhatsApp(it.number) } ?: IconAction.App(pkg)
 
