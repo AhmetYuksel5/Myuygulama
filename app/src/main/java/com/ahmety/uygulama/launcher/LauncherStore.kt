@@ -17,6 +17,8 @@ data class LauncherState(
     val contactsAsked: Boolean = false,
     /** Çekmecede ve aramada görünmeyen uygulamalar (paket adları). */
     val hidden: Set<String> = emptySet(),
+    /** Ana ekran sayfa sayısı (en az 1); öğeler [HomeItem.page] ile sayfasını taşıyor. */
+    val pages: Int = 1,
 )
 
 /**
@@ -33,6 +35,7 @@ object LauncherStore {
     private const val K_LABELS = "simge_adlari"
     private const val K_CONTACTS = "rehber_soruldu"
     private const val K_HIDDEN = "gizli_uygulamalar"
+    private const val K_PAGES = "sayfa_sayisi"
 
     const val DEFAULT_ICON = 52
     const val DEFAULT_GAP = 8
@@ -50,7 +53,8 @@ object LauncherStore {
         synchronized(this) {
             if (prefs != null) return
             val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            _state.value = LauncherState(
+            // Sayfa sayısı öğelerle düzeltiliyor: kayıt eksik/bozuksa da hiçbir öğe görünmez sayfada kalmasın.
+            _state.value = HomePages.normalize(LauncherState(
                 items = HomeCodec.decode(p.getString(K_ITEMS, null)),
                 widgets = WidgetCodec.decode(p.getString(K_WIDGETS, null)),
                 iconDp = p.getInt(K_ICON, DEFAULT_ICON).coerceIn(ICON_RANGE.first, ICON_RANGE.last),
@@ -58,7 +62,8 @@ object LauncherStore {
                 labels = p.getBoolean(K_LABELS, true),
                 contactsAsked = p.getBoolean(K_CONTACTS, false),
                 hidden = p.getString(K_HIDDEN, null).orEmpty().split('\n').filter { it.isNotBlank() }.toSet(),
-            )
+                pages = runCatching { p.getInt(K_PAGES, 1) }.getOrDefault(1),
+            ))
             prefs = p
         }
     }
@@ -74,20 +79,21 @@ object LauncherStore {
             ?.putBoolean(K_LABELS, s.labels)
             ?.putBoolean(K_CONTACTS, s.contactsAsked)
             ?.putString(K_HIDDEN, s.hidden.sorted().joinToString("\n"))
+            ?.putInt(K_PAGES, s.pages)
             ?.apply()
     }
 
     fun setItems(items: List<HomeItem>) = save { it.copy(items = items.distinctBy(HomeItem::pkg)) }
 
     /** Yeni simge ilk boş yere (yeri boş bırakılınca yerleşim kendisi buluyor). */
-    fun add(pkg: String) = save { s ->
+    fun add(pkg: String, page: Int = 0) = save { s ->
         // Klasörün içindeyse de var sayılıyor: aynı uygulama iki yerde durmasın.
-        if (HomeFolders.contains(s.items, pkg)) s else s.copy(items = s.items + HomeItem(pkg))
+        if (HomeFolders.contains(s.items, pkg)) s else s.copy(items = s.items + HomeItem(pkg, page = HomePages.clamp(page, s.pages)))
     }
 
     /** Kişi kısayolu da ilk boş yere; aynı kişi-numara ikinci kez eklenmiyor. */
-    fun addContact(contact: ContactShortcut) = save { s ->
-        val item = HomeItem.ofContact(contact)
+    fun addContact(contact: ContactShortcut, page: Int = 0) = save { s ->
+        val item = HomeItem.ofContact(contact).copy(page = HomePages.clamp(page, s.pages))
         if (HomeFolders.contains(s.items, item.pkg)) s else s.copy(items = s.items + item)
     }
 
@@ -132,6 +138,15 @@ object LauncherStore {
             widgets = s.widgets.map { w -> widgetSpots[w.id]?.let { w.copy(spot = it) } ?: w },
         )
     }
+
+    fun addPage() = save(HomePages::addPage)
+
+    /** Yalnız boş sayfa kalkıyor; dolu sayfada hiçbir şey değişmiyor. */
+    fun removePage(page: Int) = save { HomePages.removePage(it, page) }
+
+    fun moveToPage(pkg: String, page: Int) = save { HomePages.moveItem(it, pkg, page) }
+
+    fun moveWidgetToPage(id: Int, page: Int) = save { HomePages.moveWidget(it, id, page) }
 
     fun addWidget(widget: HomeWidget) = save { s ->
         if (s.widgets.any { it.id == widget.id }) s else s.copy(widgets = s.widgets + widget)

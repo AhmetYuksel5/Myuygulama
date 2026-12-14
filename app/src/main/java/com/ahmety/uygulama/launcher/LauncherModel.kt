@@ -89,6 +89,8 @@ data class HomeItem(
     val name: String = "",
     /** Klasörün içindekiler (yalnız klasörde dolu); sırası klasördeki sıra. */
     val children: List<HomeItem> = emptyList(),
+    /** Ana ekran sayfası (0 ilk sayfa). Klasörün içindekilerde anlamsız; klasörün sayfası geçerli. */
+    val page: Int = 0,
 ) {
     /** Klasör kendi kimlik önekiyle ayrılıyor: ayrı bir tür açılsaydı bütün kayıt/yerleşim kodu ikiye bölünürdü. */
     val isFolder: Boolean get() = pkg.startsWith(HomeFolders.PREFIX)
@@ -145,6 +147,8 @@ object HomeCodec {
         item.contact?.let { add(CONTACT_KEY + "=" + it.encode()) }
         if (item.name.isNotBlank()) add(NAME_KEY + "=" + escape(item.name))
         if (parent != null) add(PARENT_KEY + "=" + escape(parent))
+        // İlk sayfa yazılmıyor: tek sayfalı kayıt eski sürümle bire bir aynı kalsın.
+        if (parent == null && item.page > 0) add(PAGE_KEY + "=" + item.page)
     }.joinToString("\t")
 
     fun decode(raw: String?): List<HomeItem> {
@@ -188,7 +192,7 @@ object HomeCodec {
         val actions = parts.drop(3).mapNotNull { field ->
             val eq = field.indexOf('=')
             if (eq <= 0) return@mapNotNull null
-            if (field.substring(0, eq) in setOf(CONTACT_KEY, NAME_KEY, PARENT_KEY)) return@mapNotNull null
+            if (field.substring(0, eq) in setOf(CONTACT_KEY, NAME_KEY, PARENT_KEY, PAGE_KEY)) return@mapNotNull null
             val gesture = IconGesture.of(field.substring(0, eq)) ?: return@mapNotNull null
             val text = unescape(field.substring(eq + 1))
             val action = IconAction.decode(text)
@@ -197,12 +201,15 @@ object HomeCodec {
             else if (keeps(gesture, action)) gesture to action else null
         }.toMap()
         fun field(key: String) = parts.drop(3).firstOrNull { it.startsWith("$key=") }?.let { unescape(it.substring(key.length + 1)) }
-        return HomeItem(pkg, spot, actions, contact, name = field(NAME_KEY).orEmpty().trim()) to field(PARENT_KEY)
+        // Okunamayan sayfa numarası öğeyi düşürmüyor, ilk sayfaya koyuyor.
+        val page = field(PAGE_KEY)?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        return HomeItem(pkg, spot, actions, contact, name = field(NAME_KEY).orEmpty().trim(), page = page) to field(PARENT_KEY)
     }
 
     private const val CONTACT_KEY = "k"
     private const val NAME_KEY = "ad"
     private const val PARENT_KEY = "in"
+    private const val PAGE_KEY = "sy"
 
     /** Hiçbiri yalnız dokunmada anlamlı; öbür hareketlerde zaten varsayılan. */
     fun keeps(gesture: IconGesture, action: IconAction): Boolean =

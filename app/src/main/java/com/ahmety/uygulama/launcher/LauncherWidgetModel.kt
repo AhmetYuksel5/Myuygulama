@@ -22,6 +22,8 @@ data class HomeWidget(
     val widthDp: Int,
     val heightDp: Int,
     val provider: String = "",
+    /** Ana ekran sayfası; eski kayıtta sütun yok, ilk sayfa sayılıyor. */
+    val page: Int = 0,
 ) {
     val providerPackage: String get() = provider.substringBefore('/')
 }
@@ -37,6 +39,7 @@ object WidgetCodec {
             w.widthDp.toString(),
             w.heightDp.toString(),
             w.provider.replace('\t', ' ').replace('\n', ' '),
+            w.page.toString(),
         ).joinToString("\t")
     }
 
@@ -50,7 +53,8 @@ object WidgetCodec {
             val right = p.getOrNull(1)?.toIntOrNull()
             val bottom = p.getOrNull(2)?.toIntOrNull()
             val spot = if (right != null && bottom != null) FreePlacement.Spot(right, bottom) else null
-            HomeWidget(id, spot, w, h, p.getOrNull(5)?.trim().orEmpty())
+            val page = p.getOrNull(6)?.trim()?.toIntOrNull()?.coerceAtLeast(0) ?: 0
+            HomeWidget(id, spot, w, h, p.getOrNull(5)?.trim().orEmpty(), page)
         }.distinctBy { it.id }
     }
 }
@@ -197,8 +201,49 @@ object WidgetSizing {
     fun fit(w: Int, h: Int, areaW: Int, areaH: Int): Pair<Int, Int> =
         w.coerceAtMost(areaW.coerceAtLeast(FLOOR)) to h.coerceAtMost(areaH.coerceAtLeast(FLOOR))
 
+    /** Tutamağın merkezi (dp, alanın sol üstünden). */
+    fun handleCenter(frame: Frame, handle: Handle, areaW: Int, areaH: Int): Pair<Int, Int> {
+        val left = areaW - frame.right - frame.w
+        val top = areaH - frame.bottom - frame.h
+        val x = when {
+            handle.left -> left
+            handle.right -> left + frame.w
+            else -> left + frame.w / 2
+        }
+        val y = when {
+            handle.top -> top
+            handle.bottom -> top + frame.h
+            else -> top + frame.h / 2
+        }
+        return x to y
+    }
+
+    /**
+     * Basılan noktaya en yakın kullanılabilir tutamak; [radius] dp'den
+     * uzaksa null. Tutamaklar ayrı ayrı dokunuş almıyor, tek katman bunu
+     * soruyor: küçük widget'ta tutamak kutuları üst üste biniyordu ve
+     * kutu çerçeveyle birlikte kaydığı için parmak altından kaçıyordu.
+     */
+    fun nearestHandle(frame: Frame, limits: Limits, areaW: Int, areaH: Int, x: Float, y: Float, radius: Int = GRAB): Handle? {
+        var best: Handle? = null
+        var bestD = Float.MAX_VALUE
+        Handle.entries.forEach { h ->
+            val horizontal = h.left || h.right
+            val vertical = h.top || h.bottom
+            if ((horizontal && !limits.horizontal) || (vertical && !limits.vertical)) return@forEach
+            val (cx, cy) = handleCenter(frame, h, areaW, areaH)
+            val d = (cx - x) * (cx - x) + (cy - y) * (cy - y)
+            if (d < bestD) {
+                bestD = d
+                best = h
+            }
+        }
+        return best?.takeIf { bestD <= radius.toFloat() * radius }
+    }
+
     /** 4 dp: elle ince ayar yapılabiliyor, yine de kenarlar hizalanıyor. */
     const val SNAP = 4
+    const val GRAB = 28
     const val FLOOR = 40
 }
 

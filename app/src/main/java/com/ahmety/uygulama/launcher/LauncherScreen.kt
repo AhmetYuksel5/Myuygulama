@@ -175,7 +175,7 @@ fun LauncherScreen(homeTick: Int) {
     CompositionLocalProvider(LocalMerkezSnackbar provides snackbar) {
         Box(Modifier.fillMaxSize()) {
             HomePage(
-                items = visible,
+                allItems = visible,
                 state = state,
                 labelOf = labelOfItem,
                 onOpenDrawer = { layer = Layer.DRAWER },
@@ -269,7 +269,7 @@ fun LauncherScreen(homeTick: Int) {
 
 @Composable
 private fun HomePage(
-    items: List<HomeItem>,
+    allItems: List<HomeItem>,
     state: LauncherState,
     labelOf: (HomeItem) -> String,
     onOpenDrawer: () -> Unit,
@@ -278,7 +278,11 @@ private fun HomePage(
     onOpenSettings: () -> Unit,
     onOpenWidgets: () -> Unit,
     onEdit: (String) -> Unit,
+    /** Gösterilen ana ekran sayfası; sayfalar arası kaydırma her sayfa için bunu ayrı çağırıyor. */
+    page: Int = 0,
 ) {
+    // Yerleşim ve çakışma hesabı yalnız bu sayfanın öğeleriyle: öbür sayfadaki simge burada yer tutmasın.
+    val items = remember(allItems, page) { HomePages.itemsOn(allItems, page) }
     val context = LocalContext.current
     var menuAt by remember { mutableStateOf<Offset?>(null) }
     // Boyutlandırılan widget ve parmak oynarken anlık çerçevesi.
@@ -314,7 +318,7 @@ private fun HomePage(
         }
         val cellW = HomeLayout.cellWidth(state.iconDp)
         val cellH = HomeLayout.cellHeight(state.iconDp, state.labels)
-        val widgets = state.widgets
+        val widgets = HomePages.widgetsOn(state.widgets, page)
         val manager = remember { LauncherWidgets.manager(context) }
         // Sağlayıcı bilgisi bir kez okunuyor (sisteme gidip gelme); liste
         // değişince ve her öne gelişte (arada uygulama güncellenmiş olabilir) tazeleniyor.
