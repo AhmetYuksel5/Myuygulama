@@ -144,10 +144,7 @@ class QuickCursorSettings(context: Context) {
      * yeni; ilk sürümde açık kaydedilen değer devreye girmesin diye.
      */
     var systemQuickSwitch: Boolean
-        // Varsayılan açık (kullanıcı 2026-12-15: önceki uygulama kapatılmış WhatsApp'ta ısrar
-        // ediyordu): hangi uygulamanın kapatıldığını yalnız sistem biliyor, paket adıyla açmak
-        // son uygulamalardan atılmış uygulamayı da yeniden açıyor.
-        get() = prefs.getBoolean(KEY_QUICK_SWITCH, true)
+        get() = prefs.getBoolean(KEY_QUICK_SWITCH, false)
         set(value) = prefs.edit().putBoolean(KEY_QUICK_SWITCH, value).apply()
 
     /** İmleç hassasiyeti: parmak hareketinin kaç katı imleç hareketi. */
@@ -189,8 +186,7 @@ class QuickCursorSettings(context: Context) {
         private const val KEY_EDGE_ACTIONS = "edge_actions"
         private const val KEY_EDGE_ON_RELEASE = "edge_on_release"
         private const val KEY_CAROUSEL = "carousel_count"
-        // v3: varsayılan açığa döndü; eski kapalı kayıt yeni varsayılanı ezmesin.
-        private const val KEY_QUICK_SWITCH = "quick_switch_v3"
+        private const val KEY_QUICK_SWITCH = "quick_switch_v2"
         private const val KEY_FIXED_START = "fixed_start"
         private const val KEY_START_HEIGHT = "start_height"
         private const val KEY_START_X = "start_x"

@@ -266,9 +266,7 @@ internal fun switchToLastApp(service: AccessibilityService): Boolean {
     // içinde ayrı açılan pencereler de dahil. Paket adıyla açmak o
     // pencereyi değil uygulamanın ana ekranını getiriyordu.
     val previous = AppHistory.snapshot(service, 2).getOrNull(1)
-    // Ana ekrandayken de sistemin geçişi: sistem kapatılan uygulamayı bilir, biz bilemiyoruz.
-    // Paket adıyla açınca son uygulamalardan atılmış WhatsApp yeniden açılıyordu (kullanıcı 2026-12-14).
-    val ok = if ((target == previous || AppHistory.isAtHome()) && QuickCursorSettings(service).systemQuickSwitch) {
+    val ok = if (target == previous && QuickCursorSettings(service).systemQuickSwitch) {
         quickSwitch(service, target)
     } else {
         launchPackage(service, target)
@@ -299,13 +297,6 @@ internal fun launchPackage(
 ): Boolean {
     val component = service.packageManager.getLaunchIntentForPackage(name)?.component
         ?: return false
-    // Önce başlatıcıların yolu: sistem açık görevi öne getiriyor, ikinci görev açılmıyor
-    // (kullanıcı 2026-12-14: son uygulamalarda aynı uygulama iki kez).
-    val la = service.getSystemService(android.content.pm.LauncherApps::class.java)
-    if (la != null && runCatching {
-            la.startMainActivity(component, android.os.Process.myUserHandle(), null, options)
-        }.isSuccess
-    ) return true
     val intent = Intent(Intent.ACTION_MAIN)
         .addCategory(Intent.CATEGORY_LAUNCHER)
         .setComponent(component)
@@ -331,20 +322,8 @@ private fun quickSwitch(service: AccessibilityService, target: String): Boolean 
     main.postDelayed({
         val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
         // Okunamıyorsa (ekranını gizleyen banka uygulaması) son uygulamalar
-        // ekranı değildir; boşuna yeniden açılmıyor. Yalnız son uygulamalar ekranı
-        // havada kaldıysa hedef açılıyor: sistem başka bir uygulamaya geçtiyse doğrusu o.
-        // Önceden her farklı uygulamada hedef zorla açılıyor, kapatılan WhatsApp'a
-        // gitmekte ısrar ediliyordu (kullanıcı 2026-12-14).
-        if (front != null && front != target) {
-            if (AppHistory.isRecentsHost(service, front)) {
-                launchPackage(service, target)
-            } else {
-                // Listeye sistemin geçtiği uygulama yazılıyor, bir sonraki geçiş doğru yere gitsin.
-                AppHistory.promote(service, front)
-                // Hedef artık kapalı sayılır; liste onu öne çıkarmasın.
-                AppHistory.forget(service, target)
-            }
-        }
+        // ekranı değildir; boşuna yeniden açılmıyor.
+        if (front != null && front != target) launchPackage(service, target)
     }, QUICK_SWITCH_DELAY_MS + QUICK_SWITCH_CHECK_MS)
     return true
 }
