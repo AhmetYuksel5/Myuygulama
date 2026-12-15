@@ -43,6 +43,7 @@ object LauncherStore {
     private const val K_PAGES = "sayfa_sayisi"
     private const val K_CUSTOM = "ozel_simgeler"
     private const val K_CUSTOM_ON = "ozel_simgeler_acik"
+    private const val K_SHORTCUTS_MENU = "menude_kisayollar"
     private const val K_DRAWER_ICON = "cekmece_simge_boyu"
     private const val K_DRAWER_COLUMNS = "cekmece_sutun"
     private const val K_WIDGET_CORNER = "widget_kosesi"
@@ -89,6 +90,7 @@ object LauncherStore {
             ))
             _customIcons.value = CustomIcons.decode(p.getString(K_CUSTOM, null))
             _customIconsOn.value = p.getBoolean(K_CUSTOM_ON, true)
+            _shortcutsInMenu.value = p.getBoolean(K_SHORTCUTS_MENU, false)
             prefs = p
         }
     }
@@ -107,6 +109,15 @@ object LauncherStore {
     }
 
     /** Kapatmak kaydı silmiyor; açınca seçilen simgeler geri geliyor. */
+    // Basılı tutunca uygulamanın kendi kısayol önerileri; varsayılan kapalı (kullanıcı 2026-12-15).
+    private val _shortcutsInMenu = MutableStateFlow(false)
+    val shortcutsInMenu: StateFlow<Boolean> = _shortcutsInMenu.asStateFlow()
+
+    fun setShortcutsInMenu(on: Boolean) {
+        _shortcutsInMenu.value = on
+        prefs?.edit()?.putBoolean(K_SHORTCUTS_MENU, on)?.apply()
+    }
+
     fun setCustomIconsOn(on: Boolean) {
         _customIconsOn.value = on
         prefs?.edit()?.putBoolean(K_CUSTOM_ON, on)?.apply()

@@ -375,6 +375,11 @@ internal fun AppDrawerCards(
                                         menuFor = null
                                         categoryFor = app.pkg
                                     })
+                                    // Kaldırma çekmecede (kullanıcı 2026-12-15), ana sayfada değil.
+                                    DropdownMenuItem(text = { Text("Uygulamayı kaldır") }, onClick = {
+                                        menuFor = null
+                                        LauncherPlatform.uninstall(context, app.pkg)
+                                    })
                                 }
                             }
                         }
@@ -556,6 +561,9 @@ private fun LetterPad(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
+            // Düz tek renk zemin: arkadaki simgeler harflerin arasından görünüp karışıyordu
+            // (kullanıcı 2026-12-15: "arka plan tamamen tek renk gözüksün").
+            .background(Color(0xFF14161A))
             // Boş yere dokunuş alttaki çekmeceye geçmesin; listeyi ya da ızgarayı kapatsın.
             .clickable(interactionSource = none, indication = null, onClick = onEmpty),
     ) {

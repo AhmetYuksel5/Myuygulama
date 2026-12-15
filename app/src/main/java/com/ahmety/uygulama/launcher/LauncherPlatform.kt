@@ -68,7 +68,11 @@ object LauncherPlatform {
         val custom = if ((customOn || pkg.startsWith(PinnedShortcuts.PREFIX)) && !original) customs[pkg] else null
         // Önbellek anahtarı kaynağa göre: aynı uygulamanın asıl ve özel simgesi karışmasın.
         val key = custom?.let { CustomIcons.cacheKey(it) } ?: pkg
+        // Anahtar değişince eski resim değer olarak kalıyordu ve "boşsa yükle" denetimi yeni
+        // resmi hiç yüklemiyordu: simge değiştirilince ekrana ancak yeniden açılışta yansıyordu
+        // (kullanıcı 2026-12-15). Her anahtarda önce önbelleğe bakılıyor, yoksa yükleniyor.
         val icon by produceState(icons.get(key), key) {
+            value = icons.get(key)
             if (value == null) {
                 value = withContext(Dispatchers.IO) {
                     runCatching {

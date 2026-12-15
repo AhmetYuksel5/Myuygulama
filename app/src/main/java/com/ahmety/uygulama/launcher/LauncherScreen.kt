@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
@@ -1317,7 +1318,8 @@ private fun HomePage(
                 SideEffect { nudging = null }
             } else {
                 NudgePad(
-                    modifier = Modifier.align(Alignment.BottomCenter),
+                    // Simge alt yarıdaysa pencere üstte açılıyor: simgenin üstüne denk gelmesin.
+                    modifier = Modifier.align(if (spot.bottom < heightDp / 2) Alignment.TopCenter else Alignment.BottomCenter),
                     onMove = { dx, dy ->
                         // Yer sağ alt köşeye göre: sağa gitmek sağ boşluğu azaltıyor, aşağı alt boşluğu.
                         val now = spots.getOrNull(items.indexOfFirst { it.pkg == nudged }) ?: return@NudgePad
@@ -1367,6 +1369,10 @@ private fun HomeIcon(
     var lifted by remember { mutableStateOf(false) }
     var drag by remember { mutableStateOf(Offset.Zero) }
     var menu by remember { mutableStateOf(false) }
+    // Menü yukarı kaydırmayla mı açıldı: o zaman kısayollar ayardan bağımsız gösteriliyor.
+    var withShortcuts by remember { mutableStateOf(false) }
+    LaunchedEffect(menu) { if (!menu) withShortcuts = false }
+    val shortcutsInMenu by LauncherStore.shortcutsInMenu.collectAsState()
     var renaming by remember { mutableStateOf(false) }
     var changingIcon by remember { mutableStateOf(false) }
     val context = LocalContext.current
@@ -1416,7 +1422,12 @@ private fun HomeIcon(
                     // Uygulamaya yukarı kaydırma atanmamışsa kısayolları gösteriyor (kullanıcı
                     // 2026-12-14: "yukarı kaydırınca kısayolları görmek istiyorum"); menünün
                     // başında kısayollar var.
-                    if (g == IconGesture.UP && item.isApp && item.actionFor(g) == IconAction.None) menu = true else run(g)
+                    if (g == IconGesture.UP && item.isApp && item.actionFor(g) == IconAction.None) {
+                        withShortcuts = true
+                        menu = true
+                    } else {
+                        run(g)
+                    }
                 },
                 onLift = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1459,7 +1470,9 @@ private fun HomeIcon(
     ) {
         IconFace(item, label, iconDp, labels, cellW, highlighted, labelOf)
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            if (item.isApp) AppShortcutMenuItems(item.pkg) { menu = false }
+            // Uygulamanın önerdiği kısayollar basılı tutunca yalnız ayar açıksa; yukarı kaydırınca hep
+            // (kullanıcı 2026-12-15: "saçma sapan öneriler, seçenekli olsun").
+            if (item.isApp && (withShortcuts || shortcutsInMenu)) AppShortcutMenuItems(item.pkg) { menu = false }
             run {
                 DropdownMenuItem(
                     text = { Text("Düzenle hareketleri") },
@@ -1527,16 +1540,8 @@ private fun HomeIcon(
                     Toast.makeText(context, "$label kaldırıldı", Toast.LENGTH_SHORT).show()
                 },
             )
-            if (item.isApp) {
-                DropdownMenuItem(
-                    text = { Text("Uygulamayı kaldır") },
-                    leadingIcon = { Icon(MerkezIcons.Trash, null) },
-                    onClick = {
-                        menu = false
-                        LauncherPlatform.uninstall(context, item.pkg)
-                    },
-                )
-            }
+            // "Uygulamayı kaldır" ana sayfada yok, çekmecenin menüsünde (kullanıcı 2026-12-15:
+            // "onun yeri burası değil"); burada yanlışlıkla basılıp uygulama silinmesin.
         }
         if (changingIcon) {
             ChangeIconSheet(item.pkg, onDismiss = { changingIcon = false })
@@ -1865,15 +1870,32 @@ private fun NudgePad(modifier: Modifier, onMove: (dx: Int, dy: Int) -> Unit, onD
             Icon(icon, null, tint = Color.White, modifier = Modifier.size(28.dp))
         }
     }
+    // Pencere tutamağından sürükleniyor (kullanıcı 2026-12-15: "taşıyacağım simgenin üzerine
+    // denk geldi, göremiyorum").
+    var shift by remember { mutableStateOf(Offset.Zero) }
     Column(
         modifier
-            .padding(bottom = 24.dp)
+            .offset { IntOffset(shift.x.roundToInt(), shift.y.roundToInt()) }
+            .padding(vertical = 24.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(Color(0xE626282D))
-            .padding(12.dp),
+            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        Box(
+            Modifier
+                .size(width = 120.dp, height = 28.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures { change, amount ->
+                        change.consume()
+                        shift += amount
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.5f)))
+        }
         Key(MerkezIcons.ArrowUp, 0, -1)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Key(MerkezIcons.ArrowLeft, -1, 0)

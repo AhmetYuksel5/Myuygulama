@@ -98,6 +98,12 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 checked = state.labels,
                 onCheckedChange = LauncherStore::setLabels,
             )
+            val shortcutsOn by LauncherStore.shortcutsInMenu.collectAsStateWithLifecycle()
+            SettingsSwitchRow(
+                title = "Menüde uygulama kısayolları",
+                checked = shortcutsOn,
+                onCheckedChange = LauncherStore::setShortcutsInMenu,
+            )
             val customOn by LauncherStore.customIconsOn.collectAsStateWithLifecycle()
             SettingsSwitchRow(
                 title = "Özel simgeler",

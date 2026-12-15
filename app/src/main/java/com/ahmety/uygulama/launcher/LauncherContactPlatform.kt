@@ -100,8 +100,21 @@ object ContactLinks {
         val rows = whatsAppRows(context, ids)
         val preferred = if (useHint) hint!!.waPackage.ifBlank { null } else null
         val steps = WhatsAppRoute.plan(rows, number, preferred, installedWhatsApps(context))
-        return steps.any { step -> tryStart(context, intentFor(step)) }
+        return steps.any { step ->
+            // Numarayla açmadan önce sohbet ekranı doğrudan: whatsapp://send WhatsApp'a numarayı
+            // önce arattırıyor, rehberde adı farklı kayıtlı işletme hesaplarında (Ofis Cep /
+            // Yeşil Temizlik Ofis) "aranıyor" diye bekletiyordu (kullanıcı 2026-12-15).
+            // WhatsApp bu ekranı dışarı kapatmışsa açılış hatası verir, sıradaki yol deneniyor.
+            (step is WhatsAppRoute.Step.Scheme && tryStart(context, conversationIntent(step))) ||
+                tryStart(context, intentFor(step))
+        }
     }
+
+    private fun conversationIntent(step: WhatsAppRoute.Step.Scheme): Intent =
+        Intent(Intent.ACTION_MAIN)
+            .setComponent(android.content.ComponentName(step.pkg, "com.whatsapp.Conversation"))
+            .putExtra("jid", step.digits + "@s.whatsapp.net")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     private fun intentFor(step: WhatsAppRoute.Step): Intent = when (step) {
         is WhatsAppRoute.Step.Row -> Intent(Intent.ACTION_VIEW).setDataAndType(
@@ -125,6 +138,8 @@ object ContactLinks {
         val context = LocalContext.current
         val key = c.contactId.toString() + "|" + c.lookupKey
         val photo by produceState(photos.get(key) as? ImageBitmap, key) {
+            // Anahtar değişince eski fotoğraf kalmasın (simgedeki gibi).
+            value = photos.get(key) as? ImageBitmap
             if (value == null && photos.get(key) == null && c.contactId > 0) {
                 val loaded = withContext(Dispatchers.IO) { loadPhoto(context, c) }
                 photos.put(key, loaded ?: NO_PHOTO)
