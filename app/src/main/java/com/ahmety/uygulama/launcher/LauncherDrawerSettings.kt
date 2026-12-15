@@ -33,6 +33,30 @@ internal fun DrawerSettingsSheet(onDismiss: () -> Unit) {
     val railOn by CategoryStore.railOn.collectAsState()
     val manual by CategoryStore.manual.collectAsState()
     var showHidden by remember { mutableStateOf(false) }
+    val customs by CategoryStore.customs.collectAsState()
+    val hiddenCats by CategoryStore.hidden.collectAsState()
+    var adding by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<CustomCategory?>(null) }
+    if (adding) {
+        CategoryNameDialog(
+            onDone = { CategoryStore.addCustom(it); adding = false },
+            onDismiss = { adding = false },
+        )
+    }
+    removing?.let { c ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { androidx.compose.material3.Text("\"${c.name}\" kaldırılsın mı?") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { CategoryStore.removeCustom(c.id); removing = null }) {
+                    androidx.compose.material3.Text("Kaldır")
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { removing = null }) { androidx.compose.material3.Text("Vazgeç") }
+            },
+        )
+    }
     if (showHidden && state.hidden.isEmpty()) showHidden = false
     if (showHidden) HiddenAppsDialog(state.hidden, onDismiss = { showHidden = false })
     MerkezSheet(onDismiss = onDismiss, title = "Çekmece", edgeToEdge = true) {
@@ -65,10 +89,31 @@ internal fun DrawerSettingsSheet(onDismiss: () -> Unit) {
                     checked = railOn,
                     onCheckedChange = CategoryStore::setRail,
                 )
+                // Hazır kategoriler şeritten kaldırılıp geri konabiliyor; elle açılanlar silinebiliyor
+                // (kullanıcı 2026-12-15: "kategori ekle çıkar").
+                AppCategory.entries.filter { it != AppCategory.ALL }.forEach { cat ->
+                    SettingsSwitchRow(
+                        title = cat.title,
+                        checked = cat !in hiddenCats,
+                        onCheckedChange = { on -> CategoryStore.setHidden(cat, !on) },
+                    )
+                }
+                customs.forEach { c ->
+                    SettingsActionRow(
+                        title = c.name,
+                        icon = MerkezIcons.Trash,
+                        onClick = { removing = c },
+                    )
+                }
+                SettingsActionRow(
+                    title = "Kategori ekle",
+                    icon = MerkezIcons.Add,
+                    onClick = { adding = true },
+                )
                 SettingsActionRow(
                     title = "Elle verilen kategorileri sıfırla",
                     icon = MerkezIcons.Refresh,
-                    enabled = manual.isNotEmpty(),
+                    enabled = manual.isNotEmpty() || CategoryStore.customOf.value.isNotEmpty(),
                     onClick = CategoryStore::resetManual,
                 )
             }

@@ -89,9 +89,16 @@ internal object AppHistory {
         if (!isActivity(context, name, window)) return null
         if (isSystemTool(name)) return null
         if (name in keyboards(context)) return null
+        // MyUygulama artık ana ekran da olabiliyor: paketin tamamı ana ekran sayılınca uygulamanın
+        // kendisi listeye hiç girmiyordu (kullanıcı 2026-12-15: "My uygulama son uygulamalarda
+        // gözükmüyor"). Kendi paketimizde yalnız başlatıcı ekranı ana ekran.
+        if (name == context.packageName && window.endsWith("LauncherActivity")) {
+            atHome = true
+            return null
+        }
         // Ana ekran uygulaması (Smart Launcher vb.) sayılmıyor: sayılınca
         // geçiş, bulunduğun uygulamayla ana ekran arasında gidip geliyordu.
-        if (name in launchers(context)) {
+        if (name != context.packageName && name in launchers(context)) {
             atHome = true
             return null
         }
@@ -173,7 +180,8 @@ internal object AppHistory {
     /** Son uygulamalar ekranını çizen paket mi (sistem arayüzü ya da ana ekran uygulaması). */
     @Synchronized
     fun isRecentsHost(context: Context, pkg: String): Boolean =
-        pkg == "com.android.systemui" || pkg in launchers(context)
+        // Kendi paketimiz hariç: sistemin geçtiği uygulama MyUygulama olabilir.
+        pkg == "com.android.systemui" || (pkg != context.packageName && pkg in launchers(context))
 
     /** Ana ekranda mıyız (son öne gelen pencere ana ekran uygulamasıydı). */
     fun isAtHome(): Boolean = atHome

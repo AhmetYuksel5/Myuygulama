@@ -154,7 +154,6 @@ class ShortcutStore(context: Context) {
             "clipboard" to "Pano",
             "ask_screen" to "Ekrana sor",
             "screen_agent" to "Ekran ajanı",
-            "numbers" to "Numaralar",
             "notifications" to "Bildirimler",
             "quick_settings" to "Hızlı ayarlar",
             "recents" to "Son uygulamalar",
@@ -219,11 +218,6 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
         // Kısayol paneli kapandıktan sonra açılsın ki odak alttaki uygulamadan alınabilsin.
         android.os.Handler(android.os.Looper.getMainLooper())
             .postDelayed({ ClipboardPanel.open(service) }, 220L)
-        true
-    } else if (item.value == "numbers") {
-        // Panel kapandıktan sonra okunuyor; panelin kendi yazıları karışmasın.
-        android.os.Handler(android.os.Looper.getMainLooper())
-            .postDelayed({ ScreenNumbers.open(service) }, 250L)
         true
     } else if (item.value == "ask_screen") {
         // Panel az önce kapandı; hemen okunursa ekranda hâlâ panelin

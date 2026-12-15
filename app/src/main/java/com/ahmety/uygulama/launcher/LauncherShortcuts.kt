@@ -34,7 +34,7 @@ object LauncherShortcutModel {
         all.filter { it.label.isNotBlank() }.distinctBy { it.id }.sortedBy { it.rank }.take(MAX)
 }
 
-private class LoadedShortcut(val info: ShortcutInfo, val label: String, val icon: ImageBitmap?)
+internal class LoadedShortcut(val info: ShortcutInfo, val label: String, val icon: ImageBitmap?)
 
 /** Kısayolları yalnız varsayılan ana ekran okuyabiliyor; yetki sorusu bu yüzden tek yerde. */
 private fun launcherApps(context: Context) = context.getSystemService(LauncherApps::class.java)
@@ -109,4 +109,40 @@ internal fun openHomeSettings(context: Context) {
         }.isSuccess
         if (ok) return
     }
+}
+
+/**
+ * Kısayolu olan bütün uygulamalar, ad sırasıyla ("Ekle › Kısayol" listesi).
+ * Yetki yoksa (varsayılan ana ekran değiliz) boş.
+ */
+internal fun allShortcuts(context: Context, apps: List<LauncherApp>): List<Pair<LauncherApp, List<LoadedShortcut>>> {
+    if (!hasHostPermission(context)) return emptyList()
+    return apps.sortedBy { it.label.lowercase() }.mapNotNull { app ->
+        loadShortcuts(context, app.pkg).takeIf { it.isNotEmpty() }?.let { app to it }
+    }
+}
+
+/**
+ * Kısayolu ana sayfaya sabitler: sistem kaydına (uygulama kısayolu silse de
+ * çalışsın diye) ve ana sayfaya [page] sayfasında. Sabitleme listesi
+ * uygulama başına tek parça: eskilerin üstüne yazmasın diye önce okunuyor.
+ */
+internal fun pinToHome(context: Context, s: LoadedShortcut, page: Int): Boolean {
+    val la = launcherApps(context) ?: return false
+    val pkg = s.info.`package`
+    val pinned = runCatching {
+        la.getShortcuts(
+            LauncherApps.ShortcutQuery().setPackage(pkg).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED),
+            Process.myUserHandle(),
+        )
+    }.getOrNull().orEmpty().map { it.id }
+    runCatching { la.pinShortcuts(pkg, (pinned + s.info.id).distinct(), Process.myUserHandle()) }
+    val id = PinnedShortcuts.itemId(pkg, s.info.id)
+    val bitmap = runCatching {
+        la.getShortcutIconDrawable(s.info, context.resources.displayMetrics.densityDpi)
+            ?.toBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888)
+    }.getOrNull()
+    bitmap?.let { LauncherIconFiles.saveBitmap(context, id, it) }?.let { LauncherStore.setCustomIcon(id, it) }
+    LauncherStore.addShortcut(id, s.label, page)
+    return true
 }

@@ -40,7 +40,8 @@ object AfterCall {
     private const val KEY_LIVE_NUMBER = "gorusme_numarasi"
 
     /** Seçilebilen süreler, saniye; 0 = kapanmasın. */
-    val DURATIONS = listOf(3, 5, 10, 0)
+    // 0 = elle kapanır (kullanıcı 2026-12-15: "3 5 saniye ve elle kapat").
+    val DURATIONS = listOf(3, 5, 0)
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
@@ -50,7 +51,8 @@ object AfterCall {
 
     fun isEnabled(context: Context) = prefs(context).getBoolean(KEY_ON, true)
     fun setEnabled(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_ON, on).apply()
-    fun seconds(context: Context) = prefs(context).getInt(KEY_SECONDS, 5)
+    // Kalkan 10 sn seçeneğini seçmiş olan 5'e düşüyor; ayarda seçili görünmeyen değer kalmasın.
+    fun seconds(context: Context) = prefs(context).getInt(KEY_SECONDS, 5).let { if (it in DURATIONS) it else 5 }
     fun setSeconds(context: Context, value: Int) = prefs(context).edit().putInt(KEY_SECONDS, value).apply()
 
     /** Kart ekranın altında mı (kullanıcı 2026-12-11: "üstte ya da altta seçilebilsin"). */
@@ -216,7 +218,7 @@ object AfterCall {
             },
         )
 
-        // Kalan süre görünsün; "Kapanmasın" seçiliyse çubuk yok.
+        // Kalan süre görünsün; "Elle kapat" seçiliyse çubuk yok.
         val seconds = seconds(context)
         if (seconds > 0) {
             val countdown = OverlayStyle.countdownBar(service, p, seconds * 1_000L) {

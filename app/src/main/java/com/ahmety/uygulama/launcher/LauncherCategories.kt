@@ -147,3 +147,41 @@ object AppCategories {
             line.substring(0, i) to cat
         }.toMap()
 }
+
+/** Kullanıcının açtığı kategori (kullanıcı 2026-12-15: "kategori ekle çıkar mümkün olmalı"). */
+data class CustomCategory(val id: String, val name: String)
+
+/**
+ * Elle açılan kategorilerin kaydı. Hazır kategoriler sabit (enum); elle
+ * açılanlar ayrı listede, uygulamanın ona atanması da ayrı haritada. Elle
+ * kategoriye atanan uygulama hazır kategorisinden çıkıyor, Tümü'de kalıyor.
+ */
+object CustomCategories {
+    const val KEY_PREFIX = "c:"
+
+    /** Satır başına "kimlik<TAB>ad"; adında sekme/satır sonu olmuyor (girişte temizleniyor). */
+    fun encode(list: List<CustomCategory>): String = list.joinToString("\n") { it.id + "\t" + it.name }
+
+    fun decode(text: String?): List<CustomCategory> = text.orEmpty().split('\n').mapNotNull { line ->
+        val i = line.indexOf('\t')
+        if (i <= 0 || i == line.length - 1) null else CustomCategory(line.substring(0, i), line.substring(i + 1))
+    }.distinctBy { it.id }
+
+    fun encodeMap(map: Map<String, String>): String = map.entries.sortedBy { it.key }.joinToString("\n") { it.key + "=" + it.value }
+
+    fun decodeMap(text: String?): Map<String, String> = text.orEmpty().split('\n').mapNotNull { line ->
+        val i = line.indexOf('=')
+        if (i <= 0 || i == line.length - 1) null else line.substring(0, i) to line.substring(i + 1)
+    }.toMap()
+
+    /** En büyük numaranın bir fazlası: silinen kategorinin kimliği yeniye geçip eski atamaları almasın. */
+    fun newId(list: List<CustomCategory>): String =
+        "o" + ((list.mapNotNull { it.id.removePrefix("o").toIntOrNull() }.maxOrNull() ?: 0) + 1)
+
+    fun cleanName(raw: String): String = raw.replace(Regex("[\\t\\n\\r]"), " ").trim().take(30)
+
+    /** Şeridin sırası: Tümü, gizlenmemiş dolu hazır kategoriler, sonra elle açılanlar (boş da olsa). */
+    fun railKeys(builtinPresent: Collection<AppCategory>, hidden: Set<AppCategory>, customs: List<CustomCategory>): List<String> =
+        AppCategories.nonEmpty(builtinPresent).filter { it == AppCategory.ALL || it !in hidden }.map { it.name } +
+            customs.map { KEY_PREFIX + it.id }
+}

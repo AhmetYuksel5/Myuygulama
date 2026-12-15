@@ -27,17 +27,11 @@ import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.feature.gestures.AfterCall
 import com.ahmety.uygulama.feature.gestures.CallButtons
 import com.ahmety.uygulama.feature.gestures.NotificationFilterStore
-import com.ahmety.uygulama.feature.gestures.Shortcut
-import com.ahmety.uygulama.feature.gestures.ShortcutKind
-import com.ahmety.uygulama.feature.gestures.ShortcutStore
 import com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar
-
-/** Kısayol çubuğunda "Numaralar" kısayolunun saklanan adı. */
-private const val NUMBERS_KEY = "numbers"
 
 /**
  * Aramayla ilgili her şey tek sayfada: görüşme sonu kartı, gelen aramada
- * alttaki düğmeler ve "Numaralar" kısayolu.
+ * alttaki düğmeler. "Numaralar" kısayolu kalktı (kullanıcı 2026-12-15: "işlevsiz").
  *
  * Gelen arama düğmeleri üç ayrı izne dayanıyor ve biri eksikken sessizce
  * çalışmıyordu; bu yüzden anahtar açıkken üç izin her zaman satır satır
@@ -59,17 +53,12 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     var phoneState by remember { mutableStateOf(granted(Manifest.permission.READ_PHONE_STATE)) }
     var answerCalls by remember { mutableStateOf(CallButtons.canControlCalls(context)) }
     var listenerOn by remember { mutableStateOf(NotificationFilterStore.isEnabled(context)) }
-    val store = remember { ShortcutStore(context) }
-    var numbersAdded by remember {
-        mutableStateOf(store.items.any { it.kind == ShortcutKind.SYSTEM && it.value == NUMBERS_KEY })
-    }
 
     fun refresh() {
         hasPerms = AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)
         phoneState = granted(Manifest.permission.READ_PHONE_STATE)
         answerCalls = CallButtons.canControlCalls(context)
         listenerOn = NotificationFilterStore.isEnabled(context)
-        numbersAdded = store.items.any { it.kind == ShortcutKind.SYSTEM && it.value == NUMBERS_KEY }
     }
 
     // Telefon izni iki özelliğin ortak izni; hangisinden verilirse verilsin
@@ -122,7 +111,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     afterSeconds = it
                     AfterCall.setSeconds(context, it)
                 },
-                label = { if (it == 0) "Kapanmasın" else "$it sn" },
+                label = { if (it == 0) "Elle kapat" else "$it sn" },
                 enabled = afterCall,
                 dependent = true,
             )
@@ -203,30 +192,5 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
             }
         }
 
-        settingsGroup(key = "shortcut", title = "Kısayol") {
-            SettingsSwitchRow(
-                title = "Numaralar kısayolu",
-                checked = numbersAdded,
-                onCheckedChange = { on ->
-                    // Açmak çubuğun sonuna ekler, kapatmak her kopyasını kaldırır;
-                    // eskiden yalnız eklenebiliyordu, kaldırmak Kısayol çubuğundan
-                    // aranıp bulunmayı gerektiriyordu.
-                    if (on) {
-                        if (!numbersAdded) {
-                            store.add(Shortcut(ShortcutKind.SYSTEM, NUMBERS_KEY, "Numaralar"))
-                        }
-                    } else {
-                        store.items = store.items.filterNot {
-                            it.kind == ShortcutKind.SYSTEM && it.value == NUMBERS_KEY
-                        }
-                    }
-                    numbersAdded = on
-                },
-                info = InfoSpec(
-                    title = "Numaralar kısayolu",
-                    text = "Ekrandaki telefon numaralarını listeler: telefondan ara ya da WhatsApp'tan yaz.",
-                ),
-            )
-        }
     }
 }

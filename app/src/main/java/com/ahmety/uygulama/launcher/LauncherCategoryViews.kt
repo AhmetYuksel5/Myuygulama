@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -48,6 +50,10 @@ object CategoryStore {
     private const val K_MANUAL = "elle"
     private const val K_SELECTED = "secili"
     private const val K_RAIL = "serit"
+    private const val K_CUSTOM = "ozel"
+    private const val K_CUSTOM_OF = "ozel_atama"
+    private const val K_HIDDEN = "gizli"
+    private const val K_SELECTED_CUSTOM = "secili_ozel"
 
     private var prefs: SharedPreferences? = null
     private val _manual = MutableStateFlow<Map<String, AppCategory>>(emptyMap())
@@ -57,6 +63,17 @@ object CategoryStore {
     // Çekmecenin altındaki kategori şeridi; çekmece menüsünden kapatılabiliyor.
     private val _railOn = MutableStateFlow(true)
     val railOn: StateFlow<Boolean> = _railOn
+    private val _customs = MutableStateFlow<List<CustomCategory>>(emptyList())
+    val customs: StateFlow<List<CustomCategory>> = _customs
+    // Paket → elle açılan kategorinin kimliği.
+    private val _customOf = MutableStateFlow<Map<String, String>>(emptyMap())
+    val customOf: StateFlow<Map<String, String>> = _customOf
+    // Şeritten kaldırılan hazır kategoriler; uygulamaları Tümü'de kalıyor.
+    private val _hidden = MutableStateFlow<Set<AppCategory>>(emptySet())
+    val hidden: StateFlow<Set<AppCategory>> = _hidden
+    // Seçili elle açılmış kategori; null ise [selected] geçerli.
+    private val _selectedCustom = MutableStateFlow<String?>(null)
+    val selectedCustom: StateFlow<String?> = _selectedCustom
 
     fun load(context: Context) {
         if (prefs != null) return
@@ -64,12 +81,56 @@ object CategoryStore {
         _manual.value = AppCategories.decode(p.getString(K_MANUAL, null))
         _selected.value = AppCategory.entries.firstOrNull { it.name == p.getString(K_SELECTED, null) } ?: AppCategory.ALL
         _railOn.value = p.getBoolean(K_RAIL, true)
+        _customs.value = CustomCategories.decode(p.getString(K_CUSTOM, null))
+        _customOf.value = CustomCategories.decodeMap(p.getString(K_CUSTOM_OF, null))
+        _hidden.value = p.getString(K_HIDDEN, null).orEmpty().split(',')
+            .mapNotNull { n -> AppCategory.entries.firstOrNull { it.name == n && it != AppCategory.ALL } }.toSet()
+        _selectedCustom.value = p.getString(K_SELECTED_CUSTOM, null)?.takeIf { id -> _customs.value.any { it.id == id } }
         prefs = p
     }
 
     fun select(category: AppCategory) {
         _selected.value = category
-        prefs?.edit()?.putString(K_SELECTED, category.name)?.apply()
+        _selectedCustom.value = null
+        prefs?.edit()?.putString(K_SELECTED, category.name)?.remove(K_SELECTED_CUSTOM)?.apply()
+    }
+
+    fun selectCustom(id: String) {
+        _selectedCustom.value = id
+        prefs?.edit()?.putString(K_SELECTED_CUSTOM, id)?.apply()
+    }
+
+    /** Yeni kategori; kimliğini döndürüyor (yeni kategoriye hemen uygulama atanabilsin). */
+    fun addCustom(name: String): String? {
+        val clean = CustomCategories.cleanName(name)
+        if (clean.isEmpty()) return null
+        val id = CustomCategories.newId(_customs.value)
+        _customs.value = _customs.value + CustomCategory(id, clean)
+        prefs?.edit()?.putString(K_CUSTOM, CustomCategories.encode(_customs.value))?.apply()
+        return id
+    }
+
+    /** Kategori gidiyor; uygulamaları kendi hazır kategorilerine dönüyor. */
+    fun removeCustom(id: String) {
+        _customs.value = _customs.value.filterNot { it.id == id }
+        _customOf.value = _customOf.value.filterValues { it != id }
+        if (_selectedCustom.value == id) _selectedCustom.value = null
+        prefs?.edit()
+            ?.putString(K_CUSTOM, CustomCategories.encode(_customs.value))
+            ?.putString(K_CUSTOM_OF, CustomCategories.encodeMap(_customOf.value))
+            ?.apply()
+    }
+
+    fun assignCustom(pkg: String, id: String) {
+        _customOf.value = _customOf.value + (pkg to id)
+        prefs?.edit()?.putString(K_CUSTOM_OF, CustomCategories.encodeMap(_customOf.value))?.apply()
+    }
+
+    fun setHidden(category: AppCategory, hide: Boolean) {
+        if (category == AppCategory.ALL) return
+        _hidden.value = if (hide) _hidden.value + category else _hidden.value - category
+        if (hide && _selected.value == category && _selectedCustom.value == null) select(AppCategory.ALL)
+        prefs?.edit()?.putString(K_HIDDEN, _hidden.value.joinToString(",") { it.name })?.apply()
     }
 
     fun setRail(on: Boolean) {
@@ -82,12 +143,18 @@ object CategoryStore {
     /** Elle verilen kategoriler unutuluyor; uygulamalar kendi türlerine döner. */
     fun resetManual() {
         _manual.value = emptyMap()
-        prefs?.edit()?.remove(K_MANUAL)?.apply()
+        _customOf.value = emptyMap()
+        prefs?.edit()?.remove(K_MANUAL)?.remove(K_CUSTOM_OF)?.apply()
     }
 
     fun assign(pkg: String, category: AppCategory) {
         _manual.value = _manual.value + (pkg to category)
-        prefs?.edit()?.putString(K_MANUAL, AppCategories.encode(_manual.value))?.apply()
+        // Hazır kategoriye alınan uygulama elle açılan kategoriden çıkıyor.
+        _customOf.value = _customOf.value - pkg
+        prefs?.edit()
+            ?.putString(K_MANUAL, AppCategories.encode(_manual.value))
+            ?.putString(K_CUSTOM_OF, CustomCategories.encodeMap(_customOf.value))
+            ?.apply()
     }
 }
 
@@ -125,45 +192,119 @@ internal fun rememberAppCategories(apps: List<LauncherApp>?): Map<String, AppCat
     return apps.orEmpty().associate { it.pkg to AppCategories.categorize(it.pkg, traits[it.pkg] ?: AppTraits(), manual) }
 }
 
+/** Şeritteki bir kategori: hazır olanın simgesi var, elle açılanın baş harfi çiziliyor. */
+internal data class RailEntry(val key: String, val title: String, val icon: ImageVector?)
+
+internal fun railEntry(key: String, customs: List<CustomCategory>): RailEntry? =
+    if (key.startsWith(CustomCategories.KEY_PREFIX)) {
+        customs.firstOrNull { CustomCategories.KEY_PREFIX + it.id == key }?.let { RailEntry(key, it.name, null) }
+    } else {
+        AppCategory.entries.firstOrNull { it.name == key }?.let { RailEntry(key, it.title, it.icon()) }
+    }
+
 /** Çekmecenin altındaki şerit: yalnız simge; seçilenin altında kısa çizgi. */
 @Composable
-internal fun CategoryRail(categories: List<AppCategory>, selected: AppCategory, onSelect: (AppCategory) -> Unit) {
+internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: (RailEntry) -> Unit) {
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        categories.forEach { cat ->
+        entries.forEach { e ->
+            val on = e.key == selected
             Column(
-                Modifier.clip(RoundedCornerShape(12.dp)).clickable { onSelect(cat) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.clip(RoundedCornerShape(12.dp)).clickable { onSelect(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Icon(cat.icon(), contentDescription = cat.title, tint = if (cat == selected) Vurgu else SolukYazi, modifier = Modifier.size(24.dp))
+                if (e.icon != null) {
+                    Icon(e.icon, contentDescription = e.title, tint = if (on) Vurgu else SolukYazi, modifier = Modifier.size(24.dp))
+                } else {
+                    Box(
+                        Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(if (on) Vurgu else SolukYazi),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            e.title.take(1).uppercase(),
+                            fontSize = 13.sp,
+                            color = androidx.compose.ui.graphics.Color.Black,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(5.dp))
                 Box(
                     Modifier.width(16.dp).height(2.dp).clip(RoundedCornerShape(1.dp))
-                        .background(if (cat == selected) Vurgu else androidx.compose.ui.graphics.Color.Transparent),
+                        .background(if (on) Vurgu else androidx.compose.ui.graphics.Color.Transparent),
                 )
             }
         }
     }
 }
 
+/** Kategori adı sorulan küçük pencere. */
+@Composable
+internal fun CategoryNameDialog(onDone: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Yeni kategori") },
+        text = {
+            androidx.compose.material3.OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(30) },
+                singleLine = true,
+                placeholder = { Text("Ad") },
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onDone(name) }, enabled = name.isNotBlank()) { Text("Ekle") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+    )
+}
+
 /** Kategori seçme penceresi; Tümü bir kategori değil, listede yok. */
 @Composable
-internal fun CategoryPickerDialog(current: AppCategory?, onPick: (AppCategory) -> Unit, onDismiss: () -> Unit) {
+internal fun CategoryPickerDialog(
+    current: AppCategory?,
+    onPick: (AppCategory) -> Unit,
+    onDismiss: () -> Unit,
+    customs: List<CustomCategory> = emptyList(),
+    currentCustom: String? = null,
+    onPickCustom: (String) -> Unit = {},
+    onNew: () -> Unit = {},
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Kategori") },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                customs.forEach { c ->
+                    val on = c.id == currentCustom
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPickCustom(c.id) }.padding(vertical = 10.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(MerkezIcons.Bookmark, contentDescription = null, tint = if (on) Vurgu else SolukYazi, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Text(c.name, fontSize = 16.sp, color = if (on) Vurgu else androidx.compose.ui.graphics.Color.Unspecified)
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onNew() }.padding(vertical = 10.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(MerkezIcons.Add, contentDescription = null, tint = Vurgu, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Text("Yeni kategori", fontSize = 16.sp, color = Vurgu)
+                }
                 AppCategory.entries.filter { it != AppCategory.ALL }.forEach { cat ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(cat) }.padding(vertical = 10.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(cat.icon(), contentDescription = null, tint = if (cat == current) Vurgu else SolukYazi, modifier = Modifier.size(22.dp))
+                        Icon(cat.icon(), contentDescription = null, tint = if (cat == current && currentCustom == null) Vurgu else SolukYazi, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(14.dp))
-                        Text(cat.title, fontSize = 16.sp, color = if (cat == current) Vurgu else androidx.compose.ui.graphics.Color.Unspecified)
+                        Text(cat.title, fontSize = 16.sp, color = if (cat == current && currentCustom == null) Vurgu else androidx.compose.ui.graphics.Color.Unspecified)
                     }
                 }
             }

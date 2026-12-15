@@ -204,9 +204,13 @@ fun WordCard(
                                         Modifier
                                     },
                                 )
+                                // Açık yüzde kelimenin üstü sıkı (kullanıcı 2026-12-15: "Languish'in
+                                // hemen üzerindeki boşluğu kaldır").
                                 .padding(
-                                    horizontal = MerkezSpacing.gutter,
-                                    vertical = if (revealed) MerkezSpacing.sm else MerkezSpacing.md,
+                                    start = MerkezSpacing.gutter,
+                                    end = MerkezSpacing.gutter,
+                                    top = if (revealed) MerkezSpacing.xxs else MerkezSpacing.md,
+                                    bottom = if (revealed) MerkezSpacing.sm else MerkezSpacing.md,
                                 ),
                         ) {
                             if (revealed) {

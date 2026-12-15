@@ -120,7 +120,8 @@ internal fun VocabDeck(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(horizontal = MerkezSpacing.sm, vertical = MerkezSpacing.xxs),
+                // Üstte boşluk yok: kart başlığın hemen altından başlıyor (kullanıcı 2026-12-15).
+                .padding(start = MerkezSpacing.sm, end = MerkezSpacing.sm, bottom = MerkezSpacing.xxs),
         ) {
             if (state.deck.size > 1) BackSlab()
             SwipeableCard(
@@ -214,7 +215,8 @@ private fun DecisionBar(enabled: Boolean, compact: Boolean, onDecide: (SwipeDire
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = MerkezSpacing.sm, vertical = MerkezSpacing.xxs),
+            // Altta boşluk yok: düğmeler ekranın dibine kadar (kullanıcı 2026-12-15).
+            .padding(start = MerkezSpacing.sm, end = MerkezSpacing.sm, top = MerkezSpacing.xxs),
         horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
     ) {
         val buttonModifier = Modifier

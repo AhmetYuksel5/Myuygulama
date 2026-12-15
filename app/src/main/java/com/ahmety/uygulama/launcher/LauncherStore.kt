@@ -145,8 +145,8 @@ object LauncherStore {
     }
 
     /** Sabitlenen kısayol açık sayfaya değil ilk sayfanın ilk boş yerine; aynısı ikinci kez eklenmiyor. */
-    fun addShortcut(id: String, label: String) = save { s ->
-        if (HomeFolders.contains(s.items, id)) s else s.copy(items = s.items + HomeItem(id, name = label))
+    fun addShortcut(id: String, label: String, page: Int = 0) = save { s ->
+        if (HomeFolders.contains(s.items, id)) s else s.copy(items = s.items + HomeItem(id, name = label, page = HomePages.clamp(page, s.pages)))
     }
 
     fun remove(pkg: String) = save { s -> s.copy(items = HomeFolders.remove(s.items, pkg)) }

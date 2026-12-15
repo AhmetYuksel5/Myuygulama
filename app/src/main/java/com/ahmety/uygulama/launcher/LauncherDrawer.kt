@@ -151,7 +151,7 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
     // Kutu arka planı yok, simge doğrudan duvar kâğıdında; kırpma yalnız basınca çıkan dalga köşeli taşmasın diye.
     Column(
         Modifier
-            .padding(3.dp)
+            .padding(horizontal = 2.dp, vertical = 1.dp)
             .clip(RoundedCornerShape(16.dp))
             .then(if (selected) Modifier.border(2.dp, Vurgu, RoundedCornerShape(16.dp)) else Modifier)
             .combinedClickable(
@@ -163,7 +163,8 @@ private fun AppCard(app: LauncherApp, onOpen: () -> Unit, onLong: (() -> Unit)?,
                     }
                 },
             )
-            .padding(top = 10.dp, bottom = 8.dp, start = 4.dp, end = 4.dp),
+            // Simgeler arası sık (kullanıcı 2026-12-15: "arasını kısalt").
+            .padding(top = 6.dp, bottom = 4.dp, start = 2.dp, end = 2.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         DrawerIcon(app.pkg, iconDp)
@@ -253,20 +254,41 @@ internal fun AppDrawerCards(
     val selectedCategory by CategoryStore.selected.collectAsState()
     var categoryFor by remember { mutableStateOf<String?>(null) }
     val railOn by CategoryStore.railOn.collectAsState()
-    val railCategories = remember(categories, railOn) { if (railOn) AppCategories.nonEmpty(categories.values) else emptyList() }
+    val customs by CategoryStore.customs.collectAsState()
+    val customOf by CategoryStore.customOf.collectAsState()
+    val hiddenCats by CategoryStore.hidden.collectAsState()
+    val selectedCustom by CategoryStore.selectedCustom.collectAsState()
+    // Elle kategoriye alınan uygulama hazır kategorisinde sayılmıyor.
+    val railCategories = remember(categories, railOn, customs, customOf, hiddenCats) {
+        if (!railOn) {
+            emptyList()
+        } else {
+            val builtin = categories.filterKeys { it !in customOf }.values
+            CustomCategories.railKeys(builtin, hiddenCats, customs).mapNotNull { railEntry(it, customs) }
+        }
+    }
+    var newCategoryFor by remember { mutableStateOf<String?>(null) }
+    var askNewCategory by remember { mutableStateOf(false) }
     // Kaydedilen kategori boşaldıysa (uygulama kaldırıldı) Tümü'ne düşülsün, boş ekran kalmasın.
-    val category = if (selectedCategory in railCategories) selectedCategory else AppCategory.ALL
+    val selectedKey = selectedCustom?.let { CustomCategories.KEY_PREFIX + it } ?: selectedCategory.name
+    val categoryKey = if (railCategories.any { it.key == selectedKey }) selectedKey else AppCategory.ALL.name
+    val category = AppCategory.entries.firstOrNull { it.name == categoryKey }
+    val categoryTitle = railCategories.firstOrNull { it.key == categoryKey }?.title.orEmpty()
     // Boş yere basılı tutunca açılan menü (kullanıcı 2026-12-14: "sağ tuşa basmış gibi").
     var drawerMenuAt by remember { mutableStateOf<Offset?>(null) }
     var drawerSettings by remember { mutableStateOf(false) }
     if (drawerSettings) DrawerSettingsSheet(onDismiss = { drawerSettings = false })
-    val sections = remember(apps, query, category, categories) {
+    val sections = remember(apps, query, categoryKey, categories, customOf) {
         val all = apps.orEmpty()
         when {
             query.isNotBlank() -> listOf("" to LauncherSearch.rank(all, query) { it.label })
             category == AppCategory.ALL -> AppIndex.sections(all) { it.label }
             // Kategoride harf başlığı yok: liste zaten kısa, başlıklar yalnız yer kaplıyor.
-            else -> listOf("" to all.filter { categories[it.pkg] == category }.sortedBy { it.label.lowercase() })
+            category == null -> {
+                val id = categoryKey.removePrefix(CustomCategories.KEY_PREFIX)
+                listOf("" to all.filter { customOf[it.pkg] == id }.sortedBy { it.label.lowercase() })
+            }
+            else -> listOf("" to all.filter { categories[it.pkg] == category && it.pkg !in customOf }.sortedBy { it.label.lowercase() })
         }
     }
     // Her harfin ızgaradaki başlık sırası: harf çubuğu oraya atlıyor.
@@ -284,10 +306,9 @@ internal fun AppDrawerCards(
     // Zemin şeffaf: arkada siyah perde değil, pencere bulanıklığı var (ArkaBulaniklik); yazı gölgesi okunurluğu taşıyor.
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
             if (query.isBlank() && category != AppCategory.ALL) {
                 Text(
-                    category.title,
+                    categoryTitle,
                     color = Yazi,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -381,12 +402,46 @@ internal fun AppDrawerCards(
                                     },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Kategori ekle") },
+                                leadingIcon = { Icon(MerkezIcons.Add, null) },
+                                onClick = {
+                                    drawerMenuAt = null
+                                    askNewCategory = true
+                                },
+                            )
+                            // Seçili elle açılmış kategori buradan da kaldırılabiliyor.
+                            if (category == null) {
+                                DropdownMenuItem(
+                                    text = { Text("\"$categoryTitle\" kategorisini kaldır") },
+                                    leadingIcon = { Icon(MerkezIcons.Trash, null) },
+                                    onClick = {
+                                        drawerMenuAt = null
+                                        CategoryStore.removeCustom(categoryKey.removePrefix(CustomCategories.KEY_PREFIX))
+                                    },
+                                )
+                            } else if (category != AppCategory.ALL) {
+                                DropdownMenuItem(
+                                    text = { Text("\"$categoryTitle\" şeritten kaldır") },
+                                    leadingIcon = { Icon(MerkezIcons.EyeOff, null) },
+                                    onClick = {
+                                        drawerMenuAt = null
+                                        CategoryStore.setHidden(category, true)
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (query.isBlank() && railCategories.size > 2) {
-                CategoryRail(railCategories, category) { CategoryStore.select(it) }
+            if (query.isBlank() && railCategories.size >= 2) {
+                CategoryRail(railCategories, categoryKey) { e ->
+                    if (e.key.startsWith(CustomCategories.KEY_PREFIX)) {
+                        CategoryStore.selectCustom(e.key.removePrefix(CustomCategories.KEY_PREFIX))
+                    } else {
+                        AppCategory.entries.firstOrNull { it.name == e.key }?.let { CategoryStore.select(it) }
+                    }
+                }
             }
             if (onAddMany != null && chosen.isNotEmpty()) {
                 Button(
@@ -394,12 +449,39 @@ internal fun AppDrawerCards(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 ) { Text("Ekle (${chosen.size})") }
             }
+            // Arama altta, başparmağın yanında (kullanıcı 2026-12-15); klavye açılınca üstüne çıkıyor.
+            SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
         }
         categoryFor?.let { pkg ->
             CategoryPickerDialog(
                 current = categories[pkg],
                 onPick = { CategoryStore.assign(pkg, it); categoryFor = null },
                 onDismiss = { categoryFor = null },
+                customs = customs,
+                currentCustom = customOf[pkg],
+                onPickCustom = { CategoryStore.assignCustom(pkg, it); categoryFor = null },
+                onNew = {
+                    newCategoryFor = pkg
+                    categoryFor = null
+                    askNewCategory = true
+                },
+            )
+        }
+        if (askNewCategory) {
+            CategoryNameDialog(
+                onDone = { name ->
+                    val id = CategoryStore.addCustom(name)
+                    // Uygulamanın menüsünden açıldıysa uygulama yeni kategoriye geçiyor.
+                    val pkg = newCategoryFor
+                    if (id != null && pkg != null) CategoryStore.assignCustom(pkg, id)
+                    if (id != null) CategoryStore.selectCustom(id)
+                    askNewCategory = false
+                    newCategoryFor = null
+                },
+                onDismiss = {
+                    askNewCategory = false
+                    newCategoryFor = null
+                },
             )
         }
         // Harf çubuğu açılışta yok, liste kaydırılmaya başlayınca beliriyor ve çekmece açık
@@ -417,7 +499,7 @@ internal fun AppDrawerCards(
                 .wrapContentHeight(Alignment.Bottom)
                 .heightIn(max = (sections.size * 18).dp)
                 // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
-                .padding(end = 2.dp, bottom = if (railCategories.size > 2) 72.dp else 16.dp),
+                .padding(end = 2.dp, bottom = (if (railCategories.size >= 2) 72.dp else 16.dp) + 64.dp),
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
         ) {
