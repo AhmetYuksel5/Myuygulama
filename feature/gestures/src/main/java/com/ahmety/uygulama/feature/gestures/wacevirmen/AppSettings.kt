@@ -105,9 +105,16 @@ data class AppSettings(
     val assistantActive: Boolean = false
 ) {
     companion object {
-        const val DEFAULT_BUSINESS_NAME = "Yeşil Temizlik"
-        const val DEFAULT_WEBSITE_URL = "https://yesiltemizlik.com/"
-        val DEFAULT_BUSINESS_CONTEXT = """
+        // Varsayılan işletme bilgisi yok: uygulamayı herkes kullanacak (kullanıcı 2026-12-16:
+        // "Yeşil Temizlik bilgisi var, herkes kullanacak, kaldır"). Herkes kendi bilgisini yazıyor.
+        const val DEFAULT_BUSINESS_NAME = ""
+        const val DEFAULT_WEBSITE_URL = ""
+        const val DEFAULT_BUSINESS_CONTEXT = ""
+
+        // Eski sürümlerin gömülü değerleri; kayıtta bunlar duruyorsa (elle yazılmamış) siliniyor.
+        internal const val OLD_NAME = "Yeşil Temizlik"
+        internal const val OLD_SITE = "https://yesiltemizlik.com/"
+        internal val OLD_CONTEXT = """
             • Ofis, bina, site, inşaat sonrası ve boş daire temizliği; halı ve cam temizliği.
             • Fiyat iş yerinde ya da fotoğraf/video ile keşiften sonra verilir.
         """.trimIndent()
@@ -137,6 +144,21 @@ class SettingsRepository(context: Context) {
 
     /** Çevirmenin kendi anahtar kutusu; boşsa Claude'da uygulamanın ortak anahtarı kullanılıyor. */
     fun ownKey(): String = prefs.getString("apiKey", "") ?: ""
+
+    init {
+        // Bir kez: eski sürümün gömülü işletme bilgisi kayıttan çıkıyor. O siteden okunmuş bilgi
+        // de gidiyor; yoksa çeviride yine o işletmenin bilgisi kullanılırdı.
+        if (!prefs.getBoolean("gomulu_isletme_temizlendi", false)) {
+            val e = prefs.edit()
+            if (prefs.getString("businessName", null)?.trim() == AppSettings.OLD_NAME) e.remove("businessName")
+            if (prefs.getString("businessContext", null)?.trim() == AppSettings.OLD_CONTEXT) e.remove("businessContext")
+            val site = prefs.getString("websiteUrl", null)
+            if (site == null || site.trim() == AppSettings.OLD_SITE) {
+                e.remove("websiteUrl").remove("websiteKnowledge").remove("websiteUpdatedAt")
+            }
+            e.putBoolean("gomulu_isletme_temizlendi", true).apply()
+        }
+    }
 
     fun load(): AppSettings {
         val provider = AiProvider.fromId(prefs.getString("provider", AiProvider.CLAUDE.id))

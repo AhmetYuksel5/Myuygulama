@@ -183,6 +183,7 @@ internal object ClipboardPanel {
         lateinit var imagesBtn: ImageButton
         lateinit var searchBtn: ImageButton
         lateinit var addSnippetBtn: ImageButton
+        lateinit var clearBtn: ImageButton
         val contentHost = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
         // Şerit yana kayar; resimler azken de en yenisi sağ kenara yaslansın
         // diye satır görünür alanı dolduruyor ve içeriği sağa topluyor.
@@ -246,6 +247,8 @@ internal object ClipboardPanel {
             addSnippetBtn.visibility = if (activeTab == Tab.SNIPPETS) View.VISIBLE else View.GONE
             styleToolbarIcon(addSnippetBtn, p, selected = addingSnippet)
             searchBtn.visibility = if (activeTab == Tab.IMAGES) View.GONE else View.VISIBLE
+            // Silme yalnız geçmişte: hazır ifadeler ve ekran görüntüleri ayrı.
+            clearBtn.visibility = if (activeTab == Tab.HISTORY) View.VISIBLE else View.GONE
             syncStrip()
             syncFocus()
 
@@ -403,6 +406,27 @@ internal object ClipboardPanel {
             editingSnippetId = null
             render()
         }
+        // Tümünü sil: yalnız çöp kutusu simgesi (kullanıcı 2026-12-16). Yanlışlıkla bütün geçmiş
+        // gitmesin diye ilk basış simgeyi kırmızıya çeviriyor, 3 sn içinde ikinci basış siliyor.
+        // Sabitlenenler kalıyor.
+        var clearArmed = false
+        val disarm = Runnable {
+            clearArmed = false
+            styleToolbarIcon(clearBtn, p, selected = false)
+        }
+        clearBtn = toolbarIcon(service, p, R.drawable.mz_ic_trash, "Tümünü sil") {
+            if (!clearArmed) {
+                clearArmed = true
+                clearBtn.imageTintList = ColorStateList.valueOf(p.danger)
+                clearBtn.postDelayed(disarm, 3_000L)
+            } else {
+                clearBtn.removeCallbacks(disarm)
+                disarm.run()
+                dismissActionPopup()
+                ClipboardStore.clearUnpinned(service)
+                render()
+            }
+        }
         val manageBtn = toolbarIcon(service, p, R.drawable.mz_ic_edit, "Pano ayarları") {
             close(service, animated = false)
             OverlayStyle.openApp(service, MerkezDeepLink.Route.CLIPBOARD)
@@ -420,6 +444,7 @@ internal object ClipboardPanel {
         toolbar.addView(View(service), LinearLayout.LayoutParams(0, 1, 1f))
         toolbar.addView(addSnippetBtn, toolbarLp(btnSize, 0))
         toolbar.addView(searchBtn, toolbarLp(btnSize, gap))
+        toolbar.addView(clearBtn, toolbarLp(btnSize, gap))
         toolbar.addView(historyBtn, toolbarLp(btnSize, dp(10)))
         toolbar.addView(snippetBtn, toolbarLp(btnSize, gap))
         toolbar.addView(imagesBtn, toolbarLp(btnSize, gap))
