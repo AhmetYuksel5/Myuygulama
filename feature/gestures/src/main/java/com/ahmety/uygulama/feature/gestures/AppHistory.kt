@@ -26,6 +26,14 @@ import android.view.inputmethod.InputMethodManager
  * kurulunca ya da telefon servisi yeniden başlatınca liste sıfırlanıyor
  * ve iki uygulama arasında gidip gelmeden geçiş hiçbir şey yapmıyordu.
  */
+/** Önceki uygulama hedefini seçer: ana ekranda ilk kayıt, değilse öndekinden farklı en yeni. */
+internal fun pickPreviousApp(recent: List<String>, frontApp: String?, atHome: Boolean): String? {
+    if (recent.isEmpty()) return null
+    if (atHome) return recent.firstOrNull()
+    if (frontApp != null) return recent.firstOrNull { it != frontApp }
+    return recent.getOrNull(1)
+}
+
 internal object AppHistory {
 
     private val recent = ArrayList<String>()
@@ -86,8 +94,6 @@ internal object AppHistory {
         // uygulamadan sonra listeye Gboard giriyor, geçiş onun ayarlarını
         // açıyordu. Pencerenin sınıfı o paketin bir etkinliği mi diye
         // sormak bunların hepsini bir seferde eliyor.
-        // Çevrimdışı kapatma sırasında geçici açılan Ayarlar penceresi listeye girmesin.
-        if (AccessibilityCloser.isRunning && AccessibilityCloser.isSettingsPackage(name)) return null
         if (!isActivity(context, name, window)) return null
         if (isSystemTool(name)) return null
         if (name in keyboards(context)) return null
@@ -175,12 +181,14 @@ internal object AppHistory {
     /** Ana ekranda mıyız (son öne gelen pencere ana ekran uygulamasıydı). */
     fun isAtHome(): Boolean = atHome
 
-    /** Geçilecek uygulama: ana ekrandaysak az önce çıkılan, değilsek ondan önceki. */
+    /** Geçilecek uygulama: ana ekrandaysak az önce çıkılan, değilsek öndekinden farklı en yeni. */
     @Synchronized
-    fun previous(context: Context): String? {
+    fun previous(context: Context, frontPkg: String? = null): String? {
         load(context)
         syncUsage(context)
-        return recent.getOrNull(if (atHome) 0 else 1)
+        val onHome = atHome || (frontPkg != null && frontPkg in launchers(context))
+        val frontApp = if (onHome || frontPkg == null) null else appFor(context, frontPkg)?.takeIf { it in recent }
+        return pickPreviousApp(recent, frontApp, onHome)
     }
 
     /**

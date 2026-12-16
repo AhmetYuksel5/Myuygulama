@@ -66,7 +66,10 @@ internal object AppCarousel {
      * uygulamada bu, bir öncekine değil sırayla üçüncüsüne düşmek demekti.
      * Şerit sırası yalnız gösterim için sabit; hedef kullanım sırasından.
      */
-    fun nextTarget(service: AccessibilityService): String? = AppHistory.previous(service)
+    fun nextTarget(service: AccessibilityService): String? {
+        val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        return AppHistory.previous(service, front)
+    }
 
     private fun build(service: AccessibilityService, active: String, notice: String? = null) {
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return

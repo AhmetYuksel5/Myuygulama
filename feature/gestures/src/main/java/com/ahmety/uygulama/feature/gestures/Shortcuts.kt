@@ -325,7 +325,8 @@ private fun quickSwitch(service: AccessibilityService, target: String): Boolean 
         val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
         // Okunamıyorsa (ekranını gizleyen banka uygulaması) son uygulamalar
         // ekranı değildir; boşuna yeniden açılmıyor.
-        if (front != null && front != target) launchPackage(service, target)
+        val resolved = AppHistory.appFor(service, front)
+        if (resolved != null && resolved != target) launchPackage(service, target)
     }, QUICK_SWITCH_DELAY_MS + QUICK_SWITCH_CHECK_MS)
     return true
 }

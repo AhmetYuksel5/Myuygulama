@@ -163,20 +163,20 @@ internal object RecentAppsPanel {
         }
         frame.setOnClickListener { hide(service) }
 
-        val nav = navInset(manager, service)
-        val statusBar = OverlayStyle.statusBarHeight(service)
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            if (nav > 0) screenHeight(manager, service) - nav - statusBar else ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            if (nav > 0) 0 else WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // Panel durum çubuğu ile gezinme çubuğu arasına tam oturuyor: alttaki
-            // gezinme düğmelerini örtmez, açılış animasyonunun hizası da kaymaz.
+            // Panel gezinme çubuğunun üstünde bitiyor: geri / ana ekran / son
+            // uygulamalar düğmelerini örtüp dokunuşlarını yutmasın.
+            val nav = navInset(manager, service)
             if (nav > 0) {
-                gravity = Gravity.TOP
-                y = statusBar
+                gravity = Gravity.BOTTOM
+                y = nav
+                height = screenHeight(manager, service) - nav - OverlayStyle.statusBarHeight(service)
             }
         }
         windowManager = manager
@@ -266,36 +266,7 @@ internal object RecentAppsPanel {
 
     /** Panel açıldıktan sonra yeni bir büyük sistem penceresi belirdi mi. */
     fun newSystemPanel(service: AccessibilityService): Boolean =
-        !AccessibilityCloser.isRunning && (largeSystemWindows(service) - baselineSystem).isNotEmpty()
-
-    /**
-     * Panel açıkken arkadaki Ayarlar penceresine geri tuşu gönderebilmek için
-     * odağı çok kısa süre bırakır, sonra geri alır.
-     */
-    fun passBackThrough(action: () -> Unit) {
-        val view = root
-        val params = windowParams
-        if (view == null || params == null) {
-            action()
-            return
-        }
-        val wasFocusable = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
-        if (wasFocusable) {
-            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-            runCatching { windowManager?.updateViewLayout(view, params) }
-        }
-        handler.postDelayed({
-            action()
-            if (wasFocusable && root === view) {
-                handler.postDelayed({
-                    if (root === view && !covered) {
-                        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-                        runCatching { windowManager?.updateViewLayout(view, params) }
-                    }
-                }, 120L)
-            }
-        }, 40L)
-    }
+        (largeSystemWindows(service) - baselineSystem).isNotEmpty()
 
     /**
      * Sistem panelleri (bildirim çubuğu, kontrol merkezi, ekran görüntüsü
@@ -552,17 +523,13 @@ internal object RecentAppsPanel {
         handler.removeCallbacks(run)
         pendingClear = null
         pendingClearContext?.let { context ->
-            // Listeden silinenler gerçekten de kapansın: Shizuku -> Wi-Fi varsa ADB ->
-            // çevrimdışıyken erişilebilirlik kapatıcısı.
+            // Listeden silinenler gerçekten de kapansın: Shizuku ya da Wi-Fi varsa ADB;
+            // ikisi de yoksa yalnız listeden düşüyor (Ayarlar açılmıyor).
             val cleared = AppHistory.snapshot(context, COUNT).filter { it != current && it != context.packageName }
-            val svc = service?.get()
             cleared.forEach { pkg ->
                 when {
                     ShizukuCloser.status() == ShizukuCloser.Status.READY -> ShizukuCloser.forceStop(context, pkg)
-                    LocalAdb.isPaired(context) && LocalAdb.hasWifi(context) -> LocalAdb.forceStop(context, pkg) {
-                        svc?.let { AccessibilityCloser.enqueue(it, pkg) }
-                    }
-                    svc != null -> AccessibilityCloser.enqueue(svc, pkg)
+                    LocalAdb.isPaired(context) && LocalAdb.hasWifi(context) -> LocalAdb.forceStop(context, pkg) {}
                 }
             }
             AppHistory.clearOthers(context)
@@ -685,10 +652,11 @@ internal object RecentAppsPanel {
         return scroll.apply {
             isVerticalScrollBarEnabled = false
             isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(dp(d, 48))
+            setFadingEdgeLength(dp(d, 52))
+            // Saydam pencerede üst kenarın gerçek alfa fade-out ile kaybolması için.
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
             overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
-            clipChildren = false
             addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
@@ -1019,11 +987,10 @@ internal object RecentAppsPanel {
     }
 
     /**
-     * Uygulamayı gerçekten kapatır:
-     * 1) Shizuku hazırsa sessizce `am force-stop` (Wi-Fi gerekmez),
+     * Uygulamayı sessizce kapatır:
+     * 1) Shizuku hazırsa `am force-stop` (Wi-Fi gerekmez),
      * 2) Kablosuz hata ayıklama eşleşmiş ve Wi-Fi bağlıysa ADB ile `am force-stop`,
-     * 3) Wi-Fi yoksa ya da bağlantı başarısızsa erişilebilirlik servisiyle
-     *    "Uygulama bilgileri → Zorla durdur" üzerinden çevrimdışı kapatır.
+     * 3) Aksi hâlde `killBackgroundProcesses` (Ayarlar ekranı açılmaz).
      */
     private fun close(service: AccessibilityService, pkg: String, wasCurrent: Boolean) {
         // Kendi paketimizi sonlandırmak erişilebilirlik hizmetini de öldürür
@@ -1042,22 +1009,28 @@ internal object RecentAppsPanel {
             }
             return
         }
+        val killOld = {
+            if (!wasCurrent) {
+                runCatching {
+                    (service.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                        .killBackgroundProcesses(pkg)
+                }
+            }
+        }
         if (LocalAdb.isPaired(service) && LocalAdb.hasWifi(service)) {
-            val fallback = { AccessibilityCloser.enqueue(service, pkg) }
             if (wasCurrent) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                handler.postDelayed({ LocalAdb.forceStop(service, pkg, fallback) }, 120L)
+                handler.postDelayed({ LocalAdb.forceStop(service, pkg) {} }, 120L)
             } else {
-                LocalAdb.forceStop(service, pkg, fallback)
+                LocalAdb.forceStop(service, pkg) { handler.post { killOld() } }
             }
             return
         }
         if (wasCurrent) {
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-            handler.postDelayed({ AccessibilityCloser.enqueue(service, pkg) }, 160L)
-        } else {
-            AccessibilityCloser.enqueue(service, pkg)
+            return
         }
+        killOld()
     }
 
     /**
