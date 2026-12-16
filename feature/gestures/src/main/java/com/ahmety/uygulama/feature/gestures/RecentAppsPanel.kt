@@ -62,6 +62,10 @@ internal fun openRecents(service: AccessibilityService): Boolean =
  * gelince kalkıyor. Önceden panel önce soluyor, sonra uygulama kendi
  * animasyonuyla geliyordu; arada eski uygulama görünüp titriyordu.
  */
+/** Gösterilecek uygulama listesi: açık olan başta, tekrarsız ve düşmeden. */
+internal fun buildAppList(current: String?, snapshot: List<String>, count: Int): List<String> =
+    (listOfNotNull(current) + snapshot).distinct().take(count)
+
 internal object RecentAppsPanel {
 
     private val handler = Handler(Looper.getMainLooper())
@@ -97,52 +101,46 @@ internal object RecentAppsPanel {
             if (launching == null) hide(service)
             return true
         }
-        // İçinde olunan uygulama da listede: en yeni kart, "Açık" işaretli.
-        // MyUygulama da dahil: kendi paketimiz dışlanınca öndeyken ne "açık"
-        // kart oluyor ne de listede görünüyordu (others ilk kaydı atlıyor);
-        // bazen görünüp bazen görünmemesi buradandı.
-        //
-        // Banka uygulamaları (Android 14+) ekranlarını erişilebilirlikten
-        // gizleyebiliyor: öndeki pencere okunamıyor. Eskiden o zaman "açık"
-        // kart hiç olmuyor, liste de ilk kaydı (bankayı) "açık olan" sayıp
-        // atladığı için banka listede hiç görünmüyordu (kullanıcı 2026-12-13).
-        // Pencere okunamıyorsa kullanım kaydının söylediği öndeki uygulama alınıyor.
+        val snapshot = AppHistory.snapshot(service, COUNT)
+        val head = snapshot.firstOrNull()
         val front = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
-        val head = AppHistory.snapshot(service, 1).firstOrNull()
-        current = if (front != null) {
-            AppHistory.appFor(service, front)?.takeIf { head == it }
-        } else {
-            head?.takeUnless { AppHistory.isAtHome() }
+        val frontApp = AppHistory.appFor(service, front)
+        // Ana ekrandaysak "Açık" kart yok; öndeki pencere listedeyse o, değilse
+        // (banka uygulaması, klavye, diyalog) geçmişin başındaki gerçek uygulama açık sayılır.
+        current = when {
+            AppHistory.isAtHome() -> null
+            frontApp != null && frontApp in snapshot -> frontApp
+            else -> head
         }
         // Kartında güncel görüntüsü olsun: panel görüntü alındıktan sonra açılıyor.
         if (opening) return true
         if (current != null) {
             opening = true
             var done = false
-            val go = {
+            val go: (Bitmap?) -> Unit = { shot ->
                 if (!done) {
                     done = true
                     openTimeout?.let { handler.removeCallbacks(it) }
                     opening = false
-                    present(service)
+                    present(service, shot)
                 }
             }
             // Görüntü isteği hiç dönmezse panel "açılıyor"da kilitli kalıp bir
             // daha açılmıyordu; en geç 1,5 sn sonra görüntüsüz açılıyor.
-            openTimeout = Runnable { go() }
+            openTimeout = Runnable { go(null) }
             handler.postDelayed(openTimeout!!, OPEN_TIMEOUT_MS)
-            AppThumbnails.capture(service) { go() }
+            AppThumbnails.capture(service) { shot -> go(shot) }
             return true
         }
-        return present(service)
+        return present(service, null)
     }
 
     private var opening = false
     private var openTimeout: Runnable? = null
 
-    private fun present(service: AccessibilityService): Boolean {
+    private fun present(service: AccessibilityService, backdropShot: Bitmap? = null): Boolean {
         if (root != null) return true
-        val apps = listOfNotNull(current) + AppHistory.others(service, COUNT - if (current != null) 1 else 0)
+        val apps = buildAppList(current, AppHistory.snapshot(service, COUNT), COUNT)
         if (apps.isEmpty()) {
             // Panel açılmadığı için mesajın gidecek kartı yok; kısa bildirim yeterli.
             OverlayStyle.toast(service, "Henüz son uygulama yok. Uygulamalar arasında geçtikçe dolar.")
@@ -150,6 +148,7 @@ internal object RecentAppsPanel {
         }
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
         val d = service.resources.displayMetrics.density
+        this.service = java.lang.ref.WeakReference(service)
         settingsMode = false
         launching = null
 
@@ -164,34 +163,30 @@ internal object RecentAppsPanel {
         }
         frame.setOnClickListener { hide(service) }
 
+        val nav = navInset(manager, service)
+        val statusBar = OverlayStyle.statusBarHeight(service)
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
+            if (nav > 0) screenHeight(manager, service) - nav - statusBar else ViewGroup.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            if (nav > 0) 0 else WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
         ).apply {
-            // Panel gezinme çubuğunun üstünde bitiyor: geri / ana ekran / son
-            // uygulamalar düğmelerini örtüp dokunuşlarını yutuyordu (kullanıcı
-            // 2026-12-08: "alttaki tuşlar gözükmüyor"). Taşan alt sıra çubuğun
-            // üst kenarında kesiliyor.
-            // Erişilebilirlik penceresi çubuğun da üstünde durduğu için Android
-            // ona çubuğun yerini bildirmiyor; boy elle, çubuğun gerçek
-            // yüksekliğine göre (düğmeli gezinmede kalın, harekette ince).
-            val nav = navInset(manager, service)
+            // Panel durum çubuğu ile gezinme çubuğu arasına tam oturuyor: alttaki
+            // gezinme düğmelerini örtmez, açılış animasyonunun hizası da kaymaz.
             if (nav > 0) {
-                gravity = Gravity.BOTTOM
-                y = nav
-                height = screenHeight(manager, service) - nav - OverlayStyle.statusBarHeight(service)
+                gravity = Gravity.TOP
+                y = statusBar
             }
         }
         windowManager = manager
         windowParams = params
-        background(service, manager, frame, params)
+        background(service, frame, backdropShot)
 
         val stack = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             isClickable = false
+            clipChildren = false
         }
         column = stack
         val p = OverlayStyle.palette(service, hud = true)
@@ -263,6 +258,7 @@ internal object RecentAppsPanel {
         val r = android.graphics.Rect()
         service.windows.filter { w ->
             if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@filter false
+            if (w.root?.packageName?.toString() == service.packageName) return@filter false
             w.getBoundsInScreen(r)
             r.width() > m.widthPixels * 0.5f && r.height() > m.heightPixels * 0.15f
         }.map { it.id }.toSet()
@@ -270,7 +266,36 @@ internal object RecentAppsPanel {
 
     /** Panel açıldıktan sonra yeni bir büyük sistem penceresi belirdi mi. */
     fun newSystemPanel(service: AccessibilityService): Boolean =
-        (largeSystemWindows(service) - baselineSystem).isNotEmpty()
+        !AccessibilityCloser.isRunning && (largeSystemWindows(service) - baselineSystem).isNotEmpty()
+
+    /**
+     * Panel açıkken arkadaki Ayarlar penceresine geri tuşu gönderebilmek için
+     * odağı çok kısa süre bırakır, sonra geri alır.
+     */
+    fun passBackThrough(action: () -> Unit) {
+        val view = root
+        val params = windowParams
+        if (view == null || params == null) {
+            action()
+            return
+        }
+        val wasFocusable = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0
+        if (wasFocusable) {
+            params.flags = params.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            runCatching { windowManager?.updateViewLayout(view, params) }
+        }
+        handler.postDelayed({
+            action()
+            if (wasFocusable && root === view) {
+                handler.postDelayed({
+                    if (root === view && !covered) {
+                        params.flags = params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
+                        runCatching { windowManager?.updateViewLayout(view, params) }
+                    }
+                }, 120L)
+            }
+        }, 40L)
+    }
 
     /**
      * Sistem panelleri (bildirim çubuğu, kontrol merkezi, ekran görüntüsü
@@ -311,29 +336,22 @@ internal object RecentAppsPanel {
     // ---- Görünüm ----
 
     /**
-     * Arka plan: buzlu cam. Telefon pencere arkası bulanıklığı destekliyorsa
-     * o; desteklemiyorsa içinde olunan ekranın bulanık bir kopyası. Her ikisinin
-     * üstünde yukarıdan aşağı koyulaşan bir renk geçişi var; düz siyah örtü
-     * kötü görünüyordu ama arkadaki uygulama da seçilmemeli.
+     * Arka plan: içinde olunan ekranın bulanık kopyası. `show()` zaten taze
+     * ekran görüntüsünü çektiği için ikinci kez çekim yapılmıyor; gelene kadar
+     * koyu düz zemin duruyor.
      */
     private fun background(
         service: AccessibilityService,
-        manager: WindowManager,
         frame: FrameLayout,
-        params: WindowManager.LayoutParams,
+        backdropShot: Bitmap?,
     ) {
         blurTarget = 0
-        // Sistemin pencere arkası bulanıklığı kullanılmıyor: bütün ekranı,
-        // gezinme ve durum çubuğunu da bulanıklaştırıp düğmeleri görünmez
-        // yapıyordu (kullanıcı 2026-12-08). Ekran görüntüsü panelin içinde
-        // bulanıklaştırılıyor; çubuklar net kalıyor.
-        // O anki ekranın bulanık kopyası. Görüntü gelene kadar
-        // koyu düz zemin; elde kalan eski bir görüntü gösterilmiyor.
         frame.setBackgroundColor(0xE6121418.toInt())
-        // Yedek görüntü (kayıtlı küçük resim) hemen, panel daha eklenmeden
-        // geliyordu; "panel kapandı" sanılıp atılıyor, arka plan bulanık
-        // olmuyordu (kullanıcı 2026-12-09). Panel yerleşince işleniyor.
-        AppThumbnails.capture(service) { result -> frame.post { applyBackdrop(service, frame, result) } }
+        if (backdropShot != null) {
+            frame.post { applyBackdrop(service, frame, backdropShot) }
+        } else {
+            AppThumbnails.capture(service) { result -> frame.post { applyBackdrop(service, frame, result) } }
+        }
     }
 
     private fun applyBackdrop(service: AccessibilityService, frame: FrameLayout, shot: Bitmap?) {
@@ -524,7 +542,7 @@ internal object RecentAppsPanel {
         pendingClear = null
         pendingClearContext = null
         undoStrip?.visibility = View.GONE
-        val apps = listOfNotNull(current) + AppHistory.others(service, COUNT - if (current != null) 1 else 0)
+        val apps = buildAppList(current, AppHistory.snapshot(service, COUNT), COUNT)
         replaceGrid(service, apps, d)
     }
 
@@ -534,13 +552,17 @@ internal object RecentAppsPanel {
         handler.removeCallbacks(run)
         pendingClear = null
         pendingClearContext?.let { context ->
-            // Listeden silinenler gerçekten de kapansın: ADB ya da Shizuku
-            // hazırsa her biri force-stop ile, değilse yalnız listeden düşüyor.
-            val cleared = AppHistory.others(context, COUNT).filter { it != current && it != context.packageName }
+            // Listeden silinenler gerçekten de kapansın: Shizuku -> Wi-Fi varsa ADB ->
+            // çevrimdışıyken erişilebilirlik kapatıcısı.
+            val cleared = AppHistory.snapshot(context, COUNT).filter { it != current && it != context.packageName }
+            val svc = service?.get()
             cleared.forEach { pkg ->
                 when {
                     ShizukuCloser.status() == ShizukuCloser.Status.READY -> ShizukuCloser.forceStop(context, pkg)
-                    LocalAdb.isPaired(context) -> LocalAdb.forceStop(context, pkg) {}
+                    LocalAdb.isPaired(context) && LocalAdb.hasWifi(context) -> LocalAdb.forceStop(context, pkg) {
+                        svc?.let { AccessibilityCloser.enqueue(it, pkg) }
+                    }
+                    svc != null -> AccessibilityCloser.enqueue(svc, pkg)
                 }
             }
             AppHistory.clearOthers(context)
@@ -625,6 +647,7 @@ internal object RecentAppsPanel {
         fun row(left: String?, right: String?) = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
             addView(slot(service, left, d, width, height), LinearLayout.LayoutParams(width, height))
             addView(Space(service), LinearLayout.LayoutParams(gap, 1))
             addView(slot(service, right, d, width, height), LinearLayout.LayoutParams(width, height))
@@ -639,6 +662,7 @@ internal object RecentAppsPanel {
         val list = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
+            clipChildren = false
             // Sona kaydırınca son sıra gezinme çubuğunun üstüne tam çıkabilsin.
             if (overflow > 0) setPadding(0, 0, 0, overflow + dp(d, 12))
             for (r in 0 until rows) {
@@ -661,11 +685,10 @@ internal object RecentAppsPanel {
         return scroll.apply {
             isVerticalScrollBarEnabled = false
             isVerticalFadingEdgeEnabled = true
-            setFadingEdgeLength(dp(d, 52))
-            // Saydam pencerede üst kenarın gerçek alfa fade-out ile kaybolması için.
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            setFadingEdgeLength(dp(d, 48))
             overScrollMode = View.OVER_SCROLL_NEVER
             clipToPadding = false
+            clipChildren = false
             addView(list, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
@@ -964,9 +987,11 @@ internal object RecentAppsPanel {
         val d = service.resources.displayMetrics.density
         // Sürüklerken zaten tıkladıysa ikinci kez titremesin.
         if (haptic) GestureFeedback.tick(service)
+        val wasCurrent = pkg == current
+        if (wasCurrent) current = null
         AppHistory.forget(service, pkg)
         AppThumbnails.forget(service, pkg)
-        close(service, pkg)
+        close(service, pkg, wasCurrent)
         val leave = if (fling != 0) {
             // Yana fırlatıldı: parmağın gittiği yönde ekrandan çıkıyor.
             val screen = service.resources.displayMetrics.widthPixels.toFloat()
@@ -980,12 +1005,11 @@ internal object RecentAppsPanel {
             .withEndAction {
                 // Temizlik geri alınabilir beklerken kayıt henüz dolu; oradan
                 // okunursa temizlenen uygulamalar geri dönerdi.
-                val others = if (pendingClear != null) {
-                    emptyList()
+                val apps = if (pendingClear != null) {
+                    listOfNotNull(current)
                 } else {
-                    AppHistory.others(service, COUNT - if (current != null && current != pkg) 1 else 0)
+                    buildAppList(current, AppHistory.snapshot(service, COUNT), COUNT)
                 }
-                val apps = listOfNotNull(current?.takeIf { it != pkg }) + others
                 if (apps.isEmpty()) {
                     hide(service)
                     return@withEndAction
@@ -995,20 +1019,22 @@ internal object RecentAppsPanel {
     }
 
     /**
-     * Uygulamayı kapatır: Shizuku yetkiliyse `am force-stop` ile arka planda
-     * sessizce tamamen sonlandırır (o an açık uygulamaysa önce ana ekrana
-     * geçer). Shizuku yoksa eski yola (killBackgroundProcesses) düşer.
+     * Uygulamayı gerçekten kapatır:
+     * 1) Shizuku hazırsa sessizce `am force-stop` (Wi-Fi gerekmez),
+     * 2) Kablosuz hata ayıklama eşleşmiş ve Wi-Fi bağlıysa ADB ile `am force-stop`,
+     * 3) Wi-Fi yoksa ya da bağlantı başarısızsa erişilebilirlik servisiyle
+     *    "Uygulama bilgileri → Zorla durdur" üzerinden çevrimdışı kapatır.
      */
-    private fun close(service: AccessibilityService, pkg: String) {
+    private fun close(service: AccessibilityService, pkg: String, wasCurrent: Boolean) {
         // Kendi paketimizi sonlandırmak erişilebilirlik hizmetini de öldürür
         // (kenar ve imleç kapanır); MyUygulama kartı yalnız listeden düşer,
         // açıksa ana ekrana geçilir.
         if (pkg == service.packageName) {
-            if (pkg == current) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            if (wasCurrent) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
             return
         }
         if (ShizukuCloser.status() == ShizukuCloser.Status.READY) {
-            if (pkg == current) {
+            if (wasCurrent) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
                 handler.postDelayed({ ShizukuCloser.forceStop(service, pkg) }, 120L)
             } else {
@@ -1016,29 +1042,21 @@ internal object RecentAppsPanel {
             }
             return
         }
-        // Shizuku'suz yol: uygulamanın kendi ADB bağlantısı. Bağlanamazsa
-        // (Wi-Fi yok, eşleşme silinmiş) eski yola düşüyor.
-        if (LocalAdb.isPaired(service)) {
-            val killOld = {
-                if (pkg != current) {
-                    runCatching {
-                        (service.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
-                            .killBackgroundProcesses(pkg)
-                    }
-                }
-            }
-            if (pkg == current) {
+        if (LocalAdb.isPaired(service) && LocalAdb.hasWifi(service)) {
+            val fallback = { AccessibilityCloser.enqueue(service, pkg) }
+            if (wasCurrent) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                handler.postDelayed({ LocalAdb.forceStop(service, pkg) {} }, 120L)
+                handler.postDelayed({ LocalAdb.forceStop(service, pkg, fallback) }, 120L)
             } else {
-                LocalAdb.forceStop(service, pkg) { handler.post { killOld() } }
+                LocalAdb.forceStop(service, pkg, fallback)
             }
             return
         }
-        if (pkg == current) return
-        runCatching {
-            (service.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
-                .killBackgroundProcesses(pkg)
+        if (wasCurrent) {
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            handler.postDelayed({ AccessibilityCloser.enqueue(service, pkg) }, 160L)
+        } else {
+            AccessibilityCloser.enqueue(service, pkg)
         }
     }
 

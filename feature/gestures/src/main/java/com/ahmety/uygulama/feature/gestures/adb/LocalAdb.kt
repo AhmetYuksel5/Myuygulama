@@ -86,10 +86,21 @@ object LocalAdb {
         scheduleIdleClose(context.applicationContext)
     }
 
+    /** Wi-Fi bağlı mı; Android kablosuz hata ayıklamayı Wi-Fi olmadan açmıyor. */
+    fun hasWifi(context: Context): Boolean = runCatching {
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java) ?: return false
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
+        caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+    }.getOrDefault(false)
+
     /** Bağlantı açık değilse açar. Kablosuz hata ayıklama kapalıysa ve izin varsa önce onu açar. */
     @Synchronized
     fun connect(context: Context): Boolean {
         if (!supported || !isPaired(context)) return false
+        if (!hasWifi(context)) {
+            lastError = "Wi-Fi bağlı değil."
+            return false
+        }
         val adb = manager(context)
         if (adb.isConnected) return true
         enableWirelessDebugging(context)

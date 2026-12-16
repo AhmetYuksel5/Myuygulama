@@ -86,6 +86,8 @@ internal object AppHistory {
         // uygulamadan sonra listeye Gboard giriyor, geçiş onun ayarlarını
         // açıyordu. Pencerenin sınıfı o paketin bir etkinliği mi diye
         // sormak bunların hepsini bir seferde eliyor.
+        // Çevrimdışı kapatma sırasında geçici açılan Ayarlar penceresi listeye girmesin.
+        if (AccessibilityCloser.isRunning && AccessibilityCloser.isSettingsPackage(name)) return null
         if (!isActivity(context, name, window)) return null
         if (isSystemTool(name)) return null
         if (name in keyboards(context)) return null
@@ -357,11 +359,12 @@ internal object AppHistory {
             }.getOrNull() ?: return@getOrPut !google
             val overlay = windowFlag(context, name, info, android.R.attr.windowIsFloating)
             if (overlay) return@getOrPut false
-            if (google && windowFlag(context, name, info, android.R.attr.windowIsTranslucent)) return@getOrPut false
-            // Sistemin kendi son uygulamalar ekranında görünmeyen pencere bu
-            // listede de yok (kullanıcı 2026-12-13: ekran görüntüsü alınca
-            // "Kaydırmalı ekran görüntüsü" önceki uygulama olup çıkıyordu).
-            info.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS == 0
+            val translucent = windowFlag(context, name, info, android.R.attr.windowIsTranslucent)
+            if (google && translucent) return@getOrPut false
+            val excluded = info.flags and ActivityInfo.FLAG_EXCLUDE_FROM_RECENTS != 0
+            // Banka uygulamaları tam ekran ama FLAG_EXCLUDE_FROM_RECENTS taşıyor;
+            // yalnız saydam pencereyle birlikteyse (ekran görüntüsü, açılır kutu vb.) ele.
+            !(excluded && translucent)
         }
 
     /**
