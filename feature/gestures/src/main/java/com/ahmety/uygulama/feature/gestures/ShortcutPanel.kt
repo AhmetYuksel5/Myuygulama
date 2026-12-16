@@ -424,6 +424,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             "back" -> R.drawable.mz_ic_back
             "home" -> R.drawable.mz_ic_home
             "recents" -> R.drawable.mz_ic_recents
+            "system_recents" -> R.drawable.mz_ic_recents
             "last_app" -> R.drawable.mz_ic_chevron_left
             "notifications" -> R.drawable.mz_ic_bell
             "quick_settings" -> R.drawable.mz_ic_tune

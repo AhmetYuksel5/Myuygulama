@@ -157,6 +157,7 @@ class ShortcutStore(context: Context) {
             "notifications" to "Bildirimler",
             "quick_settings" to "Hızlı ayarlar",
             "recents" to "Son uygulamalar",
+            "system_recents" to "Telefonun son uygulamaları",
             "home" to "Ana ekran",
             "back" to "Geri",
             "screenshot" to "Ekran görüntüsü",
@@ -235,6 +236,7 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
             "notifications" -> AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS
             "quick_settings" -> AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
             "recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
+            "system_recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
             "home" -> AccessibilityService.GLOBAL_ACTION_HOME
             "back" -> AccessibilityService.GLOBAL_ACTION_BACK
             "screenshot" -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT

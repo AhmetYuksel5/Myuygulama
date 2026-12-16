@@ -479,7 +479,7 @@ fun GestureSettingsScreen(
 }
 
 /**
- * Eylem listesi: 14 eylem, simgeli ve gruplu. Sıra grup sırasıdır; seçim
+ * Eylem listesi: 15 eylem, simgeli ve gruplu. Sıra grup sırasıdır; seçim
  * penceresi aynı gruptaki ardışık seçeneklerin üstüne tek başlık koyuyor.
  */
 private fun gestureChoices(): List<Choice<GestureAction>> {
@@ -491,6 +491,7 @@ private fun gestureChoices(): List<Choice<GestureAction>> {
         c(GestureAction.BACK, system, MerkezIcons.Back),
         c(GestureAction.HOME, system, MerkezIcons.Home),
         c(GestureAction.RECENTS, system, MerkezIcons.Recents),
+        c(GestureAction.SYSTEM_RECENTS, system, MerkezIcons.Recents),
         c(GestureAction.LAST_APP, system, MerkezIcons.Swap),
         c(GestureAction.NOTIFICATIONS, system, MerkezIcons.Bell),
         c(GestureAction.QUICK_SETTINGS, system, MerkezIcons.Settings),
