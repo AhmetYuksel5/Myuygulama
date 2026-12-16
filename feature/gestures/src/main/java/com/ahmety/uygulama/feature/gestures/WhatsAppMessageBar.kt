@@ -36,6 +36,8 @@ object WhatsAppMessageBar {
     /** Çubuk açıldıktan sonra gelen pencere haberleri onu kapatmasın diye. */
     private const val SETTLE_MS = 800L
     private var shownAt = 0L
+    /** WhatsApp'ın en son öne gelen ekranının sınıfı; ekran değişince çubuk kalkıyor. */
+    private var lastScreen: String? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
@@ -51,6 +53,18 @@ object WhatsAppMessageBar {
         event ?: return
         val pkg = event.packageName?.toString() ?: return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            // WhatsApp içinde başka bir ekran açılınca (PDF, resim, profil) çubuk hemen kalkıyor;
+            // bekleme süresi beklenmiyor: PDF'e dokununca açılan ekranın üstünde "Kopyala" kalıyordu
+            // (kullanıcı 2026-12-16).
+            val cls = event.className?.toString().orEmpty()
+            if (pkg in PACKAGES && cls.startsWith("com.whatsapp") && !cls.contains("Popup") && cls != lastScreen) {
+                val changed = lastScreen != null
+                lastScreen = cls
+                if (changed && root != null) {
+                    hide()
+                    return
+                }
+            }
             // Yalnız başka bir uygulamaya geçilince kapanıyor. Önceden her
             // pencere haberinde kapanıyordu; çubuğun kendisi eklenince ve
             // WhatsApp dokunuşta kendi penceresini tazeleyince de haber
@@ -74,7 +88,12 @@ object WhatsAppMessageBar {
             show(service, source, value, own = false, bounds = bounds)
             return
         }
+        // Yazı kutusuna dokunmak mesaja dokunmak değil: kutunun üstündeki sohbet listesi bir
+        // mesaj satırı sanılıyor, "Kopyala" bir an çıkıp gidiyordu (kullanıcı 2026-12-16).
+        if (source.isEditable || source.viewIdResourceName?.endsWith(":id/entry") == true) return
         val message = messageRow(source) ?: return
+        // Belge (PDF) balonu: dokunuş belgeyi açıyor, kopyalanacak yazı değil.
+        if (find(message) { it.viewIdResourceName?.contains("document", ignoreCase = true) == true } != null) return
         val text = messageText(message) ?: return
         // Düzenle yalnız gerçekten düzenlenebilecek mesajda: WhatsApp ilk 15
         // dakikadan sonra izin vermiyor, çubuk boşuna "Düzenle yok" demesin
@@ -97,7 +116,11 @@ object WhatsAppMessageBar {
         var n: AccessibilityNodeInfo? = node
         repeat(6) {
             val current = n ?: return null
-            if (find(current) { it.viewIdResourceName?.endsWith(":id/message_text") == true } != null) return current
+            val count = countMatches(current) { it.viewIdResourceName?.endsWith(":id/message_text") == true }
+            // Birden çok mesaj içeren düğüm satır değil, sohbet listesinin kendisi: dokunuş
+            // bir mesaja değil, listenin dışındaki bir yere (yazı kutusu, üst çubuk) yapılmış.
+            if (count > 1) return null
+            if (count == 1) return current
             n = current.parent
         }
         return null
@@ -117,6 +140,17 @@ object WhatsAppMessageBar {
     /** Balondaki gönderim saati ("10:47"); WhatsApp onu "date" kimliğiyle koyuyor. */
     private fun sentTime(row: AccessibilityNodeInfo): String? =
         find(row) { it.viewIdResourceName?.endsWith(":id/date") == true }?.text?.toString()
+
+    private fun countMatches(node: AccessibilityNodeInfo, depth: Int = 0, match: (AccessibilityNodeInfo) -> Boolean): Int {
+        if (depth > 12) return 0
+        var n = if (match(node)) 1 else 0
+        for (i in 0 until node.childCount) {
+            val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+            n += countMatches(child, depth + 1, match)
+            if (n > 1) return n
+        }
+        return n
+    }
 
     private fun find(node: AccessibilityNodeInfo, depth: Int = 0, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
         if (depth > 12) return null

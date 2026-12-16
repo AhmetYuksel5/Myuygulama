@@ -347,11 +347,17 @@ internal object AppHistory {
      */
     private fun isActivity(context: Context, name: String, window: String): Boolean =
         activities.getOrPut("$name/$window") {
+            // Google uygulaması ana ekranın arama çubuğunda, Discover akışında ve Asistan'da
+            // adı paket yöneticisinde olmayan saydam pencereler açıyor; her biri "Google açıldı"
+            // sayılınca önceki uygulama hep Google'a gidiyordu (kullanıcı 2026-12-16, Honor).
+            // Google yalnız gerçek, saydam olmayan bir ekranıyla sayılıyor.
+            val google = name == GOOGLE_APP
             val info = runCatching {
                 context.packageManager.getActivityInfo(ComponentName(name, window), 0)
-            }.getOrNull() ?: return@getOrPut true
+            }.getOrNull() ?: return@getOrPut !google
             val overlay = windowFlag(context, name, info, android.R.attr.windowIsFloating)
             if (overlay) return@getOrPut false
+            if (google && windowFlag(context, name, info, android.R.attr.windowIsTranslucent)) return@getOrPut false
             // Sistemin kendi son uygulamalar ekranında görünmeyen pencere bu
             // listede de yok (kullanıcı 2026-12-13: ekran görüntüsü alınca
             // "Kaydırmalı ekran görüntüsü" önceki uygulama olup çıkıyordu).
@@ -365,6 +371,8 @@ internal object AppHistory {
      */
     private fun isSystemTool(name: String): Boolean =
         name == "com.android.systemui" || SYSTEM_TOOL_WORDS.any { it in name.lowercase() }
+
+    private const val GOOGLE_APP = "com.google.android.googlequicksearchbox"
 
     private val SYSTEM_TOOL_WORDS = listOf(
         "screenshot", "scrollshot", "longshot", "screenrecord", "screencapture",
