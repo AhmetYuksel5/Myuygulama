@@ -53,6 +53,18 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
     Column(Modifier.padding(horizontal = MerkezSpacing.gutter)) {
         // Ana ekrandaki kaydırma ve çift dokunuşun işi (kullanıcı 2026-12-14: "ne olacağı
         // kullanıcının tercihine bırakılsın").
+        // Başlatıcı açık/kapalı: kapalıyken telefonda başlatıcının simgesi yok.
+        var iconOn by remember { mutableStateOf(LauncherIcon.isOn(context)) }
+        SettingsGroup {
+            SettingsSwitchRow(
+                title = "Başlatıcı",
+                checked = iconOn,
+                onCheckedChange = {
+                    LauncherIcon.set(context, it)
+                    iconOn = it
+                },
+            )
+        }
         SettingsGroup(title = "Hareketler") {
             HomeGestureCross(context, homeActions)
             com.ahmety.uygulama.core.designsystem.SettingsChoiceRow(

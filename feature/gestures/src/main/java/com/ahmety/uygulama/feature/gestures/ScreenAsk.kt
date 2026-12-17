@@ -977,12 +977,40 @@ internal object ScreenAsk {
         endLoading()
         lastAnswer = text.trim()
         answerText?.apply {
-            this.text = lastAnswer
+            this.text = linked(context, lastAnswer)
+            // Bağlantıya dokunmak açsın; düz yazıda bir şey değişmiyor.
+            movementMethod = android.text.method.LinkMovementMethod.getInstance()
             visibility = View.VISIBLE
         }
         resetCopy()
         copyRow?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
         detailChip?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Cevaptaki adresler dokunulabilir. Bu pencere bir servisin; servisten açılan ekran yeni
+     * görevde açılmak zorunda, sistemin hazır bağlantısı bunu yapmadığı için kendi tıklaması var.
+     */
+    private fun linked(context: android.content.Context, raw: String): CharSequence {
+        val parsed = AnswerLinks.parse(raw)
+        if (parsed.links.isEmpty()) return raw
+        val span = android.text.SpannableString(parsed.text)
+        parsed.links.forEach { link ->
+            span.setSpan(
+                object : android.text.style.ClickableSpan() {
+                    override fun onClick(widget: View) {
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link.url))
+                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                },
+                link.start, link.end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+            )
+        }
+        return span
     }
 
     private fun showError(message: String, keyProblem: Boolean = false, again: () -> Unit) {

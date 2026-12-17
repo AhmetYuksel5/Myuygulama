@@ -157,7 +157,7 @@ class ShortcutStore(context: Context) {
             "notifications" to "Bildirimler",
             "quick_settings" to "Hızlı ayarlar",
             "recents" to "Son uygulamalar",
-            "system_recents" to "Telefonun son uygulamaları",
+            "system_recents" to "Orijinal son uygulamalar",
             "home" to "Ana ekran",
             "back" to "Geri",
             "screenshot" to "Ekran görüntüsü",

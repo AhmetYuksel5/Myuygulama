@@ -13,7 +13,7 @@ enum class GestureAction(val label: String) {
     RECENTS("Son uygulamalar"),
     // Her zaman telefonun kendi ekranı; "Son uygulamalar" ayara göre bizim paneli açabiliyor
     // (kullanıcı 2026-12-16: "kullanıcıyı bizim son uygulamalara mahkûm etmesin").
-    SYSTEM_RECENTS("Telefonun son uygulamaları"),
+    SYSTEM_RECENTS("Orijinal son uygulamalar"),
     LAST_APP("Önceki uygulama"),
     NOTIFICATIONS("Bildirimler"),
     QUICK_SETTINGS("Hızlı ayarlar"),

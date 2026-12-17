@@ -10,5 +10,6 @@ class MerkezApplication : Application() {
         super.onCreate()
         // Uygulama açılmasa da günde bir kez güncelleme denetimi (öğlen civarı).
         UpdateAlarmReceiver.scheduleDaily(this)
+        com.ahmety.uygulama.launcher.LauncherIcon.migrate(this)
     }
 }

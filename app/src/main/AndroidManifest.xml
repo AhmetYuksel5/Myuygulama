@@ -142,10 +142,6 @@
             android:excludeFromRecents="false"
             android:theme="@style/Theme.Merkez.Baslatici"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
             <!-- Kullanıcı isterse telefon ayarlarından varsayılan ana ekran
                  seçebilsin diye; singleTask zaten var, ev tuşu yeni kopya açmaz. -->
             <intent-filter>
@@ -154,6 +150,22 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- Başlatıcının telefondaki simgesi. Başlatıcıyı kullanmayanlarda görünmesin diye
+             ayrı ve varsayılan kapalı; Başlatıcı ayarlarındaki anahtar açıyor (kullanıcı
+             2026-12-17). Ana ekran seçimi (HOME) etkinliğin kendisinde, simgeden bağımsız. -->
+        <activity-alias
+            android:name=".launcher.LauncherIcon"
+            android:targetActivity=".launcher.LauncherActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_baslatici"
+            android:roundIcon="@mipmap/ic_baslatici"
+            android:label="@string/baslatici">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
 
         <!--
             Paylaş menüsünde (SEND) uygulamanın adıyla görünür. Seçim menüsü

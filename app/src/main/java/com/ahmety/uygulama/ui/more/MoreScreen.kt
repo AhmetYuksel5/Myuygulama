@@ -295,7 +295,7 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.AGENT) },
             )
             SettingsSwitchRow(
-                title = "Takvim bildirimi",
+                title = "Takvim barı",
                 icon = MerkezIcons.Calendar,
                 iconTone = IconTone.Primary,
                 checked = takvimAcik,

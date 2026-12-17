@@ -146,3 +146,42 @@ internal fun pinToHome(context: Context, s: LoadedShortcut, page: Int): Boolean 
     LauncherStore.addShortcut(id, s.label, page)
     return true
 }
+
+/**
+ * Başlatıcının telefondaki simgesi (manifestte ayrı, varsayılan kapalı giriş).
+ * Başlatıcıyı kullanmayanın uygulama listesinde ikinci bir simge durmasın
+ * (kullanıcı 2026-12-17: "varsayılan olarak simge gelmesin, aktif edilince gözüksün").
+ */
+object LauncherIcon {
+    private const val PREFS = "baslatici_simge"
+    private const val K_MIGRATED = "ilk_karar"
+
+    private fun component(context: Context) =
+        android.content.ComponentName(context.packageName, "com.ahmety.uygulama.launcher.LauncherIcon")
+
+    fun isOn(context: Context): Boolean =
+        context.packageManager.getComponentEnabledSetting(component(context)) ==
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+
+    fun set(context: Context, on: Boolean) {
+        runCatching {
+            context.packageManager.setComponentEnabledSetting(
+                component(context),
+                if (on) android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+                else android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                android.content.pm.PackageManager.DONT_KILL_APP,
+            )
+        }
+    }
+
+    /**
+     * Bir kez: başlatıcıyı zaten ana ekran yapmış olanda simge açık başlasın; güncellemeyle
+     * simgesi kaybolmasın. Öbür herkeste kapalı kalıyor.
+     */
+    fun migrate(context: Context) {
+        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (p.getBoolean(K_MIGRATED, false)) return
+        if (isDefaultHome(context)) set(context, true)
+        p.edit().putBoolean(K_MIGRATED, true).apply()
+    }
+}

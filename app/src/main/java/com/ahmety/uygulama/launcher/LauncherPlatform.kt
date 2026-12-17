@@ -40,7 +40,7 @@ object LauncherPlatform {
         val collator = Collator.getInstance(Locale.forLanguageTag("tr")).apply { strength = Collator.SECONDARY }
         runCatching {
             pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
-                .filter { it.activityInfo?.name != LauncherActivity::class.java.name }
+                .filter { it.activityInfo?.name != LauncherActivity::class.java.name && it.activityInfo?.name?.endsWith(".launcher.LauncherIcon") != true }
                 .distinctBy { it.activityInfo?.packageName }
                 .mapNotNull { r ->
                     val pkg = r.activityInfo?.packageName ?: return@mapNotNull null
