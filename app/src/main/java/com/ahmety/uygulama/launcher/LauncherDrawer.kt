@@ -46,6 +46,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
@@ -197,6 +198,8 @@ internal fun SearchBox(
     onClose: () -> Unit,
     focus: FocusRequester? = null,
     onLetters: (() -> Unit)? = null,
+    onStore: (() -> Unit)? = null,
+    onMenu: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -231,9 +234,44 @@ internal fun SearchBox(
                 Text("A–Z", color = Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
+        // Smart Launcher'daki gibi (kullanıcı 2026-12-18): sepet Play Store'u, üç nokta çekmece menüsünü açıyor.
+        if (onStore != null) {
+            IconButton(onClick = onStore, modifier = Modifier.size(40.dp)) {
+                Icon(StoreIcon, contentDescription = "Play Store", tint = Yazi)
+            }
+        }
+        if (onMenu != null) {
+            IconButton(onClick = onMenu, modifier = Modifier.size(40.dp)) {
+                Icon(MerkezIcons.MoreVert, contentDescription = "Çekmece menüsü", tint = Yazi)
+            }
+        }
+        IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
     }
 }
+
+/** Alışveriş çantası: Play Store'u açan düğme; çizgi simge dilinde (24 kutu, 1,8 çizgi). */
+private val StoreIcon: androidx.compose.ui.graphics.vector.ImageVector by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "CekmeceMagaza",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).addPath(
+        pathData = androidx.compose.ui.graphics.vector.PathParser()
+            .parsePathString("M6 8H18L17.2 19.2A1.5 1.5 0 0 1 15.7 20.5H8.3A1.5 1.5 0 0 1 6.8 19.2Z M9 10V7A3 3 0 0 1 15 7V10")
+            .toNodes(),
+        stroke = androidx.compose.ui.graphics.SolidColor(Color.White),
+        strokeLineWidth = 1.8f,
+        strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round,
+        strokeLineJoin = androidx.compose.ui.graphics.StrokeJoin.Round,
+    ).build()
+}
+
+/** Play Store'un açılış niyeti; telefonda yoksa null (düğme çıkmıyor). */
+private fun storeIntent(context: android.content.Context): android.content.Intent? =
+    context.packageManager.getLaunchIntentForPackage("com.android.vending")
+        ?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
 
 /** Bütün uygulamalar: kartlar, harf başlıkları, altta harf çubuğu. */
 @Composable
@@ -280,6 +318,7 @@ internal fun AppDrawerCards(
     val categoryTitle = railCategories.firstOrNull { it.key == categoryKey }?.title.orEmpty()
     // Boş yere basılı tutunca açılan menü (kullanıcı 2026-12-14: "sağ tuşa basmış gibi").
     var drawerMenuAt by remember { mutableStateOf<Offset?>(null) }
+    var gridSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var drawerSettings by remember { mutableStateOf(false) }
     if (drawerSettings) DrawerSettingsSheet(onDismiss = { drawerSettings = false })
     val sections = remember(apps, query, categoryKey, categories, customOf) {
@@ -319,7 +358,7 @@ internal fun AppDrawerCards(
                     modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 4.dp),
                 )
             }
-            Box(Modifier.fillMaxWidth().weight(1f)) {
+            Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged { gridSize = it }) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
@@ -459,7 +498,14 @@ internal fun AppDrawerCards(
                 ) { Text("Ekle (${chosen.size})") }
             }
             // Arama altta, başparmağın yanında (kullanıcı 2026-12-15); klavye açılınca üstüne çıkıyor.
-            SearchBox(query, { query = it }, onClose, onLetters = { lettersOpen = true; picked = null })
+            val store = remember { storeIntent(context) }
+            SearchBox(
+                query, { query = it }, onClose,
+                onLetters = { lettersOpen = true; picked = null },
+                onStore = store?.let { intent -> { runCatching { context.startActivity(intent) }; onClose() } },
+                // Menü ızgaranın sağ altında, düğmenin hemen üstünde açılıyor.
+                onMenu = { drawerMenuAt = Offset(gridSize.width.toFloat(), gridSize.height.toFloat()) },
+            )
         }
         categoryFor?.let { pkg ->
             CategoryPickerDialog(
@@ -571,7 +617,14 @@ private fun LetterPad(
             // Boş yere dokunuş alttaki çekmeceye geçmesin; listeyi ya da ızgarayı kapatsın.
             .clickable(interactionSource = none, indication = null, onClick = onEmpty),
     ) {
-        val padHeight = maxHeight * 0.4f
+        // Ekranın yarısını geçmiyor (kullanıcı 2026-12-18, Smart Launcher örneği): harf kutuları
+        // altıda bir sütun, boyları satır sayısına göre; seçilen harfin uygulamaları üstünde.
+        val padHeight = maxHeight * 0.5f
+        val listMax = maxHeight * 0.35f
+        val cols = 6
+        val rows = ((letters.size + cols - 1) / cols).coerceAtLeast(1)
+        val gap = 8.dp
+        val keyH = minOf(56.dp, (padHeight - gap * (rows + 1)) / rows)
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
@@ -581,7 +634,7 @@ private fun LetterPad(
             if (shown.isNotEmpty()) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(look.drawerColumns),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = padHeight),
+                    modifier = Modifier.fillMaxWidth().heightIn(max = listMax),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     shown.forEach { app ->
@@ -589,25 +642,26 @@ private fun LetterPad(
                     }
                 }
             }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(7),
-                modifier = Modifier.fillMaxWidth().height(padHeight),
-                contentPadding = PaddingValues(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = gap),
+                verticalArrangement = Arrangement.spacedBy(gap),
             ) {
-                letters.forEach { letter ->
-                    item(key = letter) {
-                        Box(
-                            Modifier
-                                .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (letter == picked) Vurgu.copy(alpha = 0.55f) else Color.Black.copy(alpha = 0.55f))
-                                .clickable { onPick(letter) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(letter, color = Yazi, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                letters.chunked(cols).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                        row.forEach { letter ->
+                            Box(
+                                Modifier
+                                    .weight(1f)
+                                    .height(keyH)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(if (letter == picked) Vurgu.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
+                                    .clickable { onPick(letter) },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(letter, color = Yazi, fontSize = 20.sp)
+                            }
                         }
+                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
