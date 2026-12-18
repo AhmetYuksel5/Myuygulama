@@ -532,6 +532,9 @@ internal object ClipboardPanel {
         }
         root = frame
         rootCard = card
+        // Kenar şeritleri panelin üstüne: panel açıkken de kenar hareketleri çalışsın
+        // (kullanıcı 2026-12-18: "pano aktifse kenar hareketleri kullanılmıyor").
+        QuickCursorService.raise()
         // Panel klavyenin yerine oturuyor; hazır metin yazarken kendi klavyemiz
         // açılınca ikisi üst üste biniyordu, yazılan ve Kaydet görünmüyordu
         // (kullanıcı 2026-12-09). Yalnız panel odaktayken klavyenin üstüne çıkıyor.

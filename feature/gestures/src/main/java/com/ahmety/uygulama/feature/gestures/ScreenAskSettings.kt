@@ -58,7 +58,7 @@ object ScreenAskSettings {
             prompt = "Ekrandaki yazının imla ve anlatımını düzeltip daha akıcı hâle getir. Yalnız düzeltilmiş metni yaz.",
             defaultOn = false,
         ),
-        // Öğrenme modu (kullanıcı 2026-12-18): ekrandaki yabancı yazıdan seviyeye göre ders.
+        // Öğrenme modu (kullanıcı 2026-12-18): ekranda ne varsa (yabancı yazı, problem, konu) seviyeye göre ders.
         // Tek düğme, tek ayar (seviye); dil ekrandan anlaşılıyor.
         LEARN(
             id = "ogret",
@@ -90,21 +90,28 @@ object ScreenAskSettings {
     }
 
     /**
-     * Öğret düğmesinin isteği. Başlangıç bilgisi anlatılmıyor (kullanıcı: "giriş seviyesi
-     * şeyleri öğretmesin"); her dile uyan tek biçim, dile özgü ek (hareke, okunuş) yalnız gerekince.
+     * Öğret düğmesinin isteği: ekranda ne varsa onu öğreten bir öğretmen (kullanıcı
+     * 2026-12-18: "illa yabancı dil olması gerekmiyor; matematik sorusu, bir konu, herhangi
+     * bir şey"). Yabancı metinde dil dersi, problemde yöntem ve adımlar, konuda ana
+     * kavramlar. Başlangıç bilgisi anlatılmıyor; seviye ayardan.
      */
     fun learnPrompt(context: Context): String {
         val level = if (learnLevel(context) == LEVEL_HIGH) {
-            "ileri (C1): deyimler, ince anlam farkları, üslup, kalıp ifadeler ve ileri dil bilgisi"
+            "ileri: konuyu bilen birine ince noktaları, nedenleri ve bağlantıları anlat; temel tanımları atla"
         } else {
-            "orta (B1-B2): sık kullanılan ama temel olmayan kelimeler, kalıplar, phrasal/yardımcı yapılar ve orta düzey dil bilgisi"
+            "orta: temelleri bilen birine; çok bilinen başlangıç bilgilerini anlatma, bir üst basamağı öğret"
         }
-        return "Ekrandaki yabancı dildeki yazıdan bir dil öğrencisine kısa bir ders çıkar. " +
-            "Öğrencinin seviyesi $level. Herkesin bildiği temel kelimeleri ve başlangıç dil bilgisini anlatma. " +
-            "Metinden bu seviyeye uyan 4-6 öğe seç. Her öğe için ayrı satırda: '• öğe — Türkçe anlamı', " +
-            "altında metinde ne anlama geldiğini bir cümleyle açıkla ve o dilde kısa bir örnek cümle ile Türkçesini ver. " +
-            "Arapça ve Farsçada harekeli yaz, Arapçada kökü belirt; Japonca ve Çincede okunuşu ver. " +
-            "Ekranda yabancı dilde yazı yoksa bunu tek cümleyle söyle. Markdown işareti kullanma. " +
+        return "Öğretmen gibi davran: ekranda ne varsa onu bana öğret. Seviye $level.\n" +
+            "• Ekranda yabancı dilde yazı varsa dil dersi ver: metinden bu seviyeye uyan 4-6 kelime, kalıp " +
+            "ya da dil bilgisi yapısı seç; her biri için '• öğe — Türkçe anlamı', metinde ne anlama geldiği ve " +
+            "o dilde kısa bir örnek cümle ile Türkçesi. Arapça ve Farsçada harekeli yaz, Arapçada kökü belirt; " +
+            "Japonca ve Çincede okunuşu ver.\n" +
+            "• Ekranda bir problem ya da soru varsa (matematik, fen, mantık…) cevabı doğrudan söyleme: önce " +
+            "hangi yöntemin neden kullanıldığını, sonra adımları kısa kısa göster, en sonda sonucu ver ve bir " +
+            "benzer alıştırma sor.\n" +
+            "• Ekranda bir konu, haber ya da yazı varsa ana kavramları sırayla öğret, sonunda kendimi sınayacağım " +
+            "kısa bir soru sor.\n" +
+            "Türkçe yaz, Markdown işareti kullanma, maddeler için '•' kullan. " +
             "Bu istekte kısa cevap kuralı geçerli değil, bu biçimi uygula."
     }
 

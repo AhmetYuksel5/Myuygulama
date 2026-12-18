@@ -82,7 +82,8 @@ internal object ScreenAsk {
     fun open(service: AccessibilityService): Boolean {
         UpdatePing.kick(service)
         if (root != null) {
-            close(service)
+            // Küçültülmüşse kapatmak yerine geri getir.
+            if (bubble != null) restore(service) else close(service)
             return true
         }
         if (apiKey(service).isBlank() && claudeKey(service).isBlank()) {
@@ -229,6 +230,8 @@ internal object ScreenAsk {
      */
     fun handleBack(service: AccessibilityService): Boolean {
         val view = root ?: return false
+        // Küçültülmüşken geri arkadaki uygulamanın.
+        if (bubble != null) return false
         if (!pinned && ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) {
             close(service)
             return true
@@ -301,6 +304,10 @@ internal object ScreenAsk {
         val card = cardView
         closedAt = android.os.SystemClock.elapsedRealtime()
         pinned = false
+        bubble?.let { b ->
+            bubble = null
+            runCatching { (service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.removeView(b) }
+        }
         clearParts()
         handler.removeCallbacksAndMessages(null)
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -411,6 +418,11 @@ internal object ScreenAsk {
     private var cardView: View? = null
     /** Kart sabit mi (iğne); kart kapanınca sıfırlanıyor. */
     private var pinned = false
+    /** Konuşma baloncukları (kullanıcı 2026-12-18: "WhatsApp konuşması gibi, kaydırmalı"). */
+    private var chatList: LinearLayout? = null
+    private var chatScroll: ScrollView? = null
+    /** Küçültülünce kenarda duran yuvarlak düğme; dokununca kart geri geliyor. */
+    private var bubble: View? = null
     private var answerText: TextView? = null
     private var answerPanel: View? = null
     private var loadingRow: View? = null
@@ -558,7 +570,7 @@ internal object ScreenAsk {
 
         // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
         // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
-        val frame = OverlayStyle.dismissibleWindow(service, { if (!pinned) close(service) }, onBack = { onCardBack(service) })
+        val frame = OverlayStyle.dismissibleWindow(service, { if (!pinned && bubble == null) close(service) }, onBack = { onCardBack(service) })
         // Sıkı yerleşim (kullanıcı 2026-12-12: "kullanılabilir alan az, gereksiz
         // boşlukları sıkıştır ama sıkışık da görünmesin"). Pencere aynı boyda;
         // kenar, çip, kutu ve tutamak boşluklarından kazanılan yer cevaba gidiyor.
@@ -753,6 +765,11 @@ internal object ScreenAsk {
             tint = if (pinned) p.accent else p.muted,
         )
         trailingBox.addView(OverlayStyle.compactIcon(pinBtn))
+        trailingBox.addView(
+            OverlayStyle.compactIcon(
+                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_minimize, "Küçült", onClick = { minimize(service) }),
+            ),
+        )
         trailingBox.addView(OverlayStyle.compactIcon(memoryBtn))
         trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
         // Ekran ajanı açıksa düğmesi her zaman burada (kullanıcı 2026-12-18); ayrı anahtar yok.
@@ -792,8 +809,8 @@ internal object ScreenAsk {
                 if (action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN) rereadScreen(service)
                 when (action.prompt) {
                     ScreenAskSettings.CALENDAR_MARKER -> addToCalendar(service)
-                    ScreenAskSettings.LEARN_MARKER -> ask(service, ScreenAskSettings.learnPrompt(service))
-                    else -> ask(service, action.prompt)
+                    ScreenAskSettings.LEARN_MARKER -> ask(service, ScreenAskSettings.learnPrompt(service), label = action.label)
+                    else -> ask(service, action.prompt, label = action.label)
                 }
             }
             tighten(service, chip)
@@ -812,7 +829,7 @@ internal object ScreenAsk {
         val detail = OverlayStyle.chip(service, p, "Detaylandır") {
             historyPanel.visibility = View.GONE
             selectChip(-1)
-            ask(service, DETAIL_PROMPT, search = true)
+            ask(service, DETAIL_PROMPT, search = true, label = "Detaylandır")
         }.apply {
             visibility = View.GONE
             tighten(service, this)
@@ -848,6 +865,8 @@ internal object ScreenAsk {
                 marginStart = OverlayStyle.dp(service, OverlayStyle.Space.XS)
             },
         )
+        val chat = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(chat)
         content.addView(loading)
 
         // Cevap her durumda aynı boyda: önceden boşken 14, dolunca 15'e zıplıyordu.
@@ -888,7 +907,8 @@ internal object ScreenAsk {
                 // kısa yükseklikte kalır; böylece yazı kutusu klavyenin altında kalmaz.
                 val up = inputFocused || root?.let { OverlayStyle.keyboardVisible(it, service) } == true
                 // Kazanılan boşluk cevaba: 0,24'ten 0,30'a (pencerenin kendisi büyümedi).
-                val maxAnswer = (metrics.heightPixels * if (up) 0.14f else 0.30f).toInt()
+                // Konuşma baloncuklarla uzadığı için alan biraz büyüdü (0,30 → 0,38).
+                val maxAnswer = (metrics.heightPixels * if (up) 0.14f else 0.38f).toInt()
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxAnswer, MeasureSpec.AT_MOST))
             }
         }.apply {
@@ -896,6 +916,8 @@ internal object ScreenAsk {
             addView(content)
         }
         panel.addView(scroll)
+        chatList = chat
+        chatScroll = scroll
 
         card.addView(panel, matchWidth(service, OverlayStyle.Space.XXS))
 
@@ -904,7 +926,7 @@ internal object ScreenAsk {
         input = OverlayStyle.inputRow(service, p, "Ekrana dair bir şey sor…", "Gönder") { question ->
             // Kendi sorun internette de aranabiliyor; hazır düğmeler yalnız ekrana bakıyor.
             selectChip(-1)
-            ask(service, question, search = true)
+            ask(service, question, search = true, label = question)
             input.hideKeyboard()
         }
         // Klavye açıkken cevap alanı kısalıyor: uzun bir cevap soru kutusunu
@@ -1014,12 +1036,9 @@ internal object ScreenAsk {
     private fun showAnswer(text: String) {
         endLoading()
         lastAnswer = text.trim()
-        answerText?.apply {
-            this.text = linked(context, lastAnswer)
-            // Bağlantıya dokunmak açsın; düz yazıda bir şey değişmiyor.
-            movementMethod = android.text.method.LinkMovementMethod.getInstance()
-            visibility = View.VISIBLE
-        }
+        // Cevap konuşmaya balon olarak ekleniyor; eski tek cevap alanı kullanılmıyor.
+        answerText?.visibility = View.GONE
+        if (lastAnswer.isNotEmpty()) addBubble(lastAnswer, mine = false)
         resetCopy()
         copyRow?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
         detailChip?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
@@ -1049,6 +1068,83 @@ internal object ScreenAsk {
             )
         }
         return span
+    }
+
+    /** Konuşmaya bir balon: soru sağda vurgu renginde, cevap solda kart renginde. */
+    private fun addBubble(text: String, mine: Boolean) {
+        val list = chatList ?: return
+        val p = palette ?: return
+        val ctx = list.context
+        fun dp(v: Int) = OverlayStyle.dp(ctx, v)
+        val view = OverlayStyle.text(ctx, p, OverlayStyle.TextRole.BODY).apply {
+            this.text = if (mine) text else linked(ctx, text)
+            if (!mine) movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            setTextColor(if (mine) p.onAccentContainer else p.onSurface)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (mine) p.accentContainer else p.surface)
+                cornerRadius = dp(14).toFloat()
+            }
+            tag = if (mine) TAG_QUESTION else TAG_ANSWER
+            // Soru uzunsa kısaltılıyor; asıl yer cevabın.
+            if (mine) {
+                maxLines = 3
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+        }
+        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            gravity = if (mine) Gravity.END else Gravity.START
+            topMargin = if (list.childCount == 0) 0 else dp(6)
+            if (mine) marginStart = dp(40) else marginEnd = dp(24)
+        }
+        list.addView(view, lp)
+        chatScroll?.let { sc -> sc.post { sc.fullScroll(View.FOCUS_DOWN) } }
+    }
+
+    /** Kartı kenarda küçük bir düğmeye indirir (kullanıcı 2026-12-18: "simge durumuna küçültme"). */
+    private fun minimize(service: AccessibilityService) {
+        val view = root ?: return
+        if (bubble != null) return
+        val p = palette ?: return
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
+        val size = OverlayStyle.dp(service, 52)
+        val icon = android.widget.ImageView(service).apply {
+            setImageResource(DsR.drawable.mz_ic_sparkle)
+            imageTintList = android.content.res.ColorStateList.valueOf(p.onAccent)
+            val pad = OverlayStyle.dp(service, 14)
+            setPadding(pad, pad, pad, pad)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(p.accent)
+            }
+            elevation = OverlayStyle.dp(service, 6).toFloat()
+            contentDescription = "Ekrana sor'u aç"
+        }
+        val lp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.END
+            x = OverlayStyle.dp(service, 8)
+            y = (service.resources.displayMetrics.heightPixels * 0.45f).toInt()
+        }
+        icon.setOnClickListener { restore(service) }
+        icon.setOnTouchListener(OverlayStyle.dragHandler(manager, icon, lp))
+        if (runCatching { manager.addView(icon, lp) }.isFailure) return
+        bubble = icon
+        releaseFocus(view)
+        view.visibility = View.GONE
+    }
+
+    private fun restore(service: AccessibilityService) {
+        val b = bubble ?: return
+        bubble = null
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        runCatching { manager?.removeView(b) }
+        root?.visibility = View.VISIBLE
+        cardView?.let { OverlayStyle.animateIn(it, OverlayStyle.Position.BOTTOM) }
     }
 
     private fun showError(message: String, keyProblem: Boolean = false, again: () -> Unit) {
@@ -1112,6 +1208,8 @@ internal object ScreenAsk {
     private val uncopy = Runnable { resetCopy() }
 
     private fun clearParts() {
+        chatList = null
+        chatScroll = null
         root = null
         cardView = null
         answer = null
@@ -1140,11 +1238,15 @@ internal object ScreenAsk {
     private fun redo(service: AccessibilityService) {
         val prompt = lastPrompt ?: return
         if (turns.isNotEmpty() && turns.last().first == prompt) turns.removeAt(turns.size - 1)
+        // Beğenilmeyen cevabın balonu da gidiyor; soru balonu yerinde kalıyor.
+        chatList?.let { list -> if (list.childCount > 0 && list.getChildAt(list.childCount - 1).tag == TAG_ANSWER) list.removeViewAt(list.childCount - 1) }
         ask(service, prompt, lastSearch)
     }
 
-    private fun ask(service: AccessibilityService, prompt: String, search: Boolean = false) {
+    private fun ask(service: AccessibilityService, prompt: String, search: Boolean = false, label: String? = null) {
         if (answer == null) return
+        // Sorulan şey sağda balon olarak; cevap gelince altına solda.
+        if (label != null) addBubble(label, mine = true)
         val id = ++requestId
         showLoading("Ekrana bakıyorum…")
         lastPrompt = prompt
@@ -1635,6 +1737,9 @@ internal object ScreenAsk {
         "Cevabın kısa olsun: ekranda gördüğünü ya da sorulanı en çok 2-3 sade cümleyle açıkla; " +
             "istenmeyen ayrıntı, öneri, uyarı ya da ek bilgi ekleme. Çeviri ve düzeltme gibi isteklerde " +
             "metnin tamamını ver. Kullanıcı ayrıntı isterse o zaman ayrıntılı anlat."
+
+    private const val TAG_QUESTION = "soru"
+    private const val TAG_ANSWER = "cevap"
 
     private const val DETAIL_PROMPT =
         "Son cevabını detaylandır: aynı konuyu daha ayrıntılı ve açıklayıcı anlat."

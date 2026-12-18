@@ -33,6 +33,11 @@ class AdBlockDns : VpnService() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Özel DNS'e adres yazılıyken VPN DNS'i kullanılmıyor, açmak yalnız uyarı doğuruyor.
+        if (privateDnsHost(this) != null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         if (tun == null) start()
         return START_STICKY
     }
@@ -125,6 +130,25 @@ class AdBlockDns : VpnService() {
             private set
 
         fun isOn(context: Context): Boolean = running
+
+        /**
+         * Telefonun Özel DNS'ine bir adres yazılıysa ("Özel DNS sağlayıcı ana makine adı")
+         * Android DNS'i o adrese şifreli gönderiyor, VPN'in DNS'ini kullanmıyor; ikisi birlikte
+         * olunca Android "Gizli DNS sunucusuna erişilemiyor" uyarısı veriyordu (kullanıcı
+         * 2026-12-18). O durumda VPN açılmıyor; yazılı adres dönüyor.
+         */
+        fun privateDnsHost(context: Context): String? = runCatching {
+            val r = context.contentResolver
+            if (android.provider.Settings.Global.getString(r, "private_dns_mode") == "hostname") {
+                android.provider.Settings.Global.getString(r, "private_dns_specifier")?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+        }.getOrNull()
+
+        /** Özel DNS'e zaten AdGuard yazılı mı: o zaman reklamlar VPN'siz de engelleniyor. */
+        fun privateDnsIsAdGuard(context: Context): Boolean =
+            privateDnsHost(context)?.contains("adguard", ignoreCase = true) == true
 
         /** Telefonun bir kerelik onayı gerekiyorsa onu soran ekran; null ise doğrudan başlatılabilir. */
         fun consentIntent(context: Context): Intent? = VpnService.prepare(context)

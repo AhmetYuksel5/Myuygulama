@@ -91,6 +91,7 @@ fun MoreScreen(
     val snackbar = rememberMerkezSnackbar()
     // Reklam engelleyici: VPN çalışıyor mu; sistemden kapatılırsa dönüşte tazeleniyor.
     var reklamAcik by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AdBlockDns.isOn(context)) }
+    var reklamOzelDns by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AdBlockDns.privateDnsIsAdGuard(context)) }
     val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         if (r.resultCode == android.app.Activity.RESULT_OK) {
             com.ahmety.uygulama.feature.gestures.AdBlockDns.start(context)
@@ -112,6 +113,7 @@ fun MoreScreen(
                 // VPN az önce başlatıldıysa hizmetin ayağa kalkması bir an sürüyor; anahtar boşuna kapanmasın.
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
                     reklamAcik = com.ahmety.uygulama.feature.gestures.AdBlockDns.isOn(context)
+                    reklamOzelDns = com.ahmety.uygulama.feature.gestures.AdBlockDns.privateDnsIsAdGuard(context)
                 }, 1_000L)
             }
         }
@@ -310,20 +312,40 @@ fun MoreScreen(
                 title = "Reklam engelleyici",
                 icon = MerkezIcons.Shield,
                 iconTone = IconTone.Primary,
-                checked = reklamAcik,
+                checked = reklamAcik || reklamOzelDns,
                 onCheckedChange = { on ->
                     val dns = com.ahmety.uygulama.feature.gestures.AdBlockDns
-                    if (!on) {
-                        dns.stop(context)
-                        reklamAcik = false
-                    } else {
-                        // Telefon ilk seferde bağlantı isteğine izin soruyor; sonra doğrudan açılıyor.
-                        val consent = dns.consentIntent(context)
-                        if (consent == null) {
-                            dns.start(context)
-                            reklamAcik = true
-                        } else {
-                            runCatching { vpnConsent.launch(consent) }
+                    val ozel = dns.privateDnsHost(context)
+                    val ayarAc = {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        Unit
+                    }
+                    when {
+                        // Telefonun Özel DNS'ine adres yazılıyken VPN çalışmıyor, Android uyarı veriyor.
+                        // Uygulama o ayarı değiştiremiyor; kullanıcı "Otomatik"e alınca anahtar çalışıyor.
+                        ozel != null && dns.privateDnsIsAdGuard(context) ->
+                            snackbar.show(
+                                if (on) "Özel DNS'te AdGuard zaten açık" else "Kapatmak için Özel DNS'i Otomatik yap",
+                                actionLabel = "Ayarlar",
+                                onAction = ayarAc,
+                            )
+                        ozel != null && on ->
+                            snackbar.show("Önce telefonun Özel DNS'ini Otomatik yap", actionLabel = "Ayarlar", onAction = ayarAc)
+                        !on -> {
+                            dns.stop(context)
+                            reklamAcik = false
+                        }
+                        else -> {
+                            // Telefon ilk seferde bağlantı isteğine izin soruyor; sonra doğrudan açılıyor.
+                            val consent = dns.consentIntent(context)
+                            if (consent == null) {
+                                dns.start(context)
+                                reklamAcik = true
+                            } else {
+                                runCatching { vpnConsent.launch(consent) }
+                            }
                         }
                     }
                 },
