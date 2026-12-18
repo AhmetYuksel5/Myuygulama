@@ -58,6 +58,14 @@ object ScreenAskSettings {
             prompt = "Ekrandaki yazının imla ve anlatımını düzeltip daha akıcı hâle getir. Yalnız düzeltilmiş metni yaz.",
             defaultOn = false,
         ),
+        // Öğrenme modu (kullanıcı 2026-12-18): ekrandaki yabancı yazıdan seviyeye göre ders.
+        // Tek düğme, tek ayar (seviye); dil ekrandan anlaşılıyor.
+        LEARN(
+            id = "ogret",
+            label = "Öğret",
+            prompt = LEARN_MARKER,
+            defaultOn = true,
+        ),
         CALENDAR(
             id = "takvim",
             label = "Takvime ekle",
@@ -67,6 +75,38 @@ object ScreenAskSettings {
     }
 
     internal const val CALENDAR_MARKER = "takvim"
+    internal const val LEARN_MARKER = "ogret"
+
+    private const val KEY_LEARN_LEVEL = "ogretme_seviyesi"
+    const val LEVEL_MID = "orta"
+    const val LEVEL_HIGH = "ileri"
+    val LEVELS = listOf(LEVEL_MID, LEVEL_HIGH)
+
+    fun learnLevel(context: Context): String =
+        prefs(context).getString(KEY_LEARN_LEVEL, LEVEL_MID)?.takeIf { it in LEVELS } ?: LEVEL_MID
+
+    fun setLearnLevel(context: Context, level: String) {
+        prefs(context).edit().putString(KEY_LEARN_LEVEL, level).apply()
+    }
+
+    /**
+     * Öğret düğmesinin isteği. Başlangıç bilgisi anlatılmıyor (kullanıcı: "giriş seviyesi
+     * şeyleri öğretmesin"); her dile uyan tek biçim, dile özgü ek (hareke, okunuş) yalnız gerekince.
+     */
+    fun learnPrompt(context: Context): String {
+        val level = if (learnLevel(context) == LEVEL_HIGH) {
+            "ileri (C1): deyimler, ince anlam farkları, üslup, kalıp ifadeler ve ileri dil bilgisi"
+        } else {
+            "orta (B1-B2): sık kullanılan ama temel olmayan kelimeler, kalıplar, phrasal/yardımcı yapılar ve orta düzey dil bilgisi"
+        }
+        return "Ekrandaki yabancı dildeki yazıdan bir dil öğrencisine kısa bir ders çıkar. " +
+            "Öğrencinin seviyesi $level. Herkesin bildiği temel kelimeleri ve başlangıç dil bilgisini anlatma. " +
+            "Metinden bu seviyeye uyan 4-6 öğe seç. Her öğe için ayrı satırda: '• öğe — Türkçe anlamı', " +
+            "altında metinde ne anlama geldiğini bir cümleyle açıkla ve o dilde kısa bir örnek cümle ile Türkçesini ver. " +
+            "Arapça ve Farsçada harekeli yaz, Arapçada kökü belirt; Japonca ve Çincede okunuşu ver. " +
+            "Ekranda yabancı dilde yazı yoksa bunu tek cümleyle söyle. Markdown işareti kullanma. " +
+            "Bu istekte kısa cevap kuralı geçerli değil, bu biçimi uygula."
+    }
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

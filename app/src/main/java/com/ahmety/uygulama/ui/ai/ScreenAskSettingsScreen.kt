@@ -59,7 +59,7 @@ fun ScreenAskSettingsScreen(
             }
         }
     }
-    var showAgent by remember { mutableStateOf(ScreenAskSettings.showAgent(context)) }
+    var learnLevel by remember { mutableStateOf(ScreenAskSettings.learnLevel(context)) }
     var backAction by remember { mutableStateOf(ScreenAskSettings.backAction(context)) }
     var instructions by remember { mutableStateOf(ScreenAskSettings.instructions(context)) }
     var history by remember { mutableStateOf(ScreenAskSettings.history(context)) }
@@ -83,14 +83,20 @@ fun ScreenAskSettingsScreen(
                     },
                 )
             }
-            SettingsSwitchRow(
-                title = "Ajan düğmesi",
-                checked = showAgent,
-                onCheckedChange = {
-                    showAgent = it
-                    ScreenAskSettings.setShowAgent(context, it)
-                },
-            )
+            // Öğret açıksa tek ayar: seviye. Dil ekrandan anlaşılıyor.
+            if (actionStates[ScreenAskSettings.Action.LEARN] == true) {
+                com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
+                    title = "Öğretme seviyesi",
+                    options = ScreenAskSettings.LEVELS,
+                    selected = learnLevel,
+                    onSelect = {
+                        learnLevel = it
+                        ScreenAskSettings.setLearnLevel(context, it)
+                    },
+                    label = { if (it == ScreenAskSettings.LEVEL_HIGH) "İleri" else "Orta" },
+                    dependent = true,
+                )
+            }
         }
 
         // Kart açıkken geri tuşunun ne yapacağı (kullanıcı 2026-12-07: "ben karar vereyim").

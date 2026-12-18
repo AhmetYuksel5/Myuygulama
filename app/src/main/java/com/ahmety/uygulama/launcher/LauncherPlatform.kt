@@ -52,11 +52,29 @@ object LauncherPlatform {
 
     /**
      * Simgeler en büyük ayar boyunda bir kez çözülüp saklanıyor: boy
-     * kaydırıcısı oynarken yeniden çözmek takılma yapardı. 16 MB, ana
-     * sayfa ve çekmecenin görünen kısmına rahat yetiyor.
+     * kaydırıcısı oynarken yeniden çözmek takılma yapardı. 16 MB'ta yüzü aşkın
+     * uygulamalı telefonda çekmecenin simgeleri birbirini önbellekten atıyor,
+     * çekmece her açılışta simgeleri yeniden yüklüyor ve titriyordu (kullanıcı
+     * 2026-12-18). Artık belleğin altıda biri (en az 32 MB): bütün simgeler sığıyor.
      */
-    private val icons = object : LruCache<String, ImageBitmap>(16 * 1024 * 1024) {
+    private val icons = object : LruCache<String, ImageBitmap>(
+        maxOf(32L * 1024 * 1024, Runtime.getRuntime().maxMemory() / 6).coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+    ) {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
+    }
+
+    /**
+     * Uygulama listesi gelince bütün simgeler arka planda önceden çözülüyor: çekmece ilk
+     * açıldığında da simgeler boş kutu olarak görünüp sonradan gelmiyor.
+     */
+    suspend fun prewarm(context: Context, pkgs: List<String>) = withContext(Dispatchers.IO) {
+        val px = (LauncherStore.ICON_RANGE.last * context.resources.displayMetrics.density).toInt()
+        pkgs.forEach { pkg ->
+            if (icons.get(pkg) == null) {
+                runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }
+                    .getOrNull()?.let { icons.put(pkg, it) }
+            }
+        }
     }
 
     @Composable

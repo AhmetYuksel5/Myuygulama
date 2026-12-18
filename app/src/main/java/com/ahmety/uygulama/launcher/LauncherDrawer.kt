@@ -225,7 +225,11 @@ internal fun SearchBox(
             )
         }
         if (onLetters != null) {
-            IconButton(onClick = onLetters) { Icon(MerkezIcons.Search, contentDescription = "Harfle ara", tint = Yazi) }
+            // Harfle arama: büyüteç değil harf; yanındaki kutu zaten büyüteçli, iki büyüteç
+            // aynı şeyi yapıyor sanılıyordu (kullanıcı 2026-12-18).
+            IconButton(onClick = onLetters) {
+                Text("A–Z", color = Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
         IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
     }

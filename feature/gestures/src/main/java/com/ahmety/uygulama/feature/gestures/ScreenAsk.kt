@@ -229,7 +229,7 @@ internal object ScreenAsk {
      */
     fun handleBack(service: AccessibilityService): Boolean {
         val view = root ?: return false
-        if (ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) {
+        if (!pinned && ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) {
             close(service)
             return true
         }
@@ -241,7 +241,8 @@ internal object ScreenAsk {
 
     private fun onCardBack(service: AccessibilityService) {
         val view = root ?: return
-        if (ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) close(service) else passBack(service, view)
+        // Sabitliyken geri arkadaki uygulamanın: kart yerinde kalıyor.
+        if (!pinned && ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) close(service) else passBack(service, view)
     }
 
     /** Odağı uygulamaya bırakıp geri tuşunu ona gönderir; kart açık kalır. */
@@ -281,11 +282,25 @@ internal object ScreenAsk {
         runCatching { (view.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.updateViewLayout(view, lp) }
     }
 
+    /**
+     * Ekranı yeniden okur. Yazı bulunduysa eski seçim, ekran görüntüsü ve konuşma bırakılıyor:
+     * cevap şu anki ekrana dair olsun. Yazı yoksa (yalnız resim) eskisi kalıyor.
+     */
+    private fun rereadScreen(service: AccessibilityService) {
+        val fresh = mask(screenText(service))
+        if (fresh.isBlank()) return
+        screen = fresh
+        selectedText = ""
+        image = null
+        turns.clear()
+    }
+
     private fun close(service: AccessibilityService) {
         // Kök pencerenin dışarı dokunuşu ve ✕ aynı anda gelebiliyor; ikinci çağrı boşa düşsün.
         val view = root ?: return
         val card = cardView
         closedAt = android.os.SystemClock.elapsedRealtime()
+        pinned = false
         clearParts()
         handler.removeCallbacksAndMessages(null)
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
@@ -394,6 +409,8 @@ internal object ScreenAsk {
     // Kartın parçaları; cevap ve durum değiştikçe güncelleniyor.
     private var palette: OverlayStyle.Palette? = null
     private var cardView: View? = null
+    /** Kart sabit mi (iğne); kart kapanınca sıfırlanıyor. */
+    private var pinned = false
     private var answerText: TextView? = null
     private var answerPanel: View? = null
     private var loadingRow: View? = null
@@ -541,7 +558,7 @@ internal object ScreenAsk {
 
         // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
         // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
-        val frame = OverlayStyle.dismissibleWindow(service, { close(service) }, onBack = { onCardBack(service) })
+        val frame = OverlayStyle.dismissibleWindow(service, { if (!pinned) close(service) }, onBack = { onCardBack(service) })
         // Sıkı yerleşim (kullanıcı 2026-12-12: "kullanılabilir alan az, gereksiz
         // boşlukları sıkıştır ama sıkışık da görünmesin"). Pencere aynı boyda;
         // kenar, çip, kutu ve tutamak boşluklarından kazanılan yer cevaba gidiyor.
@@ -723,9 +740,23 @@ internal object ScreenAsk {
                 }
             },
         )
+        // İğne: kart sabit kalıyor, dışarı dokununca kapanmıyor; arkada kaydırıp okumaya devam
+        // edilebiliyor (kullanıcı 2026-12-18: "her zaman üstte tut").
+        lateinit var pinBtn: android.widget.ImageButton
+        pinBtn = OverlayStyle.iconButton(
+            service, p, DsR.drawable.mz_ic_pin, "Üstte tut",
+            onClick = {
+                pinned = !pinned
+                pinBtn.imageTintList = android.content.res.ColorStateList.valueOf(if (pinned) p.accent else p.muted)
+                pinBtn.contentDescription = if (pinned) "Sabitlemeyi kaldır" else "Üstte tut"
+            },
+            tint = if (pinned) p.accent else p.muted,
+        )
+        trailingBox.addView(OverlayStyle.compactIcon(pinBtn))
         trailingBox.addView(OverlayStyle.compactIcon(memoryBtn))
         trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
-        if (ScreenAskSettings.showAgent(service) && ScreenAgent.isEnabled(service)) {
+        // Ekran ajanı açıksa düğmesi her zaman burada (kullanıcı 2026-12-18); ayrı anahtar yok.
+        if (ScreenAgent.isEnabled(service)) {
             // Yazılı hap yerine sade simge; başlık satırı kısalıyor.
             val agentButton = OverlayStyle.compactIcon(
                 OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_agent, "Ekran ajanını aç", {
@@ -756,7 +787,14 @@ internal object ScreenAsk {
             ) {
                 historyPanel.visibility = View.GONE
                 selectChip(index)
-                if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) addToCalendar(service) else ask(service, action.prompt)
+                // Çevir ve Öğret her basışta ekranı yeniden okuyor: kart açıkken arkada kaydırılan
+                // yeni yazı çevrilsin, açılıştaki eski ekran değil (kullanıcı 2026-12-18).
+                if (action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN) rereadScreen(service)
+                when (action.prompt) {
+                    ScreenAskSettings.CALENDAR_MARKER -> addToCalendar(service)
+                    ScreenAskSettings.LEARN_MARKER -> ask(service, ScreenAskSettings.learnPrompt(service))
+                    else -> ask(service, action.prompt)
+                }
             }
             tighten(service, chip)
             // Çevir yazısız, yalnız simge (kullanıcı 2026-12-13); ad ekran

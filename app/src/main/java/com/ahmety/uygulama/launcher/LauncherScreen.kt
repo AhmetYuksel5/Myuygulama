@@ -211,6 +211,7 @@ fun LauncherScreen(homeTick: Int) {
         apps = list
         LauncherStore.prune(list.mapTo(HashSet()) { it.pkg })
         LauncherWidgets.prune(context)
+        LauncherPlatform.prewarm(context, list.map { it.pkg })
     }
     val activity = context as? Activity
     val bindWidget = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->

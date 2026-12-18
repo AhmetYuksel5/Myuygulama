@@ -98,9 +98,17 @@ object WhatsAppMessageBar {
         // Düzenle yalnız gerçekten düzenlenebilecek mesajda: WhatsApp ilk 15
         // dakikadan sonra izin vermiyor, çubuk boşuna "Düzenle yok" demesin
         // (kullanıcı 2026-12-13). Saat zaten balonda yazıyor, ayrı dinleyici yok.
-        val own = isOwn(message) && EditWindow.open(sentTime(message))
+        val mine = isOwn(message)
+        val own = mine && EditWindow.open(sentTime(message))
         val bounds = Rect().also { message.getBoundsInScreen(it) }
-        show(service, message, text, own, bounds)
+        // Çevir yalnız WhatsApp çevirmeni açıksa ve gelen mesajda (kullanıcı 2026-12-18:
+        // "çevirmen aktifse aktif olan kişilerde gözüksün"). Basınca çevirmen o mesajda çalışıyor.
+        val translate = if (!mine && com.ahmety.uygulama.feature.gestures.wacevirmen.SettingsRepository(service).isAssistantActive()) {
+            { com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen.translate(text, bounds); Unit }
+        } else {
+            null
+        }
+        show(service, message, text, own, bounds, translate)
     }
 
     private fun collectText(node: AccessibilityNodeInfo, out: StringBuilder, depth: Int) {
@@ -168,6 +176,7 @@ object WhatsAppMessageBar {
         text: String,
         own: Boolean,
         bounds: Rect,
+        translate: (() -> Unit)? = null,
     ) {
         hide()
         val wm = service.getSystemService(WindowManager::class.java) ?: return
@@ -177,7 +186,7 @@ object WhatsAppMessageBar {
         }, onEdit = {
             hide()
             edit(service, message)
-        })
+        }, onTranslate = translate?.let { t -> { hide(); t() } })
         bar.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
         val screenW = service.resources.displayMetrics.widthPixels
         val gap = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
@@ -224,6 +233,7 @@ object WhatsAppMessageBar {
         own: Boolean,
         onCopy: () -> Unit,
         onEdit: () -> Unit,
+        onTranslate: (() -> Unit)? = null,
     ): LinearLayout {
         val night = (service.resources.configuration.uiMode and
             android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
@@ -283,6 +293,13 @@ object WhatsAppMessageBar {
                 LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)),
             )
             bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_edit, "Düzenle", onEdit))
+        }
+        if (onTranslate != null) {
+            bar.addView(
+                View(service).apply { setBackgroundColor(line) },
+                LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)),
+            )
+            bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_translate, "Çevir", onTranslate))
         }
         return bar
     }

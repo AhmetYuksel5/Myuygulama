@@ -211,6 +211,10 @@ class WaCevirmen(private val service: AccessibilityService) {
                             toggleSelectionBubble(tapped)
                             syncSelectedAndShowMultiButton(waRoot, anchorBounds = tapped.bounds)
                         }
+                    } else if (!tapped.isOutgoing && com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar.isEnabled(service)) {
+                        // Mesaja dokununca çıkan çubukta "Çevir" var; çeviri ona basınca başlıyor,
+                        // dokunur dokunmaz değil (kullanıcı 2026-12-18).
+                        Unit
                     } else if (!tapped.isOutgoing) {
                         val settings = settingsRepo.load()
                         if (settings.instantClickTranslate) {
@@ -516,6 +520,15 @@ class WaCevirmen(private val service: AccessibilityService) {
     companion object {
         @Volatile
         private var instance: WaCevirmen? = null
+
+        /** WhatsApp çubuğundaki "Çevir": o mesaj çevrilip cevap taslağı hazırlanıyor. */
+        fun translate(text: String, bounds: android.graphics.Rect?) {
+            val c = instance ?: return
+            c.mainHandler.post {
+                c.isWhatsAppForeground = true
+                c.handleTranslate(text, bounds)
+            }
+        }
 
         /** Ayar ekranından kapatılınca açık balonlar hemen gitsin. */
         fun syncActiveState(active: Boolean) {

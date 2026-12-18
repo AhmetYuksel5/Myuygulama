@@ -141,7 +141,8 @@ class GestureSettings(context: Context) {
      * karıştırıyor; Merkez'in paneli kullanım kaydından okuyor.
      */
     var ownRecents: Boolean
-        get() = prefs.getBoolean(KEY_OWN_RECENTS, true)
+        // Varsayılan telefonun kendi ekranı; bizim panel ayardan açılınca (kullanıcı 2026-12-18).
+        get() = prefs.getBoolean(KEY_OWN_RECENTS, false)
         set(value) = prefs.edit().putBoolean(KEY_OWN_RECENTS, value).apply()
 
     /** Son uygulamalar panelinin görünümü: [RECENTS_CARDS] ya da [RECENTS_GRID]. */
@@ -191,7 +192,8 @@ class GestureSettings(context: Context) {
         private const val KEY_ACTION_LONG = "action_long"
         private const val KEY_ACTION_DOUBLE = "action_double"
         private const val KEY_LONG_MS = "long_press_ms"
-        private const val KEY_OWN_RECENTS = "own_recents"
+        // v2: varsayılan kapalıya döndü; eski kayıt yeni varsayılanı ezmesin.
+        private const val KEY_OWN_RECENTS = "own_recents_v2"
         private const val KEY_RECENTS_STYLE = "recents_style"
         const val RECENTS_CARDS = 0
         const val RECENTS_GRID = 1
