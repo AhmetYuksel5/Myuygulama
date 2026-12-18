@@ -849,6 +849,7 @@ object OverlayStyle {
             val top = if (onlyWhenFocused && !root.hasWindowFocus()) null else found
             val before = knownKeyboard[root]
             knownKeyboard[root] = top != null
+            if (top != null) knownKeyboardTop[root] = top else knownKeyboardTop.remove(root)
             // Klavye açılıp kapanınca kartın içi (cevap alanı) yeniden ölçülsün.
             if (before != (top != null)) root.requestLayout()
             val lp = root.layoutParams as? WindowManager.LayoutParams
@@ -921,6 +922,7 @@ object OverlayStyle {
                 override fun onViewDetachedFromWindow(v: View) {
                     handler.removeCallbacks(check)
                     knownKeyboard.remove(root)
+                    knownKeyboardTop.remove(root)
                 }
             },
         )
@@ -929,6 +931,20 @@ object OverlayStyle {
 
     /** Yoklamanın son bulduğu klavye durumu; ölçüm sırasında yavaş çağrı yapılmasın diye. */
     private val knownKeyboard = java.util.WeakHashMap<View, Boolean>()
+    private val knownKeyboardTop = java.util.WeakHashMap<View, Int>()
+
+    /**
+     * Klavye açıkken kartın içindeki kaydırılan alanın alabileceği en büyük boy: kartın
+     * öbür parçaları ve klavye yerleştikten sonra kalan yer. Kart uzunsa yazı kutusu
+     * klavyenin altında kalıyordu (kullanıcı 2026-12-18); kart ekranı kaplamasın, içi kaysın.
+     * Klavye bilinmiyorsa null.
+     */
+    fun roomAboveKeyboard(root: View, scroller: View, card: View): Int? {
+        val top = knownKeyboardTop[root] ?: return null
+        val context = root.context
+        val others = (card.height - scroller.height).coerceAtLeast(0)
+        return top - statusBarHeight(context) - dp(context, Space.SM) - others - dp(context, Size.WINDOW_PAD) * 2
+    }
     private val pollHandler: Handler by lazy {
         Handler(android.os.HandlerThread("klavye-yoklama").apply { start() }.looper)
     }

@@ -725,29 +725,19 @@ internal object ScreenAsk {
                 )
             }
         }
-        val modelBtn = OverlayStyle.iconButton(
-            service, p, DsR.drawable.mz_ic_sparkle, "Modeli değiştir",
-            onClick = {
-                if (modelRow.visibility == View.VISIBLE) {
-                    modelRow.visibility = View.GONE
-                } else {
-                    rebuildModels()
-                    historyPanel.visibility = View.GONE
-                    modelRow.visibility = View.VISIBLE
-                }
-            },
-        )
-        trailingBox.addView(copy)
-        if (modelChoices(service).size > 1) trailingBox.addView(OverlayStyle.compactIcon(modelBtn))
-        val memoryBtn = OverlayStyle.iconButton(
-            service, p, DsR.drawable.mz_ic_memory, "Hafıza",
+        // Model ve hafıza tek dişlide (kullanıcı 2026-12-18): basınca ikisi birlikte açılıyor.
+        val hasModels = modelChoices(service).size > 1
+        val settingsBtn = OverlayStyle.iconButton(
+            service, p, DsR.drawable.mz_ic_settings, "Model ve hafıza",
             onClick = {
                 if (memoryPanel.visibility == View.VISIBLE) {
                     memoryPanel.visibility = View.GONE
+                    modelRow.visibility = View.GONE
                 } else {
+                    if (hasModels) rebuildModels()
                     rebuildMemory()
                     historyPanel.visibility = View.GONE
-                    modelRow.visibility = View.GONE
+                    modelRow.visibility = if (hasModels) View.VISIBLE else View.GONE
                     memoryPanel.visibility = View.VISIBLE
                 }
             },
@@ -764,26 +754,33 @@ internal object ScreenAsk {
             },
             tint = if (pinned) p.accent else p.muted,
         )
-        trailingBox.addView(OverlayStyle.compactIcon(pinBtn))
-        trailingBox.addView(
-            OverlayStyle.compactIcon(
-                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_minimize, "Küçült", onClick = { minimize(service) }),
-            ),
-        )
-        trailingBox.addView(OverlayStyle.compactIcon(memoryBtn))
-        trailingBox.addView(OverlayStyle.compactIcon(historyBtn))
+        // Simgeler arası sık: düğme sayısı arttı, aralar fazla açılmıştı (kullanıcı 2026-12-18).
+        fun tight(btn: android.widget.ImageButton): android.widget.ImageButton = OverlayStyle.compactIcon(btn).apply {
+            val w = OverlayStyle.dp(service, 30)
+            val pad = (w - OverlayStyle.dp(service, OverlayStyle.Size.COMPACT_ICON)) / 2
+            setPadding(pad, paddingTop, pad, paddingBottom)
+            layoutParams = ViewGroup.MarginLayoutParams(w, OverlayStyle.dp(service, OverlayStyle.Size.COMPACT_TOUCH))
+        }
+        trailingBox.addView(tight(copy))
+        trailingBox.addView(tight(settingsBtn))
+        trailingBox.addView(tight(historyBtn))
+        trailingBox.addView(tight(pinBtn))
         // Ekran ajanı açıksa düğmesi her zaman burada (kullanıcı 2026-12-18); ayrı anahtar yok.
         if (ScreenAgent.isEnabled(service)) {
-            // Yazılı hap yerine sade simge; başlık satırı kısalıyor.
-            val agentButton = OverlayStyle.compactIcon(
-                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_agent, "Ekran ajanını aç", {
-                    close(service)
-                    // Kartın kapanış hareketinden sonra ajan penceresini açıyoruz.
-                    handler.postDelayed({ ScreenAgent.open(service) }, 180L)
-                }),
+            trailingBox.addView(
+                tight(
+                    OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_agent, "Ekran ajanını aç", {
+                        close(service)
+                        // Kartın kapanış hareketinden sonra ajan penceresini açıyoruz.
+                        handler.postDelayed({ ScreenAgent.open(service) }, 180L)
+                    }),
+                ),
             )
-            trailingBox.addView(agentButton)
         }
+        // Küçült en sonda: kapatın hemen solunda (kullanıcı 2026-12-18).
+        trailingBox.addView(
+            tight(OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_minimize, "Küçült", onClick = { minimize(service) })),
+        )
         val header = OverlayStyle.header(
             service, p, "Ekrana sor", onClose = { close(service) }, trailing = trailingBox, compact = true,
         )
@@ -906,9 +903,17 @@ internal object ScreenAsk {
                 // Klavye açıkken ya da yazı kutusu odaktayken cevap alanı sabit
                 // kısa yükseklikte kalır; böylece yazı kutusu klavyenin altında kalmaz.
                 val up = inputFocused || root?.let { OverlayStyle.keyboardVisible(it, service) } == true
-                // Kazanılan boşluk cevaba: 0,24'ten 0,30'a (pencerenin kendisi büyümedi).
                 // Konuşma baloncuklarla uzadığı için alan biraz büyüdü (0,30 → 0,38).
-                val maxAnswer = (metrics.heightPixels * if (up) 0.14f else 0.38f).toInt()
+                var maxAnswer = (metrics.heightPixels * if (up) 0.30f else 0.38f).toInt()
+                // Klavye açıkken kart klavyenin üstüne sığacak kadar: kalan yer kaç pikselse
+                // konuşma o kadar, gerisi kayıyor; yazı kutusu hep görünüyor.
+                val r = root
+                val c = cardView
+                if (up && r != null && c != null && c.height > 0) {
+                    OverlayStyle.roomAboveKeyboard(r, this, c)?.let { room ->
+                        maxAnswer = room.coerceIn(OverlayStyle.dp(service, 56), maxAnswer)
+                    }
+                }
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxAnswer, MeasureSpec.AT_MOST))
             }
         }.apply {

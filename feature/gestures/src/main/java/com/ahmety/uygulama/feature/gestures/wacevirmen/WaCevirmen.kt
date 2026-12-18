@@ -213,7 +213,7 @@ class WaCevirmen(private val service: AccessibilityService) {
                         }
                     } else if (!tapped.isOutgoing && com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar.isEnabled(service)) {
                         // Mesaja dokununca çıkan çubukta "Çevir" var; çeviri ona basınca başlıyor,
-                        // dokunur dokunmaz değil (kullanıcı 2026-12-18).
+                        // dokunur dokunmaz değil (kullanıcı 2026-12-18). Çevirmen açıkken çubuk hep var.
                         Unit
                     } else if (!tapped.isOutgoing) {
                         val settings = settingsRepo.load()

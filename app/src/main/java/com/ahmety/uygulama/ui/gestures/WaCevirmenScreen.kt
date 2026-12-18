@@ -26,9 +26,10 @@ import com.ahmety.uygulama.feature.gestures.wacevirmen.AppSettings
 import com.ahmety.uygulama.feature.gestures.wacevirmen.ReplyTone
 import com.ahmety.uygulama.feature.gestures.wacevirmen.SettingsRepository
 import com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen
+import com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar
 
 /**
- * WhatsApp çevirmeni ayarları. Her değişiklik hemen kaydediliyor; servis
+ * WhatsApp özellikleri: mesaj çubuğu (Kopyala, Düzenle, Çevir) ve çevirmenin ayarları. Her değişiklik hemen kaydediliyor; servis
  * ayarı her çeviride yeniden okuyor, ayrı bir "Kaydet" düğmesi gerekmiyor.
  */
 @Composable
@@ -43,21 +44,38 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     // Ekrandan çıkarken yazı kutularındaki son hal de kaydedilsin.
     DisposableEffect(Unit) { onDispose { repo.save(s) } }
 
-    MerkezScreen(title = "WhatsApp çevirmeni", onBack = onBack, modifier = modifier) {
-        settingsGroup(key = "genel", title = "Genel") {
+    // Kopyala, Düzenle ve Çevirmen ayrı ayrı (kullanıcı 2026-12-18: "WhatsApp özellikleri").
+    var copyOn by remember { mutableStateOf(WhatsAppMessageBar.copyEnabled(context)) }
+    var editOn by remember { mutableStateOf(WhatsAppMessageBar.editEnabled(context)) }
+
+    MerkezScreen(title = "WhatsApp özellikleri", onBack = onBack, modifier = modifier) {
+        settingsGroup(key = "mesaj", title = "Mesaja dokununca") {
             SettingsSwitchRow(
-                title = "Çevirmen",
+                title = "Kopyala",
+                checked = copyOn,
+                onCheckedChange = {
+                    copyOn = it
+                    WhatsAppMessageBar.setCopyEnabled(context, it)
+                },
+            )
+            SettingsSwitchRow(
+                title = "Düzenle",
+                checked = editOn,
+                onCheckedChange = {
+                    editOn = it
+                    WhatsAppMessageBar.setEditEnabled(context, it)
+                },
+            )
+            SettingsSwitchRow(
+                title = "Çevir",
                 checked = s.assistantActive,
                 onCheckedChange = {
                     update(s.copy(assistantActive = it))
                     WaCevirmen.syncActiveState(it)
                 },
             )
-            SettingsSwitchRow(
-                title = "Dokununca hemen çevir",
-                checked = s.instantClickTranslate,
-                onCheckedChange = { update(s.copy(instantClickTranslate = it)) },
-            )
+        }
+        settingsGroup(key = "genel", title = "Çeviri") {
             SettingsChoiceRow(
                 title = "Cevap üslubu",
                 choices = ReplyTone.entries.map { Choice(it, it.label) },
@@ -86,10 +104,9 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 Field("Model", s.model) { update(s.copy(model = it)) }
             }
         }
-        settingsGroup(key = "isletme", title = "İşletme") {
-            Field("İşletme adı", s.businessName) { update(s.copy(businessName = it)) }
-            Field("Web sitesi", s.websiteUrl) { update(s.copy(websiteUrl = it)) }
-            Field("Bilgiler", s.businessContext, lines = 5) { update(s.copy(businessContext = it)) }
+        // İşletme bilgisi yok, kişisel kullanım: cevap yazılırken bilinmesi istenen şeyler.
+        settingsGroup(key = "bilgiler", title = "Cevap bilgilerim") {
+            Field("Cevap bilgilerim", s.businessContext, lines = 4) { update(s.copy(businessContext = it)) }
         }
     }
 }

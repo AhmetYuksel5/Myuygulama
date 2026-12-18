@@ -43,11 +43,27 @@ object WhatsAppMessageBar {
     private var root: View? = null
     private val hideRunnable = Runnable { hide() }
 
-    fun isEnabled(service: android.content.Context) =
-        service.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).getBoolean(KEY_ON, true)
+    // Kopyala ve Düzenle ayrı ayrı açılıp kapanıyor (kullanıcı 2026-12-18); eski tek anahtarın
+    // değeri ikisinin başlangıcı. Çevir, WhatsApp çevirmeni açıkken çıkıyor.
+    private const val KEY_COPY = "kopyala"
+    private const val KEY_EDIT = "duzenle"
 
-    fun setEnabled(context: android.content.Context, on: Boolean) =
-        context.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply()
+    private fun prefs(c: android.content.Context) =
+        c.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE)
+
+    fun copyEnabled(c: android.content.Context) = prefs(c).getBoolean(KEY_COPY, prefs(c).getBoolean(KEY_ON, true))
+
+    fun setCopyEnabled(c: android.content.Context, on: Boolean) = prefs(c).edit().putBoolean(KEY_COPY, on).apply()
+
+    fun editEnabled(c: android.content.Context) = prefs(c).getBoolean(KEY_EDIT, prefs(c).getBoolean(KEY_ON, true))
+
+    fun setEditEnabled(c: android.content.Context, on: Boolean) = prefs(c).edit().putBoolean(KEY_EDIT, on).apply()
+
+    private fun translatorOn(c: android.content.Context) =
+        com.ahmety.uygulama.feature.gestures.wacevirmen.SettingsRepository(c).isAssistantActive()
+
+    /** Çubukta en az bir düğme çıkacak mı. */
+    fun isEnabled(c: android.content.Context) = copyEnabled(c) || editEnabled(c) || translatorOn(c)
 
     fun onEvent(service: AccessibilityService, event: AccessibilityEvent?) {
         event ?: return
@@ -99,15 +115,17 @@ object WhatsAppMessageBar {
         // dakikadan sonra izin vermiyor, çubuk boşuna "Düzenle yok" demesin
         // (kullanıcı 2026-12-13). Saat zaten balonda yazıyor, ayrı dinleyici yok.
         val mine = isOwn(message)
-        val own = mine && EditWindow.open(sentTime(message))
+        val own = mine && editEnabled(service) && EditWindow.open(sentTime(message))
         val bounds = Rect().also { message.getBoundsInScreen(it) }
         // Çevir yalnız WhatsApp çevirmeni açıksa ve gelen mesajda (kullanıcı 2026-12-18:
         // "çevirmen aktifse aktif olan kişilerde gözüksün"). Basınca çevirmen o mesajda çalışıyor.
-        val translate = if (!mine && com.ahmety.uygulama.feature.gestures.wacevirmen.SettingsRepository(service).isAssistantActive()) {
+        val translate = if (!mine && translatorOn(service)) {
             { com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen.translate(text, bounds); Unit }
         } else {
             null
         }
+        // Hiç düğme kalmıyorsa çubuk çıkmıyor.
+        if (!copyEnabled(service) && !own && translate == null) return
         show(service, message, text, own, bounds, translate)
     }
 
@@ -286,19 +304,20 @@ object WhatsAppMessageBar {
                     ).apply { marginStart = dp(6) },
                 )
             }
-        bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_copy, "Kopyala", onCopy))
-        if (own) {
+        fun divider() {
+            if (bar.childCount == 0) return
             bar.addView(
                 View(service).apply { setBackgroundColor(line) },
                 LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)),
             )
+        }
+        if (copyEnabled(service)) bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_copy, "Kopyala", onCopy))
+        if (own) {
+            divider()
             bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_edit, "Düzenle", onEdit))
         }
         if (onTranslate != null) {
-            bar.addView(
-                View(service).apply { setBackgroundColor(line) },
-                LinearLayout.LayoutParams(maxOf(1, dp(1) / 2 + 1), dp(20)),
-            )
+            divider()
             bar.addView(item(com.ahmety.uygulama.core.designsystem.R.drawable.mz_ic_translate, "Çevir", onTranslate))
         }
         return bar

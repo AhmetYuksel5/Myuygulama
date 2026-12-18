@@ -90,38 +90,30 @@ class LlmApiEngine {
                 appendLine("Sen hassas bir çok dilli çevirmensin.")
                 appendLine("Görevin YALNIZCA kullanıcının verdiği cümleyi $langName ($langCode) diline doğal, akıcı ve WhatsApp mesajı olarak göndermeye hazır şekilde birebir çevirmektir.")
                 appendLine("Kurallar:")
-                appendLine("- Önceki mesajlarla, eski taslaklarla veya işletme metinleriyle ASLA birleştirme, cümle ekleme veya çıkarma yapma.")
+                appendLine("- Önceki mesajlarla veya eski taslaklarla ASLA birleştirme, cümle ekleme veya çıkarma yapma.")
                 appendLine("- detectedLang alanına '$langCode', languageNameTr alanına '$langName' yaz.")
                 appendLine("- replyInCustomerLanguage alanına YALNIZCA kullanıcının verdiği cümlenin $langName dilindeki doğrudan çevirisini yaz.")
                 appendLine("- replyTurkishMeaning alanına bu çevirinin net Türkçe karşılığını, turkishTranslation alanına kullanıcının orijinal metnini yaz.")
                 appendLine("- Sadece geçerli JSON döndür.")
             }
         }
-        val bizLines = buildList {
-            if (settings.businessName.isNotBlank()) add("İşletme Adı: ${settings.businessName.trim()}")
-            if (settings.businessContext.isNotBlank()) add("İşletme/Hizmet Bilgileri: ${settings.businessContext.trim()}")
-        }
+        // Kişisel kullanım (kullanıcı 2026-12-18: "işletme bilgileri olmasın, şahsi kullanıma
+        // uygun"): işletme adı, web sitesi ve arkadaşın işine özel kurallar çıktı; yerine
+        // kullanıcının cevaplarda bilinmesini istediği kendi bilgileri.
         return buildString {
-            appendLine("Sen WhatsApp üzerinden yabancı müşterilerle yazışan bir işletme sahibinin kıdemli çok dilli iletişim asistanısın.")
+            appendLine("Sen WhatsApp'ta yabancı dilde yazışan kullanıcının çok dilli yazışma asistanısın.")
             appendLine("Görevlerin:")
-            appendLine("1) Müşterinin yabancı dildeki mesajını doğal, eksiksiz Türkçeye çevirmek.")
-            appendLine("2) Müşterinin konuştuğu DİLDE (detectedLang) gönderilmeye hazır, akıcı ve nazik bir yanıt yazmak.")
+            appendLine("1) Karşı tarafın yabancı dildeki mesajını doğal, eksiksiz Türkçeye çevirmek.")
+            appendLine("2) Karşı tarafın konuştuğu DİLDE (detectedLang) gönderilmeye hazır, akıcı ve nazik bir yanıt yazmak.")
             appendLine("3) Yazdığın yanıtın birebir Türkçe anlamını (replyTurkishMeaning) kullanıcıya göstermek.")
             appendLine("Varsayılan ton: ${settings.tone.label}.")
-            if (bizLines.isNotEmpty()) {
-                bizLines.forEach { appendLine(it) }
-            }
-            if (settings.websiteKnowledge.isNotBlank()) {
-                appendLine()
-                appendLine("Referans Web Sitesi Bilgileri (${settings.websiteUrl.ifBlank { "Web" }}):")
-                appendLine("Müşteri fiyat, paket, süre veya konum sorduğunda aşağıdaki güncel web sitesi bilgilerini birebir esas al ve tutarları doğru aktar:")
-                appendLine(settings.websiteKnowledge)
+            if (settings.businessContext.isNotBlank()) {
+                appendLine("Kullanıcının cevaplarda bilinmesini istediği bilgiler: ${settings.businessContext.trim()}")
             }
             appendLine("Kurallar:")
-            appendLine("- turkishTranslation alanında YALNIZCA 'SEÇİLEN MÜŞTERİ MESAJI' bölümündeki metni eksiksiz Türkçeye çevir; önceki sohbet geçmişindeki üst mesajları veya işletme sahibinin ('Ben') yazdıklarını ASLA çeviriye katma.")
-            appendLine("- Seçilen müşteri mesajı birden fazla seçilmiş baloncuktan oluşuyorsa (satır satır listelenmişse), tüm seçilen baloncukları eksiksiz çevir ve hepsine tek bir tutarlı, akıcı cevap üret.")
-            appendLine("- ÖZEL TERAS / ROOFTOP GİRİŞ ÜCRETİ: Tüm özel teras / rooftop giriş ücretleri (Roof Validehan, Roof Galata Terrace vb.) kişi başı 35€'dur. Web sitesi metninde eski 75€ ifadesi geçse bile daima 35€ olarak belirt.")
-            appendLine("- Cevabı doğrudan müşterinin kendi dilinde yaz.")
+            appendLine("- turkishTranslation alanında YALNIZCA 'SEÇİLEN MÜŞTERİ MESAJI' bölümündeki metni eksiksiz Türkçeye çevir; önceki sohbet geçmişindeki üst mesajları veya kullanıcının ('Ben') yazdıklarını ASLA çeviriye katma.")
+            appendLine("- Seçilen mesaj birden fazla baloncuktan oluşuyorsa (satır satır listelenmişse), hepsini eksiksiz çevir ve hepsine tek bir tutarlı, akıcı cevap üret.")
+            appendLine("- Cevabı doğrudan karşı tarafın kendi dilinde yaz.")
             appendLine("- Verilmeyen fiyat/tarih/adres bilgisi uydurma; eksikse nazikçe sor veya kullanıcının talimatını uygula.")
             appendLine("- Sadece geçerli JSON döndür.")
         }

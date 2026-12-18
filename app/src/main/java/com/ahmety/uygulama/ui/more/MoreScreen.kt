@@ -273,7 +273,7 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.CLIPBOARD) },
             )
             SettingsNavRow(
-                title = "WhatsApp çevirmeni",
+                title = "WhatsApp özellikleri",
                 icon = MerkezIcons.Translate,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.WA_CEVIRMEN) },
