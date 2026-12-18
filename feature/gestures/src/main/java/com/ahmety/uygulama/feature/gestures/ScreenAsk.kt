@@ -289,13 +289,27 @@ internal object ScreenAsk {
      * Ekranı yeniden okur. Yazı bulunduysa eski seçim, ekran görüntüsü ve konuşma bırakılıyor:
      * cevap şu anki ekrana dair olsun. Yazı yoksa (yalnız resim) eskisi kalıyor.
      */
-    private fun rereadScreen(service: AccessibilityService) {
+    private fun rereadScreen(service: AccessibilityService, then: () -> Unit) {
         val fresh = mask(screenText(service))
-        if (fresh.isBlank()) return
-        screen = fresh
+        if (fresh.isNotBlank()) screen = fresh
         selectedText = ""
-        image = null
         turns.clear()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            then()
+            return
+        }
+        // Ekran görüntüsü de yeniden: soru çoğu zaman resim (Kunduz'daki test sorusu gibi).
+        // Önceden yalnız yazı tazeleniyor, görüntü siliniyordu; model soruyu hiç görmeyip
+        // alakasız cevap veriyordu (kullanıcı 2026-12-18). Kart görüntüye girmesin diye bir an gizli.
+        val view = root
+        view?.visibility = View.INVISIBLE
+        handler.postDelayed({
+            capture(service) { encoded ->
+                if (encoded != null) image = encoded
+                if (bubble == null) view?.visibility = View.VISIBLE
+                then()
+            }
+        }, 150L)
     }
 
     private fun close(service: AccessibilityService) {
@@ -803,11 +817,17 @@ internal object ScreenAsk {
                 selectChip(index)
                 // Çevir ve Öğret her basışta ekranı yeniden okuyor: kart açıkken arkada kaydırılan
                 // yeni yazı çevrilsin, açılıştaki eski ekran değil (kullanıcı 2026-12-18).
-                if (action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN) rereadScreen(service)
-                when (action.prompt) {
-                    ScreenAskSettings.CALENDAR_MARKER -> addToCalendar(service)
-                    ScreenAskSettings.LEARN_MARKER -> ask(service, ScreenAskSettings.learnPrompt(service), label = action.label)
-                    else -> ask(service, action.prompt, label = action.label)
+                val run = {
+                    when (action.prompt) {
+                        ScreenAskSettings.CALENDAR_MARKER -> addToCalendar(service)
+                        ScreenAskSettings.LEARN_MARKER -> ask(service, ScreenAskSettings.learnPrompt(service), label = action.label)
+                        else -> ask(service, action.prompt, label = action.label)
+                    }
+                }
+                if (action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN) {
+                    rereadScreen(service) { run() }
+                } else {
+                    run()
                 }
             }
             tighten(service, chip)

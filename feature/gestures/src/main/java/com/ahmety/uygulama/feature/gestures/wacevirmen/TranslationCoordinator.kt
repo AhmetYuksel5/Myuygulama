@@ -9,6 +9,7 @@ class TranslationCoordinator(
         messageText: String,
         customerName: String,
         chatContext: List<ChatTurn>,
+        withReply: Boolean = true,
         onSettingsRefreshed: ((AppSettings) -> Unit)? = null
     ): TranslationOutcome {
         require(settings.hasApiKey()) {
@@ -19,7 +20,8 @@ class TranslationCoordinator(
             settings = activeSettings,
             messageText = messageText,
             customerName = customerName,
-            chatContext = chatContext
+            chatContext = chatContext,
+            translateOnly = !withReply
         )
     }
 

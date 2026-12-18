@@ -102,6 +102,9 @@ object ScreenAskSettings {
             "orta: temelleri bilen birine; çok bilinen başlangıç bilgilerini anlatma, bir üst basamağı öğret"
         }
         return "Öğretmen gibi davran: ekranda ne varsa onu bana öğret. Seviye $level.\n" +
+            "Soru ya da metin ekran görüntüsünde resim olarak da olabilir: önce görüntüyü dikkatle oku, " +
+            "şekil varsa şekli de incele. Ekranda ne olduğunu okuyamıyorsan genel bilgi anlatma, " +
+            "okuyamadığını tek cümleyle söyle.\n" +
             "• Ekranda yabancı dilde yazı varsa dil dersi ver: metinden bu seviyeye uyan 4-6 kelime, kalıp " +
             "ya da dil bilgisi yapısı seç; her biri için '• öğe — Türkçe anlamı', metinde ne anlama geldiği ve " +
             "o dilde kısa bir örnek cümle ile Türkçesi. Arapça ve Farsçada harekeli yaz, Arapçada kökü belirt; " +

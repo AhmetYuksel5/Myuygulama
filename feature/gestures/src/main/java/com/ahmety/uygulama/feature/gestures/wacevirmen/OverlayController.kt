@@ -29,7 +29,7 @@ class OverlayController(
     private val onDirectTranslateSubmitted: (String) -> Unit,
     private val onInsertReplyRequested: (String) -> Unit,
     private val onOpenPanelRequested: () -> Unit,
-    private val onSwitchToAppRequested: () -> Unit,
+    private val onWriteReplyRequested: () -> Unit,
     private val onStopAssistantRequested: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
@@ -248,6 +248,7 @@ class OverlayController(
         v.findViewById<View>(R.id.btnApplyInstruction).isEnabled = false
         v.findViewById<TextView>(R.id.txtTranslateOnlyLabel).text = "Çevriliyor..."
         v.findViewById<View>(R.id.btnTranslateOnly).isEnabled = false
+        v.findViewById<View>(R.id.btnWriteReply).isEnabled = false
     }
 
     fun showResult(
@@ -263,6 +264,10 @@ class OverlayController(
         v.findViewById<TextView>(R.id.txtSourceLang).text = outcome.detectedLang.uppercase()
         v.findViewById<TextView>(R.id.txtTurkishTranslation).text = outcome.turkishTranslation
         v.findViewById<TextView>(R.id.txtForeignReply).text = outcome.replyInCustomerLanguage
+        // Önce yalnız çeviri gelir (kullanıcı 2026-12-18: "ilk etapta çevirisini görmek
+        // isteyebilirsin"); cevap kutusu "Cevap yaz"a basılıp taslak gelene kadar gizli.
+        v.findViewById<View>(R.id.scrollReply).visibility =
+            if (outcome.replyInCustomerLanguage.isBlank()) View.GONE else View.VISIBLE
 
         val divider = v.findViewById<View>(R.id.replyDivider)
         val meaningView = v.findViewById<TextView>(R.id.txtReplyTrMeaning)
@@ -458,12 +463,10 @@ class OverlayController(
 
         btnClose.setOnClickListener {
             closeTopPanel()
-            showLauncherPill()
         }
 
-        view.findViewById<View>(R.id.btnSwitchToApp).setOnClickListener {
-            closeTopPanel()
-            onSwitchToAppRequested()
+        view.findViewById<View>(R.id.btnWriteReply).setOnClickListener {
+            onWriteReplyRequested()
         }
 
         view.findViewById<View>(R.id.btnStopAssistant).setOnClickListener {
@@ -486,6 +489,8 @@ class OverlayController(
         v.findViewById<View>(R.id.btnApplyInstruction).isEnabled = true
         v.findViewById<TextView>(R.id.txtTranslateOnlyLabel).text = "Sadece Bunu Çevir"
         v.findViewById<View>(R.id.btnTranslateOnly).isEnabled = true
+        v.findViewById<TextView>(R.id.txtWriteReplyLabel).text = "Cevap yaz"
+        v.findViewById<View>(R.id.btnWriteReply).isEnabled = true
     }
 
     private fun setInputFocusable(focusable: Boolean) {

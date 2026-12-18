@@ -123,7 +123,7 @@
         android:paddingTop="6dp"
         android:paddingEnd="9dp">
 
-        <!-- Compact Top Quick Controls: Switch to App & Stop Translation -->
+        <!-- Üst sıra: Cevap yaz ve çeviriyi kapat. "Uygulamaya geç" kalktı (kullanıcı 2026-12-18). -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="28dp"
@@ -132,7 +132,7 @@
             android:orientation="horizontal">
 
             <LinearLayout
-                android:id="@+id/btnSwitchToApp"
+                android:id="@+id/btnWriteReply"
                 android:layout_width="0dp"
                 android:layout_height="28dp"
                 android:layout_weight="1"
@@ -147,15 +147,17 @@
                     android:layout_width="12dp"
                     android:layout_height="12dp"
                     android:contentDescription="@null"
-                    android:src="@drawable/wac_ic_open_app" />
+                    android:src="@drawable/wac_ic_spark"
+                    android:tint="#69416F" />
 
                 <TextView
+                    android:id="@+id/txtWriteReplyLabel"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginStart="4dp"
                     android:ellipsize="end"
                     android:maxLines="1"
-                    android:text="Uygulamaya Geçiş Yap"
+                    android:text="Cevap yaz"
                     android:textColor="#69416F"
                     android:textSize="10.5sp"
                     android:textStyle="bold" />

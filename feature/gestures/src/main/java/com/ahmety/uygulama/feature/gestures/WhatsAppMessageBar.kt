@@ -209,10 +209,14 @@ object WhatsAppMessageBar {
         val screenW = service.resources.displayMetrics.widthPixels
         val gap = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
         val top = OverlayStyle.statusBarHeight(service)
-        // Mesajın üstünde; yer yoksa altında. Yatayda sağa yaslı: sağ elin
-        // başparmağı oraya uzanıyor (kullanıcı 2026-12-13).
+        // Mesajın bittiği yerde, altında (kullanıcı 2026-12-18: "en üstte gözükmesin");
+        // altta yer yoksa üstünde. Yatayda sağa yaslı: sağ elin başparmağı oraya
+        // uzanıyor (kullanıcı 2026-12-13).
+        val screenH = service.resources.displayMetrics.heightPixels
+        val below = bounds.bottom + gap
         val above = bounds.top - bar.measuredHeight - gap
-        val y = if (above > top) above else bounds.bottom + gap
+        val y = (if (below + bar.measuredHeight < screenH - top * 3 || above <= top) below else above)
+            .coerceIn(top, (screenH - bar.measuredHeight - top * 3).coerceAtLeast(top))
         val edge = OverlayStyle.dp(service, OverlayStyle.Space.XS)
         val x = (screenW - bar.measuredWidth - edge).coerceAtLeast(edge)
         val params = WindowManager.LayoutParams(

@@ -107,7 +107,7 @@ class WaCevirmen(private val service: AccessibilityService) {
             onDirectTranslateSubmitted = { customText -> handleDirectTranslateOnly(customText) },
             onInsertReplyRequested = { reply -> writeReplyToWhatsApp(reply) },
             onOpenPanelRequested = { handleOpenTopPanel() },
-            onSwitchToAppRequested = { handleSwitchToApp() },
+            onWriteReplyRequested = { handleWriteReply() },
             onStopAssistantRequested = { handleStopAssistant() }
         )
 
@@ -182,9 +182,8 @@ class WaCevirmen(private val service: AccessibilityService) {
             overlay.hideFloatTranslateButton()
         }
 
-        if (!overlay.isTopPanelOpen) {
-            overlay.showLauncherPill()
-        }
+        // Sağ üstteki ayrı çevirmen simgesi kalktı (kullanıcı 2026-12-18): mesaja dokununca
+        // çıkan çubukta "Çevir" var, ikinci bir giriş gereksiz.
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
@@ -317,9 +316,13 @@ class WaCevirmen(private val service: AccessibilityService) {
         )
     }
 
-    private fun handleSwitchToApp() {
-        clearSelectionTracking()
-        runCatching { MerkezDeepLink.open(service, MerkezDeepLink.Route.WA_CEVIRMEN) }
+    private fun handleWriteReply() {
+        val message = activeOriginalMessage
+        if (message.isBlank()) {
+            overlay.updateStatus("Önce bir mesajı çevir.", isError = true)
+            return
+        }
+        handleTranslate(message, null, withReply = true)
     }
 
     private fun handleStopAssistant() {
@@ -348,7 +351,11 @@ class WaCevirmen(private val service: AccessibilityService) {
         }
     }
 
-    private fun handleTranslate(messageText: String, messageBounds: android.graphics.Rect? = null) {
+    private fun handleTranslate(
+        messageText: String,
+        messageBounds: android.graphics.Rect? = null,
+        withReply: Boolean = false
+    ) {
         val settings = settingsRepo.load()
         val waRoot = findWhatsAppRoot()
         val customerName = WhatsAppNodeHelper.extractCustomerName(waRoot, screenHeight)
@@ -357,7 +364,7 @@ class WaCevirmen(private val service: AccessibilityService) {
 
         clearSelectionTracking()
         activeOriginalMessage = focusedMessage
-        overlay.showLoading("Çevriliyor ve taslak hazırlanıyor...")
+        overlay.showLoading(if (withReply) "Cevap hazırlanıyor..." else "Çevriliyor...")
 
         executor.execute {
             try {
@@ -366,6 +373,7 @@ class WaCevirmen(private val service: AccessibilityService) {
                     messageText = focusedMessage,
                     customerName = customerName,
                     chatContext = contextTurns,
+                    withReply = withReply,
                     onSettingsRefreshed = { updated -> settingsRepo.save(updated) }
                 )
                 mainHandler.post {
