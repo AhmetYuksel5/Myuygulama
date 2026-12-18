@@ -89,6 +89,15 @@
                 <action android:name="android.intent.action.PHONE_STATE" />
             </intent-filter>
         </receiver>
+        <!-- Reklam engelleyici: yalnız DNS'i taşıyan yerel VPN (AdBlockDns). -->
+        <service
+            android:name=".AdBlockDns"
+            android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

@@ -89,6 +89,14 @@ fun MoreScreen(
 ) {
     val context = LocalContext.current
     val snackbar = rememberMerkezSnackbar()
+    // Reklam engelleyici: VPN çalışıyor mu; sistemden kapatılırsa dönüşte tazeleniyor.
+    var reklamAcik by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AdBlockDns.isOn(context)) }
+    val vpnConsent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) {
+            com.ahmety.uygulama.feature.gestures.AdBlockDns.start(context)
+            reklamAcik = true
+        }
+    }
 
     var attention by remember { mutableStateOf(readMoreAttention(context)) }
     var takvimAcik by remember { mutableStateOf(TakvimBildirimi.acikMi(context)) }
@@ -101,6 +109,10 @@ fun MoreScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 attention = readMoreAttention(context)
                 takvimAcik = TakvimBildirimi.acikMi(context)
+                // VPN az önce başlatıldıysa hizmetin ayağa kalkması bir an sürüyor; anahtar boşuna kapanmasın.
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    reklamAcik = com.ahmety.uygulama.feature.gestures.AdBlockDns.isOn(context)
+                }, 1_000L)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -293,6 +305,28 @@ fun MoreScreen(
                 icon = MerkezIcons.Agent,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.AGENT) },
+            )
+            SettingsSwitchRow(
+                title = "Reklam engelleyici",
+                icon = MerkezIcons.Shield,
+                iconTone = IconTone.Primary,
+                checked = reklamAcik,
+                onCheckedChange = { on ->
+                    val dns = com.ahmety.uygulama.feature.gestures.AdBlockDns
+                    if (!on) {
+                        dns.stop(context)
+                        reklamAcik = false
+                    } else {
+                        // Telefon ilk seferde bağlantı isteğine izin soruyor; sonra doğrudan açılıyor.
+                        val consent = dns.consentIntent(context)
+                        if (consent == null) {
+                            dns.start(context)
+                            reklamAcik = true
+                        } else {
+                            runCatching { vpnConsent.launch(consent) }
+                        }
+                    }
+                },
             )
             SettingsSwitchRow(
                 title = "Takvim barı",
