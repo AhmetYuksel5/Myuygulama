@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.launcher
 
 import android.app.Activity
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
@@ -36,7 +37,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -413,7 +413,7 @@ fun WidgetPicker(onClose: () -> Unit, onPick: (AppWidgetProviderInfo) -> Unit) {
                         .weight(1f)
                         .padding(start = MerkezSpacing.gutter, top = MerkezSpacing.xs, bottom = MerkezSpacing.xs),
                 )
-                IconButton(onClick = onClose) { Icon(MerkezIcons.Close, contentDescription = "Kapat") }
+                MerkezIconButton(onClick = onClose, tip = "Kapat") { Icon(MerkezIcons.Close, contentDescription = "Kapat") }
             }
             if (groups == null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

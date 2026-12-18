@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.ui.ai
 
 import android.content.Context
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -73,7 +73,6 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.AgentJob
 import com.ahmety.uygulama.feature.gestures.AgentScheduler
 import com.ahmety.uygulama.feature.gestures.BankAccess
-import com.ahmety.uygulama.feature.gestures.SettingsMap
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -104,8 +103,6 @@ data class AgentUiState(
     val allowedBanks: Set<String> = emptySet(),
     val usage: List<AgentUsageRow> = emptyList(),
     val usageSince: Long = 0,
-    /** Ayar haritasındaki satır sayısı; 0 ise hiç taranmadı. */
-    val mapLines: Int = 0,
 )
 
 @HiltViewModel
@@ -138,7 +135,6 @@ class AgentSettingsViewModel @Inject constructor(
                 allowedBanks = BankAccess.allowed(context),
                 usage = settings.agentUsage(),
                 usageSince = settings.agentUsageSince(),
-                mapLines = SettingsMap.lineCount(context),
             )
         }
         // Paket sorgusu ve simgeler ana iş parçacığını tutmasın.
@@ -189,16 +185,6 @@ class AgentSettingsViewModel @Inject constructor(
         _state.update { it.copy(hiddenJobs = it.hiddenJobs - id, jobs = AgentScheduler.list(context)) }
     }
 
-    /** false: erişilebilirlik hizmeti kapalı ya da tarama zaten sürüyor. */
-    fun startMap(): Boolean = SettingsMap.start(context)
-
-    fun clearMap() {
-        SettingsMap.clear(context)
-        _state.update { it.copy(mapLines = 0) }
-    }
-
-    fun mapText(): String = SettingsMap.saved(context)
-
     fun resetUsage() {
         settings.resetAgentUsage()
         _state.update { it.copy(usage = settings.agentUsage(), usageSince = settings.agentUsageSince()) }
@@ -226,8 +212,6 @@ fun AgentSettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     var usageOpen by rememberSaveable { mutableStateOf(false) }
-    var mapOpen by rememberSaveable { mutableStateOf(false) }
-    var mapClear by rememberSaveable { mutableStateOf(false) }
     var agentOn by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AgentSwitch.isOn(context)) }
 
     val visibleJobs = state.jobs.filter { it.id !in state.hiddenJobs }
@@ -291,14 +275,14 @@ fun AgentSettingsScreen(
                     modifier = Modifier.settingsRow(),
                     contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
                     trailing = {
-                        IconButton(onClick = {
+                        MerkezIconButton(onClick = {
                             viewModel.hideJob(job.id)
                             snackbar.showUndo(
                                 message = "Görev silindi",
                                 onUndo = { viewModel.restoreJob(job.id) },
                                 onExpire = { viewModel.removeJob(job.id) },
                             )
-                        }) {
+                        }, tip = "Görevi sil") {
                             Icon(MerkezIcons.Trash, contentDescription = "Görevi sil", modifier = Modifier.size(MerkezSizes.iconSmall))
                         }
                     },
@@ -319,40 +303,6 @@ fun AgentSettingsScreen(
                     },
                 )
             }
-        }
-
-        settingsGroup(
-            key = "harita",
-            title = "Ayar haritası",
-            info = InfoSpec(
-                title = "Ayar haritası",
-                text = "Telefonun Ayarlar menülerini bir kez gezip neyin nerede olduğunu kaydeder. Birkaç dakika sürer, yapay zekâ kullanılmaz. Taramada telefona dokunma; bitince bu sayfaya dönülür. Telefon güncellenip menüler değişirse yeniden tara.",
-            ),
-        ) {
-            SettingsNavRow(
-                title = "Haritayı gör",
-                onClick = { mapOpen = true },
-                value = if (state.mapLines > 0) MerkezFormat.count(state.mapLines, "satır") else "Taranmadı",
-                enabled = state.mapLines > 0,
-            )
-            SettingsButtonRow(
-                actions = buildList {
-                    add(
-                        RowAction(
-                            label = if (state.mapLines > 0) "Yeniden tara" else "Ayarları tara",
-                            onClick = {
-                                if (!viewModel.startMap()) {
-                                    snackbar.show("Kenar ve imleç hizmeti kapalı ya da tarama sürüyor")
-                                }
-                            },
-                        ),
-                    )
-                    if (state.mapLines > 0) {
-                        add(RowAction(label = "Sil", onClick = { mapClear = true }, emphasis = ActionEmphasis.Destructive))
-                    }
-                },
-                modifier = Modifier.settingsRow(),
-            )
         }
 
         settingsGroup(key = "harcama") {
@@ -394,21 +344,6 @@ fun AgentSettingsScreen(
         }
     }
 
-    if (mapOpen) {
-        SettingsMapSheet(text = remember { viewModel.mapText() }, onDismiss = { mapOpen = false })
-    }
-    if (mapClear) {
-        MerkezConfirmDialog(
-            title = "Ayar haritası silinsin mi?",
-            confirmLabel = "Sil",
-            onConfirm = {
-                viewModel.clearMap()
-                mapClear = false
-            },
-            onDismiss = { mapClear = false },
-            destructive = true,
-        )
-    }
     if (usageOpen) {
         UsageSheet(
             rows = state.usage,
@@ -580,29 +515,3 @@ private fun BankSwitchRow(bank: BankItem, checked: Boolean, onCheckedChange: (Bo
     }
 }
 
-/** Harita uzun olabiliyor (yüzlerce satır); arama kutusuyla süzülerek okunuyor. */
-@Composable
-private fun SettingsMapSheet(text: String, onDismiss: () -> Unit) {
-    var query by rememberSaveable { mutableStateOf("") }
-    val lines = remember(text) { text.lines().filter { it.isNotBlank() } }
-    val shown = remember(lines, query) {
-        val q = query.trim().lowercase(java.util.Locale.forLanguageTag("tr"))
-        if (q.isEmpty()) lines else lines.filter { it.lowercase(java.util.Locale.forLanguageTag("tr")).contains(q) }
-    }
-    MerkezSheet(onDismiss = onDismiss, title = "Ayar haritası", subtitle = MerkezFormat.count(lines.size, "satır"), scrollable = false) {
-        com.ahmety.uygulama.core.designsystem.MerkezSearchField(
-            query = query,
-            onQueryChange = { query = it },
-            placeholder = "Ayarlarda ara",
-        )
-        androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
-            items(shown.size) { i ->
-                Text(
-                    text = shown[i].removePrefix("Ayarlar › "),
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.padding(vertical = MerkezSpacing.xs),
-                )
-            }
-        }
-    }
-}

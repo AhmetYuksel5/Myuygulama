@@ -57,9 +57,27 @@ internal object AppHistory {
     @Synchronized
     fun record(context: Context, packageName: String?, className: String?, title: String = "") {
         load(context)
-        accept(context, packageName, className, title)
-            ?.takeUnless { HiddenApps.contains(context, it) }
-            ?.let { pushFront(context, it) }
+        val name = accept(context, packageName, className, title)
+            ?.takeUnless { HiddenApps.contains(context, it) } ?: return
+        // Google bir an görünüp gidince sayılmıyor (kullanıcı 2026-12-18: "önceki uygulamaya
+        // basınca Google'a gidiyor"): ana ekranın arama çubuğu, Asistan, kilit açılışı gibi
+        // anlarda Google'ın gerçek ekranı bir saniyeliğine öne geliyor. Ancak kullanıcı orada
+        // en az birkaç saniye kaldıysa, bir sonraki uygulamadan önce listeye giriyor.
+        if (name == GOOGLE_APP) {
+            if (googleSince == 0L) googleSince = System.currentTimeMillis()
+            return
+        }
+        commitGoogle(context)
+        pushFront(context, name)
+    }
+
+    /** Google'ın öne geldiği an; 0 ise önde değil. */
+    private var googleSince = 0L
+
+    private fun commitGoogle(context: Context) {
+        val since = googleSince
+        googleSince = 0L
+        if (since > 0L && System.currentTimeMillis() - since >= GOOGLE_MIN_MS) pushFront(context, GOOGLE_APP)
     }
 
     /** Pencere listeye girecekse girecek paketin adı, girmeyecekse null. */
@@ -145,6 +163,10 @@ internal object AppHistory {
             events.getNextEvent(event)
             if (event.eventType != UsageEvents.Event.ACTIVITY_RESUMED) continue
             last = event.timeStamp
+            // Google'ı kullanım kaydı değil yalnız erişilebilirlik haberi yazıyor: kayıtta
+            // ekranda hiç görünmeyen bir anlık öne gelişler de var ve hangisinin gerçek
+            // olduğu buradan ayırt edilemiyor. Google ekranını erişilebilirlikten gizlemiyor.
+            if (event.packageName == GOOGLE_APP) continue
             val name = accept(context, event.packageName, event.className, "")
                 ?.takeUnless { HiddenApps.contains(context, it) } ?: continue
             atHome = false
@@ -186,6 +208,10 @@ internal object AppHistory {
     fun previous(context: Context, frontPkg: String? = null): String? {
         load(context)
         syncUsage(context)
+        // Kullanıcı şu an Google'daysa ve yeterince kaldıysa o da sıraya giriyor.
+        if (googleSince > 0L && frontPkg != GOOGLE_APP) commitGoogle(context)
+        // Google öndeyken henüz listede değil: önceki, listenin başı.
+        if (frontPkg == GOOGLE_APP && GOOGLE_APP !in recent) return recent.firstOrNull()
         val onHome = atHome || (frontPkg != null && frontPkg in launchers(context))
         val frontApp = if (onHome || frontPkg == null) null else appFor(context, frontPkg)?.takeIf { it in recent }
         return pickPreviousApp(recent, frontApp, onHome)
@@ -453,10 +479,18 @@ internal object AppHistory {
         if (loaded) return
         loaded = true
         val skip = keyboards(context) + launchers(context)
+        // Bir kez: eski sürümün anlık Google kayıtları listeden çıkıyor; yoksa düzeltmeden
+        // sonra da bir süre listede kalıp geçişi Google'a götürürdü.
+        val purgeGoogle = !prefs(context).getBoolean(KEY_GOOGLE_PURGED, false)
         prefs(context).getString(KEY, "").orEmpty()
             .split('\n')
             .filter { it.isNotBlank() && it !in skip && !isSystemTool(it) }
+            .filterNot { purgeGoogle && it == GOOGLE_APP }
             .forEach { if (it !in recent) recent.add(it) }
+        if (purgeGoogle) {
+            prefs(context).edit().putBoolean(KEY_GOOGLE_PURGED, true).apply()
+            save(context)
+        }
     }
 
     private fun save(context: Context) {
@@ -474,6 +508,8 @@ internal object AppHistory {
 
     private const val PREFS = "merkez_app_history"
     private const val KEY = "recent"
+    private const val KEY_GOOGLE_PURGED = "google_temizlendi_v2"
+    private const val GOOGLE_MIN_MS = 3_000L
 }
 
 /** Ekran görüntüsü önizlemesi şu an açık mı; açıkken Merkez'in katmanları çekiliyor. */

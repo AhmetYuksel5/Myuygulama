@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.launcher
 
 import android.Manifest
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
@@ -50,7 +51,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -197,9 +197,6 @@ internal fun SearchBox(
     onQuery: (String) -> Unit,
     onClose: () -> Unit,
     focus: FocusRequester? = null,
-    onLetters: (() -> Unit)? = null,
-    onStore: (() -> Unit)? = null,
-    onMenu: (() -> Unit)? = null,
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -227,25 +224,77 @@ internal fun SearchBox(
                     .let { if (focus != null) it.focusRequester(focus) else it },
             )
         }
-        if (onLetters != null) {
-            // Harfle arama: büyüteç değil harf; yanındaki kutu zaten büyüteçli, iki büyüteç
-            // aynı şeyi yapıyor sanılıyordu (kullanıcı 2026-12-18).
-            IconButton(onClick = onLetters) {
-                Text("A–Z", color = Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        MerkezIconButton(onClick = onClose, modifier = Modifier.size(40.dp), tip = "Kapat") { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
+    }
+}
+
+@Composable
+private fun DrawerTopBar(
+    title: String,
+    searching: Boolean,
+    query: String,
+    onQuery: (String) -> Unit,
+    onSearch: () -> Unit,
+    onLetters: () -> Unit,
+    onStore: (() -> Unit)?,
+    onMenu: () -> Unit,
+) {
+    val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(searching) {
+        if (searching) {
+            runCatching { focus.requestFocus() }
+            keyboard?.show()
+        }
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+    ) {
+        if (searching) {
+            Row(
+                Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Kart)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(MerkezIcons.Search, contentDescription = null, tint = SolukYazi, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQuery,
+                    singleLine = true,
+                    textStyle = TextStyle(color = Yazi, fontSize = 17.sp),
+                    cursorBrush = SolidColor(Vurgu),
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                )
+            }
+        } else {
+            Text(
+                title,
+                color = Yazi,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            MerkezIconButton(onClick = onSearch, modifier = Modifier.size(40.dp), tip = "Ara") {
+                Icon(MerkezIcons.Search, contentDescription = "Ara", tint = Yazi)
             }
         }
-        // Smart Launcher'daki gibi (kullanıcı 2026-12-18): sepet Play Store'u, üç nokta çekmece menüsünü açıyor.
+        MerkezIconButton(onClick = onLetters, modifier = Modifier.size(40.dp), tip = "Harfle ara") {
+            Text("A–Z", color = Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
         if (onStore != null) {
-            IconButton(onClick = onStore, modifier = Modifier.size(40.dp)) {
+            MerkezIconButton(onClick = onStore, modifier = Modifier.size(40.dp), tip = "Play Store") {
                 Icon(StoreIcon, contentDescription = "Play Store", tint = Yazi)
             }
         }
-        if (onMenu != null) {
-            IconButton(onClick = onMenu, modifier = Modifier.size(40.dp)) {
-                Icon(MerkezIcons.MoreVert, contentDescription = "Çekmece menüsü", tint = Yazi)
-            }
+        MerkezIconButton(onClick = onMenu, modifier = Modifier.size(40.dp), tip = "Çekmece menüsü") {
+            Icon(MerkezIcons.MoreVert, contentDescription = "Çekmece menüsü", tint = Yazi)
         }
-        IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) { Icon(MerkezIcons.Close, contentDescription = "Kapat", tint = Yazi) }
     }
 }
 
@@ -285,6 +334,7 @@ internal fun AppDrawerCards(
     // Seçim kipi ("Uygulama ekle"den gelindi): dokunuş açmıyor, işaretliyor; seçim sırası korunuyor ki simgeler o sırayla dizilsin.
     var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
     var query by rememberSaveable { mutableStateOf("") }
+    var searching by rememberSaveable { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var lettersOpen by rememberSaveable { mutableStateOf(false) }
     var railLetter by remember { mutableStateOf<String?>(null) }
@@ -292,6 +342,11 @@ internal fun AppDrawerCards(
     // İlk geri harfin listesini kapatıp ızgaraya döner, ikincisi ızgarayı kapatır;
     // çekmecenin kendi geri işleyicisinden sonra kurulduğu için önce bu çalışıyor.
     BackHandler(enabled = lettersOpen) { if (picked != null) picked = null else lettersOpen = false }
+    // Arama açıkken ilk geri aramayı kapatıyor, çekmeceyi değil.
+    BackHandler(enabled = searching && !lettersOpen) {
+        query = ""
+        searching = false
+    }
     val categories = rememberAppCategories(apps)
     val selectedCategory by CategoryStore.selected.collectAsState()
     var categoryFor by remember { mutableStateOf<String?>(null) }
@@ -349,15 +404,21 @@ internal fun AppDrawerCards(
     // Zemin şeffaf: arkada siyah perde değil, pencere bulanıklığı var (ArkaBulaniklik); yazı gölgesi okunurluğu taşıyor.
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
-            if (query.isBlank() && category != AppCategory.ALL) {
-                Text(
-                    categoryTitle,
-                    color = Yazi,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(start = 20.dp, top = 4.dp, bottom = 4.dp),
-                )
-            }
+            // Smart Launcher'daki gibi üst çubuk (kullanıcı 2026-12-18): solda kategori adı,
+            // sağda arama, A–Z, Play Store, üç nokta. Alttaki arama kutusu ve × kalktı;
+            // çekmece geri hareketiyle ya da aşağı çekilerek kapanıyor.
+            val store = remember { storeIntent(context) }
+            DrawerTopBar(
+                title = if (category != AppCategory.ALL) categoryTitle else "",
+                searching = searching,
+                query = query,
+                onQuery = { query = it },
+                onSearch = { searching = true },
+                onLetters = { lettersOpen = true; picked = null },
+                onStore = store?.let { intent -> { runCatching { context.startActivity(intent) }; onClose() } },
+                // Menü ızgaranın sağ üstünde, düğmenin hemen altında açılıyor.
+                onMenu = { drawerMenuAt = Offset(gridSize.width.toFloat(), 0f) },
+            )
             Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged { gridSize = it }) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
@@ -497,15 +558,6 @@ internal fun AppDrawerCards(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 ) { Text("Ekle (${chosen.size})") }
             }
-            // Arama altta, başparmağın yanında (kullanıcı 2026-12-15); klavye açılınca üstüne çıkıyor.
-            val store = remember { storeIntent(context) }
-            SearchBox(
-                query, { query = it }, onClose,
-                onLetters = { lettersOpen = true; picked = null },
-                onStore = store?.let { intent -> { runCatching { context.startActivity(intent) }; onClose() } },
-                // Menü ızgaranın sağ altında, düğmenin hemen üstünde açılıyor.
-                onMenu = { drawerMenuAt = Offset(gridSize.width.toFloat(), gridSize.height.toFloat()) },
-            )
         }
         categoryFor?.let { pkg ->
             CategoryPickerDialog(
@@ -554,7 +606,7 @@ internal fun AppDrawerCards(
                 .wrapContentHeight(Alignment.Bottom)
                 .heightIn(max = (sections.size * 18).dp)
                 // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.
-                .padding(end = 2.dp, bottom = (if (railCategories.size >= 2) 72.dp else 16.dp) + 64.dp),
+                .padding(end = 2.dp, bottom = if (railCategories.size >= 2) 72.dp else 16.dp),
             enter = androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.fadeOut(),
         ) {
@@ -814,10 +866,10 @@ internal fun SearchCards(apps: List<LauncherApp>, contactsAsked: Boolean, onClos
                                     Text(person.number, color = SolukYazi, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
-                            IconButton(onClick = { open(IconAction.Call(person.number)) }, modifier = Modifier.size(40.dp)) {
+                            MerkezIconButton(onClick = { open(IconAction.Call(person.number)) }, modifier = Modifier.size(40.dp), tip = "Ara") {
                                 Icon(MerkezIcons.Phone, contentDescription = "Ara", tint = Yazi)
                             }
-                            IconButton(onClick = { open(IconAction.WhatsApp(person.number)) }, modifier = Modifier.size(40.dp)) {
+                            MerkezIconButton(onClick = { open(IconAction.WhatsApp(person.number)) }, modifier = Modifier.size(40.dp), tip = "WhatsApp") {
                                 WhatsAppGlyph(tint = Yazi)
                             }
                         }

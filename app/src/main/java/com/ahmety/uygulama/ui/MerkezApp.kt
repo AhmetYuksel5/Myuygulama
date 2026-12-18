@@ -98,7 +98,7 @@ private enum class TopLevelDestination(
     VOCAB("g_vocab", Route.VOCAB, "Kelimeler", MerkezIcons.Translate),
     POCKET("g_pocket", Route.POCKET, "Pocket", MerkezIcons.Bookmark),
     HABITS("g_habits", Route.HABITS, "Alışkanlık", MerkezIcons.Flame),
-    MORE("g_more", Route.MORE, "Ayarlar", MerkezIcons.Settings),
+    MORE("g_more", Route.MORE, "Araçlar", MerkezIcons.Settings),
 }
 
 private const val BOOK_ROUTE = "book"
@@ -110,7 +110,7 @@ private val MORE_ROUTES = setOf(
     Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
     Route.SCREEN_ASK, Route.APPEARANCE,
     Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.SHORTCUTS_ADD, Route.APP_SWITCH, Route.RECENTS, Route.VOICE, Route.CLIPBOARD, Route.WA_CEVIRMEN,
-    Route.CALLS, Route.FILTER, Route.TROUBLESHOOT, Route.LAUNCHER,
+    Route.CALLS, Route.FILTER, Route.TROUBLESHOOT, Route.LAUNCHER, Route.ADBLOCK,
 )
 
 /**
@@ -395,6 +395,7 @@ fun MerkezApp(
                     }
                     composable(Route.CLIPBOARD) { ClipboardScreen(onBack = back) }
                     composable(Route.CALLS) { CallsScreen(onBack = back) }
+                    composable(Route.ADBLOCK) { com.ahmety.uygulama.ui.more.AdBlockScreen(onBack = back) }
                     composable(Route.FILTER) { NotificationFilterScreen(onBack = back) }
                     composable(Route.TROUBLESHOOT) { DiagnosticsScreen(onBack = back) }
                     composable(Route.LAUNCHER) { com.ahmety.uygulama.launcher.LauncherSettingsScreen(onBack = back) }

@@ -213,6 +213,7 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
                 if (runCatching { wm?.addView(h, lp) }.isFailure) return
                 holder = h
                 bar = b
+                com.ahmety.uygulama.feature.gestures.QuickCursorService.raise()
                 origin.viewTreeObserver.addOnPreDrawListener(follow)
             }
             holder?.post { place() }

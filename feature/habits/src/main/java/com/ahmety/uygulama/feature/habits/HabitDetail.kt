@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.habits
 
 import androidx.compose.animation.core.Spring
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -116,7 +116,7 @@ internal fun HabitDetailScreen(
         onBack = onDismiss,
         modifier = modifier,
         actions = {
-            IconButton(onClick = onMore) {
+            MerkezIconButton(onClick = onMore, tip = "Seçenekler") {
                 Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
             }
         },

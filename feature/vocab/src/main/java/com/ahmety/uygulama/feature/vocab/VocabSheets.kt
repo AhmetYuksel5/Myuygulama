@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.vocab
 
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.ai.LearnLanguage
 import androidx.compose.foundation.ScrollState
@@ -29,7 +30,6 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
@@ -681,7 +681,7 @@ private fun DialogTopBar(
             .padding(horizontal = MerkezSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onClose) {
+        MerkezIconButton(onClick = onClose, tip = "Kapat") {
             Icon(MerkezIcons.Close, contentDescription = "Kapat", modifier = Modifier.size(MerkezSizes.iconSmall))
         }
         Text(
@@ -738,10 +738,10 @@ internal fun WordCardDialog(
                     title = penLabel(word.isPassage),
                     onClose = onDismiss,
                 ) {
-                    IconButton(onClick = onEdit) {
+                    MerkezIconButton(onClick = onEdit, tip = "Düzenle") {
                         Icon(MerkezIcons.Edit, contentDescription = "Düzenle")
                     }
-                    IconButton(onClick = onMenu) {
+                    MerkezIconButton(onClick = onMenu, tip = "Kelime seçenekleri") {
                         Icon(MerkezIcons.MoreVert, contentDescription = "Kelime seçenekleri")
                     }
                 }
@@ -857,7 +857,7 @@ internal fun WordEditDialog(
                     title = if (word.isPassage) "İfadeyi düzenle" else "Kelimeyi düzenle",
                     onClose = onDismiss,
                 ) {
-                    IconButton(onClick = save) {
+                    MerkezIconButton(onClick = save, tip = "Kaydet") {
                         Icon(MerkezIcons.Check, contentDescription = "Kaydet")
                     }
                 }

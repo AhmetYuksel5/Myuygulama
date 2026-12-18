@@ -3,6 +3,7 @@
 package com.ahmety.uygulama.feature.library
 
 import android.graphics.BitmapFactory
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -60,7 +61,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -426,7 +426,7 @@ fun PocketRoute(
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    IconButton(onClick = { loadFeed(force = true) }) {
+                    MerkezIconButton(onClick = { loadFeed(force = true) }, tip = "Yenile") {
                         Icon(MerkezIcons.Refresh, contentDescription = "Yenile")
                     }
                 }
@@ -750,7 +750,7 @@ private fun QuoteRow(
 private fun RowMenu(onOpenOriginal: (() -> Unit)?, onDelete: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { open = true }) {
+        MerkezIconButton(onClick = { open = true }, tip = "Seçenekler") {
             Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -882,7 +882,7 @@ private fun EditorialRow(
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    IconButton(onClick = onSave) {
+                    MerkezIconButton(onClick = onSave, tip = "Kaydet") {
                         Icon(
                             MerkezIcons.Bookmark,
                             contentDescription = "Kaydet",
@@ -1041,7 +1041,7 @@ fun NoteEditorRoute(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                IconButton(onClick = { viewModel.removeItem(index) }) {
+                MerkezIconButton(onClick = { viewModel.removeItem(index) }, tip = "Maddeyi sil") {
                     Icon(MerkezIcons.Close, contentDescription = "Maddeyi sil")
                 }
             }
@@ -1270,7 +1270,7 @@ private fun EntryCard(
 
             if (onDelete != null) {
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    MerkezIconButton(onClick = { menuOpen = true }, tip = "Seçenekler") {
                         Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

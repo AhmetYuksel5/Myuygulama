@@ -92,6 +92,7 @@
             android:layout_height="28dp"
             android:background="@drawable/wac_bg_btn_secondary"
             android:contentDescription="Küçült veya Genişlet"
+            android:tooltipText="Küçült veya Genişlet"
             android:padding="5dp"
             android:scaleType="centerInside"
             android:src="@drawable/wac_ic_chevron_up" />
@@ -103,6 +104,7 @@
             android:layout_marginStart="5dp"
             android:background="@drawable/wac_bg_btn_secondary"
             android:contentDescription="Kapat"
+            android:tooltipText="Kapat"
             android:padding="5dp"
             android:scaleType="centerInside"
             android:src="@drawable/wac_ic_close" />
@@ -376,6 +378,7 @@
                 android:layout_marginStart="6dp"
                 android:background="@drawable/wac_bg_btn_secondary"
                 android:contentDescription="Onayla ve WhatsApp kutusuna indir"
+            android:tooltipText="Onayla ve WhatsApp kutusuna indir"
                 android:padding="8dp"
                 android:scaleType="centerInside"
                 android:src="@drawable/wac_ic_insert_box"

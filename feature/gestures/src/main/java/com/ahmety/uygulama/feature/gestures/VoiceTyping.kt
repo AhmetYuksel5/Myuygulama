@@ -347,6 +347,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         runCatching { windowManager.addView(view, newParams) }.onSuccess {
             button = view
             params = newParams
+            QuickCursorService.raise()
             placedTop = keyboard.top
             // Yerleşmiş klavyenin üstünde yavaşça belirsin.
             view.alpha = 0f
@@ -384,6 +385,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         runCatching { windowManager.addView(view, newParams) }.onSuccess {
             clipButton = view
             clipParams = newParams
+            QuickCursorService.raise()
             placedTop = keyboard.top
             view.alpha = 0f
             view.animate().alpha(1f).setDuration(APPEAR_FADE_MS).start()
@@ -1231,6 +1233,7 @@ internal class PreviewBubble(private val service: AccessibilityService) {
             windowManager.addView(box, lp)
             view = box
             scroll = scroller
+            QuickCursorService.raise()
             label = text
             tipLabel = hint
             box

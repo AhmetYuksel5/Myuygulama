@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.subtitles
 
 import androidx.compose.foundation.layout.Arrangement
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -17,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -114,7 +114,7 @@ fun SubtitleRoute(
         modifier = modifier,
         onBack = onBack,
         actions = {
-            IconButton(onClick = { showSettings = true }) {
+            MerkezIconButton(onClick = { showSettings = true }, tip = "Altyazı ayarları") {
                 Icon(MerkezIcons.Settings, contentDescription = "Altyazı ayarları")
             }
         },

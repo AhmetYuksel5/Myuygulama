@@ -219,19 +219,16 @@ object MerkezIcons {
         }
     }
 
-    /** Kenar hareketleri: ekranın kenarında bir şerit ve ok. */
+    /**
+     * Kenar hareketleri: telefon ve yandan içeri giren ok. Eski çizim (iki çizgi
+     * ve ok) neyi anlattığı okunmuyordu (kullanıcı 2026-12-18).
+     */
     val EdgeSwipe: ImageVector by lazy {
-        outlined("MerkezEdgeSwipe") {
-            moveTo(4.5f, 4f)
-            lineTo(4.5f, 20f)
-            moveTo(8f, 8f)
-            lineTo(8f, 16f)
-            moveTo(12.5f, 12f)
-            lineTo(20f, 12f)
-            moveTo(16.5f, 8.5f)
-            lineTo(20f, 12f)
-            lineTo(16.5f, 15.5f)
-        }
+        outlinedPath(
+            "MerkezEdgeSwipe",
+            "M4.5 4.5a1.5 1.5 0 0 1 1.5 -1.5H13a1.5 1.5 0 0 1 1.5 1.5V19.5a1.5 1.5 0 0 1 -1.5 1.5H6" +
+                "a1.5 1.5 0 0 1 -1.5 -1.5ZM21.5 12H10M13 9L10 12L13 15",
+        )
     }
 
     /** Tek elle imleç: sağ kenarda bir tutamak ve ok ucu. */
@@ -427,7 +424,7 @@ object MerkezIcons {
     val Info: ImageVector by lazy { outlinedPath("MerkezInfo", "M3 12a9 9 0 1 1 18 0a9 9 0 1 1 -18 0ZM12 11V16.5M12 7.75V7.85") }
 
     /** Ayarlar: dişli. */
-    val Settings: ImageVector by lazy { outlinedPath("MerkezSettings", "M9 12a3 3 0 1 1 6 0a3 3 0 1 1 -6 0ZM5.5 12a6.5 6.5 0 1 1 13 0a6.5 6.5 0 1 1 -13 0ZM18.01 14.49L20.31 15.44M14.49 18.01L15.44 20.31M9.51 18.01L8.56 20.31M5.99 14.49L3.69 15.44M5.99 9.51L3.69 8.56M9.51 5.99L8.56 3.69M14.49 5.99L15.44 3.69M18.01 9.51L20.31 8.56") }
+    val Settings: ImageVector by lazy { outlinedPath("MerkezSettings", "M12.22 2h-.44a2 2 0 0 0 -2 2v.18a2 2 0 0 1 -1 1.73l-.43 .25a2 2 0 0 1 -2 0l-.15 -.08a2 2 0 0 0 -2.73 .73l-.22 .38a2 2 0 0 0 .73 2.73l.15 .1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1 -1 1.74l-.15 .09a2 2 0 0 0 -.73 2.73l.22 .38a2 2 0 0 0 2.73 .73l.15 -.08a2 2 0 0 1 2 0l.43 .25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2 -2v-.18a2 2 0 0 1 1 -1.73l.43 -.25a2 2 0 0 1 2 0l.15 .08a2 2 0 0 0 2.73 -.73l.22 -.39a2 2 0 0 0 -.73 -2.73l-.15 -.08a2 2 0 0 1 -1 -1.74v-.5a2 2 0 0 1 1 -1.74l.15 -.09a2 2 0 0 0 .73 -2.73l-.22 -.38a2 2 0 0 0 -2.73 -.73l-.15 .08a2 2 0 0 1 -2 0l-.43 -.25a2 2 0 0 1 -1 -1.73V4a2 2 0 0 0 -2 -2ZM9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0Z") }
 
     /** Ara: büyüteç. */
     val Search: ImageVector by lazy { outlinedPath("MerkezSearch", "M4 10.5a6.5 6.5 0 1 1 13 0a6.5 6.5 0 1 1 -13 0ZM15.3 15.3L20 20") }

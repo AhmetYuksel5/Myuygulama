@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.ebook
 
 import android.content.Intent
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -43,7 +44,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -557,7 +557,7 @@ private fun BookCard(
             }
             // Menüde yıkıcı bir eylem (Sil) ve dokuz eylem var; menü kuralı
             // gereği gruplu alt pencere.
-            IconButton(onClick = { menuOpen = true }) {
+            MerkezIconButton(onClick = { menuOpen = true }, tip = "Seçenekler") {
                 Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
             }
         }

@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.textaction
 
 import android.content.Intent
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,7 +23,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -362,9 +362,10 @@ private fun ColumnScope.WordContent(
                         strokeWidth = 2.dp,
                     )
                 } else {
-                    IconButton(
+                    MerkezIconButton(
                         enabled = state.question.isNotBlank(),
                         onClick = viewModel::sendQuestion,
+                        tip = "Gönder",
                     ) {
                         Icon(MerkezIcons.Send, contentDescription = "Gönder")
                     }

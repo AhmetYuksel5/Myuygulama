@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.habits
 
 import androidx.compose.animation.core.Spring
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -20,7 +21,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -177,7 +177,7 @@ internal fun HabitRow(
                 HabitSummaryLine(item)
             }
 
-            IconButton(onClick = onMore) {
+            MerkezIconButton(onClick = onMore, tip = "${item.habit.name} için seçenekler") {
                 Icon(
                     MerkezIcons.MoreVert,
                     contentDescription = "${item.habit.name} için seçenekler",
@@ -465,7 +465,7 @@ internal fun ArchivedHabitRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = onDelete) {
+            MerkezIconButton(onClick = onDelete, tip = "${habit.name} sil") {
                 Icon(
                     MerkezIcons.Trash,
                     contentDescription = "${habit.name} sil",

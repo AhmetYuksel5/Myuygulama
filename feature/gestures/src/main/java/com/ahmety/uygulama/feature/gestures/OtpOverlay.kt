@@ -187,6 +187,7 @@ object OtpOverlay {
             root = wrapper
             OverlayStyle.animateIn(wrapper, OverlayStyle.Position.TOP)
             GestureFeedback.tick(service)
+            QuickCursorService.raise()
         }
 
         val task = Runnable { hide() }

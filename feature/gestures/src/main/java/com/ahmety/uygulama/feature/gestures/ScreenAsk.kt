@@ -1160,6 +1160,7 @@ internal object ScreenAsk {
         if (runCatching { manager.addView(icon, lp) }.isFailure) return
         bubble = icon
         releaseFocus(view)
+        QuickCursorService.raise()
         view.visibility = View.GONE
     }
 

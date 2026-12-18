@@ -31,7 +31,6 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -216,7 +215,7 @@ fun ReaderTopBar(
                 .padding(start = MerkezSpacing.xxs, end = MerkezSpacing.xxs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onBack) {
+            MerkezIconButton(onClick = onBack, tip = "Geri") {
                 Icon(MerkezIcons.Back, contentDescription = "Geri", modifier = Modifier.size(MerkezSizes.iconSmall))
             }
             Text(

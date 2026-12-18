@@ -273,6 +273,10 @@ internal fun CategoryPickerDialog(
     onPickCustom: (String) -> Unit = {},
     onNew: () -> Unit = {},
 ) {
+    // Pencere açık zeminli: başlatıcının koyu zemin renkleri (soluk beyaz, açık turuncu)
+    // burada okunmuyordu (kullanıcı 2026-12-18: "simgeler beyaz olmamalı").
+    val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val plain = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Kategori") },
@@ -284,27 +288,27 @@ internal fun CategoryPickerDialog(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPickCustom(c.id) }.padding(vertical = 10.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(MerkezIcons.Bookmark, contentDescription = null, tint = if (on) Vurgu else SolukYazi, modifier = Modifier.size(22.dp))
+                        Icon(MerkezIcons.Bookmark, contentDescription = null, tint = if (on) accent else plain, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(14.dp))
-                        Text(c.name, fontSize = 16.sp, color = if (on) Vurgu else androidx.compose.ui.graphics.Color.Unspecified)
+                        Text(c.name, fontSize = 16.sp, color = if (on) accent else androidx.compose.ui.graphics.Color.Unspecified)
                     }
                 }
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onNew() }.padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(MerkezIcons.Add, contentDescription = null, tint = Vurgu, modifier = Modifier.size(22.dp))
+                    Icon(MerkezIcons.Add, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
                     Spacer(Modifier.width(14.dp))
-                    Text("Yeni kategori", fontSize = 16.sp, color = Vurgu)
+                    Text("Yeni kategori", fontSize = 16.sp, color = accent)
                 }
                 AppCategory.entries.filter { it != AppCategory.ALL }.forEach { cat ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(cat) }.padding(vertical = 10.dp, horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(cat.icon(), contentDescription = null, tint = if (cat == current && currentCustom == null) Vurgu else SolukYazi, modifier = Modifier.size(22.dp))
+                        Icon(cat.icon(), contentDescription = null, tint = if (cat == current && currentCustom == null) accent else plain, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(14.dp))
-                        Text(cat.title, fontSize = 16.sp, color = if (cat == current && currentCustom == null) Vurgu else androidx.compose.ui.graphics.Color.Unspecified)
+                        Text(cat.title, fontSize = 16.sp, color = if (cat == current && currentCustom == null) accent else androidx.compose.ui.graphics.Color.Unspecified)
                     }
                 }
             }

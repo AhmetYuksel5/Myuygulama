@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.habits
 
 import androidx.activity.compose.BackHandler
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,7 +13,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -229,7 +229,7 @@ private fun HabitsListScreen(
 
     val actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
         Box {
-            IconButton(onClick = { overflow = true }) {
+            MerkezIconButton(onClick = { overflow = true }, tip = "Diğer seçenekler") {
                 Icon(MerkezIcons.MoreVert, contentDescription = "Diğer seçenekler")
             }
             DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {

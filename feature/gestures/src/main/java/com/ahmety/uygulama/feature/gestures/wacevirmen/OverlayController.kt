@@ -164,6 +164,7 @@ class OverlayController(
         runCatching {
             windowManager.addView(view, params)
             floatBtnView = view
+            com.ahmety.uygulama.feature.gestures.QuickCursorService.raise()
             mainHandler.removeCallbacks(autoHideFloatRunnable)
             if (autoHideMs > 0L) {
                 mainHandler.postDelayed(autoHideFloatRunnable, autoHideMs)
@@ -213,6 +214,8 @@ class OverlayController(
                 windowManager.addView(view, params)
                 topPanelView = view
                 topPanelParams = params
+                // Fare ve kenar şeritleri çevirmenin altında kalıyordu (kullanıcı 2026-12-18).
+                com.ahmety.uygulama.feature.gestures.QuickCursorService.raise()
             }
         }
 

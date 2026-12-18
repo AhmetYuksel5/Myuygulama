@@ -30,7 +30,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -223,7 +222,7 @@ fun MerkezSearchField(
         leadingIcon = { Icon(MerkezIcons.Search, contentDescription = null, modifier = Modifier.size(MerkezSizes.iconSmall)) },
         trailingIcon = if (query.isNotEmpty()) {
             {
-                IconButton(onClick = { onQueryChange("") }) {
+                MerkezIconButton(onClick = { onQueryChange("") }, tip = "Temizle") {
                     Icon(MerkezIcons.Close, contentDescription = "Temizle", modifier = Modifier.size(MerkezSizes.iconSmall))
                 }
             }
@@ -307,12 +306,12 @@ fun MerkezTextField(
             {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (pasteButton) {
-                        IconButton(onClick = { clipboard.getText()?.text?.let { onValueChange(it.trim()) } }) {
+                        MerkezIconButton(onClick = { clipboard.getText()?.text?.let { onValueChange(it.trim()) } }, tip = "Yapıştır") {
                             Icon(MerkezIcons.Paste, contentDescription = "Yapıştır", modifier = Modifier.size(MerkezSizes.iconSmall))
                         }
                     }
                     if (secret) {
-                        IconButton(onClick = { revealed = !revealed }) {
+                        MerkezIconButton(onClick = { revealed = !revealed }, tip = if (revealed) "Gizle" else "Göster") {
                             Icon(
                                 if (revealed) MerkezIcons.EyeOff else MerkezIcons.Eye,
                                 contentDescription = if (revealed) "Gizle" else "Göster",

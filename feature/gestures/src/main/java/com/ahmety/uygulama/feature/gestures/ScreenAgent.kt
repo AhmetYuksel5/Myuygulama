@@ -977,17 +977,6 @@ internal object ScreenAgent {
         val personalGmailEnabled = ScreenAgentStorage.isPersonalGmailConfigured(service)
         var memoryText = ScreenAgentStorage.syncMemoryFromDrive(service)
             .getOrElse { ScreenAgentStorage.readLocalMemory(service) }
-        // Ayar haritasından bu görevle ilgili satırlar: ajan Ayarlar'da yolu
-        // aramak yerine doğrudan biliyor (Honor'un menüleri alışılmışın dışında).
-        val settingsMapText = SettingsMap.relevant(service, session.goal)
-            .take(MAX_MEMORY_CHARS)
-        // Günlükte görünsün: harita kullanıldı mı, kaç satır gitti.
-        val mapTotal = SettingsMap.lineCount(service)
-        if (mapTotal == 0) {
-            AgentLog.add(session, "   ayar haritası: taranmamış")
-        } else {
-            AgentLog.add(session, "   ayar haritası: ${settingsMapText.lines().count { it.isNotBlank() }}/$mapTotal satır göreve uydu")
-        }
         // Takılma izleri: Haiku zorlanınca birkaç adımlığına Opus devralıyor.
         val ladder = ModelLadder(config, forceSmart = session.forceSmart)
         session.forceSmart = false
@@ -1103,7 +1092,6 @@ internal object ScreenAgent {
                     ),
                     scheduledRun = session.scheduledRun,
                     plan = session.plan,
-                    settingsMap = settingsMapText,
                 ) + if (snapshot.bank) BANK_NOTE else ""
                 // Araç çıktısı bir kez modele verildikten sonra temizlenir ki token şişmesin.
                 session.lastToolOutput = ""
@@ -1582,7 +1570,6 @@ internal object ScreenAgent {
                 java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd EEEE HH:mm", java.util.Locale.forLanguageTag("tr")),
             ),
             scheduledRun = session.scheduledRun,
-            settingsMap = SettingsMap.relevant(service, session.goal),
         )
         // Planlayıcı arka plan Drive/Gmail/Takvim araçlarını bilmezse Haiku'ya uygulamayı açmasını söylüyor.
         val toolHint = buildString {
@@ -2872,7 +2859,6 @@ Kurallar:
         now: String = "",
         scheduledRun: Boolean = false,
         plan: List<String> = emptyList(),
-        settingsMap: String = "",
     ): String = buildString {
         if (now.isNotBlank()) append("Şu an: ").append(now).append('\n')
         append("Görev: ").append(goal).append('\n')
@@ -2892,10 +2878,6 @@ Kurallar:
         }
         if (memoryText.isNotBlank()) {
             append("\nHafıza / Merdiven metotları:\n").append(memoryText.trim()).append('\n')
-        }
-        if (settingsMap.isNotBlank()) {
-            append("\nBu telefonun Ayarlar haritası (göreve uyan yollar; Ayarlar'ın araması bunları bulamayabilir, menüden bu yolla git):\n")
-                .append(settingsMap.trim()).append('\n')
         }
         if (toolOutput.isNotBlank()) {
             append("\nArka plan araç sonucu:\n").append(toolOutput.trim()).append('\n')

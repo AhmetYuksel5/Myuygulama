@@ -19,9 +19,10 @@ import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
+import com.ahmety.uygulama.core.designsystem.StatusLine
+import com.ahmety.uygulama.core.designsystem.StatusTone
 import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.core.designsystem.settingsRow
-import com.ahmety.uygulama.feature.gestures.wacevirmen.AiProvider
 import com.ahmety.uygulama.feature.gestures.wacevirmen.AppSettings
 import com.ahmety.uygulama.feature.gestures.wacevirmen.ReplyTone
 import com.ahmety.uygulama.feature.gestures.wacevirmen.SettingsRepository
@@ -84,24 +85,21 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             )
         }
         settingsGroup(key = "yz", title = "Yapay zekâ") {
-            SettingsChoiceRow(
-                title = "Servis",
-                choices = AiProvider.entries.map { Choice(it, it.label) },
-                selected = s.provider,
-                onSelect = { update(s.copy(provider = it, model = it.defaultModel)) },
-            )
-            if (s.provider.models.isNotEmpty()) {
+            // Servis ve anahtar kutusu yok (kullanıcı 2026-12-18): anahtar Anahtarlar sayfasından,
+            // burada yalnız model; liste anahtarı girilmiş servislerin modelleri.
+            val models = remember { repo.availableModels() }
+            if (models.isEmpty()) {
+                StatusLine(text = "Anahtarlar sayfasında yapay zekâ anahtarı yok", tone = StatusTone.Warning)
+            } else {
                 SettingsChoiceRow(
                     title = "Model",
-                    choices = s.provider.models.map { Choice(it.first, it.second) },
-                    selected = s.model,
-                    onSelect = { update(s.copy(model = it)) },
+                    choices = models.map { (p, m) -> Choice("${p.id}|${m.first}", m.second) },
+                    selected = "${s.provider.id}|${s.model}",
+                    onSelect = { id ->
+                        val (p, m) = models.first { (p, m) -> "${p.id}|${m.first}" == id }
+                        update(s.copy(provider = p, model = m.first, apiKey = repo.sharedKey(p)))
+                    },
                 )
-            }
-            Field("API anahtarı", s.apiKey, secret = true) { update(s.copy(apiKey = it)) }
-            if (s.provider == AiProvider.CUSTOM) {
-                Field("Adres", s.customBaseUrl) { update(s.copy(customBaseUrl = it)) }
-                Field("Model", s.model) { update(s.copy(model = it)) }
             }
         }
         // İşletme bilgisi yok, kişisel kullanım: cevap yazılırken bilinmesi istenen şeyler.

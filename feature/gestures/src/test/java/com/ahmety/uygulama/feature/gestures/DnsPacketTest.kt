@@ -44,4 +44,57 @@ class DnsPacketTest {
         assertEquals(0, DnsPacket.checksum(r, 0, 20))
         assertEquals(31, r.size)
     }
+
+    private fun dnsQuery(name: String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x12, 0x34, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1))
+        name.split('.').forEach { out.write(it.length); out.write(it.toByteArray()) }
+        out.write(byteArrayOf(0, 0, 1, 0, 1))
+        // EDNS eki: cevapta atılmalı.
+        out.write(byteArrayOf(0, 0, 41, 16, 0, 0, 0, 0, 0, 0, 0))
+        return out.toByteArray()
+    }
+
+    @Test fun sorudakiAd() {
+        assertEquals("ads.ornek.com", DnsPacket.queryName(dnsQuery("ads.Ornek.com")))
+    }
+
+    @Test fun yokCevabi() {
+        val q = dnsQuery("a.b.com")
+        val r = DnsPacket.nxdomain(q)!!
+        assertEquals(0x12, r[0].toInt()); assertEquals(0x34, r[1].toInt())
+        assertEquals(0x81, r[2].toInt() and 0xFF)
+        assertEquals(3, r[3].toInt() and 0x0F)
+        assertEquals(0, r[11].toInt()) // ek sayısı sıfır
+        assertEquals("a.b.com", DnsPacket.queryName(r))
+        assertEquals(12 + 9 + 4, r.size)
+    }
+
+    private fun answer(q: ByteArray, ip: ByteArray): ByteArray {
+        val end = 12 + 9 + 4
+        val out = java.io.ByteArrayOutputStream()
+        out.write(q, 0, end)
+        out.write(byteArrayOf(0xC0.toByte(), 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, ip.size.toByte()))
+        out.write(ip)
+        val r = out.toByteArray()
+        r[2] = 0x81.toByte(); r[3] = 0x80.toByte(); r[7] = 1; r[11] = 0
+        return r
+    }
+
+    @Test fun engelCevabiTaniniyor() {
+        val q = dnsQuery("a.b.com")
+        assertEquals(true, DnsPacket.isNullAnswer(answer(q, byteArrayOf(0, 0, 0, 0))))
+        assertEquals(false, DnsPacket.isNullAnswer(answer(q, byteArrayOf(1, 2, 3, 4))))
+    }
+
+    @Test fun adresSadelesiyor() {
+        assertEquals("ornek.com", AdBlockDns.normalize(" https://www.Ornek.com/yol?x=1 "))
+        assertNull(AdBlockDns.normalize("ornek"))
+        assertNull(AdBlockDns.normalize("ör nek.com"))
+    }
+
+    @Test fun altAdresEslesiyor() {
+        assertEquals(true, AdBlockDns.matches("cdn.cookielaw.org", listOf("cookielaw.org")))
+        assertEquals(false, AdBlockDns.matches("notcookielaw.org", listOf("cookielaw.org")))
+    }
 }

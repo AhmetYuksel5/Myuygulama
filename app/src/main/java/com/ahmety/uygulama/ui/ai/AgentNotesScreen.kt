@@ -1,13 +1,13 @@
 package com.ahmety.uygulama.ui.ai
 
 import android.content.Context
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -177,7 +177,7 @@ fun AgentNotesScreen(
         modifier = modifier,
         subtitle = if (state.bridgeConfigured) "Drive ile eşitlenir" else "Yalnız bu telefonda",
         actions = {
-            IconButton(onClick = viewModel::save, enabled = !state.busy) {
+            MerkezIconButton(onClick = viewModel::save, enabled = !state.busy, tip = "Kaydet") {
                 if (state.busy) {
                     CircularProgressIndicator(Modifier.size(MerkezSizes.iconSmall))
                 } else {
@@ -188,7 +188,7 @@ fun AgentNotesScreen(
             // ekranda da düğme ancak o zaman görünüyordu.
             if (state.bridgeConfigured) {
                 Box {
-                    IconButton(onClick = { menuOpen = true }) {
+                    MerkezIconButton(onClick = { menuOpen = true }, tip = "Diğer seçenekler") {
                         Icon(MerkezIcons.MoreVert, contentDescription = "Diğer seçenekler")
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

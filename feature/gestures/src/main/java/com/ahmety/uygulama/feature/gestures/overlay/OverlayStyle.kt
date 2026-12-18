@@ -454,6 +454,8 @@ object OverlayStyle {
             GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFF000000.toInt()) },
         )
         contentDescription = description
+        // Basılı tutunca adı çerçeveli küçük bir yazıyla görünsün (kullanıcı 2026-12-18).
+        tooltipText = description
         layoutParams = ViewGroup.MarginLayoutParams(dp(context, Size.TOUCH), dp(context, Size.TOUCH))
         setOnClickListener { onClick() }
     }

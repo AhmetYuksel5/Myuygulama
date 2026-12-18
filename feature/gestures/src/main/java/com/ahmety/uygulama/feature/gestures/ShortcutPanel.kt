@@ -268,6 +268,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             root = frame
             sheet = card
             OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
+            QuickCursorService.raise()
         }
     }
 

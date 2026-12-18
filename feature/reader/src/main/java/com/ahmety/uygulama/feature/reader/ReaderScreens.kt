@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.reader
 
 import android.content.Context
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -26,7 +27,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -519,7 +519,7 @@ fun ArticleRoute(
                     actions = {
                         if (entry != null) {
                             Box {
-                                IconButton(onClick = { menuOpen = true }) {
+                                MerkezIconButton(onClick = { menuOpen = true }, tip = "Diğer seçenekler") {
                                     Icon(MerkezIcons.MoreVert, contentDescription = "Diğer seçenekler")
                                 }
                                 ArticleMenu(

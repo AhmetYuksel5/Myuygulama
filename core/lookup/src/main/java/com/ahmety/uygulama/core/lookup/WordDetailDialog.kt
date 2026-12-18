@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.core.lookup
 
 import androidx.compose.foundation.ScrollState
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -72,7 +72,7 @@ fun WordDetailDialog(
                     title = detail.word,
                     onBack = onDismiss,
                     actions = {
-                        IconButton(onClick = onDismiss) {
+                        MerkezIconButton(onClick = onDismiss, tip = "Kapat") {
                             Icon(
                                 MerkezIcons.Close,
                                 contentDescription = "Kapat",

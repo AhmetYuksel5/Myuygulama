@@ -3,6 +3,7 @@
 package com.ahmety.uygulama.feature.vocab
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,7 +15,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -164,7 +164,7 @@ private fun WordRow(
                 horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
             ) {
                 statusPill(item.status)?.let { (text, tone) -> StatusPill(text, tone) }
-                IconButton(onClick = onMenu) {
+                MerkezIconButton(onClick = onMenu, tip = "Kelime seçenekleri") {
                     Icon(
                         MerkezIcons.MoreVert,
                         contentDescription = "Kelime seçenekleri",

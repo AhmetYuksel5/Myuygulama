@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.vocab
 
 import androidx.compose.foundation.background
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.selection.toggleable
@@ -18,7 +19,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,11 +53,12 @@ internal fun RowScope.VocabActions(
     onSettings: () -> Unit,
     onPurge: () -> Unit,
 ) {
-    IconButton(
+    MerkezIconButton(
         onClick = onFilter,
         modifier = Modifier.semantics {
             stateDescription = if (filterActive) "Süzgeç açık" else "Süzgeç kapalı"
         },
+        tip = "Süzgeç",
     ) {
         Box {
             Icon(MerkezIcons.Filter, contentDescription = "Süzgeç")
@@ -74,18 +75,18 @@ internal fun RowScope.VocabActions(
             }
         }
     }
-    IconButton(onClick = onToggleView) {
+    MerkezIconButton(onClick = onToggleView, tip = if (listView) "Kart görünümü" else "Liste görünümü") {
         Icon(
             imageVector = if (listView) MerkezIcons.Cards else MerkezIcons.ListLines,
             contentDescription = if (listView) "Kart görünümü" else "Liste görünümü",
         )
     }
-    IconButton(onClick = onAdd) {
+    MerkezIconButton(onClick = onAdd, tip = "Kelime ekle") {
         Icon(MerkezIcons.Add, contentDescription = "Kelime ekle")
     }
     var menuOpen by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { menuOpen = true }) {
+        MerkezIconButton(onClick = { menuOpen = true }, tip = "Diğer seçenekler") {
             Icon(MerkezIcons.MoreVert, contentDescription = "Diğer seçenekler")
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {

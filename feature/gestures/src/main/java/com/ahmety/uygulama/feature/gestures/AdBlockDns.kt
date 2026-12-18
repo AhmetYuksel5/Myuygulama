@@ -58,6 +58,7 @@ class AdBlockDns : VpnService() {
             return
         }
         tun = iface
+        reload(this)
         running = true
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ON, true).apply()
         reader = Thread({ loop(iface) }, "reklam-dns").apply { start() }
@@ -78,12 +79,24 @@ class AdBlockDns : VpnService() {
     }
 
     private fun answer(q: DnsPacket.Query, output: FileOutputStream) {
+        val cfg = config
+        val name = DnsPacket.queryName(q.payload)
+        // Elle engellenen ve çerez penceresi adresleri sunucuya hiç gitmiyor: cevap
+        // "böyle bir ad yok". İzin verilen adres süzgeçsiz sunucuya gidiyor; bozulan
+        // bir site için kullanıcı yalnız onu açabilsin diye.
+        if (name != null && !matches(name, cfg.allow) && (matches(name, cfg.block) || (cfg.cookies && matches(name, COOKIE_DOMAINS)))) {
+            val nx = DnsPacket.nxdomain(q.payload) ?: return
+            noteBlocked(name)
+            synchronized(output) { runCatching { output.write(DnsPacket.buildReply(q, nx)) } }
+            return
+        }
+        val upstream = if (name != null && matches(name, cfg.allow)) UPSTREAM_OPEN else cfg.level.server
         val reply = runCatching {
             DatagramSocket().use { socket ->
                 // Sorgu tünele geri dönmesin: soket VPN'in dışından gidiyor.
                 protect(socket)
                 socket.soTimeout = 5_000
-                val server = InetAddress.getByName(UPSTREAM)
+                val server = InetAddress.getByName(upstream)
                 socket.send(DatagramPacket(q.payload, q.payload.size, server, 53))
                 val resp = ByteArray(4096)
                 val packet = DatagramPacket(resp, resp.size)
@@ -91,11 +104,34 @@ class AdBlockDns : VpnService() {
                 resp.copyOf(packet.length)
             }
         }.getOrNull() ?: return
+        // AdGuard engellediği adrese 0.0.0.0 dönüyor; sayaç ve son engellenenler buradan.
+        if (name != null && DnsPacket.isNullAnswer(reply)) noteBlocked(name)
         val packet = DnsPacket.buildReply(q, reply)
         synchronized(output) { runCatching { output.write(packet) } }
     }
 
+    private fun noteBlocked(name: String) {
+        synchronized(recent) {
+            recent.remove(name)
+            recent.addFirst(name)
+            while (recent.size > RECENT_MAX) recent.removeLast()
+        }
+        val today = day()
+        if (countDay != today) {
+            countDay = today
+            blockedToday = 0
+        }
+        blockedToday++
+        // Her engelde diske yazmak yerine en çok on saniyede bir.
+        val now = System.currentTimeMillis()
+        if (now - lastFlush > 10_000L) {
+            lastFlush = now
+            flush(this)
+        }
+    }
+
     private fun shutdown() {
+        flush(this)
         running = false
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_ON, false).apply()
         reader?.interrupt()
@@ -116,9 +152,133 @@ class AdBlockDns : VpnService() {
         super.onDestroy()
     }
 
+    /** Engel düzeyi: AdGuard'ın iki herkese açık sunucusu. */
+    enum class Level(val key: String, val title: String, val server: String) {
+        STANDARD("standart", "Standart", "94.140.14.14"),
+        // Reklam ve izleyiciye ek olarak yetişkin içerik; arama motorlarında güvenli arama.
+        FAMILY("aile", "Aile", "94.140.14.15"),
+    }
+
+    class Config(
+        val level: Level = Level.STANDARD,
+        val cookies: Boolean = false,
+        val allow: List<String> = emptyList(),
+        val block: List<String> = emptyList(),
+    )
+
     companion object {
-        /** AdGuard DNS (reklam ve izleyici engelli). */
-        const val UPSTREAM = "94.140.14.14"
+        /** AdGuard'ın süzgeçsiz sunucusu: izin verilen adresler buradan çözülüyor. */
+        private const val UPSTREAM_OPEN = "94.140.14.140"
+        private const val KEY_LEVEL = "duzey"
+        private const val KEY_COOKIES = "cerez"
+        private const val KEY_ALLOW = "izinli"
+        private const val KEY_BLOCK = "engelli"
+        private const val KEY_DAY = "gun"
+        private const val KEY_COUNT = "sayac"
+        private const val RECENT_MAX = 40
+
+        /**
+         * Çerez onay pencerelerini getiren hizmetler. Pencere sitenin kendi
+         * sayfasında çiziliyor ama betiği bu adreslerden geliyor; betik gelmeyince
+         * pencere de çıkmıyor. Nadiren site pencere gelmeden açılmıyor: o site
+         * izin verilenlere eklenince düzeliyor.
+         */
+        val COOKIE_DOMAINS = listOf(
+            "cookielaw.org", "onetrust.com", "onetrust.io", "cookiebot.com", "cookiebot.eu",
+            "consensu.org", "usercentrics.eu", "privacy-mgmt.com", "didomi.io", "trustarc.com",
+            "cookieyes.com", "cookiepro.com", "consentmanager.net", "cookie-script.com", "osano.com",
+            "cookiefirst.com", "termly.io", "iubenda.com", "civiccomputing.com", "cookiehub.net",
+            "cookieinformation.com", "quantcast.mgr.consensu.org", "cmp.inmobi.com", "axeptio.eu",
+        )
+
+        @Volatile
+        internal var config = Config()
+            private set
+
+        private val recent = ArrayDeque<String>()
+
+        @Volatile
+        private var blockedToday = -1
+
+        @Volatile
+        private var countDay = ""
+
+        @Volatile
+        private var lastFlush = 0L
+
+        private fun day(): String =
+            java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+
+        /** Ayar değişince çalışan tünel yeniden kurulmadan yeni listeyi kullanıyor. */
+        fun reload(context: Context) {
+            val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            config = Config(
+                level = Level.entries.firstOrNull { it.key == sp.getString(KEY_LEVEL, null) } ?: Level.STANDARD,
+                cookies = sp.getBoolean(KEY_COOKIES, false),
+                allow = parseList(sp.getString(KEY_ALLOW, null)),
+                block = parseList(sp.getString(KEY_BLOCK, null)),
+            )
+            if (blockedToday < 0 || countDay != day()) {
+                countDay = day()
+                blockedToday = if (sp.getString(KEY_DAY, null) == countDay) sp.getInt(KEY_COUNT, 0) else 0
+            }
+        }
+
+        private fun flush(context: Context) {
+            if (blockedToday < 0) return
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putString(KEY_DAY, countDay)
+                .putInt(KEY_COUNT, blockedToday)
+                .apply()
+        }
+
+        fun setLevel(context: Context, level: Level) = edit(context) { putString(KEY_LEVEL, level.key) }
+
+        fun setCookies(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_COOKIES, on) }
+
+        fun setAllow(context: Context, list: List<String>) = edit(context) { putString(KEY_ALLOW, list.joinToString("\n")) }
+
+        fun setBlock(context: Context, list: List<String>) = edit(context) { putString(KEY_BLOCK, list.joinToString("\n")) }
+
+        private fun edit(context: Context, block: android.content.SharedPreferences.Editor.() -> Unit) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().apply(block).apply()
+            reload(context)
+        }
+
+        fun current(context: Context): Config {
+            reload(context)
+            return config
+        }
+
+        /** Bugün engellenen adres sayısı; hizmet kapalıyken de son kaydedilen. */
+        fun blockedToday(context: Context): Int {
+            if (blockedToday < 0 || countDay != day()) reload(context)
+            return blockedToday.coerceAtLeast(0)
+        }
+
+        /** En son engellenenler, en yenisi önce; yalnız bu açılışta görülenler. */
+        fun recentBlocked(): List<String> = synchronized(recent) { recent.toList() }
+
+        /**
+         * Kullanıcının yazdığı adres: "https://www.ornek.com/yol" → "ornek.com".
+         * Geçersizse null; böylece listeye boşluk ya da yarım adres girmiyor.
+         */
+        fun normalize(raw: String): String? {
+            var d = raw.trim().lowercase()
+            d = d.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':')
+            d = d.removePrefix("www.").trim('.')
+            if (d.isEmpty() || '.' !in d || d.any { !(it.isLetterOrDigit() || it == '-' || it == '.') }) return null
+            return d
+        }
+
+        private fun parseList(raw: String?): List<String> =
+            raw.orEmpty().lines().mapNotNull { normalize(it) }.distinct()
+
+        /** Ad listedekiyle aynı ya da onun alt adresi mi ("ads.ornek.com" → "ornek.com"). */
+        internal fun matches(name: String, list: List<String>): Boolean {
+            val n = name.lowercase().trimEnd('.')
+            return list.any { n == it || n.endsWith(".$it") }
+        }
         private const val TUN_ADDRESS = "10.111.222.1"
         private const val FAKE_DNS = "10.111.222.2"
         private const val ACTION_STOP = "com.ahmety.uygulama.REKLAM_DNS_DURDUR"
@@ -168,6 +328,83 @@ class AdBlockDns : VpnService() {
  * getirme. Saf hesap: Android'siz sınanıyor.
  */
 internal object DnsPacket {
+    /** Sorudaki ad ("ads.ornek.com"); okunamazsa null. */
+    fun queryName(dns: ByteArray): String? {
+        if (dns.size < 13) return null
+        val sb = StringBuilder()
+        var i = 12
+        while (i < dns.size) {
+            val len = dns[i].toInt() and 0xFF
+            if (len == 0) return sb.toString().lowercase()
+            if (len and 0xC0 != 0 || i + 1 + len > dns.size) return null
+            if (sb.isNotEmpty()) sb.append('.')
+            for (k in 1..len) sb.append((dns[i + k].toInt() and 0xFF).toChar())
+            i += 1 + len
+        }
+        return null
+    }
+
+    /** İlk sorunun bittiği yer (ad + tür + sınıf). */
+    private fun questionEnd(dns: ByteArray): Int? {
+        var i = 12
+        while (i < dns.size) {
+            val len = dns[i].toInt() and 0xFF
+            if (len == 0) return (i + 5).takeIf { it <= dns.size }
+            if (len and 0xC0 != 0) return null
+            i += 1 + len
+        }
+        return null
+    }
+
+    /** Sorguya "böyle bir ad yok" cevabı: başlık ve soru aynen, cevap yok. */
+    fun nxdomain(query: ByteArray): ByteArray? {
+        val end = questionEnd(query) ?: return null
+        val r = query.copyOf(end)
+        // QR=1, işlem kodu ve RD sorgudan; RA=1, RCODE=3.
+        r[2] = ((query[2].toInt() and 0x79) or 0x80).toByte()
+        r[3] = 0x83.toByte()
+        r[4] = 0; r[5] = 1
+        for (k in 6..11) r[k] = 0
+        return r
+    }
+
+    /** Cevapta 0.0.0.0 ya da :: var mı: AdGuard engellediği adı böyle cevaplıyor. */
+    fun isNullAnswer(dns: ByteArray): Boolean {
+        if (dns.size < 12) return false
+        val qd = u16(dns, 4)
+        val an = u16(dns, 6)
+        if (an == 0) return false
+        var i = 12
+        repeat(qd) {
+            i = skipName(dns, i) ?: return false
+            i += 4
+        }
+        repeat(an) {
+            i = skipName(dns, i) ?: return false
+            if (i + 10 > dns.size) return false
+            val type = u16(dns, i)
+            val rdLen = u16(dns, i + 8)
+            val start = i + 10
+            if (start + rdLen > dns.size) return false
+            if ((type == 1 && rdLen == 4) || (type == 28 && rdLen == 16)) {
+                return (start until start + rdLen).all { dns[it].toInt() == 0 }
+            }
+            i = start + rdLen
+        }
+        return false
+    }
+
+    private fun skipName(b: ByteArray, from: Int): Int? {
+        var i = from
+        while (i < b.size) {
+            val len = b[i].toInt() and 0xFF
+            if (len == 0) return i + 1
+            if (len and 0xC0 == 0xC0) return i + 2
+            i += 1 + len
+        }
+        return null
+    }
+
     class Query(
         val srcIp: ByteArray,
         val dstIp: ByteArray,

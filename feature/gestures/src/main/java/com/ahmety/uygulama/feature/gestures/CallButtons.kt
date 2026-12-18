@@ -225,6 +225,7 @@ object CallButtons {
             root = column
             OverlayStyle.animateIn(column, OverlayStyle.Position.BOTTOM)
             shownKey = key
+            QuickCursorService.raise()
         }
         // Çalan arama en geç bir dakikada biter; haber kaçarsa düğmeler kalmasın.
         handler.postDelayed({ if (shownKey == key) hide() }, TIMEOUT_MS)

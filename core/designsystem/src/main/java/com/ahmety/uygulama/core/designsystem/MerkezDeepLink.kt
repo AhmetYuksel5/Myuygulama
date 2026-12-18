@@ -45,6 +45,7 @@ object MerkezDeepLink {
         const val SUBTITLES = "altyazi"
         const val UPDATE = "guncelleme"
         const val LAUNCHER = "baslatici"
+        const val ADBLOCK = "reklam_engelleyici"
     }
 
     /**

@@ -6,6 +6,29 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.designsystem.MerkezTokens
+import com.ahmety.uygulama.core.designsystem.R as DsR
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -109,7 +132,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     afterSeconds = it
                     AfterCall.setSeconds(context, it)
                 },
-                label = { if (it == 0) "Elle kapat" else "$it sn" },
+                label = { if (it == 0) "Kapatma" else "$it sn" },
                 enabled = afterCall,
                 dependent = true,
             )
@@ -137,7 +160,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
 
         settingsGroup(key = "incoming", title = "Gelen arama") {
             SettingsSwitchRow(
-                title = "Cevapla ve reddet",
+                title = "Cevapla ve reddet butonu",
                 checked = callButtons,
                 onCheckedChange = {
                     callButtons = it
@@ -145,29 +168,37 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     if (it && !(phoneState && answerCalls)) requestRingPerms()
                 },
                 info = InfoSpec(
-                    title = "Cevapla ve Reddet",
+                    title = "Cevapla ve reddet butonu",
                     text = "Bir uygulama açıkken arama gelince düğmeler başparmak hizasında da çıkar. " +
                         "Telefonun kendi aramalarında da çıkması için telefon ve aramaları yanıtlama " +
                         "izni, arayanı görmek için bildirim erişimi gerekiyor.",
                 ),
             )
-            if (callButtons) {
+            // Düğmelerin ekranda nasıl göründüğü (kullanıcı 2026-12-18: "görsel olarak göster").
+            CallButtonsPreview(enabled = callButtons)
+            // Verilmiş izin burada yazmıyor; hepsi İzinler sayfasında toplu (kullanıcı 2026-12-18).
+            // Yalnız eksik olan, açma düğmesiyle görünüyor.
+            if (callButtons && !phoneState) {
                 StatusLine(
-                    text = if (phoneState) "Telefon izni verildi" else "Telefon izni yok",
-                    tone = if (phoneState) StatusTone.Ok else StatusTone.Warning,
-                    actionLabel = if (phoneState) null else "İzin ver",
+                    text = "Telefon izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = "İzin ver",
                     onAction = { askPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
                 )
+            }
+            if (callButtons && !answerCalls) {
                 StatusLine(
-                    text = if (answerCalls) "Aramaları yanıtlama izni verildi" else "Aramaları yanıtlama izni yok",
-                    tone = if (answerCalls) StatusTone.Ok else StatusTone.Warning,
-                    actionLabel = if (answerCalls) null else "İzin ver",
+                    text = "Aramaları yanıtlama izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = "İzin ver",
                     onAction = { askPerms.launch(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)) },
                 )
+            }
+            if (callButtons && !listenerOn) {
                 StatusLine(
-                    text = if (listenerOn) "Bildirim erişimi açık" else "Bildirim erişimi kapalı",
-                    tone = if (listenerOn) StatusTone.Ok else StatusTone.Warning,
-                    actionLabel = if (listenerOn) null else "Aç",
+                    text = "Bildirim erişimi kapalı",
+                    tone = StatusTone.Warning,
+                    actionLabel = "Aç",
                     onAction = {
                         context.startActivity(
                             Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
@@ -178,5 +209,36 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
             }
         }
 
+    }
+}
+
+/** Gelen aramada çıkan iki düğmenin küçük örneği: renk, simge ve sıra aynı. */
+@Composable
+private fun CallButtonsPreview(enabled: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .alpha(if (enabled) 1f else 0.45f),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        PreviewPill("Reddet", Color(MerkezTokens.Fixed.DANGER), DsR.drawable.mz_ic_call_end, Modifier.weight(1f))
+        PreviewPill("Cevapla", Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun PreviewPill(label: String, fill: Color, icon: Int, modifier: Modifier) {
+    Row(
+        modifier = modifier
+            .height(48.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(fill),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
 }

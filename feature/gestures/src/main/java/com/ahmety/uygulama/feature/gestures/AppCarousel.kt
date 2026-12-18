@@ -198,6 +198,7 @@ internal object AppCarousel {
             manager.addView(window, params)
             root = window
             highlight = marker
+            QuickCursorService.raise()
             // İlk açılışta vurgu, geçilmeden önceki uygulamanın üstünden
             // yeni uygulamaya kayarak geliyor: geçişin yönü görülsün.
             val from = order.indexOf(active).let { if (it == 0) 1 else 0 }

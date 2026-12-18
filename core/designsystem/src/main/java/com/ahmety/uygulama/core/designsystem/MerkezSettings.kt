@@ -47,7 +47,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MultiChoiceSegmentedButtonRow
@@ -1310,7 +1309,7 @@ private fun ActionButton(action: RowAction) {
 @Composable
 fun InfoButton(spec: InfoSpec, modifier: Modifier = Modifier) {
     var open by rememberSaveable { mutableStateOf(false) }
-    IconButton(onClick = { open = true }, modifier = modifier) {
+    MerkezIconButton(onClick = { open = true }, modifier = modifier, tip = "Bilgi: ${spec.title}") {
         Icon(
             MerkezIcons.Info,
             contentDescription = "Bilgi: ${spec.title}",

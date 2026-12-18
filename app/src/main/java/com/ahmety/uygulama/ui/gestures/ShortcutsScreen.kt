@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.ui.gestures
 
 import android.content.Context
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
@@ -15,7 +16,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -310,7 +310,7 @@ private fun ShortcutRow(
         leading = { ShortcutIcon(item) },
         trailing = {
             Box {
-                IconButton(onClick = { menu = true }) {
+                MerkezIconButton(onClick = { menu = true }, tip = "${item.label} için seçenekler") {
                     Icon(MerkezIcons.MoreVert, contentDescription = "${item.label} için seçenekler")
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {

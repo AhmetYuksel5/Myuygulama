@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.ui.ai
 
 import android.content.ClipData
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.clickable
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -209,14 +209,15 @@ fun ScreenAskSettingsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.End,
                             ) {
-                                IconButton(onClick = { copyAnswer(entry.answer) }) {
+                                MerkezIconButton(onClick = { copyAnswer(entry.answer) }, tip = "Kopyala") {
                                     Icon(MerkezIcons.Copy, contentDescription = "Kopyala", modifier = Modifier.size(MerkezSizes.iconSmall))
                                 }
-                                IconButton(
+                                MerkezIconButton(
                                     onClick = {
                                         ScreenAskSettings.deleteHistory(context, entry.id)
                                         history = ScreenAskSettings.history(context)
                                     },
+                                    tip = "Sil",
                                 ) {
                                     Icon(MerkezIcons.Trash, contentDescription = "Sil", modifier = Modifier.size(MerkezSizes.iconSmall))
                                 }

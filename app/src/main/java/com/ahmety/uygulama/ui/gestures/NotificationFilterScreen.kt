@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.ui.gestures
 
 import android.content.Context
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Image
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -177,7 +177,7 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
                 SectionHeader(
                     text = "Son bildirimler",
                     action = {
-                        IconButton(onClick = { refresh() }) {
+                        MerkezIconButton(onClick = { refresh() }, tip = "Yenile") {
                             Icon(MerkezIcons.Refresh, contentDescription = "Yenile")
                         }
                     },
@@ -222,7 +222,7 @@ private fun RuleRow(rule: NotificationRule, onDelete: () -> Unit) {
         contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
         leading = { AppIcon(rule.pkg) },
         trailing = {
-            IconButton(onClick = onDelete) {
+            MerkezIconButton(onClick = onDelete, tip = "Kuralı sil") {
                 Icon(MerkezIcons.Trash, contentDescription = "Kuralı sil")
             }
         },

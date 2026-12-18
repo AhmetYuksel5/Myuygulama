@@ -242,6 +242,8 @@ object WhatsAppMessageBar {
         if (runCatching { wm.addView(bar, params) }.isFailure) return
         root = bar
         shownAt = System.currentTimeMillis()
+        // İmleç ve kenar şeritleri her yüzen pencerenin üstünde kalmalı (kullanıcı 2026-12-18).
+        QuickCursorService.raise()
         handler.postDelayed(hideRunnable, SHOW_MS)
     }
 

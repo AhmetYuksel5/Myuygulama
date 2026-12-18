@@ -162,12 +162,9 @@ class SettingsRepository(context: Context) {
 
     fun load(): AppSettings {
         val provider = AiProvider.fromId(prefs.getString("provider", AiProvider.CLAUDE.id))
-        val own = ownKey()
-        val key = if (own.isBlank() && provider == AiProvider.CLAUDE) {
-            shared.getString("claude_key", null).orEmpty().trim()
-        } else {
-            own
-        }
+        // Anahtar uygulamanın Anahtarlar sayfasından (kullanıcı 2026-12-18: "api key girme
+        // kısmı olmasın, sadece model seçilsin"); eskiden girilmiş kendi anahtarı yedek.
+        val key = sharedKey(provider).ifBlank { ownKey() }
         return AppSettings(
             provider = provider,
             apiKey = key,
@@ -187,6 +184,20 @@ class SettingsRepository(context: Context) {
 
     private fun sharedClaude(): String = shared.getString("claude_key", null).orEmpty().trim()
 
+    /** Anahtarlar sayfasındaki anahtar; o sayfada olmayan servisler için boş. */
+    fun sharedKey(provider: AiProvider): String = when (provider) {
+        AiProvider.CLAUDE -> "claude_key"
+        AiProvider.GEMINI -> "gemini_key"
+        AiProvider.OPENAI -> "openai_key"
+        else -> null
+    }?.let { shared.getString(it, null).orEmpty().trim() }.orEmpty()
+
+    /** Seçilebilecek modeller: yalnız anahtarı girilmiş servislerinkiler. */
+    fun availableModels(): List<Pair<AiProvider, Pair<String, String>>> =
+        listOf(AiProvider.CLAUDE, AiProvider.GEMINI, AiProvider.OPENAI)
+            .filter { sharedKey(it).isNotBlank() }
+            .flatMap { p -> p.models.map { p to it } }
+
     fun isAssistantActive(): Boolean = prefs.getBoolean("assistantActive", false)
 
     fun saveAssistantActive(active: Boolean) {
@@ -199,7 +210,7 @@ class SettingsRepository(context: Context) {
         prefs.edit()
             .putString("provider", settings.provider.id)
             // Ortak Claude anahtarı çevirmenin kendi kutusuna kopyalanmasın: orada değişince eskisi kalırdı.
-            .putString("apiKey", if (settings.apiKey.trim() == sharedClaude()) ownKey() else settings.apiKey.trim())
+            .putString("apiKey", if (settings.apiKey.trim() == sharedKey(settings.provider)) ownKey() else settings.apiKey.trim())
             .putString("model", settings.model.trim())
             .putString("customBaseUrl", settings.customBaseUrl.trim())
             .putString("tone", settings.tone.id)
