@@ -189,6 +189,7 @@ internal fun HabitRow(
         WeekStrip(
             week = item.week,
             accent = accent,
+            target = item.habit.targetPerDay,
             onToggleDay = { cell ->
                 haptics.performHapticFeedback(HapticFeedbackType.ContextClick)
                 onToggleDay(cell)
@@ -260,6 +261,7 @@ private fun HabitSummaryLine(item: HabitUiItem) {
 private fun WeekStrip(
     week: List<DayCell>,
     accent: Color,
+    target: Int,
     onToggleDay: (DayCell) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -268,6 +270,7 @@ private fun WeekStrip(
         week.forEach { cell ->
             val stateText = when {
                 cell.isComplete -> "yapıldı"
+                target > 1 && cell.count > 0 -> "${cell.count}/$target"
                 cell.isDue -> "yapılmadı"
                 else -> "planda yok"
             }
@@ -331,6 +334,15 @@ private fun WeekStrip(
                             contentDescription = null,
                             tint = inkOn(accent),
                             modifier = Modifier.size(MerkezSizes.progressInline),
+                        )
+                    } else if (target > 1 && cell.count > 0) {
+                        // Yarım gün: kaçta kaçının yapıldığı noktanın çevresinde halka.
+                        CircularProgressIndicator(
+                            progress = { (cell.count.toFloat() / target).coerceIn(0f, 1f) },
+                            modifier = Modifier.size(DayDot),
+                            color = accent,
+                            strokeWidth = 3.dp,
+                            trackColor = Color.Transparent,
                         )
                     }
                 }

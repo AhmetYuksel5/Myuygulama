@@ -98,7 +98,6 @@ fun SubtitleRoute(
         focus.clearFocus()
         viewModel.prepare()
     }
-    val chosenCount = state.picks.count { it.text in state.chosen }
     // Grup adı her yeniden çizimde iki kez aranıyordu; sonuç değişmedikçe
     // bir kez hesaplanıyor.
     val match = remember(state.pair) {
@@ -120,15 +119,14 @@ fun SubtitleRoute(
         },
         bottomBar = {
             if (state.pair != null) {
+                // Tek eylem: bulunan altyazıyı kitaplığa eklemek (kullanıcı 2026-12-19:
+                // "seçilenleri ekle saçmalığını kaldır"). Kelime seçme listesi yok; kelimeler
+                // film okunurken işaretleniyor. Eklenince düğme sönüyor, film iki kez girmesin.
+                val saved = state.savedMovieId != null
                 MerkezBottomActionBar(
-                    primaryLabel = "Seçilenleri ekle ($chosenCount)",
-                    onPrimary = viewModel::save,
-                    primaryEnabled = chosenCount > 0 && !state.busy,
-                    // Film yalnız okumak için de eklenebilmeli: kelime
-                    // seçmek zorunda değilsin. Eklendiyse düğme kalkıyor ki
-                    // aynı film iki kez eklenmesin.
-                    secondaryLabel = if (state.savedMovieId == null) "Kitaplığa ekle" else null,
-                    onSecondary = if (state.savedMovieId == null) viewModel::saveFilm else null,
+                    primaryLabel = if (saved) "Kitaplıkta" else "Kitaplığa ekle",
+                    onPrimary = viewModel::saveFilm,
+                    primaryEnabled = !saved && !state.busy,
                 )
             }
         },
@@ -205,7 +203,7 @@ fun SubtitleRoute(
                     val searchModifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = MerkezSizes.touch)
-                    // Sonuç gelince birincil eylem alttaki "Seçilenleri ekle";
+                    // Sonuç gelince birincil eylem alttaki "Kitaplığa ekle";
                     // ekranda iki dolu düğme olmasın diye arama ikincile iniyor.
                     if (state.pair == null) {
                         Button(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
@@ -289,40 +287,6 @@ fun SubtitleRoute(
                     ReleaseRow("Türkçe altyazı", pair.turkish?.release ?: "Yok")
                 }
             }
-
-            if (state.picks.isNotEmpty()) {
-                item(key = "baslik") {
-                    val allChosen = chosenCount == state.picks.size
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = MerkezSpacing.lg),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "${state.picks.size} öğe · $chosenCount seçili",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = if (allChosen) viewModel::selectNone else viewModel::selectAll,
-                            enabled = !state.busy,
-                        ) { Text(if (allChosen) "Hiçbirini" else "Tümünü seç") }
-                    }
-                }
-                // Önek şart: sabit öğelerin anahtarları ("film", "form"…)
-                // aynı zamanda İngilizce kelime; listede o kelime çıkınca
-                // LazyColumn aynı anahtarı iki kez görüp çöküyordu.
-                items(state.picks, key = { "pick:" + it.text }) { pick ->
-                    PickRow(
-                        pick = pick,
-                        checked = pick.text in state.chosen,
-                        enabled = !state.busy,
-                        onToggle = { viewModel.toggle(pick) },
-                    )
-                }
-            }
         }
     }
 
@@ -396,56 +360,3 @@ private fun ReleaseRow(title: String, release: String) {
     }
 }
 
-/**
- * Listedeki bir kelime.
- *
- * İşaret kutusu şart: "hepsini ekle"den başka seçenek olmayınca istemediğin
- * kelimeyi çıkarmanın yolu kalmıyordu. Hepsi seçili başlıyor, çıkarmak sana
- * kalıyor. Bütün satır dokunma alanı: küçük kutuyu tutturmak zordu.
- *
- * Kelime ve bağlamı filmden okunan metin olduğu için okuma yazı tipiyle
- * (Literata) dizilir; arayüz yazısıyla karışmasın.
- */
-@Composable
-private fun PickRow(
-    pick: SubtitlePick,
-    checked: Boolean,
-    enabled: Boolean,
-    onToggle: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = MerkezSizes.rowOneLine)
-            .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = { onToggle() })
-            .padding(vertical = MerkezSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
-    ) {
-        Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
-        Spacer(Modifier.width(MerkezSpacing.xxs))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = pick.text,
-                style = MerkezReadingType.bodyStrong(16.sp),
-            )
-            if (pick.context.isNotBlank()) {
-                Text(
-                    text = pick.context,
-                    style = MerkezReadingType.body(14.sp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (pick.count > 1) {
-                Spacer(Modifier.height(MerkezSpacing.xxs))
-                Text(
-                    text = "${pick.count} kez",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}

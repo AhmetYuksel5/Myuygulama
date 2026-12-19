@@ -103,8 +103,14 @@ fun HabitsRoute(
     val toggleDay: (HabitUiItem, DayCell) -> Unit = { item, cell ->
         viewModel.toggleDay(item, cell.date)
         val day = dayFullName(cell.date)
+        val target = item.habit.targetPerDay.coerceAtLeast(1)
+        val next = if (cell.count >= target) 0 else cell.count + 1
         snackbar.showUndo(
-            message = if (cell.isComplete) "$day işareti kaldırıldı" else "$day işaretlendi",
+            message = when {
+                next == 0 -> "$day işareti kaldırıldı"
+                target > 1 -> "$day $next/$target"
+                else -> "$day işaretlendi"
+            },
             onUndo = { viewModel.restoreDayCount(item.habit.uuid, cell.date, cell.count) },
         )
     }
@@ -121,6 +127,7 @@ fun HabitsRoute(
                 checks = history,
                 today = state.today,
                 onToggleDay = { date, done -> viewModel.setDay(detailItem, date, done) },
+                onAdvanceDay = { date -> viewModel.advanceDay(detailItem, date) },
                 onDismiss = { detailUuid = null },
                 onMore = { menuUuid = detailItem.habit.uuid },
                 modifier = modifier,

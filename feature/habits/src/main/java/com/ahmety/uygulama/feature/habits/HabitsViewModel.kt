@@ -114,10 +114,16 @@ class HabitsViewModel @Inject constructor(
      * Loop kullanıcılarının en sevdiği özellik: dünü unutmuşsan seri kaybolmasın.
      */
     fun toggleDay(item: HabitUiItem, date: Int) {
+        // Günde birkaç kez yapılan alışkanlıkta her dokunuş bir tane sayıyor (kullanıcı
+        // 2026-12-19: "günde 5 kez diyorsun ama her güne bir tane işaretliyorsun");
+        // hedefe varınca bir dokunuş daha sıfırlıyor. Günde bir kezde eskisi gibi aç/kapa.
+        advanceDay(item, date)
+    }
+
+    /** O günün sayacını bir artırır; hedefteyse sıfırlar. */
+    fun advanceDay(item: HabitUiItem, date: Int) {
         viewModelScope.launch {
-            val target = item.habit.targetPerDay.coerceAtLeast(1)
-            val done = item.week.firstOrNull { it.date == date }?.isComplete == true
-            repository.setCheckCount(item.habit.uuid, date, if (done) 0 else target)
+            repository.advanceCheck(item.habit.uuid, date, item.habit.targetPerDay)
         }
     }
 

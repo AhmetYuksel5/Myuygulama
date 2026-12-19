@@ -85,6 +85,7 @@ internal fun HabitDetailScreen(
     checks: List<HabitCheck>,
     today: Int,
     onToggleDay: (date: Int, done: Boolean) -> Unit,
+    onAdvanceDay: (date: Int) -> Unit,
     onDismiss: () -> Unit,
     onMore: () -> Unit,
     modifier: Modifier = Modifier,
@@ -110,6 +111,7 @@ internal fun HabitDetailScreen(
     // ve kareye dokunmanın ne yaptığı ayrıca anlatılmadan görülüyor.
     var selected by rememberSaveable(item.habit.uuid) { mutableIntStateOf(today) }
     val selectedDone = selected in completed
+    val selectedCount = checks.firstOrNull { it.date == selected }?.count ?: 0
 
     MerkezScreen(
         title = item.habit.name,
@@ -122,11 +124,19 @@ internal fun HabitDetailScreen(
         },
         bottomBar = {
             MerkezBottomActionBar(
-                primaryLabel = if (selectedDone) "İşareti kaldır" else "Yapıldı olarak işaretle",
-                onPrimary = { onToggleDay(selected, !selectedDone) },
+                // Günde birkaç kezse her basış bir tane: "İşaretle (3/5)".
+                primaryLabel = when {
+                    selectedDone -> "İşareti kaldır"
+                    target > 1 -> "İşaretle (${selectedCount + 1}/$target)"
+                    else -> "Yapıldı olarak işaretle"
+                },
+                onPrimary = {
+                    if (selectedDone || target == 1) onToggleDay(selected, !selectedDone) else onAdvanceDay(selected)
+                },
                 status = {
                     val state = when {
                         selectedDone -> "Yapıldı"
+                        target > 1 && selectedCount > 0 -> "$selectedCount/$target"
                         !HabitStreaks.isDue(schedule, selected) -> "Planda yok"
                         else -> "Yapılmadı"
                     }
