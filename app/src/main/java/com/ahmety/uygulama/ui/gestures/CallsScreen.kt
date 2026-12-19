@@ -8,6 +8,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,6 +51,7 @@ import com.ahmety.uygulama.core.designsystem.StatusTone
 import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.feature.gestures.AfterCall
 import com.ahmety.uygulama.feature.gestures.CallButtons
+import com.ahmety.uygulama.feature.gestures.InCallBar
 import com.ahmety.uygulama.feature.gestures.NotificationFilterStore
 
 /**
@@ -71,6 +74,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     var afterBottom by remember { mutableStateOf(AfterCall.atBottom(context)) }
     var hasPerms by remember { mutableStateOf(AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)) }
     var callButtons by remember { mutableStateOf(CallButtons.isEnabled(context)) }
+    var inCallBar by remember { mutableStateOf(InCallBar.isEnabled(context)) }
     var phoneState by remember { mutableStateOf(granted(Manifest.permission.READ_PHONE_STATE)) }
     var answerCalls by remember { mutableStateOf(CallButtons.canControlCalls(context)) }
     var listenerOn by remember { mutableStateOf(NotificationFilterStore.isEnabled(context)) }
@@ -158,6 +162,28 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
             }
         }
 
+        settingsGroup(key = "gorusme", title = "Görüşme sırasında") {
+            SettingsSwitchRow(
+                title = "Sonlandır ve WhatsApp butonu",
+                checked = inCallBar,
+                onCheckedChange = {
+                    inCallBar = it
+                    InCallBar.setEnabled(context, it)
+                },
+            )
+            InCallBarPreview(enabled = inCallBar)
+            // Kapatma izinsiz de çalışıyor (arama ekranındaki düğmeye basılıyor) ama
+            // izinle başka uygulamadayken de anında kapanıyor.
+            if (inCallBar && !answerCalls) {
+                StatusLine(
+                    text = "Aramaları yanıtlama izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = "İzin ver",
+                    onAction = { askPerms.launch(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)) },
+                )
+            }
+        }
+
         settingsGroup(key = "incoming", title = "Gelen arama") {
             SettingsSwitchRow(
                 title = "Cevapla ve reddet butonu",
@@ -240,5 +266,26 @@ private fun PreviewPill(label: String, fill: Color, icon: Int, modifier: Modifie
         Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
         Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** Görüşme sırasındaki butonun örneği: iki yarı bitişik, solda kırmızı, sağda WhatsApp yeşili. */
+@Composable
+private fun InCallBarPreview(enabled: Boolean) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .alpha(if (enabled) 1f else 0.45f),
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Row(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp))) {
+            Box(Modifier.width(56.dp).fillMaxHeight().background(Color(MerkezTokens.Fixed.DANGER)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(DsR.drawable.mz_ic_call_end), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            Box(Modifier.width(56.dp).fillMaxHeight().background(Color(MerkezTokens.Fixed.WHATSAPP)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(DsR.drawable.mz_ic_chat), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
     }
 }

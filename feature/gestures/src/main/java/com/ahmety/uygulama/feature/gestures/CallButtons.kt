@@ -285,6 +285,19 @@ object CallButtons {
         }, 1000L)
     }
 
+    /**
+     * Süren görüşmeyi bitirir (görüşme sırasındaki butondan). İzin varsa telefonun
+     * kendi yoluyla, yoksa arama ekranındaki "Sonlandır" düğmesine basılarak.
+     */
+    internal fun endCall(service: AccessibilityService): Boolean {
+        if (canControlCalls(service)) {
+            @Suppress("DEPRECATION", "MissingPermission")
+            val ok = runCatching { service.getSystemService(TelecomManager::class.java)?.endCall() == true }.getOrDefault(false)
+            if (ok) return true
+        }
+        return clickCallButton(service, END_WORDS, callScreenOnly = true)
+    }
+
     /** Bildirim düğmesini arka plandan etkinlik açma izniyle gönderir. */
     private fun sendAllowed(intent: PendingIntent): Boolean = runCatching {
         if (Build.VERSION.SDK_INT >= 34) {
@@ -305,10 +318,12 @@ object CallButtons {
             android.media.AudioManager.MODE_RINGTONE
 
     /** Ekrandaki arama penceresinde (ya da bildirimde) yazısı uyan düğmeye basar. */
-    private fun clickCallButton(service: AccessibilityService, words: List<String>): Boolean {
+    private fun clickCallButton(service: AccessibilityService, words: List<String>, callScreenOnly: Boolean = false): Boolean {
         val roots = runCatching { service.windows }.getOrNull().orEmpty()
             .mapNotNull { runCatching { it.root }.getOrNull() }
             .filter { it.packageName?.toString() != service.packageName }
+            // Görüşme sürerken başka bir uygulama öndeyse onun düğmelerine basılmasın.
+            .filter { r -> !callScreenOnly || CALL_PACKAGES.any { r.packageName?.toString().orEmpty().contains(it) } }
         var visited = 0
         fun find(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
             if (node == null || depth > 30 || visited > 1500) return null
@@ -353,6 +368,8 @@ object CallButtons {
     private val TR = Locale.forLanguageTag("tr")
     private val ANSWER_WORDS = listOf("cevapla", "yanıtla", "yanitla", "answer", "kabul")
     private val DECLINE_WORDS = listOf("reddet", "decline", "reject")
+    // "Kapat" ya da yalnız "bitir" yok: arama ekranında "Mikrofonu kapat" gibi düğmeler de var.
+    private val END_WORDS = listOf("sonlandır", "aramayı bitir", "görüşmeyi bitir", "end call", "hang up")
     // Telefon uygulamaları: Honor'un kişiler/telefon uygulaması ve Android'in arama ekranı.
     private val CALL_PACKAGES = listOf("incallui", "dialer", "contacts", "telecom", "phone")
     private const val TIMEOUT_MS = 60_000L
