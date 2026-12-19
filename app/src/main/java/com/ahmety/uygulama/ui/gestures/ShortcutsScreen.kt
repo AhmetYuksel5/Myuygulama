@@ -2,6 +2,7 @@ package com.ahmety.uygulama.ui.gestures
 
 import android.content.Context
 import com.ahmety.uygulama.core.designsystem.MerkezIconButton
+import com.ahmety.uygulama.core.designsystem.SectionHeader
 import android.content.Intent
 import android.net.Uri
 import android.provider.ContactsContract
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,6 +25,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -125,16 +126,6 @@ fun ShortcutsScreen(
         title = "Yüzen buton",
         onBack = onBack,
         modifier = modifier,
-        floatingActionButton = {
-            // Boşken ana eylem boş durumun düğmesi; ikinci bir 'Ekle' gereksiz.
-            if (list.isNotEmpty()) {
-                ExtendedFloatingActionButton(
-                    onClick = { adding = true },
-                    icon = { Icon(MerkezIcons.Add, contentDescription = null) },
-                    text = { Text("Kısayol ekle") },
-                )
-            }
-        },
     ) {
         // Yüzen butonun kendi aç/kapa ve görünüm ayarları (kullanıcı 2026-12-10).
         settingsGroup(key = "button", title = "Görünüm") {
@@ -197,6 +188,18 @@ fun ShortcutsScreen(
                 )
             }
         } else {
+            // Ekleme listenin başlığında sabit bir +: yüzen düğme listenin üstünü
+            // kapatıyordu (kullanıcı 2026-12-19: "artı şeklinde sabit dursun").
+            item(key = "list_header") {
+                SectionHeader(
+                    text = "Eklenenler",
+                    action = {
+                        MerkezIconButton(onClick = { adding = true }, tip = "Kısayol ekle") {
+                            Icon(MerkezIcons.Add, contentDescription = "Kısayol ekle")
+                        }
+                    },
+                )
+            }
             settingsGroup(key = "list") {
                 list.forEachIndexed { index, item ->
                     ShortcutRow(
@@ -303,10 +306,12 @@ private fun ShortcutRow(
 ) {
     var menu by remember { mutableStateOf(false) }
     MerkezListRow(
+        // Tek satır, alt yazısız ve sık (kullanıcı 2026-12-19: "çok yer kaplıyor, altında
+        // 'Uygulama' yazmasına gerek yok"); türü zaten simgeden belli.
         headline = item.label,
-        supporting = kindLabel(item),
+        headlineMaxLines = 1,
         modifier = Modifier.settingsRow(hasIcon = true),
-        contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
+        contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = 0.dp, bottom = 0.dp),
         leading = { ShortcutIcon(item) },
         trailing = {
             Box {
@@ -403,13 +408,6 @@ private fun systemIcon(key: String): ImageVector = when (key) {
     "screenshot" -> MerkezIcons.Image
     "lock" -> MerkezIcons.Lock
     else -> MerkezIcons.Apps
-}
-
-private fun kindLabel(item: Shortcut): String = when (item.kind) {
-    ShortcutKind.APP -> "Uygulama"
-    ShortcutKind.CALL -> "Ara · ${item.value}"
-    ShortcutKind.WHATSAPP -> "WhatsApp · ${item.value}"
-    ShortcutKind.SYSTEM -> "Telefon işlevi"
 }
 
 /**

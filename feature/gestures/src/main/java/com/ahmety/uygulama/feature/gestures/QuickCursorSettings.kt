@@ -89,6 +89,11 @@ class QuickCursorSettings(context: Context) {
      * Saklanan şey saydamlıksız bir renk; izin sönmesi zaten çizerken
      * hesaplanıyor, ayarda tutulan değere alfa karışırsa ikisi çarpışır.
      */
+    /** Yüzen butonun rengi/deseni; [HandleStyles.ALL] içindeki sıra (kullanıcı 2026-12-19). */
+    var handleStyle: Int
+        get() = prefs.getInt(KEY_HANDLE_STYLE, 0).coerceIn(0, HandleStyles.ALL.lastIndex)
+        set(value) = prefs.edit().putInt(KEY_HANDLE_STYLE, value).apply()
+
     /** İmlecin başının biçimi; [CursorMarker] sabitlerinden biri. */
     var marker: Int
         get() = prefs.getInt(KEY_MARKER, CursorMarker.ARROW).coerceIn(0, CursorMarker.NAMES.size - 1)
@@ -183,6 +188,7 @@ class QuickCursorSettings(context: Context) {
         private const val KEY_SENSITIVITY = "sensitivity"
         private const val KEY_IZ_RENGI = "iz_rengi"
         private const val KEY_MARKER = "marker"
+        private const val KEY_HANDLE_STYLE = "tutamak_stili"
         private const val KEY_EDGE_ACTIONS = "edge_actions"
         private const val KEY_EDGE_ON_RELEASE = "edge_on_release"
         private const val KEY_CAROUSEL = "carousel_count"

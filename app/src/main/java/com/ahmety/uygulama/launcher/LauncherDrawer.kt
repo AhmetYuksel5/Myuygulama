@@ -403,7 +403,12 @@ internal fun AppDrawerCards(
     }
     // Zemin şeffaf: arkada siyah perde değil, pencere bulanıklığı var (ArkaBulaniklik); yazı gölgesi okunurluğu taşıyor.
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        // Simgeler alttan diziliyor, en çok ekranın ortasının biraz üstüne kadar çıkıyor; üst
+        // çubuk simgelerin hemen üstünde, fazlası bu alanın içinde kayıyor (kullanıcı 2026-12-19).
+        val gridMax = maxHeight * 0.5f
+        Column(Modifier.fillMaxSize()) {
+            Spacer(Modifier.weight(1f))
             // Smart Launcher'daki gibi üst çubuk (kullanıcı 2026-12-18): solda kategori adı,
             // sağda arama, A–Z, Play Store, üç nokta. Alttaki arama kutusu ve × kalktı;
             // çekmece geri hareketiyle ya da aşağı çekilerek kapanıyor.
@@ -419,7 +424,7 @@ internal fun AppDrawerCards(
                 // Menü ızgaranın sağ üstünde, düğmenin hemen altında açılıyor.
                 onMenu = { drawerMenuAt = Offset(gridSize.width.toFloat(), 0f) },
             )
-            Box(Modifier.fillMaxWidth().weight(1f).onSizeChanged { gridSize = it }) {
+            Box(Modifier.fillMaxWidth().heightIn(max = gridMax).onSizeChanged { gridSize = it }) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
@@ -429,7 +434,7 @@ internal fun AppDrawerCards(
                 // Kartın kendi basılı tutuşu dokunuşu üstleniyor; bu yalnız kartların dışında
                 // (boşluk, başlık, listenin altı) çalışıyor. Kaydırma bozulmasın diye ızgaranın
                 // dışında, kaydırma kendi işini bitirdikten sonra okunuyor.
-                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
                     detectTapGestures(onLongPress = { drawerMenuAt = it })
                 },
                 // Sağda harf çubuğuna yer.
@@ -559,6 +564,7 @@ internal fun AppDrawerCards(
                 ) { Text("Ekle (${chosen.size})") }
             }
         }
+        }
         categoryFor?.let { pkg ->
             CategoryPickerDialog(
                 current = categories[pkg],
@@ -602,7 +608,7 @@ internal fun AppDrawerCards(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 // Boy harf sayısına göre: harf başına 18 dp, ekranın %80'ini geçmiyor; az harfte
                 // boşluk kalmasın (kullanıcı 2026-12-14: "durduk yere fazla boşluk var").
-                .fillMaxHeight(0.8f)
+                .fillMaxHeight(0.5f)
                 .wrapContentHeight(Alignment.Bottom)
                 .heightIn(max = (sections.size * 18).dp)
                 // Kategori şeridi alttayken harf çubuğu onun üstüne binmesin.

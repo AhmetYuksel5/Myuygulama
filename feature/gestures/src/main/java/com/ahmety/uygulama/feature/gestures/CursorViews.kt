@@ -20,7 +20,7 @@ import kotlin.math.sqrt
  * Eni ve kalınlığı ayardan geliyor; çizim pencerenin tamamını dolduruyor, o
  * yüzden burada ölçü yok — boyutu pencere veriyor.
  */
-internal class HandleView(context: Context) : View(context) {
+internal class HandleView(context: Context, private val look: HandleStyles.Style = HandleStyles.ALL.first()) : View(context) {
 
     // Boya tam opak; saydamlığı görünümün kendi alfası taşıyor.
     //
@@ -29,12 +29,7 @@ internal class HandleView(context: Context) : View(context) {
     // yarı saydam bir çubuk veriyor, %20 ile %60 arasındaki fark küçücük
     // bir çubukta seçilemiyordu. Ayar tek yerde durunca "ne seçtiysen onu
     // görüyorsun" oluyor.
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-        // Tutamak rengi uygulamanın açık nötr tonundan (HUD yazı rengi):
-        // koyu ve açık ekranda aynı açık gri, beyaz halkayla seçiliyor.
-        color = MerkezTokens.OverlayDark.onSurface
-    }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.argb(255, 255, 255, 255)
@@ -47,8 +42,86 @@ internal class HandleView(context: Context) : View(context) {
         // Yarıçap kalınlığın yarısı: çubuk ne kadar inceyse o kadar hap
         // biçiminde, kalınlaşınca köşeleri yumuşak dikdörtgen kalıyor.
         val r = h / 2f
-        canvas.drawRoundRect(inset, inset, width - inset, height - inset, r, r, fill)
+        HandleStyles.paint(canvas, inset, inset, width - inset, height - inset, r, look, fill)
         canvas.drawRoundRect(inset, inset, width - inset, height - inset, r, r, ring)
+    }
+}
+
+/**
+ * Yüzen butonun renk ve desenleri (kullanıcı 2026-12-19: "stil sahibi renkler ya da
+ * desenler eklenebilsin"). Ayar ekranındaki önizleme de aynı renkleri kullanıyor.
+ */
+object HandleStyles {
+    const val PLAIN = 0
+    const val STRIPES = 1
+    const val DOTS = 2
+
+    class Style(val name: String, val colors: IntArray, val pattern: Int = PLAIN)
+
+    val ALL = listOf(
+        // İlk: eskiden beri kullanılan açık gri, varsayılan.
+        Style("Klasik", intArrayOf(MerkezTokens.OverlayDark.onSurface)),
+        Style("Gece", intArrayOf(0xFF1E2A78.toInt(), 0xFF6A3FB5.toInt())),
+        Style("Gün batımı", intArrayOf(0xFFFF8A3D.toInt(), 0xFFE8457C.toInt())),
+        Style("Okyanus", intArrayOf(0xFF00B4C6.toInt(), 0xFF2563EB.toInt())),
+        Style("Zümrüt", intArrayOf(0xFF0F7B4A.toInt(), 0xFF5CC98A.toInt())),
+        Style("Altın", intArrayOf(0xFFA8770A.toInt(), 0xFFF2D27A.toInt(), 0xFFA8770A.toInt())),
+        Style(
+            "Gökkuşağı",
+            intArrayOf(
+                0xFFE53935.toInt(), 0xFFFB8C00.toInt(), 0xFFFDD835.toInt(),
+                0xFF43A047.toInt(), 0xFF1E88E5.toInt(), 0xFF8E24AA.toInt(),
+            ),
+        ),
+        Style("Çizgili", intArrayOf(0xFF37474F.toInt(), 0xFF546E7A.toInt()), STRIPES),
+        Style("Puantiyeli", intArrayOf(0xFF8E244D.toInt()), DOTS),
+        Style("Siyah", intArrayOf(0xFF111111.toInt())),
+    )
+
+    /** Hap biçimini stille boyar: düz renk ya da soldan sağa geçiş, üstüne desen. */
+    fun paint(canvas: Canvas, l: Float, t: Float, r: Float, b: Float, radius: Float, style: Style, fill: Paint) {
+        if (style.colors.size > 1) {
+            fill.shader = LinearGradient(l, t, r, t, style.colors, null, Shader.TileMode.CLAMP)
+        } else {
+            fill.shader = null
+            fill.color = style.colors.first()
+        }
+        canvas.drawRoundRect(l, t, r, b, radius, radius, fill)
+        if (style.pattern == PLAIN) return
+        val shape = Path().apply { addRoundRect(l, t, r, b, radius, radius, Path.Direction.CW) }
+        val h = b - t
+        val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(70, 255, 255, 255) }
+        canvas.save()
+        canvas.clipPath(shape)
+        when (style.pattern) {
+            STRIPES -> {
+                // Çapraz şeritler; aralık kalınlığa göre, ince çubukta da seçilsin.
+                mark.style = Paint.Style.STROKE
+                mark.strokeWidth = (h / 4f).coerceAtLeast(2f)
+                val step = (h * 0.7f).coerceAtLeast(6f)
+                var x = l - h
+                while (x < r + h) {
+                    canvas.drawLine(x, b, x + h, t, mark)
+                    x += step
+                }
+            }
+            DOTS -> {
+                val step = (h / 2.2f).coerceAtLeast(6f)
+                val dot = (step / 5f).coerceAtLeast(1.2f)
+                var y = t + step / 2f
+                var row = 0
+                while (y < b) {
+                    var x = l + step / 2f + if (row % 2 == 1) step / 2f else 0f
+                    while (x < r) {
+                        canvas.drawCircle(x, y, dot, mark)
+                        x += step
+                    }
+                    y += step
+                    row++
+                }
+            }
+        }
+        canvas.restore()
     }
 }
 

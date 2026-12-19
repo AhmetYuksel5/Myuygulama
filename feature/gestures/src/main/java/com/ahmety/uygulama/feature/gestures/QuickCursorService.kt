@@ -213,7 +213,7 @@ class QuickCursorService : EdgeGestureService() {
         val barW = (settings.handleWidthDp * density).toInt()
         val barH = (settings.handleHeightDp * density).toInt()
 
-        val handleView = HandleView(this)
+        val handleView = HandleView(this, HandleStyles.ALL[settings.handleStyle])
         // Kurulurken dokunulmuş gibi görünsün; üç saniye sonra ayarın
         // kendi değerine iniyor.
         handleView.alpha = wakeAlpha()

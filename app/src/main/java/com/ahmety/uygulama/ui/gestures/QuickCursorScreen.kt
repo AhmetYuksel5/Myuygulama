@@ -1,5 +1,14 @@
 package com.ahmety.uygulama.ui.gestures
 
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
+import com.ahmety.uygulama.feature.gestures.HandleStyles
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -347,6 +356,7 @@ internal fun FloatingButtonControls() {
             settings.enabled = it
         },
     )
+    HandleStylePicker(settings)
             SettingsSliderRow(
                 title = "Genişlik",
                 value = barWidth.toFloat(),
@@ -407,4 +417,62 @@ internal fun FloatingButtonControls() {
                 startLabel = "Görünmez",
                 endLabel = "Belirgin",
             )
+}
+
+/**
+ * Yüzen butonun renk ve desen seçimi (kullanıcı 2026-12-19). Önizlemeler butonun
+ * kendi çizim kodunu kullanıyor: ekranda gördüğün, butonun aynısı.
+ */
+@Composable
+private fun HandleStylePicker(settings: QuickCursorSettings) {
+    var selected by remember { mutableIntStateOf(settings.handleStyle) }
+    androidx.compose.foundation.layout.Column(
+        Modifier.settingsRow().padding(vertical = MerkezSpacing.sm),
+    ) {
+        Text(
+            "Renk ve desen",
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.padding(horizontal = MerkezSpacing.md),
+        )
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MerkezSpacing.md),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(MerkezSpacing.sm),
+            modifier = Modifier.padding(top = MerkezSpacing.xs),
+        ) {
+            items(HandleStyles.ALL.size) { i ->
+                val style = HandleStyles.ALL[i]
+                val on = i == selected
+                androidx.compose.foundation.layout.Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(MaterialTheme.shapes.medium)
+                        .then(
+                            if (on) {
+                                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, MaterialTheme.shapes.medium)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .clickable {
+                            selected = i
+                            settings.handleStyle = i
+                        }
+                        .padding(horizontal = MerkezSpacing.xs, vertical = MerkezSpacing.xs),
+                ) {
+                    androidx.compose.foundation.Canvas(Modifier.size(width = 64.dp, height = 22.dp)) {
+                        drawIntoCanvas { c ->
+                            val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+                            HandleStyles.paint(c.nativeCanvas, 0f, 0f, size.width, size.height, size.height / 2f, style, fill)
+                        }
+                    }
+                    Text(
+                        style.name,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
+        }
+    }
 }

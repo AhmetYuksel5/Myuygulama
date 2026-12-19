@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -44,7 +45,6 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
-import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -128,8 +128,11 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                         "SMS gönder, geri ara. Numarayı kaydetmen gerekmez. Karta dokununca süre durur.",
                 ),
             )
-            SettingsSegmentedRow(
-                title = "Ne kadar açık kalsın",
+            AfterCallPreview(enabled = afterCall)
+            // Süre ve yer tek satırda küçük seçicilerle (kullanıcı 2026-12-19: "kartın yeri
+            // çok yer kaplıyor"); geniş segment düğmeleri sayfanın yarısını tutuyordu.
+            InlineChoiceRow(
+                title = "Süre",
                 options = AfterCall.DURATIONS,
                 selected = afterSeconds,
                 onSelect = {
@@ -138,9 +141,8 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 },
                 label = { if (it == 0) "Kapatma" else "$it sn" },
                 enabled = afterCall,
-                dependent = true,
             )
-            SettingsSegmentedRow(
+            InlineChoiceRow(
                 title = "Kartın yeri",
                 options = listOf(false, true),
                 selected = afterBottom,
@@ -150,7 +152,6 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 },
                 label = { if (it) "Altta" else "Üstte" },
                 enabled = afterCall,
-                dependent = true,
             )
             if (afterCall && !hasPerms) {
                 StatusLine(
@@ -238,53 +239,122 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     }
 }
 
-/** Gelen aramada çıkan iki düğmenin küçük örneği: renk, simge ve sıra aynı. */
+// Üç bölümün önizlemesi aynı ölçüde (kullanıcı 2026-12-19: "tasarımlar birbirinden bağımsız
+// gözüküyor"): aynı yükseklik, aynı köşe, aynı yazı; yalnız renkler gerçek düğmelerinki.
+private val PreviewHeight = 40.dp
+private val PreviewShape = RoundedCornerShape(20.dp)
+
+/** Önizlemeyi ortalayan, kapalıyken soluklaştıran çerçeve. */
 @Composable
-private fun CallButtonsPreview(enabled: Boolean) {
+private fun PreviewFrame(enabled: Boolean, content: @Composable () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .alpha(if (enabled) 1f else 0.45f),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        PreviewPill("Reddet", Color(MerkezTokens.Fixed.DANGER), DsR.drawable.mz_ic_call_end, Modifier.weight(1f))
-        PreviewPill("Cevapla", Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone, Modifier.weight(1f))
-    }
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) { content() }
 }
 
 @Composable
-private fun PreviewPill(label: String, fill: Color, icon: Int, modifier: Modifier) {
+private fun PreviewPill(label: String?, fill: Color, content: Color, icon: Int, width: androidx.compose.ui.unit.Dp) {
     Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(fill),
+        modifier = Modifier.width(width).height(PreviewHeight).clip(PreviewShape).background(fill),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
+        if (label != null) {
+            Spacer(Modifier.width(6.dp))
+            Text(label, color = content, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
     }
 }
 
-/** Görüşme sırasındaki butonun örneği: iki yarı bitişik, solda kırmızı, sağda WhatsApp yeşili. */
+/** Görüşme sonu kartının düğmeleri: WhatsApp, SMS, Ara. */
+@Composable
+private fun AfterCallPreview(enabled: Boolean) {
+    val neutral = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest
+    val onNeutral = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    PreviewFrame(enabled) {
+        PreviewPill("WhatsApp", Color(MerkezTokens.Fixed.WHATSAPP), Color.White, DsR.drawable.mz_ic_chat, 112.dp)
+        PreviewPill("SMS", neutral, onNeutral, DsR.drawable.mz_ic_sms, 84.dp)
+        PreviewPill("Ara", neutral, onNeutral, DsR.drawable.mz_ic_phone, 84.dp)
+    }
+}
+
+/** Görüşme sırasındaki buton: iki yarı bitişik, solda kırmızı, sağda WhatsApp yeşili. */
 @Composable
 private fun InCallBarPreview(enabled: Boolean) {
+    PreviewFrame(enabled) {
+        Row(Modifier.height(PreviewHeight).clip(PreviewShape)) {
+            Box(Modifier.width(56.dp).fillMaxHeight().background(Color(MerkezTokens.Fixed.DANGER)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(DsR.drawable.mz_ic_call_end), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+            Box(Modifier.width(56.dp).fillMaxHeight().background(Color(MerkezTokens.Fixed.WHATSAPP)), contentAlignment = Alignment.Center) {
+                Icon(painterResource(DsR.drawable.mz_ic_chat), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+/** Gelen aramada çıkan iki düğme: renk, simge ve sıra aynı. */
+@Composable
+private fun CallButtonsPreview(enabled: Boolean) {
+    PreviewFrame(enabled) {
+        PreviewPill("Reddet", Color(MerkezTokens.Fixed.DANGER), Color.White, DsR.drawable.mz_ic_call_end, 124.dp)
+        PreviewPill("Cevapla", Color(MerkezTokens.Fixed.CALL), Color.White, DsR.drawable.mz_ic_phone, 124.dp)
+    }
+}
+
+/**
+ * Başlık solda, küçük hap biçimli seçici sağda; tek satır. Geniş segment düğmesi
+ * iki seçenek için bütün satırı kaplıyordu.
+ */
+@Composable
+private fun <T> InlineChoiceRow(
+    title: String,
+    options: List<T>,
+    selected: T,
+    onSelect: (T) -> Unit,
+    label: (T) -> String,
+    enabled: Boolean,
+) {
+    val colors = androidx.compose.material3.MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(start = 32.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
             .alpha(if (enabled) 1f else 0.45f),
-        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(Modifier.height(48.dp).clip(RoundedCornerShape(24.dp))) {
-            Box(Modifier.width(56.dp).fillMaxHeight().background(Color(MerkezTokens.Fixed.DANGER)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(DsR.drawable.mz_ic_call_end), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-            }
-            Box(Modifier.width(56.dp).fillMaxHeight().background(Color(MerkezTokens.Fixed.WHATSAPP)), contentAlignment = Alignment.Center) {
-                Icon(painterResource(DsR.drawable.mz_ic_chat), contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+        Text(title, style = androidx.compose.material3.MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Row(
+            Modifier
+                .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(colors.surfaceContainerHighest)
+                .padding(3.dp),
+        ) {
+            options.forEach { option ->
+                val on = option == selected
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(15.dp))
+                        .background(if (on) colors.primary else Color.Transparent)
+                        .clickable(enabled = enabled) { onSelect(option) }
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        label(option),
+                        fontSize = 14.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (on) colors.onPrimary else colors.onSurfaceVariant,
+                    )
+                }
             }
         }
     }

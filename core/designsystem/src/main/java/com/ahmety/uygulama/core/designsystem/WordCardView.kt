@@ -416,7 +416,7 @@ private fun OpenFace(
 
         if (word.collocations.isNotEmpty()) {
             LabeledBlock("Birlikte kullanılanlar") {
-                word.collocations.forEach { CollocationLine(it, word.word) }
+                CollocationLines(word.collocations, word.word)
             }
         }
 
@@ -792,33 +792,51 @@ private fun BodyLine(text: String) {
  * Bir kullanım kalıbı: önce kalıbın adı, ardından o kalıptaki kelimeler.
  * Oxford eşdizim sözlüğündeki gibi — "make · take · reach a decision".
  */
-@Composable
-private fun CollocationLine(group: Collocation, headword: String) {
-    Text(
-        text = collocationText(group, headword),
-        style = MerkezReadingType.cardBody,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.fillMaxWidth(),
-    )
-}
-
 /**
- * Kalıp ve kelimeler; her birinin yanında kartın kelimesi soluk renkte, kalıptaki
- * yerinde (kullanıcı 2026-12-19: "question the · accept the" tek başına okunmuyordu,
- * "question the truth" diye görünsün). "fiil +" / "sıfat +" kelimeyi sona, "+ edat" /
- * "+ isim" başa koyuyor; yönü belli olmayan kalıpta kelime eklenmiyor.
+ * Birlikte kullanılanlar: solda yalnız tür ("fiil", "sıfat", "edat"), sağda kelimeler;
+ * bütün satırlar aynı hizadan başlıyor (kullanıcı 2026-12-19: "fiil +, sıfat + saçma,
+ * artıları kaldır, hepsi ip gibi hizalı bir yerden başlasın"). Kartın kelimesi her
+ * eşdizimin yanında soluk renkte, kalıptaki yerinde: "question the truth", "truth of".
  */
 @Composable
-fun collocationText(group: Collocation, headword: String): AnnotatedString {
-    val accent = MaterialTheme.colorScheme.primary
+fun CollocationLines(
+    groups: List<Collocation>,
+    headword: String,
+    style: TextStyle = MerkezReadingType.cardBody,
+) {
+    // Sol sütun en uzun tür adı kadar: satırların kelimeleri aynı yerden başlasın.
+    val widest = groups.maxOfOrNull { collocationLabel(it.pattern).length } ?: 0
+    val labelWidth = (widest * 9 + 12).coerceAtLeast(44).dp
+    Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs)) {
+        groups.forEach { group ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = collocationLabel(group.pattern),
+                    style = style,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.width(labelWidth),
+                )
+                Text(
+                    text = collocationWords(group, headword),
+                    style = style,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+/** "fiil +" → "fiil", "+ edat" → "edat". */
+fun collocationLabel(pattern: String): String = pattern.replace("+", " ").trim().replace(Regex("\\s+"), " ")
+
+@Composable
+private fun collocationWords(group: Collocation, headword: String): AnnotatedString {
     val faded = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
     val place = collocationPlace(group.pattern)
     val head = headword.trim()
     return buildAnnotatedString {
-        withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) {
-            append(group.pattern)
-        }
-        append("  ")
         group.words.forEachIndexed { i, w ->
             if (i > 0) append(" · ")
             if (head.isEmpty() || place == 0) {

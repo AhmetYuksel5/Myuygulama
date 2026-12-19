@@ -446,12 +446,11 @@ private fun WordInfoBlocks(info: WordInfo) {
     }
     if (info.collocations.isNotEmpty()) {
         LabeledBlock("Birlikte kullanılanlar") {
-            info.collocations.forEach { group ->
-                Text(
-                    text = com.ahmety.uygulama.core.designsystem.collocationText(group, info.word),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
+            com.ahmety.uygulama.core.designsystem.CollocationLines(
+                info.collocations,
+                info.word,
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
     }
 }

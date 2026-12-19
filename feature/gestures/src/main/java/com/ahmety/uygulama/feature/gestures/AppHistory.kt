@@ -115,6 +115,14 @@ internal object AppHistory {
         if (!isActivity(context, name, window)) return null
         if (isSystemTool(name)) return null
         if (name in keyboards(context)) return null
+        // MyUygulama'nın kendisi de bir ana ekran uygulaması (başlatıcısı var); aşağıdaki
+        // ana ekran elemesi onu da eliyordu ve geçiş MyUygulama'ya hiç dönmüyordu
+        // (kullanıcı 2026-12-19). Uygulamanın ekranı sayılıyor, başlatıcısı ana ekran.
+        if (name == context.packageName) {
+            if (window.endsWith(".MainActivity")) return name
+            if (window.endsWith("LauncherActivity")) atHome = true
+            return null
+        }
         // Ana ekran uygulaması (Smart Launcher vb.) sayılmıyor: sayılınca
         // geçiş, bulunduğun uygulamayla ana ekran arasında gidip geliyordu.
         if (name in launchers(context)) {
@@ -212,7 +220,7 @@ internal object AppHistory {
         if (googleSince > 0L && frontPkg != GOOGLE_APP) commitGoogle(context)
         // Google öndeyken henüz listede değil: önceki, listenin başı.
         if (frontPkg == GOOGLE_APP && GOOGLE_APP !in recent) return recent.firstOrNull()
-        val onHome = atHome || (frontPkg != null && frontPkg in launchers(context))
+        val onHome = atHome || (frontPkg != null && frontPkg != context.packageName && frontPkg in launchers(context))
         val frontApp = if (onHome || frontPkg == null) null else appFor(context, frontPkg)?.takeIf { it in recent }
         return pickPreviousApp(recent, frontApp, onHome)
     }
@@ -478,7 +486,7 @@ internal object AppHistory {
     private fun load(context: Context) {
         if (loaded) return
         loaded = true
-        val skip = keyboards(context) + launchers(context)
+        val skip = keyboards(context) + (launchers(context) - context.packageName)
         // Bir kez: eski sürümün anlık Google kayıtları listeden çıkıyor; yoksa düzeltmeden
         // sonra da bir süre listede kalıp geçişi Google'a götürürdü.
         val purgeGoogle = !prefs(context).getBoolean(KEY_GOOGLE_PURGED, false)
