@@ -79,11 +79,68 @@ internal object ScreenAsk {
      */
     private var closedAt = 0L
 
+    /** Kartın açıldığı uygulama; Öğret konuşması ona göre saklanıyor. */
+    private var currentPkg: String? = null
+
+    /**
+     * Süren Öğret sohbeti (kullanıcı 2026-12-19: "öğrete basıyorsun, birazdan devam etmek
+     * için yine basıyorsun ama yeni sohbete geçiyor; 10 dakika içinde aynı konu devam
+     * etmeli"). Kart kapanıp açılsa da son Öğret'ten 10 dakika geçmediyse ya da aynı
+     * uygulamaya (makaleye) dönülmüşse Öğret aynı sohbete devam ediyor. Başlıktaki
+     * "Yeni sohbet" bunu bırakıyor.
+     */
+    private class LearnSession(val pkg: String?, val turns: List<Pair<String, String>>, val at: Long)
+
+    private var learnSession: LearnSession? = null
+
+    /** Bu kartta Öğret sohbeti sürüyor: sonraki sorular da oturuma yazılıyor. */
+    private var learnActive = false
+    private var newChatButton: View? = null
+    private const val LEARN_ANY_MS = 10 * 60 * 1000L
+    private const val LEARN_SAME_APP_MS = 3 * 60 * 60 * 1000L
+
+    private fun continuingLearn(): LearnSession? {
+        val session = learnSession ?: return null
+        val age = System.currentTimeMillis() - session.at
+        val sameApp = session.pkg != null && session.pkg == currentPkg
+        return session.takeIf { age < LEARN_ANY_MS || (sameApp && age < LEARN_SAME_APP_MS) }
+    }
+
+    /** Öğret sohbetini bırakır; kart boş konuşmayla devam ediyor. */
+    private fun startNewChat() {
+        learnSession = null
+        learnActive = false
+        turns.clear()
+        lastAnswer = ""
+        chatList?.removeAllViews()
+        copyRow?.visibility = View.GONE
+        detailChip?.visibility = View.GONE
+        newChatButton?.visibility = View.GONE
+    }
+
+    /**
+     * Ekran görüntüsü: kart hep üstte durduğu için görüntüye girmesin diye bir an gizleniyor,
+     * görüntü alındıktan sonra geri geliyor (kullanıcı 2026-12-19). Telefonun kendi tuş
+     * kombinasyonunu önceden bilmenin yolu yok; bu yalnız bizim hareket ve kısayolumuzdan.
+     */
+    fun takeScreenshot(service: AccessibilityService): Boolean {
+        val shot = { runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }.getOrDefault(false) }
+        val shown = listOfNotNull(root, bubble).filter { it.visibility == View.VISIBLE }
+        if (shown.isEmpty()) return shot()
+        shown.forEach { it.visibility = View.INVISIBLE }
+        // Gizlenmenin ekrana yansıması bir kare sürüyor; sonra çekim, sonra geri.
+        handler.postDelayed({
+            shot()
+            handler.postDelayed({ shown.forEach { if (it.isAttachedToWindow) it.visibility = View.VISIBLE } }, 1_500L)
+        }, 150L)
+        return true
+    }
+
     fun open(service: AccessibilityService): Boolean {
         UpdatePing.kick(service)
         if (root != null) {
-            // Küçültülmüşse kapatmak yerine geri getir.
-            if (bubble != null) restore(service) else close(service)
+            // Açıkken hareket yinelenince kart kapanmıyor (yalnız ×); küçültülmüşse geri geliyor.
+            if (bubble != null) restore(service)
             return true
         }
         if (apiKey(service).isBlank() && claudeKey(service).isBlank()) {
@@ -109,11 +166,13 @@ internal object ScreenAsk {
     /** Seçili metin (boş olabilir) belli olduktan sonra kartı açar. */
     private fun begin(service: AccessibilityService, selection: String) {
         selectedText = mask(selection)
+        currentPkg = foregroundPackage(service)
         screen = mask(screenText(service))
         image = null
         // Her açılışta taze ekran: eski konuşmalar geçmiş düğmesinde saklanıyor.
         lastAnswer = ""
         turns.clear()
+        learnActive = false
         // En son seçilen model sonraki açılışta da geçerli (kullanıcı 2026-12-13).
         modelOverride = savedModel(service)
         lastPrompt = null
@@ -232,10 +291,7 @@ internal object ScreenAsk {
         val view = root ?: return false
         // Küçültülmüşken geri arkadaki uygulamanın.
         if (bubble != null) return false
-        if (!pinned && ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) {
-            close(service)
-            return true
-        }
+        // Kart geriyle kapanmıyor (yalnız ×): geri arkadaki uygulamanın.
         // Arkadaki uygulamada geri: kart odakta değilse geri zaten oraya gidiyor.
         if (!view.hasWindowFocus()) return false
         passBack(service, view)
@@ -244,8 +300,8 @@ internal object ScreenAsk {
 
     private fun onCardBack(service: AccessibilityService) {
         val view = root ?: return
-        // Sabitliyken geri arkadaki uygulamanın: kart yerinde kalıyor.
-        if (!pinned && ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE) close(service) else passBack(service, view)
+        // Geri arkadaki uygulamanın: kart yerinde kalıyor (yalnız × kapatıyor).
+        passBack(service, view)
     }
 
     /** Odağı uygulamaya bırakıp geri tuşunu ona gönderir; kart açık kalır. */
@@ -285,15 +341,77 @@ internal object ScreenAsk {
         runCatching { (view.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.updateViewLayout(view, lp) }
     }
 
+    /** Kartın en çok boyu: elle ayarlanmışsa o, yoksa ekranın beşte ikisi. */
+    private fun cardCap(service: AccessibilityService): Int {
+        val screenH = service.resources.displayMetrics.heightPixels
+        val saved = service.getSharedPreferences(SIZE_PREFS, Context.MODE_PRIVATE).getInt(KEY_CARD_CAP, 0)
+        return if (saved > 0) saved.coerceIn(OverlayStyle.dp(service, 200), (screenH * 0.9f).toInt()) else (screenH * 0.4f).toInt()
+    }
+
+    /**
+     * Alttaki çubuğu çekince kartın boyu değişiyor: aşağı çekince alt kenar aşağı iner,
+     * yukarı itince kısalır. Kart alta yaslı (y alttan uzaklık), boy artarken y azalıyor.
+     * Seçilen boy saklanıyor; sonraki açılışlarda da o.
+     */
+    private fun resizeHandler(
+        service: AccessibilityService,
+        manager: WindowManager,
+        frame: View,
+        params: WindowManager.LayoutParams,
+    ): View.OnTouchListener {
+        var startRawY = 0f
+        var startCap = 0
+        var startY = 0
+        return View.OnTouchListener { _, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    startRawY = e.rawY
+                    startCap = cardView?.height?.takeIf { it > 0 } ?: cardCap(service)
+                    startY = params.y
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy = (e.rawY - startRawY).toInt()
+                    val screenH = service.resources.displayMetrics.heightPixels
+                    val cap = (startCap + dy).coerceIn(OverlayStyle.dp(service, 200), (screenH * 0.9f).toInt())
+                    service.getSharedPreferences(SIZE_PREFS, Context.MODE_PRIVATE).edit().putInt(KEY_CARD_CAP, cap).apply()
+                    if ((params.gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM) {
+                        params.y = (startY - (cap - startCap)).coerceAtLeast(0)
+                        runCatching { manager.updateViewLayout(frame, params) }
+                    }
+                    chatScroll?.requestLayout()
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
     /**
      * Ekranı yeniden okur. Yazı bulunduysa eski seçim, ekran görüntüsü ve konuşma bırakılıyor:
      * cevap şu anki ekrana dair olsun. Yazı yoksa (yalnız resim) eskisi kalıyor.
      */
-    private fun rereadScreen(service: AccessibilityService, then: () -> Unit) {
+    private fun rereadScreen(service: AccessibilityService, then: () -> Unit, keepLearn: Boolean = false) {
         val fresh = mask(screenText(service))
         if (fresh.isNotBlank()) screen = fresh
         selectedText = ""
         turns.clear()
+        if (!keepLearn) learnActive = false
+        // Öğret: süren sohbet geri geliyor; yeni anlatım öncekilerin devamı olsun, aynı
+        // şeyler baştan anlatılmasın. Kart yeniden açıldıysa eski balonlar da görünüyor.
+        if (keepLearn) {
+            continuingLearn()?.let { session ->
+                turns.addAll(session.turns)
+                learnActive = true
+                if ((chatList?.childCount ?: 0) == 0) {
+                    session.turns.forEach { (question, reply) ->
+                        addBubble(if (question.startsWith(LEARN_TAG)) "Öğret" else question, mine = true)
+                        addBubble(reply, mine = false)
+                    }
+                }
+                newChatButton?.visibility = View.VISIBLE
+            }
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             then()
             return
@@ -302,11 +420,14 @@ internal object ScreenAsk {
         // Önceden yalnız yazı tazeleniyor, görüntü siliniyordu; model soruyu hiç görmeyip
         // alakasız cevap veriyordu (kullanıcı 2026-12-18). Kart görüntüye girmesin diye bir an gizli.
         val view = root
+        val icon = bubble
         view?.visibility = View.INVISIBLE
+        icon?.visibility = View.INVISIBLE
         handler.postDelayed({
             capture(service) { encoded ->
                 if (encoded != null) image = encoded
                 if (bubble == null) view?.visibility = View.VISIBLE
+                icon?.takeIf { it.isAttachedToWindow }?.visibility = View.VISIBLE
                 then()
             }
         }, 150L)
@@ -317,7 +438,6 @@ internal object ScreenAsk {
         val view = root ?: return
         val card = cardView
         closedAt = android.os.SystemClock.elapsedRealtime()
-        pinned = false
         bubble?.let { b ->
             bubble = null
             runCatching { (service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.removeView(b) }
@@ -430,8 +550,6 @@ internal object ScreenAsk {
     // Kartın parçaları; cevap ve durum değiştikçe güncelleniyor.
     private var palette: OverlayStyle.Palette? = null
     private var cardView: View? = null
-    /** Kart sabit mi (iğne); kart kapanınca sıfırlanıyor. */
-    private var pinned = false
     /** Konuşma baloncukları (kullanıcı 2026-12-18: "WhatsApp konuşması gibi, kaydırmalı"). */
     private var chatList: LinearLayout? = null
     private var chatScroll: ScrollView? = null
@@ -541,7 +659,7 @@ internal object ScreenAsk {
         // Başlık aynı zamanda tutamak: kart altındaki yazıyı (çeviride aslını)
         // kapatabiliyor; başlıktan tutup her yöne, ekran dışına doğru da çekiliyor.
         header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
-        bottomHandle?.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
+        bottomHandle?.setOnTouchListener(resizeHandler(service, manager, frame, params))
         // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
         QuickCursorService.raise()
         OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)
@@ -584,7 +702,8 @@ internal object ScreenAsk {
 
         // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
         // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
-        val frame = OverlayStyle.dismissibleWindow(service, { if (!pinned && bubble == null) close(service) }, onBack = { onCardBack(service) })
+        // Dışarı dokunmak kartı kapatmıyor; arkada kaydırıp okumaya devam ediliyor.
+        val frame = OverlayStyle.dismissibleWindow(service, { }, onBack = { onCardBack(service) })
         // Sıkı yerleşim (kullanıcı 2026-12-12: "kullanılabilir alan az, gereksiz
         // boşlukları sıkıştır ama sıkışık da görünmesin"). Pencere aynı boyda;
         // kenar, çip, kutu ve tutamak boşluklarından kazanılan yer cevaba gidiyor.
@@ -648,53 +767,100 @@ internal object ScreenAsk {
             }
         }
 
-        // Hafıza: notlar listesi, silme ve yeni not kutusu.
+        // Hafıza: ayar panelinde yalnız başlık, + ve notlar. Yazma kutusu ayrı sayfada
+        // (kullanıcı 2026-12-19: "aşağıda ikinci bir input alanı olmasın, kendini tekrar
+        // ediyor gibi; + basınca yeni bir yer açılsın, notlar orada, en altta giriş").
         val memoryPanel = OverlayStyle.panel(service, p).apply { visibility = View.GONE }
-        val memoryList = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        val memoryScroll = object : ScrollView(service) {
+        var openMemoryPage: () -> Unit = {}
+        var closeMemoryPage: () -> Unit = {}
+        val memoryHead = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        memoryHead.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, "Hafıza notları"),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        memoryHead.addView(
+            OverlayStyle.compactIcon(
+                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_add, "Not ekle", { openMemoryPage() }),
+            ),
+        )
+        memoryPanel.addView(memoryHead)
+        fun notesScroll(list: LinearLayout, share: Float) = object : ScrollView(service) {
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                val maxH = (metrics.heightPixels * 0.22f).toInt()
+                val maxH = (metrics.heightPixels * share).toInt()
                 super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxH, MeasureSpec.AT_MOST))
             }
-        }.apply { addView(memoryList) }
-        memoryPanel.addView(memoryScroll)
+        }.apply { addView(list) }
+        val memoryList = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        memoryPanel.addView(notesScroll(memoryList, 0.18f))
+
+        // Hafıza sayfası: kartın içinde ayrı görünüm; solda geri oku ayarlara döndürüyor.
+        val memoryPage = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        val pageHead = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pageHead.addView(
+            OverlayStyle.compactIcon(
+                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_back, "Geri", { closeMemoryPage() }),
+            ),
+        )
+        pageHead.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.TITLE, "Hafıza"),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        memoryPage.addView(pageHead)
+        val pageList = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val pageScroll = notesScroll(pageList, 0.26f)
+        memoryPage.addView(pageScroll)
+
         fun rebuildMemory() {
-            memoryList.removeAllViews()
-            ScreenAskSettings.memory(service).forEachIndexed { idx, note ->
-                val row = LinearLayout(service).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
+            listOf(memoryList, pageList).forEach { it.removeAllViews() }
+            val notes = ScreenAskSettings.memory(service)
+            notes.forEachIndexed { idx, note ->
+                listOf(memoryList, pageList).forEach { list ->
+                    val row = LinearLayout(service).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    row.addView(
+                        OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, note),
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+                    )
+                    row.addView(
+                        OverlayStyle.compactIcon(
+                            OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_trash, "Notu sil", {
+                                ScreenAskSettings.removeMemory(service, idx)
+                                rebuildMemory()
+                            }),
+                        ),
+                    )
+                    list.addView(row)
                 }
-                row.addView(
-                    OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, note),
-                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
-                )
-                row.addView(
-                    OverlayStyle.compactIcon(
-                        OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_trash, "Notu sil", {
-                            ScreenAskSettings.removeMemory(service, idx)
-                            rebuildMemory()
-                        }),
-                    ),
-                )
-                memoryList.addView(row)
+            }
+            if (notes.isEmpty()) {
+                memoryList.addView(OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Not yok", color = p.muted))
             }
         }
+        // Sayfada not eklendiyse geri dönünce son soru notla yeniden soruluyor: düzeltme görülsün.
+        var noteAdded = false
         val memoryInput = OverlayStyle.inputRow(service, p, "Hafızaya not…", "Kaydet") { note ->
             ScreenAskSettings.addMemory(service, note)
+            noteAdded = true
             rebuildMemory()
             memoryKeyboardOff?.invoke()
-            // Cevap varsa aynı soru notla yeniden soruluyor: düzeltme hemen görülsün.
-            if (lastPrompt != null) {
-                memoryPanel.visibility = View.GONE
-                redo(service)
-            }
+            pageScroll.post { pageScroll.fullScroll(View.FOCUS_DOWN) }
         }
         memoryKeyboardOff = {
             memoryInput.field.setText("")
             memoryInput.hideKeyboard()
         }
-        memoryPanel.addView(
+        memoryPage.addView(
             memoryInput.root,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 topMargin = OverlayStyle.dp(service, OverlayStyle.Space.XXS)
@@ -706,6 +872,11 @@ internal object ScreenAsk {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        // Süren Öğret sohbeti varken görünüyor: yeni konuya temiz başlamak için.
+        val newChat = OverlayStyle.compactIcon(
+            OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_add, "Yeni sohbet", { startNewChat() }),
+        ).apply { visibility = if (learnActive) View.VISIBLE else View.GONE }
+        newChatButton = newChat
         val historyBtn = OverlayStyle.iconButton(
             service, p, DsR.drawable.mz_ic_clock, "Geçmiş",
             onClick = {
@@ -756,18 +927,6 @@ internal object ScreenAsk {
                 }
             },
         )
-        // İğne: kart sabit kalıyor, dışarı dokununca kapanmıyor; arkada kaydırıp okumaya devam
-        // edilebiliyor (kullanıcı 2026-12-18: "her zaman üstte tut").
-        lateinit var pinBtn: android.widget.ImageButton
-        pinBtn = OverlayStyle.iconButton(
-            service, p, DsR.drawable.mz_ic_pin, "Üstte tut",
-            onClick = {
-                pinned = !pinned
-                pinBtn.imageTintList = android.content.res.ColorStateList.valueOf(if (pinned) p.accent else p.muted)
-                pinBtn.contentDescription = if (pinned) "Sabitlemeyi kaldır" else "Üstte tut"
-            },
-            tint = if (pinned) p.accent else p.muted,
-        )
         // Simgeler arası sık: düğme sayısı arttı, aralar fazla açılmıştı (kullanıcı 2026-12-18).
         fun tight(btn: android.widget.ImageButton): android.widget.ImageButton = OverlayStyle.compactIcon(btn).apply {
             val w = OverlayStyle.dp(service, 30)
@@ -775,10 +934,10 @@ internal object ScreenAsk {
             setPadding(pad, paddingTop, pad, paddingBottom)
             layoutParams = ViewGroup.MarginLayoutParams(w, OverlayStyle.dp(service, OverlayStyle.Size.COMPACT_TOUCH))
         }
+        trailingBox.addView(tight(newChat))
         trailingBox.addView(tight(copy))
         trailingBox.addView(tight(settingsBtn))
         trailingBox.addView(tight(historyBtn))
-        trailingBox.addView(tight(pinBtn))
         // Ekran ajanı açıksa düğmesi her zaman burada (kullanıcı 2026-12-18); ayrı anahtar yok.
         if (ScreenAgent.isEnabled(service)) {
             trailingBox.addView(
@@ -820,12 +979,22 @@ internal object ScreenAsk {
                 val run = {
                     when (action.prompt) {
                         ScreenAskSettings.CALENDAR_MARKER -> addToCalendar(service)
-                        ScreenAskSettings.LEARN_MARKER -> ask(service, ScreenAskSettings.learnPrompt(service), label = action.label)
+                        ScreenAskSettings.LEARN_MARKER -> ask(
+                            service,
+                            LEARN_TAG + ScreenAskSettings.learnPrompt(service) + if (turns.isNotEmpty()) LEARN_CONTINUE else "",
+                            label = action.label,
+                            learn = true,
+                        )
                         else -> ask(service, action.prompt, label = action.label)
                     }
                 }
-                if (action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN) {
-                    rereadScreen(service) { run() }
+                // Takvim dışındaki her hazır düğme (Açıkla da) ekranı yeniden okuyor; görüntü
+                // alınırken kart bir an gizleniyor, kendisi görüntüye girmesin (kullanıcı 2026-12-19).
+                // Seçili metin varsa Açıkla gibi düğmeler yalnız ona bakıyor; ekran okunmuyor.
+                val rereads = action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN ||
+                    (action.prompt != ScreenAskSettings.CALENDAR_MARKER && selectedText.isBlank())
+                if (rereads) {
+                    rereadScreen(service, { run() }, keepLearn = action == ScreenAskSettings.Action.LEARN)
                 } else {
                     run()
                 }
@@ -856,6 +1025,7 @@ internal object ScreenAsk {
         card.addView(modelRow, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(historyPanel, matchWidth(service, OverlayStyle.Space.XXS))
         card.addView(memoryPanel, matchWidth(service, OverlayStyle.Space.XXS))
+        card.addView(memoryPage, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Cevap alanı: kendi zemini olan iç panel. Bir şey sorulana kadar
         // kapalı: boş bir kutu ve "dokun" yazısı yer kaplıyordu.
@@ -923,8 +1093,17 @@ internal object ScreenAsk {
                 // Klavye açıkken ya da yazı kutusu odaktayken cevap alanı sabit
                 // kısa yükseklikte kalır; böylece yazı kutusu klavyenin altında kalmaz.
                 val up = inputFocused || root?.let { OverlayStyle.keyboardVisible(it, service) } == true
-                // Konuşma baloncuklarla uzadığı için alan biraz büyüdü (0,30 → 0,38).
-                var maxAnswer = (metrics.heightPixels * if (up) 0.30f else 0.38f).toInt()
+                // Bütün kart ekranın beşte ikisini geçmiyor, cevap ne kadar uzun olursa olsun
+                // (kullanıcı 2026-12-19); alttaki çubukla elle büyütülmüşse o boy. Cevap alanı,
+                // kartın geri kalanı (başlık, düğmeler, soru kutusu) çıkınca kalan yer.
+                val c0 = cardView
+                val chrome = if (c0 != null && c0.measuredHeight > 0) {
+                    (c0.measuredHeight - measuredHeight).coerceAtLeast(0)
+                } else {
+                    OverlayStyle.dp(service, 200)
+                }
+                var maxAnswer = (cardCap(service) - chrome).coerceAtLeast(OverlayStyle.dp(service, 72))
+                if (up) maxAnswer = minOf(maxAnswer, (metrics.heightPixels * 0.30f).toInt())
                 // Klavye açıkken kart klavyenin üstüne sığacak kadar: kalan yer kaç pikselse
                 // konuşma o kadar, gerisi kayıyor; yazı kutusu hep görünüyor.
                 val r = root
@@ -934,7 +1113,13 @@ internal object ScreenAsk {
                         maxAnswer = room.coerceIn(OverlayStyle.dp(service, 56), maxAnswer)
                     }
                 }
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxAnswer, MeasureSpec.AT_MOST))
+                // Elle boy verildiyse kart o boyda duruyor (çekince hemen uzasın); yoksa
+                // cevap kadar, en çok sınıra kadar.
+                val manual = !up && service.getSharedPreferences(SIZE_PREFS, Context.MODE_PRIVATE).getInt(KEY_CARD_CAP, 0) > 0
+                super.onMeasure(
+                    widthMeasureSpec,
+                    MeasureSpec.makeMeasureSpec(maxAnswer, if (manual) MeasureSpec.EXACTLY else MeasureSpec.AT_MOST),
+                )
             }
         }.apply {
             isVerticalScrollBarEnabled = true
@@ -963,10 +1148,32 @@ internal object ScreenAsk {
         }
         card.addView(input.root, matchWidth(service, OverlayStyle.Space.XS))
 
-        // Alttan da tutup sürüklensin: kart yukarıda kalınca başlığa
-        // uzanmak zor, aşağı çekecek yer yoktu (kullanıcı 2026-12-05).
+        // Hafıza sayfası açıkken kartın öteki parçaları gizli; geri dönünce eski hâlleri
+        // ve ayar paneli (model + notlar) yerine geliyor.
+        val pageHides = listOf(actions, panel, input.root, modelRow, historyPanel, memoryPanel)
+        val before = HashMap<View, Int>()
+        openMemoryPage = {
+            pageHides.forEach { before[it] = it.visibility; it.visibility = View.GONE }
+            noteAdded = false
+            rebuildMemory()
+            memoryPage.visibility = View.VISIBLE
+        }
+        closeMemoryPage = {
+            memoryKeyboardOff?.invoke()
+            memoryPage.visibility = View.GONE
+            pageHides.forEach { v -> before[v]?.let { v.visibility = it } }
+            historyPanel.visibility = View.GONE
+            memoryPanel.visibility = View.VISIBLE
+            modelRow.visibility = if (hasModels) View.VISIBLE else View.GONE
+            rebuildMemory()
+            if (noteAdded && lastPrompt != null) redo(service)
+        }
+
+        // Alttaki çubuk boyu değiştiriyor (kullanıcı 2026-12-19: "aşağı yukarı yaptığımda
+        // uzatılabilsin"); kartın alt kenarı parmağı izliyor. Taşımak başlıktan.
         val grabber = FrameLayout(service).apply {
-            contentDescription = "Kartı taşı"
+            contentDescription = "Kartın boyu"
+            tooltipText = "Kartın boyu"
             addView(
                 View(service).apply {
                     background = android.graphics.drawable.GradientDrawable().apply {
@@ -1269,7 +1476,13 @@ internal object ScreenAsk {
         ask(service, prompt, lastSearch)
     }
 
-    private fun ask(service: AccessibilityService, prompt: String, search: Boolean = false, label: String? = null) {
+    private fun ask(
+        service: AccessibilityService,
+        prompt: String,
+        search: Boolean = false,
+        label: String? = null,
+        learn: Boolean = false,
+    ) {
         if (answer == null) return
         // Sorulan şey sağda balon olarak; cevap gelince altına solda.
         if (label != null) addBubble(label, mine = true)
@@ -1303,6 +1516,12 @@ internal object ScreenAsk {
                     ScreenAskSettings.addHistory(service, prompt, reply)
                     // Uzayan konuşmada en eski turlar düşüyor; istek şişmesin.
                     while (turns.size > MAX_TURNS) turns.removeAt(0)
+                    // Öğret'le başlayan sohbetin ardından sorulanlar da oturuma yazılıyor.
+                    if (learn) learnActive = true
+                    if (learnActive) {
+                        learnSession = LearnSession(currentPkg, turns.toList(), System.currentTimeMillis())
+                        newChatButton?.visibility = View.VISIBLE
+                    }
                     showAnswer(it)
                 }
                     .onFailure { showError(friendly(it), isKeyError(it)) { ask(service, prompt, search) } }
@@ -1757,6 +1976,15 @@ internal object ScreenAsk {
 
     /** Sonraki soruya eklenen en fazla soru-cevap sayısı. */
     private const val MAX_TURNS = 6
+    private const val SIZE_PREFS = "merkez_ekrana_sor_boy"
+    private const val KEY_CARD_CAP = "kart_boyu"
+
+    /** Öğret isteğinin başı; balonda uzun yönerge yerine "Öğret" yazmak için. */
+    private const val LEARN_TAG = "[Öğret] "
+
+    /** Öğret aynı sayfada yeniden basılınca isteğe eklenen satır. */
+    private const val LEARN_CONTINUE = "\n\nBu sayfada sana daha önce öğrettiklerin yukarıda. Onları tekrar etme; " +
+        "ekrandaki yeni kısmı öncekilerin devamı olarak, önceki anlattıklarına bağlayarak öğret."
     private const val FOCUS_WATCH_MS = 400L
 
     private const val BRIEF =

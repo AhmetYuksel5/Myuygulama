@@ -429,7 +429,7 @@ open class EdgeGestureService : AccessibilityService() {
             GestureAction.NOTIFICATIONS -> performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS)
             GestureAction.QUICK_SETTINGS -> performGlobalAction(GLOBAL_ACTION_QUICK_SETTINGS)
             GestureAction.LOCK_SCREEN -> performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN)
-            GestureAction.SCREENSHOT -> performGlobalAction(GLOBAL_ACTION_TAKE_SCREENSHOT)
+            GestureAction.SCREENSHOT -> ScreenAsk.takeScreenshot(this)
             GestureAction.POWER_DIALOG -> performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)
             GestureAction.ASK_SCREEN -> ScreenAsk.open(this)
             GestureAction.SCREEN_AGENT -> ScreenAgent.open(this)

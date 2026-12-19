@@ -239,12 +239,15 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
             "system_recents" -> AccessibilityService.GLOBAL_ACTION_RECENTS
             "home" -> AccessibilityService.GLOBAL_ACTION_HOME
             "back" -> AccessibilityService.GLOBAL_ACTION_BACK
-            "screenshot" -> AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT
             "lock" -> AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN
             "power" -> AccessibilityService.GLOBAL_ACTION_POWER_DIALOG
             else -> null
         }
-        action != null && runCatching { service.performGlobalAction(action) }.getOrDefault(false)
+        when {
+            // Ekrana sor kartı açıksa görüntüye girmesin diye bir an gizleniyor.
+            item.value == "screenshot" -> ScreenAsk.takeScreenshot(service)
+            else -> action != null && runCatching { service.performGlobalAction(action) }.getOrDefault(false)
+        }
     }
 }
 

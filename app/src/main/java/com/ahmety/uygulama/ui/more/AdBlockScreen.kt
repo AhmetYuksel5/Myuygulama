@@ -24,7 +24,6 @@ import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.SettingsActionRow
-import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -141,16 +140,6 @@ fun AdBlockScreen(onBack: () -> Unit) {
         }
 
         settingsGroup(key = "duzey") {
-            SettingsSegmentedRow(
-                title = "Engel düzeyi",
-                options = AdBlockDns.Level.entries.toList(),
-                selected = config.level,
-                onSelect = {
-                    AdBlockDns.setLevel(context, it)
-                    config = AdBlockDns.current(context)
-                },
-                label = { it.title },
-            )
             SettingsSwitchRow(
                 title = "Çerez pencereleri",
                 checked = config.cookies,

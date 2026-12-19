@@ -90,7 +90,7 @@ class AdBlockDns : VpnService() {
             synchronized(output) { runCatching { output.write(DnsPacket.buildReply(q, nx)) } }
             return
         }
-        val upstream = if (name != null && matches(name, cfg.allow)) UPSTREAM_OPEN else cfg.level.server
+        val upstream = if (name != null && matches(name, cfg.allow)) UPSTREAM_OPEN else UPSTREAM
         val reply = runCatching {
             DatagramSocket().use { socket ->
                 // Sorgu tünele geri dönmesin: soket VPN'in dışından gidiyor.
@@ -152,24 +152,18 @@ class AdBlockDns : VpnService() {
         super.onDestroy()
     }
 
-    /** Engel düzeyi: AdGuard'ın iki herkese açık sunucusu. */
-    enum class Level(val key: String, val title: String, val server: String) {
-        STANDARD("standart", "Standart", "94.140.14.14"),
-        // Reklam ve izleyiciye ek olarak yetişkin içerik; arama motorlarında güvenli arama.
-        FAMILY("aile", "Aile", "94.140.14.15"),
-    }
-
     class Config(
-        val level: Level = Level.STANDARD,
         val cookies: Boolean = false,
         val allow: List<String> = emptyList(),
         val block: List<String> = emptyList(),
     )
 
     companion object {
+        /** AdGuard DNS: yalnız reklam ve izleyici engelli (kullanıcı 2026-12-19: "aileyi karıştırma"). */
+        private const val UPSTREAM = "94.140.14.14"
+
         /** AdGuard'ın süzgeçsiz sunucusu: izin verilen adresler buradan çözülüyor. */
         private const val UPSTREAM_OPEN = "94.140.14.140"
-        private const val KEY_LEVEL = "duzey"
         private const val KEY_COOKIES = "cerez"
         private const val KEY_ALLOW = "izinli"
         private const val KEY_BLOCK = "engelli"
@@ -213,7 +207,6 @@ class AdBlockDns : VpnService() {
         fun reload(context: Context) {
             val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             config = Config(
-                level = Level.entries.firstOrNull { it.key == sp.getString(KEY_LEVEL, null) } ?: Level.STANDARD,
                 cookies = sp.getBoolean(KEY_COOKIES, false),
                 allow = parseList(sp.getString(KEY_ALLOW, null)),
                 block = parseList(sp.getString(KEY_BLOCK, null)),
@@ -231,8 +224,6 @@ class AdBlockDns : VpnService() {
                 .putInt(KEY_COUNT, blockedToday)
                 .apply()
         }
-
-        fun setLevel(context: Context, level: Level) = edit(context) { putString(KEY_LEVEL, level.key) }
 
         fun setCookies(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_COOKIES, on) }
 
@@ -312,6 +303,17 @@ class AdBlockDns : VpnService() {
 
         /** Telefonun bir kerelik onayı gerekiyorsa onu soran ekran; null ise doğrudan başlatılabilir. */
         fun consentIntent(context: Context): Intent? = VpnService.prepare(context)
+
+        /**
+         * Açılışta: kapanmadan önce açıksa ve telefonun bağlantı onayı duruyorsa yeniden başlat.
+         * Onay geri alındıysa (başka VPN, elle iptal) sormadan açılamaz; kapalı kalıyor.
+         */
+        fun resumeAfterBoot(context: Context) {
+            val wasOn = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, false)
+            if (!wasOn || privateDnsHost(context) != null) return
+            if (VpnService.prepare(context) != null) return
+            runCatching { start(context) }
+        }
 
         fun start(context: Context) {
             context.startService(Intent(context, AdBlockDns::class.java))

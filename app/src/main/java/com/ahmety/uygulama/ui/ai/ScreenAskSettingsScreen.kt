@@ -60,7 +60,6 @@ fun ScreenAskSettingsScreen(
         }
     }
     var learnLevel by remember { mutableStateOf(ScreenAskSettings.learnLevel(context)) }
-    var backAction by remember { mutableStateOf(ScreenAskSettings.backAction(context)) }
     var instructions by remember { mutableStateOf(ScreenAskSettings.instructions(context)) }
     var history by remember { mutableStateOf(ScreenAskSettings.history(context)) }
     var expandedId by remember { mutableStateOf<String?>(null) }
@@ -97,20 +96,6 @@ fun ScreenAskSettingsScreen(
                     dependent = true,
                 )
             }
-        }
-
-        // Kart açıkken geri tuşunun ne yapacağı (kullanıcı 2026-12-07: "ben karar vereyim").
-        settingsGroup(key = "back", title = "Geri tuşu") {
-            com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
-                title = "Kart açıkken",
-                options = ScreenAskSettings.BACK_OPTIONS,
-                selected = backAction,
-                onSelect = {
-                    backAction = it
-                    ScreenAskSettings.setBackAction(context, it)
-                },
-                label = { if (it == ScreenAskSettings.BACK_CLOSE) "Kartı kapat" else "Uygulamada geri" },
-            )
         }
 
         settingsGroup(key = "instructions", title = "Talimat") {

@@ -20,8 +20,12 @@ class TakvimBildirimAlicisi : BroadcastReceiver() {
             TakvimBildirimi.ACTION_BUGUN -> TakvimBildirimi.kaydir(context, 0)
             TakvimBildirimi.ACTION_GUN_DONDU -> TakvimBildirimi.gunDondu(context)
             // Yeniden başlatmada bildirim kayboluyor; açıksa geri koyuyoruz.
-            Intent.ACTION_BOOT_COMPLETED ->
+            Intent.ACTION_BOOT_COMPLETED -> {
                 if (TakvimBildirimi.acikMi(context)) TakvimBildirimi.goster(context)
+                // Reklam engelleyici açıkken telefon kapandıysa açılışta yeniden başlıyor; yoksa
+                // reklamlar sessizce geri geliyordu (yeniden başlatma VPN'i kapatıyor).
+                com.ahmety.uygulama.feature.gestures.AdBlockDns.resumeAfterBoot(context)
+            }
         }
     }
 }
