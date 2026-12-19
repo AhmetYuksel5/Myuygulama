@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -415,7 +416,7 @@ private fun OpenFace(
 
         if (word.collocations.isNotEmpty()) {
             LabeledBlock("Birlikte kullanılanlar") {
-                word.collocations.forEach { CollocationLine(it) }
+                word.collocations.forEach { CollocationLine(it, word.word) }
             }
         }
 
@@ -792,20 +793,57 @@ private fun BodyLine(text: String) {
  * Oxford eşdizim sözlüğündeki gibi — "make · take · reach a decision".
  */
 @Composable
-private fun CollocationLine(group: Collocation) {
-    val accent = MaterialTheme.colorScheme.primary
+private fun CollocationLine(group: Collocation, headword: String) {
     Text(
-        text = buildAnnotatedString {
-            withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) {
-                append(group.pattern)
-            }
-            append("  ")
-            append(group.words.joinToString(" · "))
-        },
+        text = collocationText(group, headword),
         style = MerkezReadingType.cardBody,
         color = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.fillMaxWidth(),
     )
+}
+
+/**
+ * Kalıp ve kelimeler; her birinin yanında kartın kelimesi soluk renkte, kalıptaki
+ * yerinde (kullanıcı 2026-12-19: "question the · accept the" tek başına okunmuyordu,
+ * "question the truth" diye görünsün). "fiil +" / "sıfat +" kelimeyi sona, "+ edat" /
+ * "+ isim" başa koyuyor; yönü belli olmayan kalıpta kelime eklenmiyor.
+ */
+@Composable
+fun collocationText(group: Collocation, headword: String): AnnotatedString {
+    val accent = MaterialTheme.colorScheme.primary
+    val faded = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    val place = collocationPlace(group.pattern)
+    val head = headword.trim()
+    return buildAnnotatedString {
+        withStyle(SpanStyle(color = accent, fontWeight = FontWeight.SemiBold)) {
+            append(group.pattern)
+        }
+        append("  ")
+        group.words.forEachIndexed { i, w ->
+            if (i > 0) append(" · ")
+            if (head.isEmpty() || place == 0) {
+                append(w)
+            } else if (place < 0) {
+                withStyle(SpanStyle(color = faded)) { append(head) }
+                append(" ")
+                append(w)
+            } else {
+                append(w)
+                append(" ")
+                withStyle(SpanStyle(color = faded)) { append(head) }
+            }
+        }
+    }
+}
+
+/** Kartın kelimesi kalıpta nerede: -1 başta ("+ edat"), 1 sonda ("fiil +"), 0 belli değil. */
+fun collocationPlace(pattern: String): Int {
+    val p = pattern.trim()
+    return when {
+        p.startsWith("+") && !p.endsWith("+") -> -1
+        p.endsWith("+") && !p.startsWith("+") -> 1
+        else -> 0
+    }
 }
 
 /** Başa yaslı, "1. 2. 3." diye numaralanmış örnek cümle. */

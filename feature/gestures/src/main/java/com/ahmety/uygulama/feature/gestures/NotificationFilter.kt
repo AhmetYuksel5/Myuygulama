@@ -180,8 +180,17 @@ class NotificationFilterService : NotificationListenerService() {
     private fun matches(rule: NotificationRule, pkg: String, content: String): Boolean {
         if (rule.pkg.isNotBlank() && rule.pkg != pkg) return false
         if (rule.text.isBlank()) return true
-        return content.lowercase(TR).contains(rule.text.trim().lowercase(TR))
+        return fold(content).contains(fold(rule.text))
     }
+
+    /**
+     * Büyük/küçük harf ve I/ı farkı tutmasın (kullanıcı 2026-12-19); satır sonu ile boşluk
+     * da aynı sayılsın: kural bildirimin çok satırlı yazısından kopyalanıyor.
+     */
+    private fun fold(s: String): String =
+        s.lowercase(TR).replace('ı', 'i').replace(WHITESPACE, " ").trim()
+
+    private val WHITESPACE = Regex("\\s+")
 
     private fun remember(pkg: String, title: String, text: String) {
         if (title.isBlank() && text.isBlank()) return

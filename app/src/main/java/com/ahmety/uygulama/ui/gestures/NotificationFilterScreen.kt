@@ -83,6 +83,10 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
     var hidden by remember { mutableIntStateOf(store.hiddenCount) }
     // Düzenlenen kural taslağı; null ise alt pencere kapalı.
     var draft by remember { mutableStateOf<NotificationRule?>(null) }
+    // Düzenlenen kuralın sırası; null ise yeni kural.
+    var editing by remember { mutableStateOf<Int?>(null) }
+    // Ayrıntısı açık bildirim.
+    var detail by remember { mutableStateOf<SeenNotification?>(null) }
 
     fun refresh() {
         enabled = NotificationFilterStore.isEnabled(context)
@@ -156,10 +160,10 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
                 InlineEmpty("Henüz kural yok")
             }
             rules.forEachIndexed { index, rule ->
-                RuleRow(rule = rule, onDelete = { remove(index) })
+                RuleRow(rule = rule, onEdit = { editing = index; draft = rule }, onDelete = { remove(index) })
             }
             FilledTonalButton(
-                onClick = { draft = NotificationRule("", "") },
+                onClick = { editing = null; draft = NotificationRule("", "") },
                 modifier = Modifier
                     .settingsRow()
                     .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
@@ -187,7 +191,11 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
                         InlineEmpty("Henüz bildirim yok")
                     }
                     recent.forEach { seen ->
-                        SeenRow(seen) { draft = NotificationRule(seen.pkg, seen.title) }
+                        SeenRow(
+                            seen,
+                            onOpen = { detail = seen },
+                            onHide = { editing = null; draft = NotificationRule(seen.pkg, fullText(seen)) },
+                        )
                     }
                 }
             }
@@ -198,17 +206,67 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
         RuleSheet(
             initial = current,
             onSave = { rule ->
-                save(rules + rule)
+                val at = editing
+                save(if (at != null && at in rules.indices) rules.toMutableList().apply { set(at, rule) } else rules + rule)
                 refresh()
             },
-            onDismiss = { draft = null },
+            onDismiss = { draft = null; editing = null },
+            editing = editing != null,
+        )
+    }
+
+    detail?.let { seen ->
+        SeenSheet(
+            seen = seen,
+            onHide = {
+                detail = null
+                editing = null
+                draft = NotificationRule(seen.pkg, fullText(seen))
+            },
+            onDismiss = { detail = null },
+        )
+    }
+}
+
+/** Bildirimin bütün yazısı: kural kutusuna bu konuyor, kullanıcı istediği ifadeyi bırakıyor. */
+private fun fullText(seen: SeenNotification): String =
+    listOf(seen.title, seen.text).filter { it.isNotBlank() }.joinToString("\n")
+
+/**
+ * Bildirimin ayrıntısı (kullanıcı 2026-12-19: "üzerine tıklayınca bütün bildirimin ne
+ * yazdığını görebilmek gerekir"); listede yazı tek iki satırda kesiliyor.
+ */
+@Composable
+private fun SeenSheet(seen: SeenNotification, onHide: () -> Unit, onDismiss: () -> Unit) {
+    MerkezSheet(onDismiss = onDismiss, title = seen.app.ifBlank { "Bilinmeyen uygulama" }) {
+        val close = rememberCloseSheet()
+        androidx.compose.foundation.text.selection.SelectionContainer {
+            Column(Modifier.fillMaxWidth()) {
+                if (seen.title.isNotBlank()) {
+                    Text(seen.title, style = MaterialTheme.typography.titleMedium)
+                }
+                if (seen.text.isNotBlank()) {
+                    Text(
+                        seen.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        modifier = Modifier.padding(top = MerkezSpacing.xs),
+                    )
+                }
+            }
+        }
+        SettingsButtonRow(
+            alignEnd = true,
+            actions = listOf(
+                RowAction("Kapat", onClick = { close {} }, emphasis = ActionEmphasis.Text),
+                RowAction("Gizle", onClick = { close { onHide() } }, emphasis = ActionEmphasis.Primary),
+            ),
         )
     }
 }
 
 /** Kural satırı: kimden ve hangi yazı gizleniyor; sağda çöp kutusu. */
 @Composable
-private fun RuleRow(rule: NotificationRule, onDelete: () -> Unit) {
+private fun RuleRow(rule: NotificationRule, onEdit: () -> Unit, onDelete: () -> Unit) {
     val context = LocalContext.current
     val app = if (rule.pkg.isBlank()) null else remember(rule.pkg) { appName(context, rule.pkg) }
     MerkezListRow(
@@ -221,6 +279,8 @@ private fun RuleRow(rule: NotificationRule, onDelete: () -> Unit) {
         modifier = Modifier.settingsRow(hasIcon = true),
         contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
         leading = { AppIcon(rule.pkg) },
+        // Dokununca kural düzenleniyor (kullanıcı 2026-12-19: "değiştirmek istediğimde").
+        onClick = onEdit,
         trailing = {
             MerkezIconButton(onClick = onDelete, tip = "Kuralı sil") {
                 Icon(MerkezIcons.Trash, contentDescription = "Kuralı sil")
@@ -231,7 +291,7 @@ private fun RuleRow(rule: NotificationRule, onDelete: () -> Unit) {
 
 /** Son gelen bildirim: hangi uygulama, başlık, metin; 'Gizle' kural penceresini açar. */
 @Composable
-private fun SeenRow(seen: SeenNotification, onHide: () -> Unit) {
+private fun SeenRow(seen: SeenNotification, onOpen: () -> Unit, onHide: () -> Unit) {
     val title = seen.title.ifBlank { seen.text }
     MerkezListRow(
         overline = seen.app.ifBlank { "Bilinmeyen uygulama" },
@@ -239,6 +299,7 @@ private fun SeenRow(seen: SeenNotification, onHide: () -> Unit) {
         headlineStyle = MaterialTheme.typography.titleSmall,
         headlineMaxLines = 1,
         supporting = seen.text.takeIf { it.isNotBlank() && seen.title.isNotBlank() },
+        onClick = onOpen,
         modifier = Modifier.settingsRow(),
         contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
         trailing = { TextButton(onClick = onHide) { Text("Gizle") } },
@@ -255,6 +316,7 @@ private fun RuleSheet(
     initial: NotificationRule,
     onSave: (NotificationRule) -> Unit,
     onDismiss: () -> Unit,
+    editing: Boolean = false,
 ) {
     val context = LocalContext.current
     var pkg by remember(initial) { mutableStateOf(initial.pkg) }
@@ -262,7 +324,7 @@ private fun RuleSheet(
     var picking by remember { mutableStateOf(false) }
     val canSave = text.isNotBlank() || pkg.isNotBlank()
 
-    MerkezSheet(onDismiss = onDismiss, title = "Bildirimi gizle") {
+    MerkezSheet(onDismiss = onDismiss, title = if (editing) "Kuralı düzenle" else "Bildirimi gizle") {
         val close = rememberCloseSheet()
         SettingsGroup {
             SettingsNavRow(
@@ -279,13 +341,16 @@ private fun RuleSheet(
             onValueChange = { text = it },
             label = "İçinde geçen yazı",
             modifier = Modifier.fillMaxWidth(),
+            // Bildirimin bütün yazısı geliyor; gizlenecek ifade dışındakiler silinir.
+            singleLine = false,
+            minLines = 3,
         )
         SettingsButtonRow(
             alignEnd = true,
             actions = listOf(
                 RowAction("Vazgeç", onClick = { close {} }, emphasis = ActionEmphasis.Text),
                 RowAction(
-                    "Gizle",
+                    if (editing) "Kaydet" else "Gizle",
                     onClick = {
                         val rule = NotificationRule(pkg, text.trim())
                         close { onSave(rule) }
