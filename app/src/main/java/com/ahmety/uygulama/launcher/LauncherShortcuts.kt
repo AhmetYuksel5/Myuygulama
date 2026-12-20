@@ -30,8 +30,8 @@ object LauncherShortcutModel {
     const val MAX = 5
 
     /** Sistem sırayı garanti etmiyor; uygulamanın verdiği rank'e göre ilk beşi, adı boşları atarak. */
-    fun pick(all: List<ShortcutRef>): List<ShortcutRef> =
-        all.filter { it.label.isNotBlank() }.distinctBy { it.id }.sortedBy { it.rank }.take(MAX)
+    fun pick(all: List<ShortcutRef>, max: Int = MAX): List<ShortcutRef> =
+        all.filter { it.label.isNotBlank() }.distinctBy { it.id }.sortedBy { it.rank }.take(max)
 }
 
 internal class LoadedShortcut(val info: ShortcutInfo, val label: String, val icon: ImageBitmap?)
@@ -42,7 +42,7 @@ private fun launcherApps(context: Context) = context.getSystemService(LauncherAp
 private fun hasHostPermission(context: Context) =
     runCatching { launcherApps(context)?.hasShortcutHostPermission() == true }.getOrDefault(false)
 
-private fun loadShortcuts(context: Context, pkg: String): List<LoadedShortcut> {
+private fun loadShortcuts(context: Context, pkg: String, max: Int = LauncherShortcutModel.MAX): List<LoadedShortcut> {
     val la = launcherApps(context) ?: return emptyList()
     if (!hasHostPermission(context)) return emptyList()
     // Android 11+'da sohbet kısayolları (WhatsApp'ın son sohbetleri gibi) "önbellekte"
@@ -60,7 +60,7 @@ private fun loadShortcuts(context: Context, pkg: String): List<LoadedShortcut> {
         .filter { it.isEnabled }
     val byId = infos.associateBy { it.id }
     val refs = infos.map { ShortcutRef(it.id, (it.shortLabel ?: it.longLabel ?: "").toString(), it.rank) }
-    return LauncherShortcutModel.pick(refs).mapNotNull { ref ->
+    return LauncherShortcutModel.pick(refs, max).mapNotNull { ref ->
         val info = byId[ref.id] ?: return@mapNotNull null
         val icon = runCatching {
             la.getShortcutIconDrawable(info, DisplayMetrics.DENSITY_DEFAULT)?.toBitmap(48, 48)?.asImageBitmap()
@@ -91,6 +91,44 @@ internal fun AppShortcutMenuItems(pkg: String, onDone: () -> Unit) {
             },
         )
     }
+}
+
+/** Harekete atanabilecek bir kısayol ve sahibi uygulamanın adı. */
+internal class GestureShortcut(val label: String, val appLabel: String, val shortcut: LoadedShortcut)
+
+private val WHATSAPPS = listOf("com.whatsapp", "com.whatsapp.w4b")
+
+/**
+ * Harekete atanabilecek kısayollar (kullanıcı 2026-12-20: "hareketlerden birine WhatsApp
+ * grubu koymak istiyorum"). WhatsApp'ınkiler (son sohbetler ve gruplar, sabitlenenler) önde
+ * ve daha çok; sonra öteki uygulamalarınki. Yetki yoksa (varsayılan ana ekran değiliz) boş.
+ */
+internal fun gestureShortcuts(context: Context, apps: List<LauncherApp>): List<GestureShortcut> {
+    if (!hasHostPermission(context)) return emptyList()
+    val ordered = apps.sortedWith(compareBy({ it.pkg !in WHATSAPPS }, { it.label.lowercase() }))
+    return ordered.flatMap { app ->
+        loadShortcuts(context, app.pkg, max = if (app.pkg in WHATSAPPS) 40 else LauncherShortcutModel.MAX)
+            .map { GestureShortcut(it.label, app.label, it) }
+    }
+}
+
+/**
+ * Seçilen kısayolu sisteme sabitler (son sohbet kısayolları zamanla düşüyor; sabitlenen
+ * kalıyor) ve hareketin saklayacağı kimliği verir.
+ */
+internal fun pinForGesture(context: Context, s: LoadedShortcut): String? {
+    val la = launcherApps(context) ?: return null
+    val pkg = s.info.`package`
+    val pinned = runCatching {
+        la.getShortcuts(
+            LauncherApps.ShortcutQuery().setPackage(pkg).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED),
+            Process.myUserHandle(),
+        )
+    }.getOrNull().orEmpty().map { it.id }
+    runCatching { la.pinShortcuts(pkg, (pinned + s.info.id).distinct(), Process.myUserHandle()) }
+    val id = PinnedShortcuts.itemId(pkg, s.info.id)
+    PinnedShortcuts.saveLabel(context, id, s.label)
+    return id
 }
 
 /** Sistem bizi ana ekran seçtiyse HOME niyeti bize çözülüyor; ayarlardaki durum satırı bundan. */

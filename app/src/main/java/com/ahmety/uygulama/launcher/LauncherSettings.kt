@@ -111,10 +111,17 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 onCheckedChange = LauncherStore::setLabels,
             )
             val shortcutsOn by LauncherStore.shortcutsInMenu.collectAsStateWithLifecycle()
+            // Tek anahtar: basılı tutunca da yukarı kaydırınca da (kullanıcı 2026-12-20: "varsayılan
+            // kapalı gelsin, isteyen toplu açsın").
             SettingsSwitchRow(
-                title = "Menüde uygulama kısayolları",
+                title = "Uygulama kısayolları",
                 checked = shortcutsOn,
                 onCheckedChange = LauncherStore::setShortcutsInMenu,
+                info = com.ahmety.uygulama.core.designsystem.InfoSpec(
+                    title = "Uygulama kısayolları",
+                    text = "Simgeye basılı tutunca ya da yukarı kaydırınca uygulamanın kendi kısayolları " +
+                        "menünün başında çıkar: Chrome'da Yeni sekme, WhatsApp'ta son sohbetler, Gmail'de yeni ileti gibi.",
+                ),
             )
             val customOn by LauncherStore.customIconsOn.collectAsStateWithLifecycle()
             SettingsSwitchRow(

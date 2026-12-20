@@ -92,6 +92,16 @@ object ClipboardStore {
         return PASSWORD_MANAGERS.any { pkg.contains(it) }
     }
 
+    /** Yazı bir IBAN ve en çok kısa bir ad/banka adı: başka bilgi taşımıyor. */
+    fun isIbanOnly(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.length > 120) return false
+        val match = IBAN_REGEX.find(clean) ?: return false
+        val rest = clean.removeRange(match.range).replace(Regex("[^\\p{L}\\d]+"), " ").trim()
+        // Kalan yazıda rakam yoksa (ad, "IBAN", banka adı) yalnız IBAN sayılıyor.
+        return rest.none { it.isDigit() }
+    }
+
     /** 16 haneli ödeme kartı numarası içeriyorsa 5 dakika sonra kendiliğinden silinir. */
     fun isEphemeralSecret(text: String): Boolean {
         return CARD_REGEX.findAll(text).any { match ->
@@ -231,7 +241,12 @@ object ClipboardStore {
         nowMs: Long = System.currentTimeMillis(),
     ): Boolean = synchronized(lock) {
         if (!isEnabled(context)) return false
-        if (shouldIgnore(sourcePkg, isPasswordField, isSensitiveExtra)) return false
+        // IBAN paylaşılmak için kopyalanıyor: bankadan ya da "hassas" işaretiyle gelse de
+        // yazı yalnız IBAN'sa (yanında ad olabilir) kaydediliyor (kullanıcı 2026-12-20:
+        // "IBAN kopyaladığım panoda gözükmemişti"). Şifre kutusu ve şifre yöneticisi hariç.
+        val ibanOnly = isIbanOnly(rawText) && !isPasswordField &&
+            PASSWORD_MANAGERS.none { sourcePkg.lowercase(Locale.ROOT).contains(it) }
+        if (!ibanOnly && shouldIgnore(sourcePkg, isPasswordField, isSensitiveExtra)) return false
         val text = rawText.trim().take(MAX_TEXT_CHARS)
         if (text.isEmpty()) return false
         if (looksLikeBinaryJunk(text)) return false

@@ -84,7 +84,9 @@ class AdBlockDns : VpnService() {
         // Elle engellenen ve çerez penceresi adresleri sunucuya hiç gitmiyor: cevap
         // "böyle bir ad yok". İzin verilen adres süzgeçsiz sunucuya gidiyor; bozulan
         // bir site için kullanıcı yalnız onu açabilsin diye.
-        if (name != null && !matches(name, cfg.allow) && (matches(name, cfg.block) || (cfg.cookies && matches(name, COOKIE_DOMAINS)))) {
+        if (name != null && !matches(name, cfg.allow) &&
+            (matches(name, cfg.block) || (cfg.cookies && matches(name, COOKIE_DOMAINS)) || (cfg.social && matches(name, SOCIAL_DOMAINS)))
+        ) {
             val nx = DnsPacket.nxdomain(q.payload) ?: return
             noteBlocked(name)
             synchronized(output) { runCatching { output.write(DnsPacket.buildReply(q, nx)) } }
@@ -154,6 +156,7 @@ class AdBlockDns : VpnService() {
 
     class Config(
         val cookies: Boolean = false,
+        val social: Boolean = false,
         val allow: List<String> = emptyList(),
         val block: List<String> = emptyList(),
     )
@@ -165,6 +168,7 @@ class AdBlockDns : VpnService() {
         /** AdGuard'ın süzgeçsiz sunucusu: izin verilen adresler buradan çözülüyor. */
         private const val UPSTREAM_OPEN = "94.140.14.140"
         private const val KEY_COOKIES = "cerez"
+        private const val KEY_SOCIAL = "sosyal"
         private const val KEY_ALLOW = "izinli"
         private const val KEY_BLOCK = "engelli"
         private const val KEY_DAY = "gun"
@@ -183,6 +187,18 @@ class AdBlockDns : VpnService() {
             "cookieyes.com", "cookiepro.com", "consentmanager.net", "cookie-script.com", "osano.com",
             "cookiefirst.com", "termly.io", "iubenda.com", "civiccomputing.com", "cookiehub.net",
             "cookieinformation.com", "quantcast.mgr.consensu.org", "cmp.inmobi.com", "axeptio.eu",
+        )
+
+        /**
+         * Sitelere gömülü sosyal medya düğmeleri ve paylaşım çubukları (kullanıcı 2026-12-20:
+         * "sosyal medya butonları da engellensin"). Sitelerin "Facebook ile giriş" düğmesi de
+         * bunlardan geldiği için o çalışmaz; uygulamaların kendileri etkilenmiyor.
+         */
+        val SOCIAL_DOMAINS = listOf(
+            "connect.facebook.net", "platform.twitter.com", "platform.x.com", "syndication.twitter.com",
+            "platform.linkedin.com", "assets.pinterest.com", "widgets.pinterest.com", "platform.instagram.com",
+            "addthis.com", "addtoany.com", "sharethis.com", "shareaholic.com", "sumo.com", "po.st",
+            "widgets.getsitecontrol.com", "static.xx.fbcdn.net",
         )
 
         @Volatile
@@ -208,6 +224,7 @@ class AdBlockDns : VpnService() {
             val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             config = Config(
                 cookies = sp.getBoolean(KEY_COOKIES, false),
+                social = sp.getBoolean(KEY_SOCIAL, false),
                 allow = parseList(sp.getString(KEY_ALLOW, null)),
                 block = parseList(sp.getString(KEY_BLOCK, null)),
             )
@@ -226,6 +243,8 @@ class AdBlockDns : VpnService() {
         }
 
         fun setCookies(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_COOKIES, on) }
+
+        fun setSocial(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_SOCIAL, on) }
 
         fun setAllow(context: Context, list: List<String>) = edit(context) { putString(KEY_ALLOW, list.joinToString("\n")) }
 

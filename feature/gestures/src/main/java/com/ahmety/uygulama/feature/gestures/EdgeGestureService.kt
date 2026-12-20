@@ -115,6 +115,7 @@ open class EdgeGestureService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         ClipboardWatcher.onAccessibilityEvent(this, event)
         WhatsAppMessageBar.onEvent(this, event)
+        CookieBannerCloser.onEvent(this, event)
         waCevirmen?.let { wa -> runCatching { wa.onAccessibilityEvent(event) } }
         // Öne gelen uygulama buradan öğreniliyor; "önceki uygulamaya geç"
         // bu sıraya bakıyor. Yalnız pencere değişiminde: sesli yazma için

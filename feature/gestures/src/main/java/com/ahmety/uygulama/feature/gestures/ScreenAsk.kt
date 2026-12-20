@@ -990,13 +990,30 @@ internal object ScreenAsk {
                 }
                 // Takvim dışındaki her hazır düğme (Açıkla da) ekranı yeniden okuyor; görüntü
                 // alınırken kart bir an gizleniyor, kendisi görüntüye girmesin (kullanıcı 2026-12-19).
-                // Seçili metin varsa Açıkla gibi düğmeler yalnız ona bakıyor; ekran okunmuyor.
-                val rereads = action == ScreenAskSettings.Action.TRANSLATE || action == ScreenAskSettings.Action.LEARN ||
-                    (action.prompt != ScreenAskSettings.CALENDAR_MARKER && selectedText.isBlank())
-                if (rereads) {
-                    rereadScreen(service, { run() }, keepLearn = action == ScreenAskSettings.Action.LEARN)
-                } else {
+                val keepLearn = action == ScreenAskSettings.Action.LEARN
+                val fromScreen = { rereadScreen(service, { run() }, keepLearn = keepLearn) }
+                // Sayfada şu an seçili (vurgulu) yazı varsa yalnız o (kullanıcı 2026-12-20: "sadece
+                // imleçle seçilmiş yeri çevirsin"). Önceden ekran yeniden okunurken seçim de
+                // siliniyor, bütün sayfa çevriliyordu. Görüntü gönderilmiyor: model ekranın geri
+                // kalanından söz etmesin.
+                val withSelection = { text: String ->
+                    rereadScreen(service, {
+                        selectedText = mask(text)
+                        image = null
+                        run()
+                    }, keepLearn = keepLearn)
+                }
+                if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) {
                     run()
+                } else {
+                    val direct = extractSelectedText(service)
+                    when {
+                        direct.isNotBlank() -> withSelection(direct)
+                        // Chrome seçimi erişilebilirliğe bildirmiyor: seçim çubuğundaki
+                        // "Kopyala"ya basılıp yazı panodan alınıyor.
+                        copySelection(service) { copied -> if (copied.isNotBlank()) withSelection(copied) else fromScreen() } -> Unit
+                        else -> fromScreen()
+                    }
                 }
             }
             tighten(service, chip)

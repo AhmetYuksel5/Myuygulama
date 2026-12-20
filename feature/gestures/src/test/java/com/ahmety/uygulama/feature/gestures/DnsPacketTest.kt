@@ -98,3 +98,13 @@ class DnsPacketTest {
         assertEquals(false, AdBlockDns.matches("notcookielaw.org", listOf("cookielaw.org")))
     }
 }
+
+class CookieBannerTest {
+    @Test fun reddetDugmesiTaniniyor() {
+        val dw = CookieBannerCloser.normalize("Reddediyorum ✕")
+        org.junit.Assert.assertTrue(CookieBannerCloser.isReject(dw))
+        org.junit.Assert.assertTrue(CookieBannerCloser.isReject(CookieBannerCloser.normalize("Tümünü reddet")))
+        org.junit.Assert.assertTrue(CookieBannerCloser.isAccept(CookieBannerCloser.normalize("Kabul ediyorum ✓")))
+        org.junit.Assert.assertFalse(CookieBannerCloser.isReject(CookieBannerCloser.normalize("Reddit'te paylaş")))
+    }
+}

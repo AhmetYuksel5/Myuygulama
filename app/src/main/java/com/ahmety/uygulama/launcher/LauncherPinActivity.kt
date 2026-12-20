@@ -64,6 +64,16 @@ object PinnedShortcuts {
         return body.substring(0, slash) to body.substring(slash + 1)
     }
 
+    private const val NAMES = "kisayol_adlari"
+
+    /** Harekete atanan kısayolun adı: ana sayfada simgesi olmayabiliyor, ad buradan. */
+    fun saveLabel(context: Context, itemId: String, label: String) {
+        context.getSharedPreferences(NAMES, Context.MODE_PRIVATE).edit().putString(itemId, label).apply()
+    }
+
+    fun label(context: Context, itemId: String): String? =
+        context.getSharedPreferences(NAMES, Context.MODE_PRIVATE).getString(itemId, null)
+
     /** Kısayolu başlatır; açılamazsa false (kısayol silinmiş ya da devre dışı). */
     fun start(context: Context, itemId: String): Boolean {
         val (pkg, sid) = parse(itemId) ?: return false

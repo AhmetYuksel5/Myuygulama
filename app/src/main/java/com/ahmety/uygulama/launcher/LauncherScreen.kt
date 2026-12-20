@@ -900,7 +900,7 @@ fun LauncherScreen(homeTick: Int) {
             GestureEditorSheet(
                 item = target,
                 title = labelOfItem(target).ifBlank { target.pkg },
-                labelOf = { labels[it] ?: it },
+                appLabelOf = { labels[it] ?: it },
                 onDismiss = { editing = null },
             )
         }
@@ -1370,8 +1370,6 @@ private fun HomeIcon(
     var drag by remember { mutableStateOf(Offset.Zero) }
     var menu by remember { mutableStateOf(false) }
     // Menü yukarı kaydırmayla mı açıldı: o zaman kısayollar ayardan bağımsız gösteriliyor.
-    var withShortcuts by remember { mutableStateOf(false) }
-    LaunchedEffect(menu) { if (!menu) withShortcuts = false }
     val shortcutsInMenu by LauncherStore.shortcutsInMenu.collectAsState()
     var renaming by remember { mutableStateOf(false) }
     var changingIcon by remember { mutableStateOf(false) }
@@ -1422,8 +1420,9 @@ private fun HomeIcon(
                     // Uygulamaya yukarı kaydırma atanmamışsa kısayolları gösteriyor (kullanıcı
                     // 2026-12-14: "yukarı kaydırınca kısayolları görmek istiyorum"); menünün
                     // başında kısayollar var.
-                    if (g == IconGesture.UP && item.isApp && item.actionFor(g) == IconAction.None) {
-                        withShortcuts = true
+                    // Yalnız ayar açıksa: basılı tutarken parmak biraz yukarı kayınca da bu yol
+                    // çalışıp istenmeyen öneriler çıkıyordu (kullanıcı 2026-12-20).
+                    if (g == IconGesture.UP && item.isApp && item.actionFor(g) == IconAction.None && shortcutsInMenu) {
                         menu = true
                     } else {
                         run(g)
@@ -1472,11 +1471,11 @@ private fun HomeIcon(
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
             // Uygulamanın önerdiği kısayollar basılı tutunca yalnız ayar açıksa; yukarı kaydırınca hep
             // (kullanıcı 2026-12-15: "saçma sapan öneriler, seçenekli olsun").
-            if (item.isApp && (withShortcuts || shortcutsInMenu)) AppShortcutMenuItems(item.pkg) { menu = false }
+            if (item.isApp && shortcutsInMenu) AppShortcutMenuItems(item.pkg) { menu = false }
             run {
                 DropdownMenuItem(
-                    text = { Text("Düzenle hareketleri") },
-                    leadingIcon = { Icon(MerkezIcons.Edit, null) },
+                    text = { Text("Hareketleri düzenle") },
+                    leadingIcon = { Icon(MerkezIcons.Gestures, null) },
                     onClick = {
                         menu = false
                         onEdit()
@@ -1624,7 +1623,15 @@ internal fun AppIcon(pkg: String, sizeDp: Int) {
 }
 
 /** Hareket türleri; numara/adres isteyenler ayrıca yazdırılıyor. */
-private enum class ActionKind(val label: String) { NONE("Hiçbiri"), APP("Uygulama aç"), CALL("Ara"), WHATSAPP("WhatsApp"), WEB("Bağlantı") }
+private enum class ActionKind(val label: String) {
+    NONE("Hiçbiri"),
+    APP("Uygulama aç"),
+    CALL("Ara"),
+    WHATSAPP("WhatsApp"),
+    // WhatsApp grubu ve öteki uygulama kısayolları (kullanıcı 2026-12-20).
+    SHORTCUT("Kısayol (WhatsApp grubu)"),
+    WEB("Bağlantı"),
+}
 
 private fun describe(action: IconAction, labelOf: (String) -> String): String = when (action) {
     IconAction.None -> "Hiçbiri"
@@ -1635,8 +1642,13 @@ private fun describe(action: IconAction, labelOf: (String) -> String): String = 
 }
 
 @Composable
-private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) -> String, onDismiss: () -> Unit) {
+private fun GestureEditorSheet(item: HomeItem, title: String, appLabelOf: (String) -> String, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    // Harekete atanan kısayolun ana sayfada simgesi yok; adı sabitlenirken saklanan.
+    val labelOf = { id: String ->
+        if (id.startsWith(PinnedShortcuts.PREFIX)) PinnedShortcuts.label(context, id) ?: "Kısayol" else appLabelOf(id)
+    }
+    var shortcuts by remember { mutableStateOf<List<GestureShortcut>?>(null) }
     var gesture by remember { mutableStateOf<IconGesture?>(null) }
     var kind by remember { mutableStateOf<ActionKind?>(null) }
     var pickerApps by remember { mutableStateOf<List<PickerApp>?>(null) }
@@ -1659,7 +1671,7 @@ private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) 
             choices = ActionKind.entries.map { Choice(it, it.label) },
             selected = when (item.actionFor(g)) {
                 IconAction.None -> ActionKind.NONE
-                is IconAction.App -> ActionKind.APP
+                is IconAction.App -> if ((item.actionFor(g) as IconAction.App).pkg.startsWith(PinnedShortcuts.PREFIX)) ActionKind.SHORTCUT else ActionKind.APP
                 is IconAction.Call -> ActionKind.CALL
                 is IconAction.WhatsApp -> ActionKind.WHATSAPP
                 is IconAction.Web -> ActionKind.WEB
@@ -1671,6 +1683,15 @@ private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) 
                 } else {
                     kind = chosen
                     if (chosen == ActionKind.APP) scope.launch { pickerApps = loadPickerApps(context) }
+                    if (chosen == ActionKind.SHORTCUT) {
+                        shortcuts = null
+                        scope.launch {
+                            val apps = LauncherPlatform.apps(context)
+                            shortcuts = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                runCatching { gestureShortcuts(context, apps) }.getOrDefault(emptyList())
+                            }
+                        }
+                    }
                 }
             },
             // Pencere kapanış haberi seçimden ÖNCE geliyor (MerkezSheet önce
@@ -1681,7 +1702,31 @@ private fun GestureEditorSheet(item: HomeItem, title: String, labelOf: (String) 
         )
     }
     val k = kind
-    if (g != null && k == ActionKind.APP) {
+    if (g != null && k == ActionKind.SHORTCUT) {
+        val list = shortcuts
+        val close = {
+            kind = null
+            gesture = null
+        }
+        if (list != null && list.isEmpty()) {
+            // Kısayolları yalnız varsayılan ana ekran okuyabiliyor.
+            LaunchedEffect(Unit) {
+                android.widget.Toast.makeText(context, "Kısayol bulunamadı; MyUygulama varsayılan ana ekran olmalı", android.widget.Toast.LENGTH_LONG).show()
+                close()
+            }
+        } else if (list != null) {
+            MerkezChoiceSheet(
+                title = g.label,
+                choices = list.mapIndexed { i, s -> Choice(i, s.label + " · " + s.appLabel) },
+                selected = null,
+                onSelect = { i ->
+                    val chosen = list[i]
+                    pinForGesture(context, chosen.shortcut)?.let { id -> LauncherStore.setAction(item.pkg, g, IconAction.App(id)) }
+                },
+                onDismiss = { scope.launch { close() } },
+            )
+        }
+    } else if (g != null && k == ActionKind.APP) {
         AppPickerSheet(
             title = g.label,
             apps = pickerApps,

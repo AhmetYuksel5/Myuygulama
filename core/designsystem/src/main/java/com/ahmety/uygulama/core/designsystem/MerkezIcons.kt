@@ -231,6 +231,19 @@ object MerkezIcons {
         )
     }
 
+    /**
+     * Hareketler: dört yöne ok ve ortada dokunuş halkası; kaydırma da dokunma da atanabiliyor
+     * (kullanıcı 2026-12-20: "bütün yönler ve çift tıklama, şık bir simge").
+     */
+    val Gestures: ImageVector by lazy {
+        outlinedPath(
+            "MerkezGestures",
+            "M12 2.8V8.2M12 15.8V21.2M2.8 12H8.2M15.8 12H21.2" +
+                "M9.8 5L12 2.8L14.2 5M9.8 19L12 21.2L14.2 19M5 9.8L2.8 12L5 14.2M19 9.8L21.2 12L19 14.2" +
+                "M10.6 12a1.4 1.4 0 1 0 2.8 0a1.4 1.4 0 1 0 -2.8 0Z",
+        )
+    }
+
     /** Tek elle imleç: sağ kenarda bir tutamak ve ok ucu. */
     val Cursor: ImageVector by lazy {
         outlined("MerkezCursor") {

@@ -69,4 +69,12 @@ class ClipboardStoreTest {
         assertFalse(ClipboardStore.looksLikeBinaryJunk("Ahmet Y\uFFFDksel ile görüşme notları: teklif hazırlanacak."))
         assertFalse(ClipboardStore.looksLikeBinaryJunk("Sütun1\tSütun2\r\nA\tB"))
     }
+
+    @Test
+    fun ibanYalnizsaTaniniyor() {
+        org.junit.Assert.assertTrue(ClipboardStore.isIbanOnly("TR12 0001 0012 3456 7890 1234 56"))
+        org.junit.Assert.assertTrue(ClipboardStore.isIbanOnly("Ahmed Yüksel\nTR120001001234567890123456"))
+        org.junit.Assert.assertFalse(ClipboardStore.isIbanOnly("TR120001001234567890123456 şifre 1234"))
+        org.junit.Assert.assertFalse(ClipboardStore.isIbanOnly("merhaba"))
+    }
 }

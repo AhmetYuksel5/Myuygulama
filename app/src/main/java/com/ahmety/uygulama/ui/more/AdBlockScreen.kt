@@ -149,8 +149,22 @@ fun AdBlockScreen(onBack: () -> Unit) {
                 },
                 info = InfoSpec(
                     title = "Çerez pencereleri",
-                    text = "Sitelerdeki \"çerezleri kabul et\" pencerelerini getiren hizmetler engellenir. " +
-                        "Bir site bu yüzden açılmazsa onu izin verilen sitelere ekle.",
+                    text = "Sitelerdeki \"çerezleri kabul et\" pencerelerini getiren hizmetler engellenir; " +
+                        "pencere yine de çıkarsa tarayıcıda \"Reddet\"e kendiliğinden basılır (kenar ve imleç " +
+                        "hizmeti açık olmalı). Bir site bu yüzden açılmazsa onu izin verilen sitelere ekle.",
+                ),
+            )
+            SettingsSwitchRow(
+                title = "Sosyal medya düğmeleri",
+                checked = config.social,
+                onCheckedChange = {
+                    AdBlockDns.setSocial(context, it)
+                    config = AdBlockDns.current(context)
+                },
+                info = InfoSpec(
+                    title = "Sosyal medya düğmeleri",
+                    text = "Sitelere gömülü beğen, paylaş, takip et düğmeleri ve paylaşım çubukları engellenir. " +
+                        "Sitelerdeki \"Facebook ile giriş\" de bunlardan geldiği için çalışmaz.",
                 ),
             )
         }
