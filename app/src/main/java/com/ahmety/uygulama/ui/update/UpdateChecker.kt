@@ -281,37 +281,21 @@ class UpdateChecker @Inject constructor(
             try {
                 val info = knownUpdate() ?: return@launch
                 val silent = silentInstallable()
-                // Aynı sürüm için bildirim art arda yağmasın.
-                if (!silent && recentlyNotified(info.versionCode)) return@launch
-                if (!canInstallPackages()) {
-                    InstallResultReceiver.notifyAvailable(context, info.versionName)
-                    markNotified(info.versionCode)
-                    return@launch
-                }
+                // Güncelleme bildirimi yok (kullanıcı 2026-12-20: "bildirim gelmesin, yalnız
+                // uygulamaya girince"): arka planda yalnız sormadan kurulabiliyorsa kuruluyor;
+                // değilse yeni sürüm uygulama açılınca çıkan pencerede söyleniyor.
+                if (!silent || !canInstallPackages()) return@launch
                 val file = download(info) {} ?: return@launch
                 // Sessiz kurulumda kullanıcı fark etmiyor: kurulunca "güncellendi" bildirimi için.
                 if (silent) {
                     context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
                         .putLong("silent_code", info.versionCode).apply()
                 }
-                val opened = install(file, background = true, versionName = info.versionName)
-                if (!opened) InstallResultReceiver.notifyAvailable(context, info.versionName)
-                if (!silent) markNotified(info.versionCode)
+                install(file, background = true, versionName = info.versionName)
             } finally {
                 busy.set(false)
             }
         }
-    }
-
-    private fun recentlyNotified(code: Long): Boolean {
-        val prefs = context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE)
-        return prefs.getLong("notified_code", 0L) == code &&
-            System.currentTimeMillis() - prefs.getLong("notified_at", 0L) < NOTIFY_EVERY_MS
-    }
-
-    private fun markNotified(code: Long) {
-        context.getSharedPreferences(CACHE_PREFS, Context.MODE_PRIVATE).edit()
-            .putLong("notified_code", code).putLong("notified_at", System.currentTimeMillis()).apply()
     }
 
     private val busy = AtomicBoolean(false)

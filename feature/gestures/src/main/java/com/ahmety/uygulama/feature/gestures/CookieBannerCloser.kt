@@ -49,32 +49,82 @@ internal object CookieBannerCloser {
 
     @Volatile
     private var enabledAt = 0L
+    @Volatile
     private var enabled = false
-    private var lastScan = 0L
+    @Volatile
     private var lastClick = 0L
+    @Volatile
+    private var scanning = false
+    // İlk kullanımda kuruluyor: düğme yazısı denetimleri Android'siz sınanabilsin.
+    private val handler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private val worker by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+    private var pending: Runnable? = null
+
+    /** Ayar açık mı; servis sayfa değişikliği haberini buna göre istiyor. */
+    fun wanted(context: android.content.Context): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        // Ayar on saniyede bir okunuyor; her olayda dosyaya bakmak gereksiz.
+        if (now - enabledAt > 10_000L) {
+            enabled = runCatching { AdBlockDns.current(context).cookies }.getOrDefault(false)
+            enabledAt = now
+        }
+        return enabled
+    }
 
     fun onEvent(service: AccessibilityService, event: AccessibilityEvent?) {
         val type = event?.eventType ?: return
         if (type != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (BROWSERS.none { pkg == it || pkg.startsWith(it) }) return
-        val now = SystemClock.elapsedRealtime()
-        // Ayar on saniyede bir okunuyor; her olayda dosyaya bakmak gereksiz.
-        if (now - enabledAt > 10_000L) {
-            enabled = runCatching { AdBlockDns.current(service).cookies }.getOrDefault(false)
-            enabledAt = now
+        if (!wanted(service)) return
+        if (SystemClock.elapsedRealtime() - lastClick < 3_000L) return
+        // Sayfa yüklenirken saniyede onlarca haber geliyor: son haberden 0,6 sn sonra bir kez
+        // taranıyor (sayfa durulunca); pencere de o an çıkmış oluyor.
+        pending?.let { handler.removeCallbacks(it) }
+        val run = Runnable {
+            if (scanning) return@Runnable
+            scanning = true
+            // Uzun sayfada ağaç binlerce düğüm; ana iş parçacığını tutmasın.
+            worker.execute {
+                try {
+                    val root = runCatching { service.rootInActiveWindow }.getOrNull()
+                    if (root != null && root.packageName?.toString() == pkg) {
+                        val target = find(root)
+                        if (target != null && runCatching { target.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) {
+                            lastClick = SystemClock.elapsedRealtime()
+                        }
+                    }
+                } finally {
+                    scanning = false
+                }
+            }
         }
-        if (!enabled) return
-        // Sayfa yüklenirken saniyede onlarca haber geliyor; ağacı en çok 0,7 sn'de bir tara.
-        if (now - lastScan < 700L || now - lastClick < 2_500L) return
-        lastScan = now
-        val root = runCatching { service.rootInActiveWindow }.getOrNull() ?: return
-        if (root.packageName?.toString() != pkg) return
-        val found = scan(root)
-        if (found != null) {
-            if (runCatching { found.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)) lastClick = now
-        }
+        pending = run
+        handler.postDelayed(run, 600L)
     }
+
+    /** Önce tarayıcının kendi yazı aramasıyla (hızlı), olmazsa ağacı gezerek. */
+    private fun find(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        fun search(words: List<String>): List<AccessibilityNodeInfo> = words.flatMap { w ->
+            runCatching { root.findAccessibilityNodeInfosByText(w) }.getOrNull().orEmpty()
+        }
+        val rejects = search(REJECT_STEMS).filter { n ->
+            val label = normalize((n.text ?: n.contentDescription)?.toString().orEmpty())
+            label.length in 2..40 && isReject(label)
+        }
+        if (rejects.isNotEmpty()) {
+            val accept = search(ACCEPT).any { n -> isAccept(normalize((n.text ?: n.contentDescription)?.toString().orEmpty())) }
+            val consent = CONSENT_WORDS.any { w -> runCatching { root.findAccessibilityNodeInfosByText(w) }.getOrNull().orEmpty().isNotEmpty() }
+            if (accept && consent) return rejects.firstNotNullOfOrNull { clickable(it) }
+        }
+        return scan(root)
+    }
+
+    /** Aramada geçen kökler: düğme yazısının içinde geçmesi yetiyor, sonra tam kontrol. */
+    private val REJECT_STEMS = listOf(
+        "reddet", "reddediyorum", "gerekli", "zorunlu", "reject", "decline", "refuse",
+        "necessary", "essential", "ablehnen", "notwendige", "refuser", "kabul etmiyorum",
+    )
 
     /** Ağaçta onay penceresi varsa reddetme düğmesi (tıklanabilir hâli), yoksa null. */
     private fun scan(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
@@ -82,8 +132,9 @@ internal object CookieBannerCloser {
         var consent = false
         var accept = false
         var reject: AccessibilityNodeInfo? = null
+        // Pencere çoğu zaman sayfanın sonunda: sınırlar uzun bir makaleyi de kaplasın.
         fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 40 || visited > 2500) return
+            if (node == null || depth > 200 || visited > 8000) return
             visited++
             val raw = (node.text ?: node.contentDescription)?.toString().orEmpty()
             if (raw.isNotEmpty()) {

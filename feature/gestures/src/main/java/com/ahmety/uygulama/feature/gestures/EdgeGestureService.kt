@@ -88,7 +88,7 @@ open class EdgeGestureService : AccessibilityService() {
      * izlemek zorunda. Bunlar yalnız çevirmen açıkken dinleniyor: kapalıyken
      * her ekran değişikliğinde servisi uyandırmak pil harcardı.
      */
-    private fun applyWaEvents() {
+    internal fun applyWaEvents() {
         val info = serviceInfo ?: return
         val extra = AccessibilityEvent.TYPE_VIEW_LONG_CLICKED or
             AccessibilityEvent.TYPE_VIEW_SCROLLED or
@@ -96,6 +96,9 @@ open class EdgeGestureService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
         val on = waPrefs?.getBoolean("assistantActive", false) == true
         info.eventTypes = if (on) info.eventTypes or extra else info.eventTypes and extra.inv()
+        // Çerez penceresini kapatmak sayfa değişikliklerini duymayı istiyor; yalnız ayar açıkken
+        // (kullanıcı 2026-12-20: "çerez mevzusu olmadı": bu haber hiç gelmiyordu).
+        if (CookieBannerCloser.wanted(this)) info.eventTypes = info.eventTypes or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         info.flags = if (on) {
             info.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
         } else {
@@ -113,9 +116,14 @@ open class EdgeGestureService : AccessibilityService() {
      * geliyor. Kurulması gerekmiyorsa [rebuild] zaten hemen çıkıyor.
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        CookieBannerCloser.onEvent(this, event)
+        // Sayfa değişikliği haberi çerez için açıldıysa öteki işlere gitmiyor: onlar bu haberi
+        // yalnız WhatsApp çevirmeni açıkken alıyordu, öyle kalsın.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
+            waPrefs?.getBoolean("assistantActive", false) != true
+        ) return
         ClipboardWatcher.onAccessibilityEvent(this, event)
         WhatsAppMessageBar.onEvent(this, event)
-        CookieBannerCloser.onEvent(this, event)
         waCevirmen?.let { wa -> runCatching { wa.onAccessibilityEvent(event) } }
         // Öne gelen uygulama buradan öğreniliyor; "önceki uygulamaya geç"
         // bu sıraya bakıyor. Yalnız pencere değişiminde: sesli yazma için

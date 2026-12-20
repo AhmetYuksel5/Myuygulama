@@ -1006,14 +1006,21 @@ internal object ScreenAsk {
                 if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) {
                     run()
                 } else {
-                    val direct = extractSelectedText(service)
-                    when {
-                        direct.isNotBlank() -> withSelection(direct)
-                        // Chrome seçimi erişilebilirliğe bildirmiyor: seçim çubuğundaki
-                        // "Kopyala"ya basılıp yazı panodan alınıyor.
-                        copySelection(service) { copied -> if (copied.isNotBlank()) withSelection(copied) else fromScreen() } -> Unit
-                        else -> fromScreen()
+                    // Chrome seçimi erişilebilirliğe bildirmiyor: seçim çubuğundaki "Kopyala"ya
+                    // basılıp yazı panodan alınıyor. Çubuk, odak bizim kartta olunca gizleniyordu
+                    // (kullanıcı 2026-12-20: "imleçle seçili alanı çeviremedi"); önce odak bırakılıyor,
+                    // Chrome çubuğu yeniden gösterene kadar birkaç kez bakılıyor.
+                    root?.let { releaseFocus(it) }
+                    fun trySelection(attempt: Int) {
+                        val direct = extractSelectedText(service)
+                        when {
+                            direct.isNotBlank() -> withSelection(direct)
+                            copySelection(service) { copied -> if (copied.isNotBlank()) withSelection(copied) else fromScreen() } -> Unit
+                            attempt < 2 -> handler.postDelayed({ trySelection(attempt + 1) }, 200L)
+                            else -> fromScreen()
+                        }
                     }
+                    handler.postDelayed({ trySelection(0) }, 150L)
                 }
             }
             tighten(service, chip)

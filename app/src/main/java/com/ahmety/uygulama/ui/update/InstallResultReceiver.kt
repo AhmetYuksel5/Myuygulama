@@ -39,9 +39,8 @@ class InstallResultReceiver : BroadcastReceiver() {
                     intent.getParcelableExtra(Intent.EXTRA_INTENT)
                 } ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (background) {
-                    notifyReady(context, confirm, version)
-                } else {
+                // Arka plandaki kurulum onay isterse bildirim yok; uygulama açılınca pencere soruyor.
+                if (!background) {
                     runCatching { context.startActivity(confirm) }
                         .onFailure { notifyReady(context, confirm, version) }
                 }

@@ -53,12 +53,9 @@ class UpdateAlarmReceiver : BroadcastReceiver() {
  */
 class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val checker = UpdateChecker(context.applicationContext)
-        val prefs = context.getSharedPreferences(UpdateChecker.CACHE_PREFS, Context.MODE_PRIVATE)
-        val silent = prefs.getLong("silent_code", 0L)
-        if (silent != 0L && silent == checker.currentVersionCode() && UpdateChecker.autoUpdate(context)) {
-            InstallResultReceiver.notifyUpdated(context, checker.currentVersionName())
-        }
-        prefs.edit().remove("silent_code").apply()
+        // "Güncellendi" bildirimi yok (kullanıcı 2026-12-20: "bildirim gelmesin"); sessiz
+        // kurulumun kaydı yalnız temizleniyor.
+        context.getSharedPreferences(UpdateChecker.CACHE_PREFS, Context.MODE_PRIVATE)
+            .edit().remove("silent_code").apply()
     }
 }

@@ -242,7 +242,11 @@ class AdBlockDns : VpnService() {
                 .apply()
         }
 
-        fun setCookies(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_COOKIES, on) }
+        fun setCookies(context: Context, on: Boolean) {
+            edit(context) { putBoolean(KEY_COOKIES, on) }
+            // Servis sayfa değişikliklerini dinlemeye başlasın ya da bıraksın.
+            QuickCursorService.current()?.let { s -> android.os.Handler(android.os.Looper.getMainLooper()).post { s.applyWaEvents() } }
+        }
 
         fun setSocial(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_SOCIAL, on) }
 
