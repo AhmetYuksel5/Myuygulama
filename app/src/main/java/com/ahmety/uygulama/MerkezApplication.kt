@@ -11,5 +11,7 @@ class MerkezApplication : Application() {
         // Uygulama açılmasa da günde bir kez güncelleme denetimi (öğlen civarı).
         UpdateAlarmReceiver.scheduleDaily(this)
         com.ahmety.uygulama.launcher.LauncherIcon.migrate(this)
+        // Yüzen butonun paneli takvim barını göstersin; takvimin kodu bu modülde.
+        com.ahmety.uygulama.feature.gestures.PanelWidgets.calendarView = { com.ahmety.uygulama.takvim.TakvimBildirimi.ayGorunumu(it) }
     }
 }

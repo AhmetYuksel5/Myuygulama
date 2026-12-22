@@ -78,12 +78,14 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     var phoneState by remember { mutableStateOf(granted(Manifest.permission.READ_PHONE_STATE)) }
     var answerCalls by remember { mutableStateOf(CallButtons.canControlCalls(context)) }
     var listenerOn by remember { mutableStateOf(NotificationFilterStore.isEnabled(context)) }
+    var canSilence by remember { mutableStateOf(CallButtons.canSilence(context)) }
 
     fun refresh() {
         hasPerms = AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)
         phoneState = granted(Manifest.permission.READ_PHONE_STATE)
         answerCalls = CallButtons.canControlCalls(context)
         listenerOn = NotificationFilterStore.isEnabled(context)
+        canSilence = CallButtons.canSilence(context)
     }
 
     // Telefon izni iki özelliğin ortak izni; hangisinden verilirse verilsin
@@ -221,6 +223,20 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                     onAction = { askPerms.launch(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)) },
                 )
             }
+            if (callButtons && !canSilence) {
+                StatusLine(
+                    text = "Sessize alma izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = "İzin ver",
+                    onAction = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    },
+                )
+            }
             if (callButtons && !listenerOn) {
                 StatusLine(
                     text = "Bildirim erişimi kapalı",
@@ -303,8 +319,11 @@ private fun InCallBarPreview(enabled: Boolean) {
 @Composable
 private fun CallButtonsPreview(enabled: Boolean) {
     PreviewFrame(enabled) {
-        PreviewPill("Reddet", Color(MerkezTokens.Fixed.DANGER), Color.White, DsR.drawable.mz_ic_call_end, 124.dp)
-        PreviewPill("Cevapla", Color(MerkezTokens.Fixed.CALL), Color.White, DsR.drawable.mz_ic_phone, 124.dp)
+        val neutral = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest
+        val onNeutral = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+        PreviewPill("Reddet", Color(MerkezTokens.Fixed.DANGER), Color.White, DsR.drawable.mz_ic_call_end, 100.dp)
+        PreviewPill("Sessiz", neutral, onNeutral, DsR.drawable.mz_ic_bell_off, 92.dp)
+        PreviewPill("Cevapla", Color(MerkezTokens.Fixed.CALL), Color.White, DsR.drawable.mz_ic_phone, 104.dp)
     }
 }
 

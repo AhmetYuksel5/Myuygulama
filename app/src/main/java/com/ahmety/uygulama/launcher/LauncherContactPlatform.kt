@@ -94,6 +94,7 @@ object ContactLinks {
      * Rehber sorguları dizinli ve tek kişilik, dokunuşta beklemeden bitiyor.
      */
     fun openWhatsApp(context: Context, number: String, hint: ContactShortcut?): Boolean {
+        if (hint != null && byNumber(context, hint.itemId)) return openByNumber(context, number, hint.waPackage)
         val useHint = hint != null && PhoneNumbers.same(hint.number, number)
         val ids = (if (useHint) listOfNotNull(currentContactId(context, hint!!)) else emptyList())
             .ifEmpty { contactIdsForNumber(context, number) }
@@ -108,6 +109,39 @@ object ContactLinks {
             (step is WhatsAppRoute.Step.Scheme && tryStart(context, conversationIntent(step))) ||
                 tryStart(context, intentFor(step))
         }
+    }
+
+    private const val PREFS = "baslatici_kisi"
+    private const val KEY_BY_NUMBER = "numarayla_wa"
+
+    /**
+     * Bu kişinin WhatsApp'ı rehber kaydına bakılmadan yalnız numarayla açılsın mı
+     * (kullanıcı 2026-12-22: arkadaşın Samsung Note 8'inde rehber satırı başka kişiye
+     * gidiyordu, kişiyi silip yeniden kaydetmek de düzeltmedi). Kişiye göre seçiliyor.
+     */
+    fun byNumber(context: Context, itemId: String): Boolean =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getStringSet(KEY_BY_NUMBER, emptySet())!!.contains(itemId)
+
+    fun setByNumber(context: Context, itemId: String, on: Boolean) {
+        val sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val now = sp.getStringSet(KEY_BY_NUMBER, emptySet())!!.toMutableSet()
+        if (on) now += itemId else now -= itemId
+        sp.edit().putStringSet(KEY_BY_NUMBER, now).apply()
+    }
+
+    /**
+     * Yalnız numarayla: WhatsApp numarayı kendisi arıyor ("aranıyor" diye kısa bir bekleme),
+     * ama rehberdeki hangi kişiye bağlı olduğu karışmıyor.
+     */
+    private fun openByNumber(context: Context, number: String, preferred: String): Boolean {
+        val digits = PhoneNumbers.e164Digits(number) ?: number.filter { it.isDigit() }
+        if (digits.isEmpty()) return false
+        val installed = installedWhatsApps(context)
+        val pkg = preferred.takeIf { it in installed } ?: installed.firstOrNull()
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("whatsapp://send?phone=$digits"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (pkg != null) intent.setPackage(pkg)
+        return tryStart(context, intent)
     }
 
     private fun conversationIntent(step: WhatsAppRoute.Step.Scheme): Intent =

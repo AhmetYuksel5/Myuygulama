@@ -1482,6 +1482,21 @@ private fun HomeIcon(
                     },
                 )
             }
+            // Kişi: WhatsApp'ı rehber kaydı yerine numarayla açmak (kullanıcı 2026-12-22: Samsung'da
+            // rehber satırı başka kişiye gidiyordu). Seçince hemen açılıyor ve bu kişi için
+            // hatırlanıyor; dokunuş ve hareketler de numarayla açıyor. Geri almak aynı yerden.
+            item.contact?.let { c ->
+                val byNumber = remember(c.itemId, menu) { ContactLinks.byNumber(context, c.itemId) }
+                DropdownMenuItem(
+                    text = { Text(if (byNumber) "WhatsApp'ı rehberle aç" else "WhatsApp'ı numarayla aç") },
+                    leadingIcon = { Icon(MerkezIcons.Chat, null) },
+                    onClick = {
+                        menu = false
+                        ContactLinks.setByNumber(context, c.itemId, !byNumber)
+                        if (!byNumber) LauncherPlatform.whatsApp(context, c.number, c)
+                    },
+                )
+            }
             if (item.isFolder) {
                 DropdownMenuItem(
                     text = { Text("Klasörü dağıt") },

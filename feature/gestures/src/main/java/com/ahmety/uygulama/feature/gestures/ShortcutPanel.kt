@@ -168,6 +168,8 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             )
         }
 
+        addWidgets(card, p)
+
         if (items.isEmpty()) {
             card.addView(
                 OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Henüz kısayol yok.", color = p.muted),
@@ -333,6 +335,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
      */
     fun hide() {
         menu = null
+        releaseWidgets()
         val view = root ?: return
         root = null
         sheet = null
@@ -343,6 +346,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
     /** Kullanıcı kapattığında: aşağı kayarak çekilir. Birden çok çağrı zararsız. */
     private fun dismiss() {
         menu = null
+        releaseWidgets()
         val view = root ?: return
         val card = sheet
         root = null
@@ -350,6 +354,79 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         val remove = { runCatching { manager?.removeView(view) }; Unit }
         if (card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove)
+    }
+
+    /**
+     * Takvim barı ve widget'lar kısayolların üstünde, kaydırılabilir bir alanda; çoksa
+     * panel ekranın yarısını geçmesin. Widget'lar panel açıkken canlı (host dinliyor).
+     */
+    private fun addWidgets(card: LinearLayout, p: OverlayStyle.Palette) {
+        fun dp(v: Number) = OverlayStyle.dp(service, v)
+        val entries = PanelWidgets.entries(service)
+        val calendar = PanelWidgets.calendarOn(service)
+        if (entries.isEmpty() && !calendar) return
+        val screenH = service.resources.displayMetrics.heightPixels
+        val box = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = object : android.widget.ScrollView(service) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((screenH * 0.45f).toInt(), MeasureSpec.AT_MOST))
+            }
+        }.apply { addView(box) }
+        fun framed(v: View) = FrameLayout(service).apply {
+            background = GradientDrawable().apply {
+                cornerRadius = dp(OverlayStyle.Radius.BUBBLE).toFloat()
+                setColor(p.surfaceInner)
+            }
+            clipToOutline = true
+            addView(v)
+        }
+        if (calendar) {
+            val holder = FrameLayout(service)
+            fun render() {
+                holder.removeAllViews()
+                PanelWidgets.calendar(service, holder)?.let { holder.addView(it) }
+            }
+            render()
+            // Takvimin okları ayı değiştirince panelde de yeni ay görünsün.
+            PanelWidgets.onCalendarChanged = { holder.post { render() } }
+            box.addView(
+                framed(holder),
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(OverlayStyle.Space.XS)
+                },
+            )
+        }
+        if (entries.isNotEmpty()) {
+            PanelWidgets.startListening(service)
+            widgetsListening = true
+            val widthDp = (service.resources.displayMetrics.widthPixels / service.resources.displayMetrics.density).roundToInt() - 40
+            entries.forEach { entry ->
+                val v = PanelWidgets.view(service, entry, widthDp) ?: return@forEach
+                box.addView(
+                    framed(v),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(entry.heightDp)).apply {
+                        bottomMargin = dp(OverlayStyle.Space.XS)
+                    },
+                )
+            }
+        }
+        if (box.childCount == 0) return
+        card.addView(
+            scroll,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(OverlayStyle.Space.XS)
+            },
+        )
+    }
+
+    private var widgetsListening = false
+
+    private fun releaseWidgets() {
+        PanelWidgets.onCalendarChanged = null
+        if (widgetsListening) {
+            widgetsListening = false
+            PanelWidgets.stopListening(service)
+        }
     }
 
     /** Tek kısayol: yuvarlak bir simge ve altında adı. */

@@ -112,6 +112,7 @@ object CallButtons {
             }
             else -> handler.post {
                 hide()
+                restoreRinger(context)
                 answerIntent = null
                 declineIntent = null
                 callerLabel = null
@@ -192,8 +193,8 @@ object CallButtons {
                 onClick()
                 hide()
             }.apply {
-                // Uzaktan, telefon elden kayarken de okunsun diye biraz daha büyük.
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                // Uzaktan okunsun diye büyük; üç düğme yan yana sığsın diye 16.
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                 contentDescription = description
                 elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
                 setOnTouchListener(PressScale)
@@ -201,6 +202,12 @@ object CallButtons {
         row.addView(
             pill("Reddet", "Aramayı reddet", OverlayStyle.Tone.DANGER, R.drawable.mz_ic_call_end) { decline(service) },
             LinearLayout.LayoutParams(0, dp(64f), 1f).apply { marginEnd = dp(12f) },
+        )
+        // Üçüncü, gri: ne cevap ne ret (kullanıcı 2026-12-22: "bir işle ilgileniyorum, reddetmek
+        // de istemiyorum; arkada çalmaya devam etsin ama ses ve görüntü olmasın").
+        row.addView(
+            pill("Sessiz", "Aramayı sessize al", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_bell_off) { silence(service) },
+            LinearLayout.LayoutParams(0, dp(64f), 0.8f).apply { marginEnd = dp(12f) },
         )
         row.addView(
             pill("Cevapla", "Aramayı cevapla", OverlayStyle.Tone.CALL, R.drawable.mz_ic_phone) { answer(service) },
@@ -296,6 +303,47 @@ object CallButtons {
             if (ok) return true
         }
         return clickCallButton(service, END_WORDS, callScreenOnly = true)
+    }
+
+    /** Sessize almadan önceki zil durumu; arama bitince ya da açılınca geri konuyor. */
+    private var savedRingerMode: Int? = null
+
+    /** Sessize almak için gereken izin (Rahatsız Etmeyin erişimi) var mı. */
+    fun canSilence(context: Context): Boolean =
+        runCatching {
+            context.getSystemService(android.app.NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+        }.getOrDefault(false)
+
+    /**
+     * Arama sürüyor ama zil ve titreşim susuyor, arama ekranı önden çekiliyor. Telefonun
+     * zil kipi arama bitince eski hâline dönüyor. İzin yoksa onu veren ayar sayfası açılıyor.
+     */
+    private fun silence(service: AccessibilityService) {
+        val audio = service.getSystemService(android.media.AudioManager::class.java) ?: return
+        if (!canSilence(service)) {
+            OverlayStyle.toast(service, "Sessize almak için Rahatsız Etmeyin erişimi ver")
+            runCatching {
+                service.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            return
+        }
+        if (savedRingerMode == null) savedRingerMode = audio.ringerMode
+        runCatching { audio.ringerMode = android.media.AudioManager.RINGER_MODE_SILENT }
+        // Bazı telefonlar zil kipine rağmen sesi kısmıyor: akışın kendisi de susturuluyor.
+        runCatching { audio.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_MUTE, 0) }
+        // Görüntü: tam ekran arama ekranı ana ekrana inip üstte küçük bildirime dönüşüyor.
+        runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+    }
+
+    private fun restoreRinger(context: Context) {
+        val mode = savedRingerMode ?: return
+        savedRingerMode = null
+        val audio = context.getSystemService(android.media.AudioManager::class.java) ?: return
+        runCatching { audio.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_UNMUTE, 0) }
+        runCatching { audio.ringerMode = mode }
     }
 
     /** Bildirim düğmesini arka plandan etkinlik açma izniyle gönderir. */

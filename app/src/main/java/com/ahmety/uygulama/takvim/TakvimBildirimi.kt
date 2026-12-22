@@ -84,7 +84,10 @@ object TakvimBildirimi {
         val store = prefs(context)
         val yeni = if (delta == 0) 0 else store.getInt(KEY_KAYMA, 0) + delta
         store.edit().putInt(KEY_KAYMA, yeni).apply()
-        goster(context)
+        // Bildirim kapalıyken de oklar yüzen butonun panelindeki takvimi çeviriyor;
+        // bildirim yalnız açıksa yenileniyor.
+        if (acikMi(context)) goster(context)
+        com.ahmety.uygulama.feature.gestures.PanelWidgets.calendarChanged()
     }
 
     fun kaldir(context: Context) {
@@ -105,10 +108,11 @@ object TakvimBildirimi {
         if (acikMi(context)) goster(context)
     }
 
-    fun goster(context: Context) {
-        kanalKur(context)
-        alarmKur(context)
-
+    /**
+     * Ayın açık görünümü: bildirimin büyük hâli ve yüzen butonun panelindeki takvim
+     * (kullanıcı 2026-12-22: "takvim barını buraya ekleyebilmek") aynı görünüm.
+     */
+    fun ayGorunumu(context: Context): RemoteViews {
         val bugun = LocalDate.now()
         val kayma = prefs(context).getInt(KEY_KAYMA, 0)
         val ay = YearMonth.from(bugun).plusMonths(kayma.toLong())
@@ -162,6 +166,19 @@ object TakvimBildirimi {
             }
             govde.addView(R.id.takvim_gunler, satirGorunum)
         }
+        return govde
+    }
+
+    fun goster(context: Context) {
+        kanalKur(context)
+        alarmKur(context)
+
+        val bugun = LocalDate.now()
+        val kayma = prefs(context).getInt(KEY_KAYMA, 0)
+        val ay = YearMonth.from(bugun).plusMonths(kayma.toLong())
+        val ayBasligi = "${AYLAR[ay.monthValue - 1]} ${ay.year}"
+        val bugunYazi = ContextCompat.getColor(context, R.color.merkez_on_primary)
+        val govde = ayGorunumu(context)
 
         // Kapalı hâlde sistem yalnızca bir satırlık yer veriyor; bütün ay
         // oraya sığmıyor. Sığan şey gün adlarıyla içinde bulunulan hafta:

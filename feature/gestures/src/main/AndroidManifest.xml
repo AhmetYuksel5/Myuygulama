@@ -16,6 +16,8 @@
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <!-- Gelen aramada alttaki düğmeler: arama penceresine basılamazsa cevapla / bitir komutu. -->
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <!-- Gelen aramayı reddetmeden sessize almak: zil sesini kısmak Rahatsız Etmeyin erişimi istiyor. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <!-- Kapanan erişilebilirlik servisini geri açmak. Uygulama kendine
          veremiyor; bilgisayardan bir kez verilirse kullanılıyor. -->
     <uses-permission

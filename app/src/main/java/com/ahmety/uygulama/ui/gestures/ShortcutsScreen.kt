@@ -131,6 +131,10 @@ fun ShortcutsScreen(
         settingsGroup(key = "button", title = "Görünüm") {
             FloatingButtonControls()
         }
+        // Panelde kısayolların üstünde: takvim barı ve widget'lar (kullanıcı 2026-12-22).
+        settingsGroup(key = "panel_ek", title = "Panelde") {
+            PanelExtrasRows()
+        }
         // Panelde kısayollar elle taşınıyor (basılı tut, sürükle); burada
         // yalnız boyut ve yerleri baştan dizme (kullanıcı 2026-12-13).
         settingsGroup(key = "panel", title = "Kısayollar") {
