@@ -48,6 +48,7 @@ object CallButtons {
 
     private const val PREFS = "merkez_arama_dugmeleri"
     private const val KEY_ON = "acik"
+    private const val KEY_BACKDROP = "zemin"
     private const val KEY_LAST_SEEN = "son_arama_bildirimi"
 
     private val handler = Handler(Looper.getMainLooper())
@@ -62,6 +63,33 @@ object CallButtons {
 
     /** Bildirimin başlığı (arayanın adı ya da numarası); düğmelerin üstünde gösteriliyor. */
     private var callerLabel: String? = null
+
+    /**
+     * Üç düğmenin arkasındaki zemin (kullanıcı 2026-12-22: "saf butonlar ortada tuhaf
+     * kaçıyor; sisli beyaz bulut ya da siyah kısım gibi, seçenekli olsun").
+     */
+    enum class Backdrop(val key: String, val label: String) {
+        NONE("yok", "Yok"),
+        MIST("sis", "Sisli"),
+        DARK("koyu", "Koyu"),
+        GLASS("cam", "Cam"),
+    }
+
+    fun backdrop(context: Context): Backdrop {
+        val key = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_BACKDROP, null)
+        return Backdrop.entries.firstOrNull { it.key == key } ?: Backdrop.NONE
+    }
+
+    fun setBackdrop(context: Context, b: Backdrop) =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_BACKDROP, b.key).apply()
+
+    /** Zeminin renkleri: dolgu, kenar çizgisi (0 = yok). Ayarlardaki önizleme de bunları kullanıyor. */
+    fun backdropColors(b: Backdrop): Pair<Int, Int> = when (b) {
+        Backdrop.NONE -> 0 to 0
+        Backdrop.MIST -> 0xC8F4F5F7.toInt() to 0x66FFFFFF
+        Backdrop.DARK -> 0xF0121212.toInt() to 0
+        Backdrop.GLASS -> 0x99202124.toInt() to 0x59FFFFFF
+    }
 
     fun isEnabled(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_ON, true)
@@ -182,11 +210,22 @@ object CallButtons {
                 ).apply { bottomMargin = dp(12f) },
             )
         }
+        val look = backdrop(service)
         val row = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             clipToPadding = false
             clipChildren = false
+            if (look != Backdrop.NONE) {
+                val (fill, line) = backdropColors(look)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(52f).toFloat()
+                    setColor(fill)
+                    if (line != 0) setStroke(maxOf(1, dp(1f)), line)
+                }
+                elevation = dp(6f).toFloat()
+                setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
+            }
         }
         // Yazısız, yuvarlak, telefonun kendi arama düğmeleri gibi (kullanıcı 2026-12-22: üç hap
         // yan yana sığmıyor, yazılar "Redd et", "Ceva pla" diye kırılıyordu). Ad ekran okuyucu
@@ -228,7 +267,14 @@ object CallButtons {
             round("Aramayı cevapla", com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.CALL, R.drawable.mz_ic_phone) { answer(service) },
             LinearLayout.LayoutParams(size, size),
         )
-        column.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        // Zeminli hâlde hap düğmeler kadar; zeminsizken satır boyunca ortalı.
+        column.addView(
+            row,
+            LinearLayout.LayoutParams(
+                if (look == Backdrop.NONE) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ),
+        )
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,

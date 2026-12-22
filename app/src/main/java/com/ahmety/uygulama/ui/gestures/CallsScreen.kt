@@ -7,6 +7,7 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +80,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     var answerCalls by remember { mutableStateOf(CallButtons.canControlCalls(context)) }
     var listenerOn by remember { mutableStateOf(NotificationFilterStore.isEnabled(context)) }
     var canSilence by remember { mutableStateOf(CallButtons.canSilence(context)) }
+    var backdrop by remember { mutableStateOf(CallButtons.backdrop(context)) }
 
     fun refresh() {
         hasPerms = AfterCall.hasPermissions(context) && granted(Manifest.permission.CALL_PHONE)
@@ -204,7 +206,19 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 ),
             )
             // Düğmelerin ekranda nasıl göründüğü (kullanıcı 2026-12-18: "görsel olarak göster").
-            CallButtonsPreview(enabled = callButtons)
+            CallButtonsPreview(enabled = callButtons, look = backdrop)
+            // Düğmelerin arkası (kullanıcı 2026-12-22: "birkaç seçenek sun, menüden seçeyim").
+            InlineChoiceRow(
+                title = "Zemin",
+                options = CallButtons.Backdrop.entries.toList(),
+                selected = backdrop,
+                onSelect = {
+                    backdrop = it
+                    CallButtons.setBackdrop(context, it)
+                },
+                label = { it.label },
+                enabled = callButtons,
+            )
             // Verilmiş izin burada yazmıyor; hepsi İzinler sayfasında toplu (kullanıcı 2026-12-18).
             // Yalnız eksik olan, açma düğmesiyle görünüyor.
             if (callButtons && !phoneState) {
@@ -317,13 +331,38 @@ private fun InCallBarPreview(enabled: Boolean) {
 
 /** Gelen aramada çıkan üç yuvarlak düğme: renk, simge ve sıra aynı. */
 @Composable
-private fun CallButtonsPreview(enabled: Boolean) {
+private fun CallButtonsPreview(enabled: Boolean, look: CallButtons.Backdrop) {
+    val (fill, line) = CallButtons.backdropColors(look)
     PreviewFrame(enabled) {
-        PreviewCircle(Color(MerkezTokens.Fixed.DANGER), DsR.drawable.mz_ic_call_end)
-        Spacer(Modifier.width(20.dp))
-        PreviewCircle(Color(0xFF5F6368), DsR.drawable.mz_ic_bell_off)
-        Spacer(Modifier.width(20.dp))
-        PreviewCircle(Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone)
+        // Zemin seçiliyse arkasında aynı renkte hap; sisli zemin açık sayfada da görünsün diye
+        // önizlemenin arkası koyu bir şerit.
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(32.dp))
+                .background(Color(0xFF3C4043))
+                .padding(8.dp),
+        ) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(Color(fill))
+                    .then(
+                        if (line != 0) {
+                            Modifier.border(1.dp, Color(line), RoundedCornerShape(30.dp))
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                PreviewCircle(Color(MerkezTokens.Fixed.DANGER), DsR.drawable.mz_ic_call_end)
+                Spacer(Modifier.width(20.dp))
+                PreviewCircle(Color(0xFF5F6368), DsR.drawable.mz_ic_bell_off)
+                Spacer(Modifier.width(20.dp))
+                PreviewCircle(Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone)
+            }
+        }
     }
 }
 
