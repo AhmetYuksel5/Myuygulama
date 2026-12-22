@@ -1,5 +1,13 @@
 package com.ahmety.uygulama.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -7,7 +15,6 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHostState
@@ -251,7 +258,7 @@ fun MerkezApp(
                 NavigationBar {
                     TopLevelDestination.entries.forEach { destination ->
                         val selected = currentDestination?.hierarchy?.any { it.route == destination.graph } == true
-                        NavigationBarItem(
+                        TabItem(
                             selected = selected,
                             onClick = {
                                 // Açık sekmeye yeniden basınca sekmenin köküne dön. Kök
@@ -276,7 +283,7 @@ fun MerkezApp(
                                     else -> Icon(destination.icon, contentDescription = null)
                                 }
                             },
-                            label = { Text(destination.label, maxLines = 1) },
+                            label = destination.label,
                         )
                     }
                 }
@@ -404,3 +411,72 @@ fun MerkezApp(
         }
     }
 }
+
+/**
+ * Alt çubuğun sekmesi (kullanıcı 2026-12-22: "basınca yalnız simge değil yazı da dahil olsun,
+ * karemsi bir basma efekti, şık olsun"). Seçili sekmede simge ve yazı birlikte yumuşak köşeli
+ * bir karenin içinde; basınca dalga bu kareyle sınırlı kalıyor ve kare hafifçe içe göçüyor.
+ * Kare hücreyi dolduruyor: beş sekmenin vurgusu aynı boyda, yazının uzunluğuna göre oynamıyor.
+ */
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.TabItem(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    label: String,
+) {
+    val colors = androidx.compose.material3.MaterialTheme.colorScheme
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+    val fill by androidx.compose.animation.animateColorAsState(
+        if (selected) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        label = "sekmeZemin",
+    )
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        label = "sekmeRenk",
+    )
+    val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.93f else 1f, label = "sekmeBasis")
+    androidx.compose.foundation.layout.Box(
+        Modifier
+            .weight(1f)
+            .fillMaxHeight()
+            .padding(horizontal = 3.dp, vertical = 8.dp),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Column(
+            Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
+                .clip(shape)
+                .background(fill)
+                .selectable(
+                    selected = selected,
+                    onClick = onClick,
+                    role = androidx.compose.ui.semantics.Role.Tab,
+                    interactionSource = interaction,
+                    indication = androidx.compose.material3.ripple(),
+                ),
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+        ) {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides tint) {
+                icon()
+            }
+            Text(
+                label,
+                maxLines = 1,
+                color = tint,
+                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}
+
