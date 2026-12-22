@@ -1,5 +1,7 @@
 package com.ahmety.uygulama.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clip
@@ -428,27 +430,29 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(
     val colors = androidx.compose.material3.MaterialTheme.colorScheme
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
     val fill by androidx.compose.animation.animateColorAsState(
-        if (selected) colors.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent,
+        // "Makale kaydet" düğmesiyle aynı renk; ikincil renk bazı temalarda mat gri kalıyordu.
+        if (selected) colors.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
         label = "sekmeZemin",
     )
     val tint by androidx.compose.animation.animateColorAsState(
-        if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+        if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
         label = "sekmeRenk",
     )
     val interaction = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by androidx.compose.animation.core.animateFloatAsState(if (pressed) 0.93f else 1f, label = "sekmeBasis")
     androidx.compose.foundation.layout.Box(
+        // Boy sabit: alt çubuğun yüksekliği yalnız "en az" diye tanımlı, "olabildiğince uzun"
+        // denince çubuk bütün ekranı kaplıyordu (kullanıcı 2026-12-22).
         Modifier
             .weight(1f)
-            .fillMaxHeight()
+            .height(80.dp)
             .padding(horizontal = 3.dp, vertical = 8.dp),
         contentAlignment = androidx.compose.ui.Alignment.Center,
     ) {
         androidx.compose.foundation.layout.Column(
             Modifier
-                .fillMaxWidth()
-                .fillMaxHeight()
+                .fillMaxSize()
                 .graphicsLayer {
                     scaleX = scale
                     scaleY = scale
