@@ -16,6 +16,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import kotlin.math.roundToInt
 
 /**
  * Quick Cursor muadili: tek elle ulaşılamayan yerlere basmak için sanal imleç.
@@ -70,6 +71,12 @@ class QuickCursorService : EdgeGestureService() {
     private var cursorY = 0f
     private var moving = false
     private var draggingHandle = false
+
+    // Taşınan çubuğun yeri kesirli tutuluyor: pencere tam piksel istiyor ve her olayda kesri
+    // atmak yavaş sürüklemede çubuğu parmaktan ayırıyordu.
+    private var dragX = 0f
+    private var dragY = 0f
+
     // İmlecin o an hangi üst köşe bölgesinde olduğu; 0 = hiçbiri.
     private var zone = CursorView.ZONE_NONE
     private var longPressFired = false
@@ -79,6 +86,10 @@ class QuickCursorService : EdgeGestureService() {
     private val longPress = Runnable {
         longPressFired = true
         draggingHandle = true
+        handleParams?.let {
+            dragX = it.x.toFloat()
+            dragY = it.y.toFloat()
+        }
         moving = false
         hideCursor()
         GestureFeedback.vibrateOnce(this@QuickCursorService, 25L)
@@ -161,7 +172,7 @@ class QuickCursorService : EdgeGestureService() {
     private fun raiseSelf() {
         // Önce şeritler, sonra imleç: imleç en üstte kalsın.
         raiseEdges()
-        handler.post { if (::settings.isInitialized) rebuild() }
+        handler.post { if (::settings.isInitialized) rebuild(wake = false) }
     }
 
     override fun onDestroy() {
@@ -180,7 +191,12 @@ class QuickCursorService : EdgeGestureService() {
         super.onDestroy()
     }
 
-    private fun rebuild() {
+    /**
+     * [wake] false: katman yalnız başka bir pencerenin üstüne alınıyor, çubuğun parlaklığı
+     * değişmesin. Her klavye ve kart açılışında çubuk üç saniye parlıyordu.
+     */
+    private fun rebuild(wake: Boolean = true) {
+        val before = handle?.alpha
         removeViews()
         if (!settings.enabled) return
         // Ekran görüntüsü önizlemesi açıkken imleç yok: önizlemeye dokunulabilsin.
@@ -216,7 +232,7 @@ class QuickCursorService : EdgeGestureService() {
         val handleView = HandleView(this, HandleStyles.ALL[settings.handleStyle])
         // Kurulurken dokunulmuş gibi görünsün; üç saniye sonra ayarın
         // kendi değerine iniyor.
-        handleView.alpha = wakeAlpha()
+        handleView.alpha = if (wake) wakeAlpha() else (before ?: restAlpha())
         handleView.setOnTouchListener { _, event -> onHandleTouch(event, density) }
         val hParams = WindowManager.LayoutParams(
             barW,
@@ -254,6 +270,9 @@ class QuickCursorService : EdgeGestureService() {
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.START
+            // İmleç gezinme çubuğunun üstünde de dolaşıp dokunabiliyor; pencere orada bitince
+            // görünmez oluyordu.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) fitInsetsTypes = 0
         }
         cursorView.visibility = View.GONE
 
@@ -265,7 +284,7 @@ class QuickCursorService : EdgeGestureService() {
             handleParams = hParams
         }
         // Baştan da bir süre sonra sönükleşsin; dokununca geri gelir.
-        scheduleFade()
+        if (handleView.alpha > restAlpha()) scheduleFade()
     }
 
     private fun onHandleTouch(event: MotionEvent, density: Float): Boolean {
@@ -517,10 +536,11 @@ class QuickCursorService : EdgeGestureService() {
         val params = handleParams ?: return
         val view = handle ?: return
         // Ortalı olduğu için x sağa doğru artar, y yukarı doğru.
-        val limit = maxSideShift(view.width)
-        params.x = (params.x + dx).toInt().coerceIn(-limit, limit)
-        params.y = (params.y - dy).toInt()
-            .coerceIn(0, (screenH - view.height).coerceAtLeast(0))
+        val limit = maxSideShift(view.width).toFloat()
+        dragX = (dragX + dx).coerceIn(-limit, limit)
+        dragY = (dragY - dy).coerceIn(0f, (screenH - view.height).coerceAtLeast(0).toFloat())
+        params.x = dragX.roundToInt()
+        params.y = dragY.roundToInt()
         runCatching { windowManager?.updateViewLayout(view, params) }
     }
 

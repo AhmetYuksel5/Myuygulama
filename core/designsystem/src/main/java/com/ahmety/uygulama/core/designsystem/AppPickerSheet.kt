@@ -13,18 +13,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,7 +69,8 @@ fun AppPickerSheet(
 ) {
     val multi = onConfirm != null
     var query by rememberSaveable { mutableStateOf("") }
-    var checked by remember { mutableStateOf(selected) }
+    // Telefon yan çevrilince işaretler gitmesin.
+    var checked by rememberSaveable(stateSaver = CheckedSaver) { mutableStateOf(selected) }
     MerkezSheet(onDismiss = onDismiss, modifier = modifier, title = title, edgeToEdge = true, scrollable = false) {
         val close = rememberCloseSheet()
         if (apps == null) {
@@ -89,11 +89,11 @@ fun AppPickerSheet(
                 placeholder = "Uygulama ara",
                 modifier = Modifier.padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.xs),
             )
-            val needle = query.trim().lowercase(MerkezFormat.TR)
+            val needle = MerkezFormat.fold(query.trim())
             val visible = if (needle.isEmpty()) {
                 ordered
             } else {
-                ordered.filter { it.label.lowercase(MerkezFormat.TR).contains(needle) }
+                ordered.filter { MerkezFormat.fold(it.label).contains(needle) }
             }
             LazyColumn(
                 modifier = Modifier
@@ -141,13 +141,15 @@ fun AppPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { close {} }) { Text("Vazgeç") }
-                    Button(onClick = { close { onConfirm?.invoke(checked) } }) { Text("Kaydet (${checked.size})") }
+                    MerkezTextButton(onClick = { close {} }) { Text("Vazgeç") }
+                    MerkezButton(onClick = { close { onConfirm?.invoke(checked) } }) { Text("Kaydet (${checked.size})") }
                 }
             }
         }
     }
 }
+
+private val CheckedSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
 
 @Composable
 private fun AppIcon(app: PickerApp) {

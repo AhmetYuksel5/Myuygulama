@@ -57,8 +57,15 @@ internal object AppHistory {
     @Synchronized
     fun record(context: Context, packageName: String?, className: String?, title: String = "") {
         load(context)
+        homeSeen = false
         val name = accept(context, packageName, className, title)
-            ?.takeUnless { HiddenApps.contains(context, it) } ?: return
+            ?.takeUnless { HiddenApps.contains(context, it) }
+        if (name == null) {
+            // Ana ekrana dönmek Google'daki kalışı bitirir; saat işlemeye devam edince bir
+            // anlık Google, ana ekranda geçen süreyle gerçek kullanım sayılıyordu.
+            if (homeSeen) leaveGoogleForHome(context)
+            return
+        }
         // Google bir an görünüp gidince sayılmıyor (kullanıcı 2026-12-18: "önceki uygulamaya
         // basınca Google'a gidiyor"): ana ekranın arama çubuğu, Asistan, kilit açılışı gibi
         // anlarda Google'ın gerçek ekranı bir saniyeliğine öne geliyor. Ancak kullanıcı orada
@@ -78,6 +85,20 @@ internal object AppHistory {
         val since = googleSince
         googleSince = 0L
         if (since > 0L && System.currentTimeMillis() - since >= GOOGLE_MIN_MS) pushFront(context, GOOGLE_APP)
+    }
+
+    /** Google'dan ana ekrana dönüldü: yeterince kalındıysa listeye girer, "ana ekrandayız" bozulmaz. */
+    private fun leaveGoogleForHome(context: Context) {
+        commitGoogle(context)
+        atHome = true
+    }
+
+    /** Son [accept] çağrısı bir ana ekran penceresi gördü mü. [atHome] Google açıkken de doğru kalabiliyor. */
+    private var homeSeen = false
+
+    private fun markHome() {
+        atHome = true
+        homeSeen = true
     }
 
     /** Pencere listeye girecekse girecek paketin adı, girmeyecekse null. */
@@ -120,13 +141,13 @@ internal object AppHistory {
         // (kullanıcı 2026-12-19). Uygulamanın ekranı sayılıyor, başlatıcısı ana ekran.
         if (name == context.packageName) {
             if (window.endsWith(".MainActivity")) return name
-            if (window.endsWith("LauncherActivity")) atHome = true
+            if (window.endsWith("LauncherActivity")) markHome()
             return null
         }
         // Ana ekran uygulaması (Smart Launcher vb.) sayılmıyor: sayılınca
         // geçiş, bulunduğun uygulamayla ana ekran arasında gidip geliyordu.
-        if (name in launchers(context)) {
-            atHome = true
+        if (name in launchers(context) || window.endsWith(FALLBACK_HOME)) {
+            markHome()
             return null
         }
         // Merkez'in kendi pencerelerinden yalnız ana ekran sayılıyor; seçim
@@ -218,8 +239,9 @@ internal object AppHistory {
         syncUsage(context)
         // Kullanıcı şu an Google'daysa ve yeterince kaldıysa o da sıraya giriyor.
         if (googleSince > 0L && frontPkg != GOOGLE_APP) commitGoogle(context)
-        // Google öndeyken henüz listede değil: önceki, listenin başı.
-        if (frontPkg == GOOGLE_APP && GOOGLE_APP !in recent) return recent.firstOrNull()
+        // Google öndeyken önceki, Google dışındaki en yeni: ana ekrandan açılınca "ana
+        // ekrandayız" doğru kalıyor ve listenin başı Google'ın kendisi olabiliyor.
+        if (frontPkg == GOOGLE_APP) return recent.firstOrNull { it != GOOGLE_APP }
         val onHome = atHome || (frontPkg != null && frontPkg != context.packageName && frontPkg in launchers(context))
         val frontApp = if (onHome || frontPkg == null) null else appFor(context, frontPkg)?.takeIf { it in recent }
         return pickPreviousApp(recent, frontApp, onHome)
@@ -349,13 +371,28 @@ internal object AppHistory {
         return if (pkg != null && isChrome(pkg) && first != null && first.startsWith("org.chromium.webapk.")) first else pkg
     }
 
-    /** Listeyi boşaltır; içinde olunan uygulama kalıyor. */
+    /** Uygulama şu an listede mi; kapatılan uygulama yeniden açılınca listeye dönüyor. */
     @Synchronized
-    fun clearOthers(context: Context) {
+    fun isListed(context: Context, name: String): Boolean {
         load(context)
-        val keep = if (atHome) null else recent.firstOrNull()
+        syncUsage(context)
+        return name in recent
+    }
+
+    /**
+     * Önde olduğu bilindiği hâlde listeye girmeyen uygulama mı: henüz sayılmamış Google
+     * ya da kullanıcının gizlediği bir uygulama. Panel bunun yerine listenin başını "açık" saymasın.
+     */
+    fun isUnlistedFront(context: Context, front: String?): Boolean =
+        front != null && (front == GOOGLE_APP || HiddenApps.contains(context, front))
+
+    /** Listeyi boşaltır; [keep] (panelde açık görünen uygulama) listedeyse kalıyor. */
+    @Synchronized
+    fun clearOthers(context: Context, keep: String?) {
+        load(context)
+        val kept = keep?.takeIf { it in recent }
         recent.clear()
-        keep?.let { recent.add(it) }
+        kept?.let { recent.add(it) }
         save(context)
     }
 
@@ -462,6 +499,9 @@ internal object AppHistory {
         val found = runCatching {
             val home = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             context.packageManager.queryIntentActivities(home, 0)
+                // Ayarlar'ın içinde açılış sırasında duran boş bir "ana ekran" var; onun yüzünden
+                // Ayarlar'ın tamamı ana ekran sayılıp listeye hiç girmiyordu.
+                .filterNot { it.activityInfo?.name?.endsWith(FALLBACK_HOME) == true }
                 .mapNotNull { it.activityInfo?.packageName }
                 .toSet()
         }.getOrDefault(emptySet())
@@ -518,6 +558,7 @@ internal object AppHistory {
     private const val KEY = "recent"
     private const val KEY_GOOGLE_PURGED = "google_temizlendi_v2"
     private const val GOOGLE_MIN_MS = 3_000L
+    private const val FALLBACK_HOME = "FallbackHome"
 }
 
 /** Ekran görüntüsü önizlemesi şu an açık mı; açıkken Merkez'in katmanları çekiliyor. */

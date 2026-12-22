@@ -5,7 +5,10 @@ import org.w3c.dom.Node
 import java.io.InputStream
 import java.net.URI
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import javax.xml.parsers.DocumentBuilderFactory
 
@@ -166,6 +169,28 @@ internal object FeedText {
         val lines = BLOCK_TAGS.replace(noBlocks, "\n")
         val plain = decodeEntities(TAGS.replace(lines, " "))
         return NEWLINES.replace(SPACES.replace(plain, " "), "\n").trim()
+    }
+
+    /**
+     * Okuma süresi (dakika); en az bir. Keşfet ile kaydedilenler aynı hesabı
+     * kullanıyor: aynı yazı kaydedilince süresi değişiyordu.
+     */
+    fun readingMinutes(words: Int): Int = ((words + 229) / 230).coerceAtLeast(1)
+
+    /**
+     * Yazının yaşı takvim günüyle. Yirmi dört saatlik farka bakınca dün akşam
+     * çıkan yazı bu sabah "bugün" yazıyordu.
+     */
+    fun ageLabel(published: Long, now: Long, zone: ZoneId): String {
+        fun day(millis: Long) = Instant.ofEpochMilli(millis).atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(day(published), day(now)).coerceAtLeast(0)
+        return when {
+            days == 0L -> "bugün"
+            days == 1L -> "dün"
+            days < 7 -> "$days gün önce"
+            days < 30 -> "${days / 7} hafta önce"
+            else -> "${days / 30} ay önce"
+        }
     }
 
     fun wordCount(text: String): Int {

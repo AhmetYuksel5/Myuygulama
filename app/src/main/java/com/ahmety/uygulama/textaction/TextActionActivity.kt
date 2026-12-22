@@ -1,7 +1,6 @@
 package com.ahmety.uygulama.textaction
 
 import android.content.Intent
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -20,14 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,12 +42,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.ai.WordInfo
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezReadingType
 import com.ahmety.uygulama.core.designsystem.MerkezSegmented
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.MerkezTheme
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLine
@@ -201,7 +201,7 @@ private val DialogPadding = PaddingValues(MerkezSpacing.md + MerkezSpacing.xs)
 @Composable
 private fun ButtonRow(onClose: () -> Unit, actions: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        TextButton(onClick = onClose) { Text("Kapat") }
+        MerkezTextButton(onClick = onClose) { Text("Kapat") }
         FlowRow(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
@@ -266,9 +266,9 @@ private fun PageContent(state: TextActionUiState) {
 @Composable
 private fun PageButtons(state: TextActionUiState, viewModel: TextActionViewModel) {
     if (state.saved == null) {
-        TextButton(onClick = viewModel::useAsWord) { Text("Kelimelere ekle") }
+        MerkezTextButton(onClick = viewModel::useAsWord) { Text("Kelimelere ekle") }
     }
-    Button(
+    MerkezButton(
         enabled = !state.savingPage && state.saved == null,
         onClick = viewModel::saveToPocket,
     ) { Text("Pocket'a kaydet") }
@@ -341,7 +341,7 @@ private fun ColumnScope.WordContent(
     }
 
     if (state.aiConfigured) {
-        TextButton(
+        MerkezTextButton(
             onClick = viewModel::toggleQuestion,
             contentPadding = PaddingValues(horizontal = MerkezSpacing.xs),
         ) {
@@ -381,7 +381,7 @@ private fun WordButtons(state: TextActionUiState, viewModel: TextActionViewModel
     // Başarıdan sonra düğme yerinde kalıp 'Eklendi' der: ayrı bir başarı
     // yazısı aramak gerekmesin, ikinci kez basılıp çift kayıt da açılmasın.
     if (state.addedToVocab) {
-        Button(onClick = {}, enabled = false) {
+        MerkezButton(onClick = {}, enabled = false) {
             Icon(
                 MerkezIcons.Check,
                 contentDescription = null,
@@ -391,7 +391,7 @@ private fun WordButtons(state: TextActionUiState, viewModel: TextActionViewModel
             Text("Eklendi")
         }
     } else {
-        Button(onClick = viewModel::addToVocab) { Text("Kelimelere ekle") }
+        MerkezButton(onClick = viewModel::addToVocab) { Text("Kelimelere ekle") }
     }
 }
 

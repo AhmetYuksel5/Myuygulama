@@ -4,15 +4,21 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
 import android.provider.ContactsContract
 import android.util.LruCache
 import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -24,6 +30,7 @@ import androidx.core.graphics.drawable.toBitmap
 import com.ahmety.uygulama.R
 import java.text.Collator
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -44,6 +51,7 @@ object LauncherPlatform {
                 .distinctBy { it.activityInfo?.packageName }
                 .mapNotNull { r ->
                     val pkg = r.activityInfo?.packageName ?: return@mapNotNull null
+                    r.activityInfo.applicationInfo?.sourceDir?.let { sources[pkg] = it }
                     LauncherApp(pkg, r.loadLabel(pm).toString())
                 }
                 .sortedWith { a, b -> collator.compare(a.label, b.label) }
@@ -63,6 +71,37 @@ object LauncherPlatform {
         override fun sizeOf(key: String, value: ImageBitmap) = value.width * value.height * 4
     }
 
+    // Kurulum yolu her güncellemede değişiyor: simge hangi yoldan okunduysa yanında duruyor,
+    // yol değişince yeniden okunuyor. Süreç günlerce yaşadığı için güncellenen uygulamanın
+    // eski simgesi kalıyordu.
+    private val sources = ConcurrentHashMap<String, String>()
+    private val readFrom = ConcurrentHashMap<String, String>()
+
+    /** Yenilenen simgenin sayacı; ekrandaki çizimler yenisini alsın diye. */
+    private val iconVersions = mutableStateMapOf<String, Int>()
+
+    /**
+     * Uygulama kurulunca, kaldırılınca, güncellenince haber verir; dönen iş dinlemeyi
+     * bırakır. Kaldırma arka planda sürerken ana ekran öne geliyor, o andaki liste eski kalıyordu.
+     */
+    fun onPackagesChanged(context: Context, changed: () -> Unit): () -> Unit {
+        val la = context.applicationContext.getSystemService(LauncherApps::class.java) ?: return {}
+        val mine = Process.myUserHandle()
+        val callback = object : LauncherApps.Callback() {
+            override fun onPackageAdded(pkg: String?, user: UserHandle?) = tell(user)
+            override fun onPackageRemoved(pkg: String?, user: UserHandle?) = tell(user)
+            override fun onPackageChanged(pkg: String?, user: UserHandle?) = tell(user)
+            override fun onPackagesAvailable(pkgs: Array<out String>?, user: UserHandle?, replacing: Boolean) = Unit
+            override fun onPackagesUnavailable(pkgs: Array<out String>?, user: UserHandle?, replacing: Boolean) = Unit
+
+            private fun tell(user: UserHandle?) {
+                if (user == mine) changed()
+            }
+        }
+        runCatching { la.registerCallback(callback, Handler(Looper.getMainLooper())) }.onFailure { return {} }
+        return { runCatching { la.unregisterCallback(callback) } }
+    }
+
     /**
      * Uygulama listesi gelince bütün simgeler arka planda önceden çözülüyor: çekmece ilk
      * açıldığında da simgeler boş kutu olarak görünüp sonradan gelmiyor.
@@ -70,9 +109,17 @@ object LauncherPlatform {
     suspend fun prewarm(context: Context, pkgs: List<String>) = withContext(Dispatchers.IO) {
         val px = (LauncherStore.ICON_RANGE.last * context.resources.displayMetrics.density).toInt()
         pkgs.forEach { pkg ->
-            if (icons.get(pkg) == null) {
+            val source = sources[pkg].orEmpty()
+            val known = icons.get(pkg) != null
+            val updated = known && (readFrom.putIfAbsent(pkg, source) ?: source) != source
+            if (!known || updated) {
                 runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap() }
-                    .getOrNull()?.let { icons.put(pkg, it) }
+                    .getOrNull()?.let {
+                        icons.put(pkg, it)
+                        readFrom[pkg] = source
+                        // Önce yeni resim konuyor, sonra haber veriliyor: ekrandaki simge arada boş kutuya dönmesin.
+                        if (updated) iconVersions[pkg] = (iconVersions[pkg] ?: 0) + 1
+                    }
             }
         }
     }
@@ -89,25 +136,35 @@ object LauncherPlatform {
         // Anahtar değişince eski resim değer olarak kalıyordu ve "boşsa yükle" denetimi yeni
         // resmi hiç yüklemiyordu: simge değiştirilince ekrana ancak yeniden açılışta yansıyordu
         // (kullanıcı 2026-12-15). Her anahtarda önce önbelleğe bakılıyor, yoksa yükleniyor.
-        val icon by produceState(icons.get(key), key) {
+        val icon by produceState(icons.get(key), key, iconVersions[key]) {
             value = icons.get(key)
             if (value == null) {
                 value = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val px = (LauncherStore.ICON_RANGE.last * context.resources.displayMetrics.density).toInt()
+                    val px = (LauncherStore.ICON_RANGE.last * context.resources.displayMetrics.density).toInt()
+                    val chosen = runCatching {
                         when (custom) {
                             is CustomIcon.Image -> BitmapFactory.decodeFile(LauncherIconFiles.file(context, custom.id).path)
                                 ?.asImageBitmap()
                             is CustomIcon.OtherApp -> context.packageManager.getApplicationIcon(custom.pkg)
                                 .toBitmap(px, px).asImageBitmap()
-                            null -> context.packageManager.getApplicationIcon(pkg).toBitmap(px, px).asImageBitmap()
+                            null -> null
                         }
                     }.getOrNull()?.also { icons.put(key, it) }
+                    chosen ?: ownIcon(context, pkg, px)
                 }
             }
         }
         return icon
     }
+
+    /**
+     * Öğenin kendi simgesi; seçilen özel simge okunamayınca da (kaynağı kaldırılmış uygulama,
+     * silinmiş resim) bu çiziliyor, gri kutu kalmasın. Resmi olmayan sabitlenmiş kısayolda
+     * sahibi uygulamanınki. Özel simgenin anahtarıyla değil kendi kimliğiyle saklanıyor.
+     */
+    private fun ownIcon(context: Context, pkg: String, px: Int): ImageBitmap? = icons.get(pkg) ?: runCatching {
+        context.packageManager.getApplicationIcon(PinnedShortcuts.parse(pkg)?.first ?: pkg).toBitmap(px, px).asImageBitmap()
+    }.getOrNull()?.also { icons.put(pkg, it) }
 
     /** [hint]: simge bir kişi kısayoluysa o kişi; WhatsApp onun satırıyla açılıyor. */
     fun run(context: Context, action: IconAction, hint: ContactShortcut? = null) {
@@ -152,7 +209,7 @@ object LauncherPlatform {
     fun appInfo(context: Context, pkg: String) =
         start(context, Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$pkg")))
 
-    /** Sistemin kaldırma onayı; kaldırılınca simge bir sonraki öne gelişte kendiliğinden düşüyor. */
+    /** Sistemin kaldırma onayı; kaldırılınca simge kendiliğinden düşüyor. */
     fun uninstall(context: Context, pkg: String) =
         start(context, Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")))
 

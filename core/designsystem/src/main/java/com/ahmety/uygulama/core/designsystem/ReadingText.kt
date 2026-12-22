@@ -3,81 +3,84 @@ package com.ahmety.uygulama.core.designsystem
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.drag
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.ResolvedTextDirection
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.composed
-import androidx.compose.ui.zIndex
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.TextLayoutResult
-import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.zIndex
 import com.ahmety.uygulama.core.model.HighlightColor
 import kotlinx.coroutines.delay
 
@@ -246,6 +249,16 @@ fun HighlightableParagraph(
     val holdsStart = selection.handles && shown != null && shown.start.para == index
     val holdsEnd = selection.handles && shown != null && shown.end.para == index
 
+    // Yön ekrandan değil paragrafın kendisinden: Arapça makale ve PDF soldan
+    // sağa diziliyordu. Harfsiz satır ("* * *") çevresindekilerin yönünde.
+    val direction = remember(paragraph) {
+        when {
+            isMostlyRightToLeft(paragraph) -> TextDirection.Rtl
+            paragraph.any { it.isLetter() } -> TextDirection.Ltr
+            else -> TextDirection.Unspecified
+        }
+    }
+
     fun offsetAt(position: Offset): Int? = layout?.getOffsetForPosition(position)
 
     /** Parmağın gösterdiği yer, hangi paragrafta olursa olsun. */
@@ -261,7 +274,7 @@ fun HighlightableParagraph(
         Text(
             text = painted,
             color = textColor,
-            style = readingStyle(fontSizeSp, sizeScale, strong),
+            style = readingStyle(fontSizeSp, sizeScale, strong, direction),
             onTextLayout = {
                 layout = it
                 slot.layout = it
@@ -476,7 +489,7 @@ fun HighlightableParagraph(
                     contentColor = MaterialTheme.colorScheme.inverseOnSurface,
                     shadowElevation = 3.dp,
                 ) {
-                    TextButton(
+                    MerkezTextButton(
                         onClick = { confirm() },
                         colors = ButtonDefaults.textButtonColors(
                             contentColor = MaterialTheme.colorScheme.inverseOnSurface,
@@ -755,6 +768,7 @@ fun SelectionPreview(text: String, modifier: Modifier = Modifier) {
  * pencere çağıranın temasını (okuma şeması) giyiyor, Gece sayfasının
  * üstünde beyaz bir kutu açılmıyor.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ColorPickerDialog(
     request: PendingHighlight,
@@ -853,13 +867,18 @@ fun ColorPickerDialog(
             },
         )
 
-        if (onDetail != null || onAsk != null) {
+        // Büyük yazıda üç düğme tek sıraya sığmıyor; "Kapat" alta iniyor.
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
             ) {
                 if (onDetail != null) {
-                    FilledTonalButton(onClick = onDetail) {
+                    MerkezTonalButton(onClick = onDetail) {
                         Icon(
                             MerkezIcons.Info,
                             contentDescription = null,
@@ -873,20 +892,24 @@ fun ColorPickerDialog(
                 // sorulmayan bir soruya cevap veriyordu; şimdi soruyu okuyan
                 // soruyor. Alan dokununca açılıyor.
                 if (onAsk != null) {
-                    TextButton(
+                    MerkezTextButton(
                         onClick = { asking = !asking },
                         colors = ButtonDefaults.textButtonColors(contentColor = colors.primary),
                     ) { Text("Soru sor") }
                 }
             }
+            MerkezTextButton(onClick = { close {} }) { Text("Kapat") }
         }
 
         if (onAsk != null && asking) {
+            val focus = remember { FocusRequester() }
+            // Alan soru yazmak için açıldı; ayrıca dokunmak gerekmesin.
+            LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
             MerkezTextField(
                 value = question,
                 onValueChange = { question = it },
                 label = "Soru",
-                placeholder = "Bu kelimeyle ilgili ne sormak istersin?",
+                modifier = Modifier.focusRequester(focus),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 onImeAction = askNow,
                 trailing = {
@@ -929,14 +952,6 @@ fun ColorPickerDialog(
                     }
                 }
             }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Spacer(Modifier.weight(1f))
-            TextButton(onClick = { close {} }) { Text("Kapat") }
         }
     }
 }
@@ -1032,10 +1047,10 @@ fun readingContext(block: String, word: String): String {
     val needle = word.replace(Regex("\\s+"), " ").trim()
     if (needle.isEmpty()) return flat
 
-    val index = flat.indexOf(needle, ignoreCase = true).takeIf { it >= 0 }
+    val index = indexOfWords(flat, needle).takeIf { it >= 0 }
         // Öbek olduğu gibi bulunamazsa ilk kelimesi aranıyor; cümle aynı
         // cümle, yeter ki bir yere tutunsun.
-        ?: flat.indexOf(needle.substringBefore(' '), ignoreCase = true)
+        ?: indexOfWords(flat, needle.substringBefore(' '))
     if (index < 0) return flat
 
     val length = if (flat.regionMatches(index, needle, 0, needle.length, ignoreCase = true)) {
@@ -1044,6 +1059,22 @@ fun readingContext(block: String, word: String): String {
         needle.substringBefore(' ').length
     }
     return contextAround(flat, index, index + length)
+}
+
+/**
+ * [needle]'ın bütün kelime olarak ilk geçtiği yer; öyle bir yer yoksa ilk
+ * geçiş. "art" seçilince önceki cümledeki "part" bulunuyor, karta kelimenin
+ * hiç geçmediği bir cümle yazılıyordu.
+ */
+private fun indexOfWords(text: String, needle: String): Int {
+    fun insideWord(at: Int) = inWordAt(text, at - 1) && inWordAt(text, at)
+    val first = text.indexOf(needle, ignoreCase = true)
+    var at = first
+    while (at >= 0) {
+        if (!insideWord(at) && !insideWord(at + needle.length)) return at
+        at = text.indexOf(needle, at + 1, ignoreCase = true)
+    }
+    return first
 }
 
 private const val MAX_SENTENCE_WORDS = 10
@@ -1117,8 +1148,9 @@ internal fun extractItalics(raw: String): ItalicText {
  * aralığıyla: gövdenin 1.6 katı aralık büyük yazıda başlığın satırlarını
  * birbirinden koparıyordu.
  */
-private fun readingStyle(fontSizeSp: Int, sizeScale: Float, strong: Boolean): TextStyle {
+private fun readingStyle(fontSizeSp: Int, sizeScale: Float, strong: Boolean, direction: TextDirection): TextStyle {
     val size = (fontSizeSp * sizeScale.coerceIn(0.5f, 3f)).sp
-    val base = if (strong) MerkezReadingType.bodyStrong(size) else MerkezReadingType.body(size)
+    val base = (if (strong) MerkezReadingType.bodyStrong(size) else MerkezReadingType.body(size))
+        .copy(textDirection = direction)
     return if (sizeScale > 1f) base.copy(lineHeight = size * 1.35f) else base
 }

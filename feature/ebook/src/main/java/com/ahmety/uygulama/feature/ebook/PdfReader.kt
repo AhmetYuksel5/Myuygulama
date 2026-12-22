@@ -1,60 +1,34 @@
 package com.ahmety.uygulama.feature.ebook
 
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
-import com.ahmety.uygulama.core.designsystem.PendingHighlight
-import com.ahmety.uygulama.core.designsystem.DocRange
-import com.ahmety.uygulama.core.designsystem.encodePlace
-import com.ahmety.uygulama.core.designsystem.decodePlace
-import com.ahmety.uygulama.core.designsystem.findHighlight
-import com.ahmety.uygulama.core.designsystem.SelectionPreview
-import com.ahmety.uygulama.core.designsystem.placesInChapter
-import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
-import com.ahmety.uygulama.core.designsystem.highlightKey
-import com.ahmety.uygulama.core.designsystem.markRanges
-import com.ahmety.uygulama.core.model.PdfRect
-import com.ahmety.uygulama.core.lookup.SelectionDialogs
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.isSpecified
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.AlertDialog
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.Canvas
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.FlowPreview
-import com.ahmety.uygulama.core.designsystem.pinchToZoom
-import com.ahmety.uygulama.core.designsystem.MerkezIcons
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -62,74 +36,100 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlin.math.roundToInt
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import com.ahmety.uygulama.core.model.HighlightColor
-import com.ahmety.uygulama.core.model.HighlightRef
-import com.ahmety.uygulama.core.model.PdfSpot
-import com.ahmety.uygulama.core.designsystem.ReaderPrefs
-import com.ahmety.uygulama.core.designsystem.ReaderScrollIndicator
-import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.launch
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
-import com.ahmety.uygulama.core.lookup.SelectionLookup
-import com.ahmety.uygulama.core.lookup.TextLanguage
-import javax.inject.Inject
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.unit.Dp
 import com.ahmety.uygulama.core.designsystem.CopyableText
+import com.ahmety.uygulama.core.designsystem.DocRange
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.LoadingState
+import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezHighlight
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import com.ahmety.uygulama.core.designsystem.PendingHighlight
 import com.ahmety.uygulama.core.designsystem.ReaderBarButton
 import com.ahmety.uygulama.core.designsystem.ReaderBottomBar
 import com.ahmety.uygulama.core.designsystem.ReaderChrome
 import com.ahmety.uygulama.core.designsystem.ReaderDisplayDialog
+import com.ahmety.uygulama.core.designsystem.ReaderPrefs
+import com.ahmety.uygulama.core.designsystem.ReaderScrollIndicator
 import com.ahmety.uygulama.core.designsystem.ReaderThemeProvider
 import com.ahmety.uygulama.core.designsystem.ReaderTopBar
+import com.ahmety.uygulama.core.designsystem.SelectionPreview
+import com.ahmety.uygulama.core.designsystem.decodePlace
+import com.ahmety.uygulama.core.designsystem.encodePlace
+import com.ahmety.uygulama.core.designsystem.findHighlight
+import com.ahmety.uygulama.core.designsystem.highlightKey
+import com.ahmety.uygulama.core.designsystem.markRanges
+import com.ahmety.uygulama.core.designsystem.pinchToZoom
+import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
+import com.ahmety.uygulama.core.designsystem.placesInChapter
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.lookup.SelectionDialogs
+import com.ahmety.uygulama.core.lookup.SelectionLookup
+import com.ahmety.uygulama.core.lookup.TextLanguage
+import com.ahmety.uygulama.core.model.HighlightColor
+import com.ahmety.uygulama.core.model.HighlightRef
+import com.ahmety.uygulama.core.model.PdfRect
+import com.ahmety.uygulama.core.model.PdfSpot
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlin.math.roundToInt
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 
 data class PdfUiState(
     val title: String = "",
@@ -805,7 +805,10 @@ fun PdfReaderRoute(
                         listState = listState,
                         pageLabel = "Sayfa $page / ${state.sizes.size}",
                         showLabel = !chromeVisible,
-                        bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
+                        // Tutamak çubukların altında kalıp tutulamıyordu.
+                        topPadding = MerkezSizes.rowOneLine,
+                        bottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() +
+                            if (chromeVisible) MerkezSizes.readerBar else 0.dp,
                     )
                 }
 
@@ -1174,10 +1177,8 @@ private fun GoToPageDialog(
 @Composable
 private fun OcrFailedDialog(detail: String, onDismiss: () -> Unit) {
     var showDetail by remember { mutableStateOf(false) }
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("Bu sayfadaki yazı okunamadı") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm)) {
@@ -1187,14 +1188,14 @@ private fun OcrFailedDialog(detail: String, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (detail.isNotBlank()) {
-                    TextButton(onClick = { showDetail = !showDetail }) {
+                    MerkezTextButton(onClick = { showDetail = !showDetail }) {
                         Text(if (showDetail) "Ayrıntıyı gizle" else "Ayrıntı")
                     }
                     if (showDetail) CopyableText(detail, label = "Ayrıntı")
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
+        confirmButton = { MerkezTextButton(onClick = onDismiss) { Text("Kapat") } },
     )
 }
 

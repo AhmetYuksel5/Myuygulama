@@ -181,8 +181,7 @@ internal fun pinToHome(context: Context, s: LoadedShortcut, page: Int): Boolean 
             ?.toBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888)
     }.getOrNull()
     bitmap?.let { LauncherIconFiles.saveBitmap(context, id, it) }?.let { LauncherStore.setCustomIcon(id, it) }
-    LauncherStore.addShortcut(id, s.label, page)
-    return true
+    return LauncherStore.addShortcut(id, s.label, page)
 }
 
 /**

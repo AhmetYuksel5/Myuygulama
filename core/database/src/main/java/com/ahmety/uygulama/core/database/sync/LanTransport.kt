@@ -5,6 +5,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,7 +27,10 @@ class LocalStore @Inject constructor(
 
     fun files(folder: String): List<String> {
         if (!safe(folder)) return emptyList()
-        return File(root, folder).listFiles()?.filter { it.isFile }?.map { it.name }.orEmpty()
+        return File(root, folder).listFiles()
+            ?.filter { it.isFile && !it.name.endsWith(UNFINISHED) }
+            ?.map { it.name }
+            .orEmpty()
     }
 
     fun read(folder: String, name: String): ByteArray? {
@@ -39,11 +43,11 @@ class LocalStore @Inject constructor(
         if (!safe(folder) || !safe(name)) return false
         val directory = File(root, folder)
         if (!directory.isDirectory && !directory.mkdirs()) return false
-        val file = File(directory, name)
-        // Dosyalar bir kez yazıldıktan sonra değişmiyor; aynı ad geldiyse
-        // aynı içerik demek ve üzerine yazmanın anlamı yok.
-        if (file.isFile) return true
-        return runCatching { file.writeBytes(bytes); true }.getOrDefault(false)
+        return writeWhole(File(directory, name), bytes)
+    }
+
+    fun deleteFolder(folder: String) {
+        if (safe(folder)) runCatching { File(root, folder).deleteRecursively() }
     }
 
     /**
@@ -54,6 +58,26 @@ class LocalStore @Inject constructor(
      */
     private fun safe(name: String): Boolean =
         name.isNotBlank() && name.none { it == '/' || it == '\\' } && name != "." && name != ".."
+}
+
+private const val UNFINISHED = ".yarim"
+
+/**
+ * Dosyayı ya bütünüyle yazar ya hiç.
+ *
+ * Doğrudan yazarken yer biterse ya da süreç ölürse yarım dosya kalıyor ve
+ * sonraki turda "zaten var" sayılıyordu; içindeki değişiklikler kayboluyordu.
+ * Boyu tutmayan eski dosya da bu yüzden yeniden yazılıyor.
+ */
+internal fun writeWhole(file: File, bytes: ByteArray): Boolean {
+    if (file.isFile && file.length() == bytes.size.toLong()) return true
+    val temporary = File(file.parentFile, file.name + UNFINISHED)
+    val done = runCatching {
+        temporary.writeBytes(bytes)
+        temporary.renameTo(file)
+    }.getOrDefault(false)
+    if (!done) temporary.delete()
+    return done
 }
 
 /**
@@ -76,19 +100,27 @@ class LanTransport @Inject constructor(
 
     private fun partner(): Peer? = peer.peers.value.firstOrNull()
 
+    /**
+     * İkinci telefon aranmıyor: o daha önce dosyalarını bırakıp gitmiş
+     * olabilir ve onlar yine alınmalı. Karşıya ulaşılamadığını [publish]
+     * söylüyor.
+     */
     override suspend fun isReady(): Boolean = peer.running.value
 
     override suspend fun deviceFolders(): List<String> = withContext(Dispatchers.IO) {
-        val remote = partner()?.let { peer.folders(it) }.orEmpty()
+        val remote = partner()?.let { peer.folders(it) ?: throw unreachable() }.orEmpty()
         (store.folders() + remote).distinct()
     }
 
     override suspend fun fileNames(deviceFolder: String): List<String> =
         withContext(Dispatchers.IO) {
-            val local = store.files(deviceFolder)
-            if (local.isNotEmpty()) return@withContext local
-            partner()?.let { peer.files(it, deviceFolder) }.orEmpty()
+            // Burada bir kısmı olsa da karşıya soruluyor: ondan sonra
+            // yazdıkları yoksa hiç görülmüyordu.
+            val remote = partner()?.let { peer.files(it, deviceFolder) ?: throw unreachable() }.orEmpty()
+            (store.files(deviceFolder) + remote).distinct()
         }
+
+    private fun unreachable() = IOException("İkinci telefon cevap vermedi")
 
     override suspend fun read(deviceFolder: String, fileName: String): ByteArray? =
         withContext(Dispatchers.IO) {
@@ -109,20 +141,25 @@ class LanTransport @Inject constructor(
      * okurduk ama kendimizinkini ancak o telefon senkrona bastığında
      * verirdik. Tek dokunuşta iki yön de tamamlansın diye.
      */
-    override suspend fun publish() {
-        val target = partner() ?: return
-        withContext(Dispatchers.IO) {
-            val theirs = store.folders().associateWith { folder ->
-                peer.files(target, folder).toSet()
-            }
-            store.folders().forEach { folder ->
-                val already = theirs[folder].orEmpty()
-                store.files(folder).forEach { name ->
-                    if (name in already) return@forEach
-                    val bytes = store.read(folder, name) ?: return@forEach
-                    peer.send(target, folder, name, bytes)
-                }
+    override suspend fun publish(): Boolean = withContext(Dispatchers.IO) {
+        val target = partner() ?: return@withContext false
+        // Listede kalmış ama gitmiş bir telefon: sonraki istekler de
+        // zaman aşımını beklemesin.
+        if (peer.folders(target) == null) {
+            peer.forget(target)
+            return@withContext false
+        }
+        for (folder in SyncFolders.latest(store.folders())) {
+            // Karşının kendi dosyaları zaten onda; bıraktığı eski klasörü
+            // geri yollamanın anlamı yok.
+            if (SyncFolders.owner(folder) == target.id) continue
+            val already = peer.files(target, folder)?.toSet() ?: return@withContext false
+            for (name in store.files(folder)) {
+                if (name in already) continue
+                val bytes = store.read(folder, name) ?: continue
+                if (!peer.send(target, folder, name, bytes)) return@withContext false
             }
         }
+        true
     }
 }

@@ -35,6 +35,27 @@ object MerkezFormat {
         "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
     )
 
+    /**
+     * Aramada karşılaştırma biçimi: büyük/küçük harf ve Türkçe harf farkı yok sayılır.
+     * Yalnız Türkçe küçültmek yetmiyor: "Instagram" → "ınstagram" oluyor ve "insta"
+     * yazan bulamıyordu.
+     */
+    fun fold(text: String): String = buildString(text.length) {
+        text.lowercase(TR).forEach { c ->
+            when (c) {
+                'ı', 'î' -> append('i')
+                'ş' -> append('s')
+                'ğ' -> append('g')
+                'ç' -> append('c')
+                'ö' -> append('o')
+                'ü', 'û' -> append('u')
+                'â' -> append('a')
+                '\u0307' -> Unit // "I" + birleşik nokta: küçülünce ayrı karakter olarak kalıyor
+                else -> append(c)
+            }
+        }
+    }
+
     /** 6 → "%6". */
     fun percent(value: Int): String = "%$value"
 

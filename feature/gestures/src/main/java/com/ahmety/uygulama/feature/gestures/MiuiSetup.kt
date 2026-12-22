@@ -151,7 +151,8 @@ object MiuiSetup {
         val lock = root?.let { findLockButton(it) }
         if (lock != null) {
             val desc = (lock.contentDescription ?: lock.text)?.toString()?.lowercase(TR).orEmpty()
-            if (desc.contains("kilidi aç") || desc.contains("unlock")) {
+            // "Kilidi aç" da "Kilidini aç" da olabiliyor; basılırsa kilit açılırdı.
+            if (desc.contains("kilidi") || desc.contains("unlock")) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                 return "Son uygulamalarda zaten kilitli"
             }
@@ -186,7 +187,7 @@ object MiuiSetup {
     }
 
     private fun findLockButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
-        val words = listOf("kilitle", "kilit", "lock", "sabitle")
+        val words = listOf("kilitle", "kilit", "kilidi", "lock", "sabitle")
         var found: AccessibilityNodeInfo? = null
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
             if (found != null || depth > 25) return

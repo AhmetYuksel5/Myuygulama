@@ -3,34 +3,41 @@ package com.ahmety.uygulama.launcher
 import android.content.ComponentName
 import android.content.Intent
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.IconTone
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreenColumn
+import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SettingsActionRow
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsNavRow
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
+import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 
 /**
@@ -44,6 +51,7 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
     LaunchedEffect(Unit) { LauncherStore.load(context) }
     val state by LauncherStore.state.collectAsStateWithLifecycle()
     val snackbar = rememberMerkezSnackbar()
+    val closeSheet = rememberCloseSheet()
     var showHidden by remember { mutableStateOf(false) }
     // Son gizli uygulama geri gelince liste boş kalmasın diye pencere kendiliğinden kapanıyor.
     if (showHidden && state.hidden.isEmpty()) showHidden = false
@@ -144,8 +152,12 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                     },
                 )
             }
-            // Durum ayardan dönünce yenilensin diye her çizimde soruluyor; ucuz bir çözümleme.
-            val isHome = isDefaultHome(context)
+            // Sistem ayarından dönünce yenileniyor.
+            var isHome by remember { mutableStateOf(isDefaultHome(context)) }
+            LifecycleResumeEffect(Unit) {
+                isHome = isDefaultHome(context)
+                onPauseOrDispose { }
+            }
             SettingsNavRow(
                 title = "Varsayılan ana ekran",
                 icon = MerkezIcons.Home,
@@ -156,7 +168,7 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
             if (LauncherPlatform.canPin(context)) {
                 SettingsActionRow(
                     title = "Ana ekrana kısayol ekle",
-                    icon = MerkezIcons.Home,
+                    icon = MerkezIcons.Pin,
                     onClick = {
                         if (!LauncherPlatform.pinShortcut(context)) {
                             Toast.makeText(context, "Kısayol eklenemedi", Toast.LENGTH_SHORT).show()
@@ -166,7 +178,7 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
             }
             SettingsNavRow(
                 title = "Gizli uygulamalar",
-                icon = MerkezIcons.Apps,
+                icon = MerkezIcons.EyeOff,
                 value = state.hidden.size.toString(),
                 enabled = state.hidden.isNotEmpty(),
                 onClick = { showHidden = true },
@@ -177,7 +189,8 @@ fun LauncherSettingsContent(showOpen: Boolean = false) {
                 enabled = state.items.any { it.spot != null } || state.widgets.any { it.spot != null },
                 onClick = {
                     val before = LauncherStore.resetPlaces()
-                    snackbar.showUndo("Yerler sıfırlandı", onUndo = { LauncherStore.restorePlaces(before) })
+                    // Başlatıcının kendi penceresindeyken "Geri al" pencerenin arkasında kalıyordu.
+                    closeSheet { snackbar.showUndo("Yerler sıfırlandı", onUndo = { LauncherStore.restorePlaces(before) }) }
                 },
             )
         }
@@ -192,29 +205,38 @@ fun LauncherSettingsScreen(onBack: () -> Unit) {
     }
 }
 
-/** Gizli uygulamalar: satıra dokununca uygulama çekmeceye ve aramaya geri döner. */
+/** Gizli uygulamalar: gözle işaretli düğme uygulamayı çekmeceye ve aramaya geri getiriyor. */
 @Composable
 internal fun HiddenAppsDialog(hidden: Set<String>, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    // Ad yüklenene kadar paket adı görünür; kaldırılmış bir paket de böylece listede tanınır kalır.
-    var labels by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    LaunchedEffect(Unit) { labels = LauncherPlatform.apps(context).associate { it.pkg to it.label } }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Gizli uygulamalar") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                hidden.sortedBy { (labels[it] ?: it).lowercase() }.forEach { pkg ->
-                    Text(
-                        labels[pkg] ?: pkg,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { LauncherStore.setHidden(pkg, false) }
-                            .padding(vertical = 12.dp),
-                    )
+    var apps by remember { mutableStateOf<List<LauncherApp>?>(null) }
+    LaunchedEffect(Unit) { apps = LauncherPlatform.apps(context) }
+    MerkezSheet(onDismiss = onDismiss, title = "Gizli uygulamalar", edgeToEdge = true) {
+        val all = apps
+        if (all == null) {
+            Box(Modifier.fillMaxWidth().padding(MerkezSpacing.xl), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else {
+            // Liste zaten Türkçe sırada; kaldırılmış paketler tanınsın diye paket adıyla sonda.
+            val shown = all.filter { it.pkg in hidden }
+            val gone = (hidden - shown.mapTo(HashSet()) { it.pkg }).sorted().map { LauncherApp(it, it) }
+            (shown + gone).forEach { app ->
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = MerkezSizes.rowOneLine)
+                        .padding(start = MerkezSpacing.gutter, end = MerkezSpacing.xs),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+                ) {
+                    AppIcon(app.pkg, MerkezSizes.swatch.value.toInt())
+                    Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    MerkezIconButton(onClick = { LauncherStore.setHidden(app.pkg, false) }, tip = "Göster") {
+                        Icon(MerkezIcons.Eye, "${app.label}, göster", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } },
-    )
+        }
+    }
 }

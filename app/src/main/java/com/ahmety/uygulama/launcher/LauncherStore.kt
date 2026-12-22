@@ -88,7 +88,10 @@ object LauncherStore {
                 widgetCornerDp = runCatching { p.getInt(K_WIDGET_CORNER, DEFAULT_WIDGET_CORNER) }.getOrDefault(DEFAULT_WIDGET_CORNER)
                     .coerceIn(WIDGET_CORNER_RANGE.first, WIDGET_CORNER_RANGE.last),
             ))
+            // Klasör numaraları yeniden kullanılıyor: kalkmış klasörün resmi yeni kurulana geçmesin.
+            val folders = _state.value.items.filter { it.isFolder }.mapTo(HashSet()) { it.pkg }
             _customIcons.value = CustomIcons.decode(p.getString(K_CUSTOM, null))
+                .filterKeys { !it.startsWith(HomeFolders.PREFIX) || it in folders }
             _customIconsOn.value = p.getBoolean(K_CUSTOM_ON, true)
             _shortcutsInMenu.value = p.getBoolean(K_SHORTCUTS_MENU, false)
             prefs = p
@@ -143,24 +146,64 @@ object LauncherStore {
 
     fun setItems(items: List<HomeItem>) = save { it.copy(items = items.distinctBy(HomeItem::pkg)) }
 
-    /** Yeni simge ilk boş yere (yeri boş bırakılınca yerleşim kendisi buluyor). */
-    fun add(pkg: String, page: Int = 0) = save { s ->
-        // Klasörün içindeyse de var sayılıyor: aynı uygulama iki yerde durmasın.
-        if (HomeFolders.contains(s.items, pkg)) s else s.copy(items = s.items + HomeItem(pkg, page = HomePages.clamp(page, s.pages)))
+    /**
+     * Klasörün içindeyse de var sayılıyor: aynı uygulama iki yerde durmasın.
+     * False: zaten vardı, eklenmedi (çağıran söylesin, yoksa hiçbir şey olmamış görünüyor).
+     */
+    private fun addItem(item: HomeItem): Boolean {
+        if (HomeFolders.contains(_state.value.items, item.pkg)) return false
+        save { s ->
+            if (HomeFolders.contains(s.items, item.pkg)) s else s.copy(items = s.items + item.copy(page = HomePages.clamp(item.page, s.pages)))
+        }
+        return true
     }
+
+    /** Yeni simge ilk boş yere (yeri boş bırakılınca yerleşim kendisi buluyor). */
+    fun add(pkg: String, page: Int = 0): Boolean = addItem(HomeItem(pkg, page = page))
 
     /** Kişi kısayolu da ilk boş yere; aynı kişi-numara ikinci kez eklenmiyor. */
-    fun addContact(contact: ContactShortcut, page: Int = 0) = save { s ->
-        val item = HomeItem.ofContact(contact).copy(page = HomePages.clamp(page, s.pages))
-        if (HomeFolders.contains(s.items, item.pkg)) s else s.copy(items = s.items + item)
-    }
+    fun addContact(contact: ContactShortcut, page: Int = 0): Boolean = addItem(HomeItem.ofContact(contact).copy(page = page))
 
     /** Sabitlenen kısayol açık sayfaya değil ilk sayfanın ilk boş yerine; aynısı ikinci kez eklenmiyor. */
-    fun addShortcut(id: String, label: String, page: Int = 0) = save { s ->
-        if (HomeFolders.contains(s.items, id)) s else s.copy(items = s.items + HomeItem(id, name = label, page = HomePages.clamp(page, s.pages)))
+    fun addShortcut(id: String, label: String, page: Int = 0): Boolean = addItem(HomeItem(id, name = label, page = page))
+
+    /** Kaldırılan öğe ve eski yeri; [icon] kaldırılan klasörün kendi resmi. */
+    class Removed(internal val place: HomeFolders.Place, val icon: CustomIcon?)
+
+    /**
+     * Ana sayfadan ya da klasörden kaldırır; geri almak için eski yerini döndürür.
+     * [spots]: öbür simgeler durdukları yere sabitleniyor, boşalan yere kaymasınlar.
+     */
+    fun remove(pkg: String, spots: Map<String, FreePlacement.Spot> = emptyMap()): Removed? {
+        var place: HomeFolders.Place? = null
+        edit(spots) { items ->
+            place = HomeFolders.placeOf(items, pkg)
+            HomeFolders.remove(items, pkg)
+        }
+        return place?.let { Removed(it, dropFolderIcon(pkg)) }
     }
 
-    fun remove(pkg: String) = save { s -> s.copy(items = HomeFolders.remove(s.items, pkg)) }
+    /** Kaldırmayı geri alma: aynı sayfa, aynı yer, klasörse içindekilerle. */
+    fun restore(removed: Removed) {
+        val old = removed.place.item
+        // Arada kurulan yeni klasör aynı numarayı almış olabilir.
+        val item = if (old.isFolder && HomeFolders.contains(_state.value.items, old.pkg)) {
+            old.copy(pkg = HomeFolders.newId(_state.value.items))
+        } else {
+            old
+        }
+        save { s ->
+            val back = removed.place.copy(item = item.copy(page = HomePages.clamp(item.page, s.pages)))
+            s.copy(items = HomeFolders.putBack(s.items, back))
+        }
+        removed.icon?.let { setCustomIcon(item.pkg, it) }
+    }
+
+    /** Klasör numaraları yeniden kullanılıyor; uygulamanın özel simgesine dokunulmuyor, çekmecede de o çiziliyor. */
+    private fun dropFolderIcon(id: String): CustomIcon? {
+        if (!id.startsWith(HomeFolders.PREFIX)) return null
+        return _customIcons.value[id]?.also { setCustomIcon(id, null) }
+    }
 
     /**
      * Önce verilen yerler sabitleniyor (bırakmadaki gibi), sonra simgeler
@@ -182,7 +225,11 @@ object LauncherStore {
     /** Ana sayfadaki ad ya da klasör adı; boş ad asıl ada döndürüyor. */
     fun rename(id: String, name: String) = save { s -> s.copy(items = HomeFolders.rename(s.items, id, name)) }
 
-    fun dissolve(folderId: String) = save { s -> s.copy(items = HomeFolders.dissolve(s.items, folderId)) }
+    /** Dağılan klasörün özel resmini döndürür; dosyasını çağıran siliyor. */
+    fun dissolve(folderId: String): CustomIcon? {
+        save { s -> s.copy(items = HomeFolders.dissolve(s.items, folderId)) }
+        return dropFolderIcon(folderId)
+    }
 
     fun swapInFolder(folderId: String, a: String, b: String) = save { s -> s.copy(items = HomeFolders.swap(s.items, folderId, a, b)) }
 
@@ -216,7 +263,7 @@ object LauncherStore {
     fun moveWidgetToPageAt(id: Int, page: Int, spot: FreePlacement.Spot) = save { HomePages.moveWidgetTo(it, id, page, spot) }
 
     fun addWidget(widget: HomeWidget) = save { s ->
-        if (s.widgets.any { it.id == widget.id }) s else s.copy(widgets = s.widgets + widget)
+        if (s.widgets.any { it.id == widget.id }) s else s.copy(widgets = s.widgets + widget.copy(page = HomePages.clamp(widget.page, s.pages)))
     }
 
     fun removeWidget(id: Int) = save { s -> s.copy(widgets = s.widgets.filterNot { it.id == id }) }

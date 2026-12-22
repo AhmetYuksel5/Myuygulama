@@ -1,12 +1,14 @@
 package com.ahmety.uygulama.ui.gestures
 
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.feature.gestures.HandleStyles
 import androidx.compose.foundation.background
@@ -22,7 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -33,9 +34,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.ChoiceTile
 import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
 import com.ahmety.uygulama.core.designsystem.InfoSpec
@@ -70,7 +68,7 @@ private val GENISLIK_SOZLERI = listOf("Çok dar", "Dar", "Orta", "Geniş", "Çok
 private val KALINLIK_SOZLERI = listOf("Çok ince", "İnce", "Orta", "Kalın", "Çok kalın")
 
 /**
- * Tek elle imleç ayarları.
+ * Fare imleci (tek elle imleç) ayarları.
  *
  * Bu sayfa eskiden kısayolları, sesli yazmayı, uygulama geçişini ve
  * hizmetin tanı kayıtlarını da taşıyordu; kullanıcı imleç ayarını o
@@ -89,7 +87,7 @@ fun QuickCursorScreen(
     val context = LocalContext.current
     val settings = remember { QuickCursorSettings(context) }
 
-    var serviceEnabled by remember { mutableStateOf(QuickCursorSettings.isServiceEnabled(context)) }
+    val edge by rememberEdgeServiceState()
     var enabled by remember { mutableStateOf(settings.enabled) }
     var sensitivityTimes10 by remember { mutableIntStateOf((settings.sensitivity * 10).roundToInt()) }
     var izRengi by remember { mutableIntStateOf(settings.izRengi) }
@@ -100,23 +98,9 @@ fun QuickCursorScreen(
     var startHeight by remember { mutableIntStateOf(settings.startHeightPercent) }
     var startX by remember { mutableIntStateOf(settings.startXPercent) }
 
-    // Hizmet sistem ayarlarından açılıp dönülünce durum satırı tazelensin.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                serviceEnabled = QuickCursorSettings.isServiceEnabled(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    val openService = { context.startActivity(QuickCursorSettings.accessibilitySettingsIntent()) }
-
-    MerkezScreen(title = "Tek elle imleç", onBack = onBack, modifier = modifier) {
+    MerkezScreen(title = "Fare imleci", onBack = onBack, modifier = modifier) {
         item(key = "service") {
-            ToolServiceStatus(name = "Kenar ve imleç", enabled = serviceEnabled, onOpen = openService)
+            EdgeServiceStatus(state = edge, onOpen = { context.openAccessibilitySettings() })
         }
 
         settingsGroup(key = "cursor", title = "İmleç") {
@@ -128,7 +112,7 @@ fun QuickCursorScreen(
                     settings.enabled = it
                 },
                 info = InfoSpec(
-                    title = "Tek elle imleç",
+                    title = "Fare imleci",
                     text = "Ekranın dibindeki tutamağa basıp parmağını gezdirince sanal imleç çıkar; " +
                         "parmağı kaldırınca imlecin durduğu yere dokunulur. Tutamağa uzun basıp " +
                         "sürükleyerek yerini değiştirebilir, iki kez dokunarak kısayol çubuğunu " +
@@ -437,7 +421,7 @@ private fun HandleStylePicker(settings: QuickCursorSettings) {
         androidx.compose.foundation.lazy.LazyRow(
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = MerkezSpacing.md),
             horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(MerkezSpacing.sm),
-            modifier = Modifier.padding(top = MerkezSpacing.xs),
+            modifier = Modifier.padding(top = MerkezSpacing.xs).selectableGroup(),
         ) {
             items(HandleStyles.ALL.size) { i ->
                 val style = HandleStyles.ALL[i]
@@ -453,7 +437,7 @@ private fun HandleStylePicker(settings: QuickCursorSettings) {
                                 Modifier
                             },
                         )
-                        .clickable {
+                        .selectable(selected = on, role = Role.RadioButton) {
                             selected = i
                             settings.handleStyle = i
                         }

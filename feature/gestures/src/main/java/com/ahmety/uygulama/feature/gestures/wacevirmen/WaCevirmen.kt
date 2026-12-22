@@ -10,11 +10,9 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
 import java.util.concurrent.Executors
 
 /**
@@ -31,7 +29,9 @@ class WaCevirmen(private val service: AccessibilityService) {
     private lateinit var clipboardManager: ClipboardManager
     private lateinit var keyguardManager: KeyguardManager
 
-    private val executor = Executors.newSingleThreadExecutor()
+    // Tek iş parçacığı olunca zayıf ağda takılan bir çeviri sonrakileri de bekletiyordu.
+    // Eskiyen cevap [requestId] ile eleniyor.
+    private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var activeOriginalMessage: String = ""
@@ -39,6 +39,15 @@ class WaCevirmen(private val service: AccessibilityService) {
     private var activeTurkishTranslation: String = ""
     private var activeForeignReply: String = ""
     private var activeReplyTurkish: String = ""
+
+    /**
+     * Son çeviri isteği. Yeni istekte ve panel kapanınca artıyor: geç gelen cevap kapatılmış
+     * paneli başka bir sohbetin üstünde geri açmasın.
+     */
+    private var requestId = 0
+
+    /** Kutuya en son yazılan taslak; yenisi onun yerine geçiyor, elle yazılmış metin korunuyor. */
+    private var lastInserted = ""
 
     private var isWhatsAppForeground = false
     private var lastClipboardText = ""
@@ -106,9 +115,8 @@ class WaCevirmen(private val service: AccessibilityService) {
             onInstructionSubmitted = { inst -> handleInstruction(inst) },
             onDirectTranslateSubmitted = { customText -> handleDirectTranslateOnly(customText) },
             onInsertReplyRequested = { reply -> writeReplyToWhatsApp(reply) },
-            onOpenPanelRequested = { handleOpenTopPanel() },
             onWriteReplyRequested = { handleWriteReply() },
-            onStopAssistantRequested = { handleStopAssistant() }
+            onPanelClosed = { requestId++ }
         )
 
         runCatching {
@@ -138,6 +146,10 @@ class WaCevirmen(private val service: AccessibilityService) {
         }
 
         val eventType = event.eventType
+        // WhatsApp dışındaki uygulamaların kaydırma ve sayfa haberleri: her biri birkaç sistem
+        // çağrısı ediyordu, video izlerken bile. WhatsApp'tan çıkış pencere haberinden anlaşılıyor.
+        if (eventType in NOISY_EVENTS && eventPkg != "com.whatsapp" && eventPkg != "com.whatsapp.w4b") return
+
         // Avoid repeated cross-process Binder IPC traversals on noisy content-changed bursts when already active in chat
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
             isWhatsAppForeground &&
@@ -307,7 +319,7 @@ class WaCevirmen(private val service: AccessibilityService) {
             return
         }
         val count = selectedIncomingBubbles.size.coerceAtLeast(1)
-        val label = if (count > 1) "Seçilenleri Çevir ($count)" else "Seçileni Çevir"
+        val label = if (count > 1) "Seçilenleri çevir ($count)" else "Seçileni çevir"
         overlay.showFloatTranslateButton(
             messageText = combined,
             targetBounds = anchorBounds,
@@ -319,36 +331,10 @@ class WaCevirmen(private val service: AccessibilityService) {
     private fun handleWriteReply() {
         val message = activeOriginalMessage
         if (message.isBlank()) {
-            overlay.updateStatus("Önce bir mesajı çevir.", isError = true)
+            overlay.updateStatus("Önce bir mesajı çevir", isError = true)
             return
         }
         handleTranslate(message, null, withReply = true)
-    }
-
-    private fun handleStopAssistant() {
-        settingsRepo.saveAssistantActive(false)
-        clearSelectionTracking()
-        isWhatsAppForeground = false
-        overlay.hideAllOverlays()
-    }
-
-    private fun handleOpenTopPanel() {
-        val waRoot = findWhatsAppRoot() ?: return
-        if (selectedIncomingBubbles.isNotEmpty()) {
-            val combined = WhatsAppNodeHelper.formatSelectedMessages(selectedIncomingBubbles)
-            clearSelectionTracking()
-            overlay.hideFloatTranslateButton()
-            if (combined.isNotBlank()) {
-                handleTranslate(combined, null)
-                return
-            }
-        }
-        val latest = WhatsAppNodeHelper.findLatestIncomingMessage(waRoot, screenHeight, screenWidth)
-        if (latest != null && activeOriginalMessage.isBlank()) {
-            handleTranslate(latest.text, latest.bounds)
-        } else {
-            overlay.openOrUpdateTopPanel()
-        }
     }
 
     private fun handleTranslate(
@@ -356,144 +342,126 @@ class WaCevirmen(private val service: AccessibilityService) {
         messageBounds: android.graphics.Rect? = null,
         withReply: Boolean = false
     ) {
-        val settings = settingsRepo.load()
-        val waRoot = findWhatsAppRoot()
-        val customerName = WhatsAppNodeHelper.extractCustomerName(waRoot, screenHeight)
-        val contextTurns = WhatsAppNodeHelper.scrapeVisibleChatContext(waRoot, screenHeight, screenWidth, limit = 4)
         val focusedMessage = messageText.trim()
+        val newMessage = focusedMessage != activeOriginalMessage
 
         clearSelectionTracking()
         activeOriginalMessage = focusedMessage
-        overlay.showLoading(if (withReply) "Cevap hazırlanıyor..." else "Çevriliyor...")
+        if (newMessage) {
+            // Önceki mesajın (belki başka bir müşterinin) taslağı bununkine karışmasın.
+            activeTurkishTranslation = ""
+            activeForeignReply = ""
+            activeReplyTurkish = ""
+        }
+        val id = ++requestId
+        overlay.showLoading(if (withReply) "Cevap hazırlanıyor…" else "Çevriliyor…", newMessage)
 
+        readChat(id, contextLimit = 4) { customerName, contextTurns ->
+            request(
+                id = id,
+                work = {
+                    coordinator.translateAndReply(
+                        settings = settingsRepo.load(),
+                        messageText = focusedMessage,
+                        customerName = customerName,
+                        chatContext = contextTurns,
+                        withReply = withReply
+                    )
+                }
+            ) { outcome ->
+                activeDetectedLang = outcome.detectedLang
+                activeTurkishTranslation = outcome.turkishTranslation
+                activeForeignReply = outcome.replyInCustomerLanguage
+                activeReplyTurkish = outcome.replyTurkishMeaning
+                overlay.showResult(outcome = outcome, statusMsg = null)
+            }
+        }
+    }
+
+    /**
+     * Sohbeti okuyup [then]'i çağırır. Panel önce ekrana geliyor: uzun sohbeti okumak yüzlerce
+     * sistem çağrısı ve dokunuş boşa gitmiş gibi duruyordu. Ana iş parçacığında kalıyor; arka
+     * planda sıraya girseydi o arada açılan başka bir sohbeti okuyabilirdi.
+     */
+    private fun readChat(id: Int, contextLimit: Int, then: (String, List<ChatTurn>) -> Unit) {
+        mainHandler.post {
+            if (id != requestId) return@post
+            val waRoot = findWhatsAppRoot()
+            val customerName = WhatsAppNodeHelper.extractCustomerName(waRoot, screenHeight)
+            val contextTurns =
+                WhatsAppNodeHelper.scrapeVisibleChatContext(waRoot, screenHeight, screenWidth, limit = contextLimit)
+            then(customerName, contextTurns)
+        }
+    }
+
+    /** İsteği arka planda yapar; [id] eskidiyse (panel kapandı, yeni istek var) sonuç atılır. */
+    private fun request(id: Int, work: () -> TranslationOutcome, onDone: (TranslationOutcome) -> Unit) {
         executor.execute {
-            try {
-                val outcome = coordinator.translateAndReply(
-                    settings = settings,
-                    messageText = focusedMessage,
-                    customerName = customerName,
-                    chatContext = contextTurns,
-                    withReply = withReply,
-                    onSettingsRefreshed = { updated -> settingsRepo.save(updated) }
-                )
-                mainHandler.post {
-                    if (!isWhatsAppForeground) return@post
-                    activeDetectedLang = outcome.detectedLang
-                    activeTurkishTranslation = outcome.turkishTranslation
-                    activeForeignReply = outcome.replyInCustomerLanguage
-                    activeReplyTurkish = outcome.replyTurkishMeaning
-
-                    overlay.showResult(
-                        outcome = outcome,
-                        statusMsg = null
-                    )
-                }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    if (!isWhatsAppForeground) return@post
-                    overlay.updateStatus(
-                        message = e.message ?: "API çevirisi sırasında hata oluştu.",
-                        isError = true
-                    )
-                }
+            val result = runCatching(work)
+            mainHandler.post {
+                if (id != requestId || !isWhatsAppForeground) return@post
+                result.fold(onDone) { overlay.updateStatus(translateError(it), isError = true) }
             }
         }
     }
 
     private fun handleInstruction(instruction: String) {
-        val settings = settingsRepo.load()
-        val waRoot = findWhatsAppRoot()
-        if (activeOriginalMessage.isBlank()) {
-            WhatsAppNodeHelper.findLatestIncomingMessage(waRoot, screenHeight, screenWidth)?.let {
-                activeOriginalMessage = it.text
-            }
-        }
-        val customerName = WhatsAppNodeHelper.extractCustomerName(waRoot, screenHeight)
-        val contextTurns = WhatsAppNodeHelper.scrapeVisibleChatContext(waRoot, screenHeight, screenWidth)
+        val id = ++requestId
+        overlay.showLoading("Cevap düzeltiliyor…")
 
-        overlay.showLoading("Cümle harmanlanıp yeniden hazırlanıyor...")
-
-        executor.execute {
-            try {
-                val outcome = coordinator.refineWithInstruction(
-                    settings = settings,
-                    instruction = instruction,
-                    messageText = activeOriginalMessage.ifBlank { instruction },
-                    customerName = customerName,
-                    chatContext = contextTurns,
-                    targetLang = activeDetectedLang,
-                    currentReplyForeign = activeForeignReply,
-                    currentReplyTurkish = activeReplyTurkish,
-                    onSettingsRefreshed = { updated -> settingsRepo.save(updated) }
-                )
-                mainHandler.post {
-                    if (!isWhatsAppForeground) return@post
-                    activeDetectedLang = outcome.detectedLang
-                    if (outcome.turkishTranslation.isNotBlank()) {
-                        activeTurkishTranslation = outcome.turkishTranslation
-                    }
-                    activeForeignReply = outcome.replyInCustomerLanguage
-                    activeReplyTurkish = outcome.replyTurkishMeaning
-
-                    overlay.showResult(
-                        outcome = outcome,
-                        statusMsg = "Güncellendi — onaylamak için aşağı oka basın.",
-                        clearInstructionInput = true
+        readChat(id, contextLimit = 6) { customerName, contextTurns ->
+            request(
+                id = id,
+                work = {
+                    coordinator.refineWithInstruction(
+                        settings = settingsRepo.load(),
+                        instruction = instruction,
+                        messageText = activeOriginalMessage.ifBlank { instruction },
+                        customerName = customerName,
+                        chatContext = contextTurns,
+                        targetLang = activeDetectedLang,
+                        currentReplyForeign = activeForeignReply,
+                        currentReplyTurkish = activeReplyTurkish
                     )
                 }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    if (!isWhatsAppForeground) return@post
-                    overlay.updateStatus(
-                        message = e.message ?: "API talimat işlerken hata oluştu.",
-                        isError = true
-                    )
+            ) { outcome ->
+                activeDetectedLang = outcome.detectedLang
+                if (outcome.turkishTranslation.isNotBlank()) {
+                    activeTurkishTranslation = outcome.turkishTranslation
                 }
+                activeForeignReply = outcome.replyInCustomerLanguage
+                activeReplyTurkish = outcome.replyTurkishMeaning
+                overlay.showResult(outcome = outcome, statusMsg = "Güncellendi", clearInstructionInput = true)
             }
         }
     }
 
     private fun handleDirectTranslateOnly(customText: String) {
-        val settings = settingsRepo.load()
         val targetLang = activeDetectedLang.ifBlank { "en" }
+        val id = ++requestId
+        overlay.showLoading("Çevriliyor…")
 
-        overlay.showLoading("Yalnızca yazdığınız metin çevriliyor...")
-
-        executor.execute {
-            try {
-                val rawOutcome = coordinator.translateOnlyCustomText(
-                    settings = settings,
+        request(
+            id = id,
+            work = {
+                coordinator.translateOnlyCustomText(
+                    settings = settingsRepo.load(),
                     textToTranslate = customText,
                     targetLang = targetLang
                 )
-                mainHandler.post {
-                    if (!isWhatsAppForeground) return@post
-                    activeForeignReply = rawOutcome.replyInCustomerLanguage
-                    activeReplyTurkish = rawOutcome.replyTurkishMeaning.ifBlank { customText }
-
-                    val preservedLeft = activeTurkishTranslation.ifBlank {
-                        "Doğrudan çeviri modu — yalnızca yazdığınız cümle çevrildi."
-                    }
-                    val displayOutcome = rawOutcome.copy(
-                        detectedLang = targetLang,
-                        turkishTranslation = preservedLeft,
-                        replyTurkishMeaning = activeReplyTurkish
-                    )
-                    overlay.showResult(
-                        outcome = displayOutcome,
-                        statusMsg = "Sadece yazdığınız metin çevrildi — aktarmak için aşağı oka basın.",
-                        clearInstructionInput = true
-                    )
-                }
-            } catch (e: Exception) {
-                mainHandler.post {
-                    if (!isWhatsAppForeground) return@post
-                    overlay.updateStatus(
-                        message = e.message ?: "Doğrudan çeviri sırasında hata oluştu.",
-                        isError = true
-                    )
-                }
             }
+        ) { rawOutcome ->
+            activeForeignReply = rawOutcome.replyInCustomerLanguage
+            activeReplyTurkish = rawOutcome.replyTurkishMeaning.ifBlank { customText }
+            overlay.showResult(
+                outcome = rawOutcome.copy(
+                    detectedLang = targetLang,
+                    turkishTranslation = activeTurkishTranslation,
+                    replyTurkishMeaning = activeReplyTurkish
+                ),
+                statusMsg = null,
+                clearInstructionInput = true
+            )
         }
     }
 
@@ -501,13 +469,15 @@ class WaCevirmen(private val service: AccessibilityService) {
         val ok = WhatsAppNodeHelper.insertReplyIntoWhatsAppInput(
             root = findWhatsAppRoot(),
             replyText = replyText,
+            lastInserted = lastInserted,
             screenHeight = screenHeight,
             screenWidth = screenWidth
         )
         if (ok) {
-            overlay.updateStatus("WhatsApp metin kutusuna aktarıldı.", isError = false)
+            lastInserted = replyText
+            overlay.updateStatus("Kutuya yazıldı", isError = false)
         } else {
-            overlay.updateStatus("WhatsApp metin kutusu bulunamadı.", isError = true)
+            overlay.updateStatus("Mesaj kutusu bulunamadı", isError = true)
         }
     }
 
@@ -526,6 +496,14 @@ class WaCevirmen(private val service: AccessibilityService) {
     }
 
     companion object {
+        /** Saniyede onlarca gelebilen haberler; yalnız WhatsApp'tan gelenleri gerekli. */
+        private val NOISY_EVENTS = setOf(
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_SCROLLED,
+            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+        )
+
         @Volatile
         private var instance: WaCevirmen? = null
 

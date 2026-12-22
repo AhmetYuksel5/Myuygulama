@@ -3,6 +3,7 @@ package com.ahmety.uygulama.core.database.sync
 import android.content.Context
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,6 +31,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -79,6 +83,10 @@ class LanPeer @Inject constructor(
     private var beacon: DatagramSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
+    /** Telefonların en son duyulduğu an; akışta değil ki her duyuruda ekran yenilenmesin. */
+    private val lastSeen = ConcurrentHashMap<String, Long>()
+    private val activeRequests = AtomicInteger()
+
     /** Cihazın ağda görünen adı. */
     val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
 
@@ -88,6 +96,7 @@ class LanPeer @Inject constructor(
      * Ekran açıkken çalışıyor: arka planda sürekli açık bir sunucu tutmak
      * pili yiyor ve iki telefon da senkron ekranındayken zaten yetiyor.
      */
+    @Synchronized
     fun start() {
         if (scope != null) return
         val tag = tag() ?: return
@@ -97,8 +106,7 @@ class LanPeer @Inject constructor(
         jobs.launch {
             runCatching {
                 val socket = ServerSocket(0)
-                server = socket
-                _running.value = true
+                if (!serving(jobs, socket)) return@runCatching
                 while (isActive && !socket.isClosed) {
                     val client = runCatching { socket.accept() }.getOrNull() ?: break
                     launch { runCatching { serve(client) } }
@@ -106,10 +114,23 @@ class LanPeer @Inject constructor(
             }
         }
 
-        jobs.launch { announce(tag) }
-        jobs.launch { listen(tag) }
+        jobs.launch { announce(jobs, tag) }
+        jobs.launch { listen(jobs, tag) }
     }
 
+    /** Sunucu açılırken sayfadan çıkılmışsa soket açık kalmasın. */
+    @Synchronized
+    private fun serving(owner: CoroutineScope, socket: ServerSocket): Boolean {
+        if (scope !== owner) {
+            runCatching { socket.close() }
+            return false
+        }
+        server = socket
+        _running.value = true
+        return true
+    }
+
+    @Synchronized
     fun stop() {
         scope?.cancel()
         scope = null
@@ -121,6 +142,24 @@ class LanPeer @Inject constructor(
         multicastLock = null
         _running.value = false
         _peers.value = emptyList()
+        lastSeen.clear()
+    }
+
+    /** Cevap vermeyen telefonu listeden çıkarır; duyurusu gelirse geri döner. */
+    internal fun forget(peer: Peer) {
+        lastSeen.remove(peer.id)
+        _peers.update { list -> list.filter { it.id != peer.id } }
+    }
+
+    /**
+     * Sesi kesilen telefon listeden düşüyor; yoksa sayfadan çıkmış bir
+     * telefon "Bulundu" kalıyordu. Aktarım sürerken bakılmıyor: yoğun ağda
+     * duyurular gecikiyor.
+     */
+    private fun dropSilent() {
+        if (activeRequests.get() > 0) return
+        val limit = SystemClock.elapsedRealtime() - PEER_TIMEOUT
+        _peers.update { list -> list.filter { (lastSeen[it.id] ?: 0L) >= limit } }
     }
 
     // --- Duyuru ---
@@ -131,8 +170,8 @@ class LanPeer @Inject constructor(
      * Yayın adresine gönderiliyor; ağdaki herkes duyuyor ama etiketi
      * tutmayan için anlamsız bir paket.
      */
-    private suspend fun announce(tag: String) {
-        val socket = beaconSocket() ?: return
+    private suspend fun announce(owner: CoroutineScope, tag: String) {
+        val socket = beaconSocket(owner) ?: return
         val payload = JSONObject()
             .put("id", deviceId)
             .put("name", deviceName)
@@ -153,13 +192,14 @@ class LanPeer @Inject constructor(
                     )
                 }
             }
+            dropSilent()
             delay(ANNOUNCE_INTERVAL)
         }
     }
 
     /** Gelen duyuruları dinler; etiketi tutanları listeye koyar. */
-    private suspend fun listen(tag: String) = withContext(Dispatchers.IO) {
-        val socket = beaconSocket() ?: return@withContext
+    private suspend fun listen(owner: CoroutineScope, tag: String) = withContext(Dispatchers.IO) {
+        val socket = beaconSocket(owner) ?: return@withContext
         val buffer = ByteArray(2048)
         while (currentCoroutineContext().isActive) {
             val packet = DatagramPacket(buffer, buffer.size)
@@ -181,16 +221,19 @@ class LanPeer @Inject constructor(
                 port = json.optInt("port"),
             )
             if (peer.address.isBlank() || peer.port <= 0) continue
-            _peers.value = (_peers.value.filter { it.id != peer.id } + peer)
-                .sortedBy { it.name }
+            lastSeen[peer.id] = SystemClock.elapsedRealtime()
+            _peers.update { list -> (list.filter { it.id != peer.id } + peer).sortedBy { it.name } }
         }
     }
 
-    private fun beaconSocket(): DatagramSocket? {
+    /** Duyuru ve dinleme aynı anda istiyor; kilitsizken iki soket açılıp biri açık kalıyordu. */
+    @Synchronized
+    private fun beaconSocket(owner: CoroutineScope): DatagramSocket? {
+        if (scope !== owner) return null
         beacon?.let { return it }
         // Yayın paketlerini alabilmek için kilit gerekiyor; bazı telefonlar
         // ekran kapalıyken bunları sessizce düşürüyor.
-        runCatching {
+        if (multicastLock == null) runCatching {
             val wifi = context.applicationContext
                 .getSystemService(Context.WIFI_SERVICE) as? WifiManager
             multicastLock = wifi?.createMulticastLock("merkez-senkron")?.apply {
@@ -317,11 +360,13 @@ class LanPeer @Inject constructor(
 
     // --- İstemci ---
 
-    suspend fun folders(peer: Peer): List<String> =
-        get(peer, "/folders")?.optJSONArray("folders").toList()
+    /** Karşı telefon cevap vermezse null; boş liste "dosyası yok" demek. */
+    suspend fun folders(peer: Peer): List<String>? =
+        get(peer, "/folders")?.optJSONArray("folders")?.toList()
 
-    suspend fun files(peer: Peer, folder: String): List<String> =
-        get(peer, "/files?folder=${encode(folder)}")?.optJSONArray("files").toList()
+    /** Karşı telefon cevap vermezse null. */
+    suspend fun files(peer: Peer, folder: String): List<String>? =
+        get(peer, "/files?folder=${encode(folder)}")?.optJSONArray("files")?.toList()
 
     suspend fun file(peer: Peer, folder: String, name: String): ByteArray? {
         val data = get(peer, "/file?folder=${encode(folder)}&name=${encode(name)}")
@@ -348,7 +393,8 @@ class LanPeer @Inject constructor(
     private suspend fun request(peer: Peer, path: String, body: String?): JSONObject? =
         withContext(Dispatchers.IO) {
             val token = tag() ?: return@withContext null
-            runCatching {
+            activeRequests.incrementAndGet()
+            val answer = runCatching {
                 val connection = URL(peer.base + path).openConnection() as HttpURLConnection
                 connection.connectTimeout = TIMEOUT
                 connection.readTimeout = TIMEOUT
@@ -361,6 +407,10 @@ class LanPeer @Inject constructor(
                 }
                 connection.inputStream.use { JSONObject(it.readBytes().decodeToString()) }
             }.getOrNull()
+            // Cevap veren telefon, duyurusu duyulmasa da burada.
+            if (answer != null) lastSeen[peer.id] = SystemClock.elapsedRealtime()
+            activeRequests.decrementAndGet()
+            answer
         }
 
     /**
@@ -375,8 +425,7 @@ class LanPeer @Inject constructor(
         return Base64.encodeToString(digest, Base64.NO_WRAP)
     }
 
-    private fun JSONArray?.toList(): List<String> {
-        if (this == null) return emptyList()
+    private fun JSONArray.toList(): List<String> {
         return (0 until length()).mapNotNull { optString(it).takeIf { name -> name.isNotBlank() } }
     }
 
@@ -390,6 +439,9 @@ class LanPeer @Inject constructor(
         const val DISCOVERY_PORT = 47291
         const val BROADCAST = "255.255.255.255"
         const val ANNOUNCE_INTERVAL = 1500L
+
+        /** Altı duyuru: birkaçı kaybolunca telefon listede yanıp sönmesin. */
+        const val PEER_TIMEOUT = 9000L
         const val AUTH_HEADER = "x-merkez-etiket"
         const val TIMEOUT = 8000
     }

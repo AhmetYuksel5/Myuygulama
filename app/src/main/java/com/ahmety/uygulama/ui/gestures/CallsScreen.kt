@@ -3,12 +3,12 @@ package com.ahmety.uygulama.ui.gestures
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -21,16 +21,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.designsystem.CappedFontScale
+import com.ahmety.uygulama.core.designsystem.LocalDesignStyle
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTokens
 import com.ahmety.uygulama.core.designsystem.R as DsR
 import androidx.compose.runtime.Composable
@@ -46,6 +49,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -54,6 +58,7 @@ import com.ahmety.uygulama.feature.gestures.AfterCall
 import com.ahmety.uygulama.feature.gestures.CallButtons
 import com.ahmety.uygulama.feature.gestures.InCallBar
 import com.ahmety.uygulama.feature.gestures.NotificationFilterStore
+import com.ahmety.uygulama.ui.permissions.findActivity
 
 /**
  * Aramayla ilgili her şey tek sayfada: görüşme sonu kartı, gelen aramada
@@ -90,21 +95,39 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
         canSilence = CallButtons.canSilence(context)
     }
 
+    // Sistemin artık sormadığı (kalıcı reddedilen) izinler; bunlarda pencere
+    // hiç çıkmıyor, düğme ölü kalmasın diye uygulama bilgisi sayfası açılıyor.
+    var blocked by remember { mutableStateOf(emptySet<String>()) }
+
     // Telefon izni iki özelliğin ortak izni; hangisinden verilirse verilsin
     // iki bölüm birlikte tazelenir.
-    val askPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+    val askPerms = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val activity = context.findActivity()
+        blocked = blocked + result.filter { (permission, ok) ->
+            !ok && activity?.shouldShowRequestPermissionRationale(permission) == false
+        }.keys
         refresh()
     }
-    fun requestAfterCallPerms() =
-        askPerms.launch(
-            arrayOf(
-                Manifest.permission.READ_PHONE_STATE,
-                Manifest.permission.READ_CALL_LOG,
-                Manifest.permission.CALL_PHONE,
-            ),
-        )
-    fun requestRingPerms() =
-        askPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.ANSWER_PHONE_CALLS))
+    fun missing(permissions: List<String>) = permissions.filterNot(::granted)
+    fun mustOpenSettings(permissions: List<String>) = missing(permissions).any { it in blocked }
+    fun fixLabel(permissions: List<String>) = if (mustOpenSettings(permissions)) "Ayarları aç" else "İzin ver"
+    fun fix(permissions: List<String>) {
+        if (mustOpenSettings(permissions)) {
+            runCatching {
+                context.startActivity(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", context.packageName, null),
+                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+        } else {
+            askPerms.launch(permissions.toTypedArray())
+        }
+    }
+    // Anahtar açılınca yalnız sistem penceresi denenir; Ayarlar'a kendiliğinden gidilmez.
+    fun requestAfterCallPerms() = askPerms.launch(AFTER_CALL_PERMS.toTypedArray())
+    fun requestRingPerms() = askPerms.launch(RING_PERMS.toTypedArray())
 
     // Bildirim erişimi sistem ayarlarından açılıp dönülünce satır tazelensin.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -116,7 +139,12 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val edge by rememberEdgeServiceState()
+
     MerkezScreen(title = "Arama kartı", onBack = onBack) {
+        if (edge != EdgeServiceState.WORKING) {
+            settingsGroup(key = "hizmet") { EdgeServiceLine(edge) }
+        }
         settingsGroup(key = "after", title = "Görüşme sonu") {
             SettingsSwitchRow(
                 title = "Görüşme sonu mesaj kartı",
@@ -135,7 +163,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
             AfterCallPreview(enabled = afterCall)
             // Süre ve yer tek satırda küçük seçicilerle (kullanıcı 2026-12-19: "kartın yeri
             // çok yer kaplıyor"); geniş segment düğmeleri sayfanın yarısını tutuyordu.
-            InlineChoiceRow(
+            SettingsSegmentedRow(
                 title = "Süre",
                 options = AfterCall.DURATIONS,
                 selected = afterSeconds,
@@ -145,8 +173,9 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 },
                 label = { if (it == 0) "Kapatma" else "$it sn" },
                 enabled = afterCall,
+                dependent = true,
             )
-            InlineChoiceRow(
+            SettingsSegmentedRow(
                 title = "Kartın yeri",
                 options = listOf(false, true),
                 selected = afterBottom,
@@ -156,13 +185,14 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 },
                 label = { if (it) "Altta" else "Üstte" },
                 enabled = afterCall,
+                dependent = true,
             )
             if (afterCall && !hasPerms) {
                 StatusLine(
                     text = "Telefon ve arama kaydı izni yok",
                     tone = StatusTone.Warning,
-                    actionLabel = "İzin ver",
-                    onAction = { requestAfterCallPerms() },
+                    actionLabel = fixLabel(AFTER_CALL_PERMS),
+                    onAction = { fix(AFTER_CALL_PERMS) },
                 )
             }
         }
@@ -174,17 +204,26 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 onCheckedChange = {
                     inCallBar = it
                     InCallBar.setEnabled(context, it)
+                    if (it && !(phoneState && answerCalls)) requestRingPerms()
                 },
             )
             InCallBarPreview(enabled = inCallBar)
             // Kapatma izinsiz de çalışıyor (arama ekranındaki düğmeye basılıyor) ama
             // izinle başka uygulamadayken de anında kapanıyor.
-            if (inCallBar && !answerCalls) {
+            // Görüşmenin başladığı telefon izniyle öğreniliyor; o yokken buton hiç çıkmıyor.
+            if (inCallBar && !phoneState) {
+                StatusLine(
+                    text = "Telefon izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = fixLabel(RING_PERMS),
+                    onAction = { fix(RING_PERMS) },
+                )
+            } else if (inCallBar && !answerCalls) {
                 StatusLine(
                     text = "Aramaları yanıtlama izni yok",
                     tone = StatusTone.Warning,
-                    actionLabel = "İzin ver",
-                    onAction = { askPerms.launch(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)) },
+                    actionLabel = fixLabel(ANSWER_PERM),
+                    onAction = { fix(ANSWER_PERM) },
                 )
             }
         }
@@ -208,7 +247,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
             // Düğmelerin ekranda nasıl göründüğü (kullanıcı 2026-12-18: "görsel olarak göster").
             CallButtonsPreview(enabled = callButtons, look = backdrop)
             // Düğmelerin arkası (kullanıcı 2026-12-22: "birkaç seçenek sun, menüden seçeyim").
-            InlineChoiceRow(
+            SettingsSegmentedRow(
                 title = "Zemin",
                 options = CallButtons.Backdrop.entries.toList(),
                 selected = backdrop,
@@ -218,6 +257,7 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 },
                 label = { it.label },
                 enabled = callButtons,
+                dependent = true,
             )
             // Verilmiş izin burada yazmıyor; hepsi İzinler sayfasında toplu (kullanıcı 2026-12-18).
             // Yalnız eksik olan, açma düğmesiyle görünüyor.
@@ -225,16 +265,16 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
                 StatusLine(
                     text = "Telefon izni yok",
                     tone = StatusTone.Warning,
-                    actionLabel = "İzin ver",
-                    onAction = { askPerms.launch(arrayOf(Manifest.permission.READ_PHONE_STATE)) },
+                    actionLabel = fixLabel(PHONE_PERM),
+                    onAction = { fix(PHONE_PERM) },
                 )
             }
             if (callButtons && !answerCalls) {
                 StatusLine(
                     text = "Aramaları yanıtlama izni yok",
                     tone = StatusTone.Warning,
-                    actionLabel = "İzin ver",
-                    onAction = { askPerms.launch(arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)) },
+                    actionLabel = fixLabel(ANSWER_PERM),
+                    onAction = { fix(ANSWER_PERM) },
                 )
             }
             if (callButtons && !canSilence) {
@@ -269,6 +309,11 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
     }
 }
 
+private val PHONE_PERM = listOf(Manifest.permission.READ_PHONE_STATE)
+private val ANSWER_PERM = listOf(Manifest.permission.ANSWER_PHONE_CALLS)
+private val RING_PERMS = PHONE_PERM + ANSWER_PERM
+private val AFTER_CALL_PERMS = PHONE_PERM + listOf(Manifest.permission.READ_CALL_LOG, Manifest.permission.CALL_PHONE)
+
 // Üç bölümün önizlemesi aynı ölçüde (kullanıcı 2026-12-19: "tasarımlar birbirinden bağımsız
 // gözüküyor"): aynı yükseklik, aynı köşe, aynı yazı; yalnız renkler gerçek düğmelerinki.
 private val PreviewHeight = 40.dp
@@ -280,9 +325,9 @@ private fun PreviewFrame(enabled: Boolean, content: @Composable () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm)
             .alpha(if (enabled) 1f else 0.45f),
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
 }
@@ -290,14 +335,15 @@ private fun PreviewFrame(enabled: Boolean, content: @Composable () -> Unit) {
 @Composable
 private fun PreviewPill(label: String?, fill: Color, content: Color, icon: Int, width: androidx.compose.ui.unit.Dp) {
     Row(
-        modifier = Modifier.width(width).height(PreviewHeight).clip(PreviewShape).background(fill),
+        // Gerçek kartta düğmeler temanın düğme köşesini alıyor.
+        modifier = Modifier.width(width).height(PreviewHeight).clip(LocalDesignStyle.current.buttonShape).background(fill),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = content, modifier = Modifier.size(18.dp))
         if (label != null) {
             Spacer(Modifier.width(6.dp))
-            Text(label, color = content, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            CappedFontScale { Text(label, color = content, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
         }
     }
 }
@@ -305,8 +351,8 @@ private fun PreviewPill(label: String?, fill: Color, content: Color, icon: Int, 
 /** Görüşme sonu kartının düğmeleri: WhatsApp, SMS, Ara. */
 @Composable
 private fun AfterCallPreview(enabled: Boolean) {
-    val neutral = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest
-    val onNeutral = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+    val neutral = MaterialTheme.colorScheme.surfaceContainerHighest
+    val onNeutral = MaterialTheme.colorScheme.onSurface
     PreviewFrame(enabled) {
         PreviewPill("WhatsApp", Color(MerkezTokens.Fixed.WHATSAPP), Color.White, DsR.drawable.mz_ic_chat, 112.dp)
         PreviewPill("SMS", neutral, onNeutral, DsR.drawable.mz_ic_sms, 84.dp)
@@ -334,13 +380,15 @@ private fun InCallBarPreview(enabled: Boolean) {
 private fun CallButtonsPreview(enabled: Boolean, look: CallButtons.Backdrop) {
     val (fill, line) = CallButtons.backdropColors(look)
     PreviewFrame(enabled) {
-        // Zemin seçiliyse arkasında aynı renkte hap; sisli zemin açık sayfada da görünsün diye
-        // önizlemenin arkası koyu bir şerit.
+        // Arkası ekranın bir parçası gibi. Kendisi de koyu bir hapken "Yok" seçiliyken bile
+        // düğmelerin koyu bir zemini varmış gibi görünüyordu.
         Box(
             Modifier
-                .clip(RoundedCornerShape(32.dp))
-                .background(Color(0xFF3C4043))
-                .padding(8.dp),
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.medium)
+                .background(Brush.linearGradient(listOf(Color(0xFF52606D), Color(0xFF8C979F))))
+                .padding(MerkezSpacing.sm),
+            contentAlignment = Alignment.Center,
         ) {
             Row(
                 Modifier
@@ -373,57 +421,5 @@ private fun PreviewCircle(fill: Color, icon: Int) {
         contentAlignment = Alignment.Center,
     ) {
         Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-    }
-}
-
-/**
- * Başlık solda, küçük hap biçimli seçici sağda; tek satır. Geniş segment düğmesi
- * iki seçenek için bütün satırı kaplıyordu.
- */
-@Composable
-private fun <T> InlineChoiceRow(
-    title: String,
-    options: List<T>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    label: (T) -> String,
-    enabled: Boolean,
-) {
-    val colors = androidx.compose.material3.MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 32.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)
-            .alpha(if (enabled) 1f else 0.45f),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(title, style = androidx.compose.material3.MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Row(
-            Modifier
-                .height(36.dp)
-                .clip(RoundedCornerShape(18.dp))
-                .background(colors.surfaceContainerHighest)
-                .padding(3.dp),
-        ) {
-            options.forEach { option ->
-                val on = option == selected
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(15.dp))
-                        .background(if (on) colors.primary else Color.Transparent)
-                        .clickable(enabled = enabled) { onSelect(option) }
-                        .padding(horizontal = 12.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        label(option),
-                        fontSize = 14.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (on) colors.onPrimary else colors.onSurfaceVariant,
-                    )
-                }
-            }
-        }
     }
 }

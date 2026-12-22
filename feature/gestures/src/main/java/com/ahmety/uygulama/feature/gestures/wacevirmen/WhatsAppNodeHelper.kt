@@ -12,6 +12,9 @@ object WhatsAppNodeHelper {
     private val SELECTION_COUNT_REGEX = Regex("^\\d{1,3}$")
     private val WHATSAPP_COPY_PREFIX_REGEX = Regex("^\\[\\d{1,2}[./-]\\d{1,2}(?:[./-]\\d{2,4})?\\s+\\d{1,2}:\\d{2}(?:\\s?(?:AM|PM|ÖÖ|ÖS))?]\\s+[^:\\n]{1,60}:\\s*", RegexOption.IGNORE_CASE)
 
+    /** Boş kutunun gri yazısı; bazı sürümler onu yazılmış metin gibi bildiriyor. */
+    private val INPUT_HINTS = setOf("mesaj", "message")
+
     data class TappedMessage(
         val text: String,
         val bounds: Rect,
@@ -349,33 +352,6 @@ object WhatsAppNodeHelper {
         return cleaned.joinToString("\n").trim()
     }
 
-    fun groupFloodAroundIndex(
-        turns: List<Pair<Boolean, String>>,
-        targetIndex: Int,
-        fallback: String = ""
-    ): String {
-        if (targetIndex !in turns.indices) return fallback
-        val (senderMe, targetText) = turns[targetIndex]
-        if (senderMe) return targetText
-
-        val group = ArrayDeque<String>()
-        group.add(targetText)
-
-        var i = targetIndex - 1
-        while (i >= 0 && !turns[i].first && group.size < 8) {
-            group.addFirst(turns[i].second)
-            i--
-        }
-
-        var j = targetIndex + 1
-        while (j < turns.size && !turns[j].first && group.size < 8) {
-            group.addLast(turns[j].second)
-            j++
-        }
-
-        return group.joinToString("\n")
-    }
-
     fun scrapeVisibleChatContext(
         root: AccessibilityNodeInfo?,
         screenHeight: Int,
@@ -384,7 +360,8 @@ object WhatsAppNodeHelper {
     ): List<ChatTurn> {
         if (root == null) return emptyList()
         val (minTop, maxBottom) = getMessageAreaBounds(root, screenHeight, screenWidth)
-        val items = mutableListOf<Pair<Int, ChatTurn>>()
+        class Item(val node: AccessibilityNodeInfo, val rect: Rect, val text: String)
+        val items = mutableListOf<Item>()
 
         collectNodes(root, 1200) { node ->
             if (node.className?.toString()?.contains("TextView") == true && !isNonMessageViewId(node.viewIdResourceName)) {
@@ -393,16 +370,18 @@ object WhatsAppNodeHelper {
                     val rect = Rect()
                     node.getBoundsInScreen(rect)
                     if (rect.bottom >= minTop && rect.top <= maxBottom && rect.height() > 6) {
-                        val isMe = isOutgoingNode(node, rect, screenWidth, screenHeight)
-                        items.add(rect.top to ChatTurn(senderMe = isMe, text = cleaned.take(500)))
+                        items.add(Item(node, rect, cleaned.take(500)))
                     }
                 }
             }
         }
 
+        // Kimin yazdığını bulmak düğüm başına birkaç sistem çağrısı; yalnız kullanılacak son
+        // mesajlar için soruluyor. İki katı alınıyor: tekrarlar çıkınca yine yetsin.
         return items
-            .sortedBy { it.first }
-            .map { it.second }
+            .sortedBy { it.rect.top }
+            .takeLast(limit * 2)
+            .map { ChatTurn(senderMe = isOutgoingNode(it.node, it.rect, screenWidth, screenHeight), text = it.text) }
             .distinct()
             .takeLast(limit)
     }
@@ -410,13 +389,18 @@ object WhatsAppNodeHelper {
     fun insertReplyIntoWhatsAppInput(
         root: AccessibilityNodeInfo?,
         replyText: String,
+        lastInserted: String,
         screenHeight: Int,
         screenWidth: Int
     ): Boolean {
         val inputNode = findComposeInput(root, screenHeight, screenWidth) ?: return false
+        val current = inputNode.text?.toString().orEmpty()
+        val hint = inputNode.isShowingHintText || current == inputNode.hintText?.toString() ||
+            current.trim().lowercase() in INPUT_HINTS
+        val text = ReplyBox.merge(if (hint) "" else current, lastInserted, replyText)
         inputNode.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, replyText)
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
         }
         return inputNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
     }
@@ -482,5 +466,20 @@ object WhatsAppNodeHelper {
                 cur.getChild(i)?.let { queue.add(it) }
             }
         }
+    }
+}
+
+/** Taslağın mesaj kutusuna nasıl yerleşeceği; Android'siz sınanıyor. */
+internal object ReplyBox {
+    /**
+     * [current] kutudaki metin, [last] bizim daha önce yazdığımız taslak. Kullanıcının kendi
+     * yazdığı yarım mesaj silinmiyor, taslak altına ekleniyor; eski taslağın yerine yenisi geçiyor.
+     */
+    fun merge(current: String, last: String, reply: String): String = when {
+        current.isBlank() -> reply
+        last.isNotBlank() && last in current -> current.replaceFirst(last, reply)
+        // Elle biraz değiştirilmiş eski taslak: iki cevap üst üste yazılmasın.
+        last.isNotBlank() && current.commonPrefixWith(last).length * 2 > last.length -> reply
+        else -> current.trimEnd() + "\n" + reply
     }
 }

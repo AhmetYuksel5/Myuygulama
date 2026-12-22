@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.dp
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
@@ -97,7 +98,8 @@ fun MerkezCelebration(
                 reach * 0.9f * t * t
             drawCircle(
                 color = accent,
-                radius = particle.size * (1f - t),
+                // dp: ham piksel yoğun ekranda toz gibi kalıyordu.
+                radius = (particle.size * 0.6f).dp.toPx() * (1f - t),
                 center = Offset(x, y),
                 alpha = (1f - t * t).coerceIn(0f, 1f),
             )

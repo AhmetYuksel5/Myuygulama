@@ -19,7 +19,12 @@ import javax.inject.Singleton
 interface SyncTransport {
     suspend fun isReady(): Boolean
 
-    /** `sync/` altındaki cihaz klasörlerinin adları. */
+    /**
+     * `sync/` altındaki cihaz klasörlerinin adları.
+     *
+     * Liste alınamazsa IOException: boş liste "yeni bir şey yok" demek ve
+     * bağlantı yokken de eşitlendi görünüyordu. [fileNames] de öyle.
+     */
     suspend fun deviceFolders(): List<String>
 
     /** Bir cihaz klasöründeki dosya adları. */
@@ -35,8 +40,10 @@ interface SyncTransport {
      * Paylaşılan klasörde yapacak bir şey yok — dosyalar zaten ortak yere
      * yazıldı. Ağ üzerinden konuşan taşıyıcı burada kendi dosyalarını
      * karşı tarafa gönderiyor.
+     *
+     * @return dosyalar karşı tarafın alabileceği yerdeyse true
      */
-    suspend fun publish() = Unit
+    suspend fun publish(): Boolean = true
 }
 
 /**
@@ -110,14 +117,22 @@ class DocumentTreeTransport @Inject constructor(
         val deviceDir = syncDir.findFile(deviceFolder)
             ?: syncDir.createDirectory(deviceFolder)
             ?: return@withContext false
-        // Aynı adlı dosya varsa üzerine yazmıyoruz: dosyalar değişmez kabul edilir.
-        if (deviceDir.findFile(fileName) != null) return@withContext true
+        // Aynı adlı dosya varsa üzerine yazmıyoruz: dosyalar değişmez kabul
+        // edilir. Boyu tutmayan ise yarıda kalmış bir yazma; tamam sayılırsa
+        // içindeki değişiklikler karşıya hiç ulaşmıyor.
+        deviceDir.findFile(fileName)?.let { existing ->
+            if (existing.length() == bytes.size.toLong()) return@withContext true
+            if (!existing.delete()) return@withContext false
+        }
 
         val file = deviceDir.createFile(MIME_TYPE, fileName) ?: return@withContext false
-        runCatching {
-            context.contentResolver.openOutputStream(file.uri)?.use { it.write(bytes) }
+        val written = runCatching {
+            val output = context.contentResolver.openOutputStream(file.uri) ?: return@runCatching false
+            output.use { it.write(bytes) }
             true
         }.getOrDefault(false)
+        if (!written) runCatching { file.delete() }
+        written
     }
 
     private fun root(): DocumentFile? =

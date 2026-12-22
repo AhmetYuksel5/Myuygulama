@@ -4,9 +4,11 @@ import android.content.Context
 import android.util.Base64
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -95,29 +97,32 @@ class GitHubTransport @Inject constructor(
                 .put("message", "senkron: $deviceFolder/$fileName")
                 .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
                 .toString()
-            val response = send(
-                "PUT",
-                contents("$ROOT/$deviceFolder/$fileName"),
-                body,
-                raw = false,
-            ) ?: return@withContext false
-
-            when (response.first) {
-                in 200..299 -> true
-                // Dosya zaten var. Dosyalar değişmez olduğu için bu bir
-                // hata değil, "yazılacak bir şey kalmamış" demek.
-                409, 422 -> true
-                else -> false
+            val url = contents("$ROOT/$deviceFolder/$fileName")
+            repeat(WRITE_ATTEMPTS) { attempt ->
+                val response = send("PUT", url, body, raw = false) ?: return@withContext false
+                when (response.first) {
+                    in 200..299 -> return@withContext true
+                    // Dosya zaten var demek olabilir; dosyalar değişmez
+                    // olduğu için o durumda yazılacak bir şey kalmamış.
+                    // Başka bir ret de 422 olduğundan dosyaya bakılıyor.
+                    422 -> return@withContext send("GET", url, null, raw = true)?.first == 200
+                    // Öteki telefon aynı anda yazdı ve bu yazma yapılmadı:
+                    // biraz bekleyip yeniden deneniyor.
+                    409 -> if (attempt < WRITE_ATTEMPTS - 1) delay(CONFLICT_WAIT * (attempt + 1))
+                    else -> return@withContext false
+                }
             }
+            false
         }
     }
 
     private suspend fun list(path: String, directories: Boolean): List<String> =
         withContext(Dispatchers.IO) {
             val response = send("GET", contents(path), null, raw = false)
-                ?: return@withContext emptyList()
+                ?: throw IOException("GitHub'a ulaşılamadı")
             // Klasör henüz yoksa 404 dönüyor; ilk senkrondan önce olağan.
-            if (response.first != 200) return@withContext emptyList()
+            if (response.first == 404) return@withContext emptyList()
+            if (response.first != 200) throw IOException("GitHub ${response.first}")
 
             val wanted = if (directories) "dir" else "file"
             runCatching {
@@ -175,6 +180,8 @@ class GitHubTransport @Inject constructor(
         const val API_VERSION = "2022-11-28"
         const val ROOT = "sync"
         const val TIMEOUT = 20000
+        const val WRITE_ATTEMPTS = 3
+        const val CONFLICT_WAIT = 700L
         const val PREFS_NAME = "merkez_senkron_github"
         const val KEY_REPO = "repo"
         const val KEY_TOKEN = "token"

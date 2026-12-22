@@ -395,7 +395,7 @@ fun MerkezApp(
                     composable(Route.SHORTCUTS_ADD) { ShortcutsScreen(onBack = back, startAdding = true) }
                     composable(Route.APP_SWITCH) { AppSwitchScreen(onBack = back) }
                     composable(Route.RECENTS) { AppSwitchScreen(onBack = back, recentsOnly = true) }
-                    composable(Route.WA_CEVIRMEN) { com.ahmety.uygulama.ui.gestures.WaCevirmenScreen(onBack = back) }
+                    composable(Route.WA_CEVIRMEN) { com.ahmety.uygulama.ui.gestures.WaCevirmenScreen(onBack = back, onOpenKeys = { navController.navigate(Route.AI_KEYS) }) }
                     composable(Route.VOICE) {
                         VoiceTypingScreen(
                             onBack = back,
@@ -428,7 +428,9 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(
     label: String,
 ) {
     val colors = androidx.compose.material3.MaterialTheme.colorScheme
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+    // Temanın düğme köşesi; hap kullanan temalarda yumuşak kare.
+    val themed = com.ahmety.uygulama.core.designsystem.LocalDesignStyle.current.buttonShape
+    val shape = if (themed == androidx.compose.foundation.shape.CircleShape) androidx.compose.foundation.shape.RoundedCornerShape(18.dp) else themed
     val fill by androidx.compose.animation.animateColorAsState(
         // "Makale kaydet" düğmesiyle aynı renk; ikincil renk bazı temalarda mat gri kalıyordu.
         if (selected) colors.primaryContainer else androidx.compose.ui.graphics.Color.Transparent,
@@ -472,14 +474,16 @@ private fun androidx.compose.foundation.layout.RowScope.TabItem(
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides tint) {
                 icon()
             }
-            Text(
-                label,
-                maxLines = 1,
-                color = tint,
-                style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
-                fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
-                modifier = Modifier.padding(top = 4.dp),
-            )
+            com.ahmety.uygulama.core.designsystem.CappedFontScale {
+                Text(
+                    label,
+                    maxLines = 1,
+                    color = tint,
+                    style = androidx.compose.material3.MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
         }
     }
 }

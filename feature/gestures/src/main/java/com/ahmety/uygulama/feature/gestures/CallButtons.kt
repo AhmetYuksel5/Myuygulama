@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.StatusBarNotification
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
@@ -50,6 +51,7 @@ object CallButtons {
     private const val KEY_ON = "acik"
     private const val KEY_BACKDROP = "zemin"
     private const val KEY_LAST_SEEN = "son_arama_bildirimi"
+    private const val KEY_SAVED_RINGER = "onceki_zil_kipi"
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: LinearLayout? = null
@@ -61,8 +63,28 @@ object CallButtons {
     private var declineIntent: PendingIntent? = null
     private var callPackage: String = ""
 
+    /** [answerIntent] ve arkadaşlarının geldiği bildirim; o kalkınca hepsi siliniyor. */
+    private var callKey: String? = null
+
     /** Bildirimin başlığı (arayanın adı ya da numarası); düğmelerin üstünde gösteriliyor. */
     private var callerLabel: String? = null
+    private var callerView: android.widget.TextView? = null
+
+    /** Telefonun son durumu ve çalan aramanın süren bir görüşmenin üstüne gelip gelmediği. */
+    private var lastState: String? = null
+    private var overCall = false
+
+    /**
+     * Düğmelerden birine basılan an. Çalan aramanın bildirimi tazelenince düğmeler geri
+     * gelmesin diye; arama bitince sıfırlanıyor, haber kaçarsa bir dakika sonra geçersiz.
+     */
+    private var handledAt = 0L
+
+    // Adlı işler: arama bitince ya da düğmeler kapanınca iptal edilebilsin. Önceki aramanın
+    // bir dakikalık süresi, arkasından gelen aramanın düğmelerini erken kapatıyordu.
+    private val ringRunnable = Runnable { if (root == null) show(KEY_RINGING) }
+    private val timeoutRunnable = Runnable { hide() }
+    private val watchRunnable = Runnable { watchFullScreen() }
 
     /**
      * Üç düğmenin arkasındaki zemin (kullanıcı 2026-12-22: "saf butonlar ortada tuhaf
@@ -96,7 +118,10 @@ object CallButtons {
 
     fun setEnabled(context: Context, on: Boolean) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(KEY_ON, on).apply()
-        if (!on) handler.post { hide() }
+        if (!on) {
+            handler.removeCallbacks(ringRunnable)
+            handler.post { hide() }
+        }
     }
 
     /** Android'in cevapla / bitir komutu için izin var mı. */
@@ -109,6 +134,7 @@ object CallButtons {
 
     /** Bildirim dinleyicisinden: yeni ya da güncellenen bildirim. */
     internal fun onPosted(context: Context, sbn: StatusBarNotification) {
+        recoverRinger(context)
         val n = sbn.notification ?: return
         val callLike = n.category == Notification.CATEGORY_CALL || CALL_PACKAGES.any { sbn.packageName.contains(it) }
         if (!callLike) return
@@ -117,33 +143,88 @@ object CallButtons {
         val decline = pendingIntent(n, "android.declineIntent", DECLINE_WORDS)
         if (answer == null || decline == null) {
             // Cevaplama düğmesi yoksa arama gelen arama değil (açılmış ya da giden).
-            if (sbn.key == shownKey) handler.post { hide() }
+            callOver(sbn.key)
             return
         }
+        // Başka bir arama: öncekinde düğmeye basılmış olması bunu ilgilendirmiyor. Telefonun
+        // bildirimi "çalıyor" haberinden sonra gelebiliyor, o aynı arama.
+        val samePhoneCall = lastState == TelephonyManager.EXTRA_STATE_RINGING && isPhoneApp(sbn.packageName)
+        if (sbn.key == silencedKey) {
+            // Sessize alınan arama hâlâ çalıyor (bildirimi kaldırılıp yeniden geldi): zil şimdi açılmasın.
+            handler.removeCallbacks(restoreCheck)
+            handler.postDelayed(restoreCheck, TIMEOUT_MS)
+        } else if (sbn.key != callKey && !samePhoneCall) {
+            handledAt = 0L
+        }
+        callKey = sbn.key
         answerIntent = answer
         declineIntent = decline
         callPackage = sbn.packageName
         callerLabel = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim()
-        if (isEnabled(context)) handler.post { show(sbn.key) }
+        if (!isEnabled(context)) return
+        handler.post {
+            // Aynı arama tazelendi (ad, fotoğraf): düğmeler yeniden kurulursa başlamış dokunuş kayboluyor.
+            if (root != null && shownKey == sbn.key) {
+                callerLabel?.takeIf { it.isNotBlank() }?.let { callerView?.text = it }
+            } else {
+                show(sbn.key)
+            }
+        }
     }
 
-    internal fun onRemoved(sbn: StatusBarNotification) {
-        if (sbn.key == shownKey) handler.post { hide() }
+    internal fun onRemoved(sbn: StatusBarNotification) = callOver(sbn.key)
+
+    /** [key] bildirimindeki arama artık çalmıyor. */
+    private fun callOver(key: String) {
+        if (key == shownKey) handler.post { hide() }
+        if (key == callKey) {
+            // Önce düğmeler kapanıyor: o an basılıyorsa bildirimin düğmesi hâlâ elde olsun.
+            handler.post {
+                if (key == callKey) clearCall()
+                if (key != silencedKey) handledAt = 0L
+            }
+        }
+        if (key == silencedKey) {
+            handler.removeCallbacks(restoreCheck)
+            handler.postDelayed(restoreCheck, 3_000L)
+        }
+    }
+
+    /** Biten aramanın bilgisi silinir; yoksa sonraki aramada onun adı ve düğmeleri kullanılıyordu. */
+    private fun clearCall() {
+        callKey = null
+        answerIntent = null
+        declineIntent = null
+        callPackage = ""
+        callerLabel = null
     }
 
     /** Telefon durumu (AfterCallReceiver'dan): çalınca düğmeler, açılınca ya da bitince kapanıyor. */
     internal fun onPhoneState(context: Context, state: String) {
+        recoverRinger(context)
+        val previous = lastState
+        lastState = state
         when (state) {
-            TelephonyManager.EXTRA_STATE_RINGING -> if (isEnabled(context)) {
-                // Bildirim biraz sonra gelebiliyor; gelirse onun düğmeleri de kullanılıyor.
-                handler.postDelayed({ if (root == null) show(KEY_RINGING) }, 600L)
+            TelephonyManager.EXTRA_STATE_RINGING -> {
+                if (previous != state) {
+                    overCall = previous == TelephonyManager.EXTRA_STATE_OFFHOOK
+                    handledAt = 0L
+                }
+                if (isEnabled(context)) {
+                    // Bildirim biraz sonra gelebiliyor; gelirse onun düğmeleri de kullanılıyor.
+                    handler.removeCallbacks(ringRunnable)
+                    handler.postDelayed(ringRunnable, 600L)
+                }
             }
-            else -> handler.post {
-                hide()
-                restoreRinger(context)
-                answerIntent = null
-                declineIntent = null
-                callerLabel = null
+            else -> {
+                handler.removeCallbacks(ringRunnable)
+                handler.post {
+                    hide()
+                    restoreRinger(context)
+                    clearCall()
+                    overCall = false
+                    handledAt = 0L
+                }
             }
         }
     }
@@ -172,6 +253,8 @@ object CallButtons {
         // bizimkiler de çıkarsa ekranda iki takım Cevapla/Reddet oluyordu.
         // Kilitliyken gelen arama her zaman tam ekran açılır.
         if (phoneLocked(service) || fullScreenCall(service)) return
+        // Bu aramada zaten bir düğmeye basıldı (ör. sessize alındı).
+        if (handledAt != 0L && SystemClock.elapsedRealtime() - handledAt < TIMEOUT_MS) return
         hide()
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         val d = service.resources.displayMetrics.density
@@ -197,12 +280,13 @@ object CallButtons {
                     val padV = dp(OverlayStyle.Space.XS.toFloat())
                     setPadding(padH, padV, padH, padV)
                     background = GradientDrawable().apply {
-                        cornerRadius = dp(OverlayStyle.Radius.BUBBLE.toFloat()).toFloat()
+                        cornerRadius = dp(p.bubbleRadius.toFloat()).toFloat()
                         setColor(p.surface)
                         setStroke(maxOf(1, dp(1f)), p.stroke)
                     }
                     elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
                     accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    callerView = this
                 },
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -246,6 +330,7 @@ object CallButtons {
                 elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
                 isClickable = true
                 setOnClickListener {
+                    handledAt = SystemClock.elapsedRealtime()
                     onClick()
                     hide()
                 }
@@ -296,8 +381,8 @@ object CallButtons {
             QuickCursorService.raise()
         }
         // Çalan arama en geç bir dakikada biter; haber kaçarsa düğmeler kalmasın.
-        handler.postDelayed({ if (shownKey == key) hide() }, TIMEOUT_MS)
-        watchFullScreen(key)
+        handler.postDelayed(timeoutRunnable, TIMEOUT_MS)
+        handler.postDelayed(watchRunnable, WATCH_MS)
     }
 
     /**
@@ -305,12 +390,10 @@ object CallButtons {
      * büyüyor (üstten inen şerit → tam ekran, ya da ekran kilitleniyor).
      * O an bizimkiler çekilsin; yoksa iki takım düğme üst üste duruyor.
      */
-    private fun watchFullScreen(key: String) {
-        handler.postDelayed({
-            if (shownKey != key) return@postDelayed
-            val service = QuickCursorService.current() ?: return@postDelayed
-            if (phoneLocked(service) || fullScreenCall(service)) hide() else watchFullScreen(key)
-        }, WATCH_MS)
+    private fun watchFullScreen() {
+        if (root == null) return
+        val service = QuickCursorService.current() ?: return
+        if (phoneLocked(service) || fullScreenCall(service)) hide() else handler.postDelayed(watchRunnable, WATCH_MS)
     }
 
     private fun phoneLocked(context: Context): Boolean =
@@ -326,30 +409,71 @@ object CallButtons {
      * düğmeye basılıyor.
      */
     private fun answer(service: AccessibilityService) {
+        val intent = answerIntent
+        if (isInternetCall(service)) {
+            throughNotification(service, intent, ANSWER_WORDS)
+            return
+        }
         if (canControlCalls(service)) {
             @Suppress("DEPRECATION", "MissingPermission")
             runCatching { service.getSystemService(TelecomManager::class.java)?.acceptRingingCall() }
         } else {
-            answerIntent?.let { sendAllowed(it) }
+            intent?.let { sendAllowed(it) }
         }
         handler.postDelayed({
             if (stillRinging(service)) {
-                if (!clickCallButton(service, ANSWER_WORDS)) answerIntent?.let { sendAllowed(it) }
+                if (!clickCallButton(service, ANSWER_WORDS)) intent?.let { sendAllowed(it) }
             }
         }, 1000L)
     }
 
     private fun decline(service: AccessibilityService) {
+        val intent = declineIntent
+        if (isInternetCall(service)) {
+            throughNotification(service, intent, DECLINE_WORDS)
+            return
+        }
+        // Bir görüşme sürerken telefonun "bitir" komutu çalan aramayı değil o görüşmeyi
+        // kapatıyor: ikinci arayanı reddederken konuşulan müşterinin yüzüne kapanırdı.
+        if (overCall || audioMode(service) == android.media.AudioManager.MODE_IN_CALL) {
+            if (!clickCallButton(service, DECLINE_WORDS, ::isCallWindow) && (intent == null || !sendAllowed(intent))) {
+                OverlayStyle.toast(service, "Arama reddedilemedi")
+            }
+            return
+        }
         if (canControlCalls(service)) {
             @Suppress("DEPRECATION", "MissingPermission")
             runCatching { service.getSystemService(TelecomManager::class.java)?.endCall() }
         } else {
-            declineIntent?.let { sendAllowed(it) }
+            intent?.let { sendAllowed(it) }
         }
         handler.postDelayed({
             if (stillRinging(service)) {
-                if (!clickCallButton(service, DECLINE_WORDS)) declineIntent?.let { sendAllowed(it) }
+                if (!clickCallButton(service, DECLINE_WORDS)) intent?.let { sendAllowed(it) }
             }
+        }, 1000L)
+    }
+
+    /** Çalan, telefon hattından değil WhatsApp gibi bir uygulamadan gelen arama mı. */
+    private fun isInternetCall(context: Context): Boolean =
+        shownKey != KEY_RINGING && callPackage.isNotEmpty() && !isPhoneApp(callPackage) &&
+            // Telefonun arama uygulaması başka bir şey seçilmiş olabilir (Truecaller gibi).
+            runCatching { context.getSystemService(TelecomManager::class.java)?.defaultDialerPackage }.getOrNull() != callPackage
+
+    /**
+     * İnternet araması bildirimin kendi düğmesiyle cevaplanıyor ya da reddediliyor. Telefonun
+     * komutları bu aramaları görmüyor; "bitir" o sırada süren normal görüşmeyi kapatırdı.
+     * Android gönderimi sessizce engelleyebildiği için bir saniye sonra bildirim hâlâ
+     * çalıyor diyorsa ekrandaki düğmeye basılıyor.
+     */
+    private fun throughNotification(service: AccessibilityService, intent: PendingIntent?, words: List<String>) {
+        val key = callKey
+        if (intent == null || !sendAllowed(intent)) {
+            clickCallButton(service, words, ::isCallWindow)
+            return
+        }
+        handler.postDelayed({
+            if (key != null && callKey == key) clickCallButton(service, words, ::isCallWindow)
         }, 1000L)
     }
 
@@ -363,11 +487,48 @@ object CallButtons {
             val ok = runCatching { service.getSystemService(TelecomManager::class.java)?.endCall() == true }.getOrDefault(false)
             if (ok) return true
         }
-        return clickCallButton(service, END_WORDS, callScreenOnly = true)
+        // Başka bir uygulama öndeyse onun düğmelerine basılmasın.
+        return clickCallButton(service, END_WORDS, ::isPhoneApp)
     }
 
-    /** Sessize almadan önceki zil durumu; arama bitince ya da açılınca geri konuyor. */
-    private var savedRingerMode: Int? = null
+    /** Sessize alınan aramanın bildirimi ve sessize alma anı. */
+    private var silencedKey: String? = null
+    private var silencedAt = 0L
+    private var app: Context? = null
+    private var ringerRecovered = false
+
+    /**
+     * Zili geri koyan yedek yol. WhatsApp aramasında telefonun durumu değişmiyor, zili geri
+     * koyacak haber gelmiyordu; telefon sonraki aramalarda da sessiz kalıyordu. Hâlâ
+     * çalıyorsa birkaç saniye sonra yeniden bakılıyor.
+     */
+    private val restoreCheck: Runnable = Runnable { checkRinger() }
+
+    private fun checkRinger() {
+        val context = app ?: return
+        val ringing = lastState == TelephonyManager.EXTRA_STATE_RINGING ||
+            audioMode(context) == android.media.AudioManager.MODE_RINGTONE
+        if (ringing && SystemClock.elapsedRealtime() - silencedAt < SILENCE_MAX_MS) {
+            handler.removeCallbacks(restoreCheck)
+            handler.postDelayed(restoreCheck, 3_000L)
+            return
+        }
+        handledAt = 0L
+        restoreRinger(context)
+    }
+
+    /** Uygulama sessize alınmış arama sırasında kapanıp açıldıysa zil yine geri konuyor. */
+    private fun recoverRinger(context: Context) {
+        if (ringerRecovered) return
+        ringerRecovered = true
+        if (!ringerPrefs(context).contains(KEY_SAVED_RINGER)) return
+        app = context.applicationContext
+        silencedAt = SystemClock.elapsedRealtime()
+        handler.removeCallbacks(restoreCheck)
+        handler.postDelayed(restoreCheck, 3_000L)
+    }
+
+    private fun ringerPrefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /** Sessize almak için gereken izin (Rahatsız Etmeyin erişimi) var mı. */
     fun canSilence(context: Context): Boolean =
@@ -382,6 +543,8 @@ object CallButtons {
     private fun silence(service: AccessibilityService) {
         val audio = service.getSystemService(android.media.AudioManager::class.java) ?: return
         if (!canSilence(service)) {
+            // Sessize alınmadı; ayardan dönünce düğmeler yine çıkabilsin.
+            handledAt = 0L
             OverlayStyle.toast(service, "Sessize almak için Rahatsız Etmeyin erişimi ver")
             runCatching {
                 service.startActivity(
@@ -392,7 +555,16 @@ object CallButtons {
             return
         }
         lastCaller = callerLabel
-        if (savedRingerMode == null) savedRingerMode = audio.ringerMode
+        // Dosyada duruyor: uygulama o sırada yeniden başlarsa eski zil kipi unutulmasın.
+        if (!ringerPrefs(service).contains(KEY_SAVED_RINGER)) {
+            ringerPrefs(service).edit().putInt(KEY_SAVED_RINGER, audio.ringerMode).apply()
+        }
+        app = service.applicationContext
+        ringerRecovered = true
+        silencedKey = callKey ?: shownKey
+        silencedAt = SystemClock.elapsedRealtime()
+        handler.removeCallbacks(restoreCheck)
+        handler.postDelayed(restoreCheck, TIMEOUT_MS)
         runCatching { audio.ringerMode = android.media.AudioManager.RINGER_MODE_SILENT }
         // Bazı telefonlar zil kipine rağmen sesi kısmıyor: akışın kendisi de susturuluyor.
         runCatching { audio.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_MUTE, 0) }
@@ -461,8 +633,11 @@ object CallButtons {
     private const val SILENCE_GRAY = 0xFF5F6368.toInt()
 
     private fun restoreRinger(context: Context) {
-        val mode = savedRingerMode ?: return
-        savedRingerMode = null
+        handler.removeCallbacks(restoreCheck)
+        silencedKey = null
+        val mode = ringerPrefs(context).getInt(KEY_SAVED_RINGER, -1)
+        if (mode < 0) return
+        ringerPrefs(context).edit().remove(KEY_SAVED_RINGER).apply()
         val audio = context.getSystemService(android.media.AudioManager::class.java) ?: return
         runCatching { audio.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_UNMUTE, 0) }
         runCatching { audio.ringerMode = mode }
@@ -484,16 +659,45 @@ object CallButtons {
 
     /** Zil hâlâ çalıyor mu: ses düzeni zil kipindeyse arama yanıtlanmadı. */
     private fun stillRinging(service: AccessibilityService): Boolean =
-        service.getSystemService(android.media.AudioManager::class.java)?.mode ==
-            android.media.AudioManager.MODE_RINGTONE
+        audioMode(service) == android.media.AudioManager.MODE_RINGTONE
+
+    private fun audioMode(context: Context): Int? =
+        runCatching { context.getSystemService(android.media.AudioManager::class.java)?.mode }.getOrNull()
+
+    private fun isPhoneApp(pkg: String): Boolean = CALL_PACKAGES.any { pkg.contains(it) }
+
+    /** Aramanın görünebileceği pencere: telefon, arayan uygulama ya da bildirim. */
+    private fun isCallWindow(pkg: String): Boolean =
+        isPhoneApp(pkg) || pkg.contains("systemui") || (callPackage.isNotEmpty() && pkg == callPackage)
+
+    /** Telefon uygulamasının açık pencerelerinde yazanlar; görüşülen numarayı bulmak için. */
+    internal fun callScreenText(service: AccessibilityService): String {
+        val out = StringBuilder()
+        var visited = 0
+        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 40 || visited > 1500 || !node.isVisibleToUser) return
+            visited++
+            node.text?.let { out.append(it).append('\n') }
+            node.contentDescription?.let { out.append(it).append('\n') }
+            for (i in 0 until node.childCount) walk(runCatching { node.getChild(i) }.getOrNull(), depth + 1)
+        }
+        runCatching { service.windows }.getOrNull().orEmpty()
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+            .filter { isPhoneApp(it.packageName?.toString().orEmpty()) }
+            .forEach { walk(it, 0) }
+        return out.toString()
+    }
 
     /** Ekrandaki arama penceresinde (ya da bildirimde) yazısı uyan düğmeye basar. */
-    private fun clickCallButton(service: AccessibilityService, words: List<String>, callScreenOnly: Boolean = false): Boolean {
+    private fun clickCallButton(
+        service: AccessibilityService,
+        words: List<String>,
+        inPackage: (String) -> Boolean = { true },
+    ): Boolean {
         val roots = runCatching { service.windows }.getOrNull().orEmpty()
             .mapNotNull { runCatching { it.root }.getOrNull() }
             .filter { it.packageName?.toString() != service.packageName }
-            // Görüşme sürerken başka bir uygulama öndeyse onun düğmelerine basılmasın.
-            .filter { r -> !callScreenOnly || CALL_PACKAGES.any { r.packageName?.toString().orEmpty().contains(it) } }
+            .filter { inPackage(it.packageName?.toString().orEmpty()) }
         var visited = 0
         fun find(node: AccessibilityNodeInfo?, depth: Int): AccessibilityNodeInfo? {
             if (node == null || depth > 30 || visited > 1500) return null
@@ -519,16 +723,26 @@ object CallButtons {
         val height = service.resources.displayMetrics.heightPixels
         val rect = Rect()
         return runCatching { service.windows }.getOrNull().orEmpty().any { window ->
-            val pkg = runCatching { window.root?.packageName?.toString() }.getOrNull().orEmpty()
-            if (CALL_PACKAGES.none { pkg.contains(it) } && pkg != callPackage) return@any false
+            val root = runCatching { window.root }.getOrNull() ?: return@any false
+            val pkg = root.packageName?.toString().orEmpty()
+            if (!isPhoneApp(pkg) && pkg != callPackage) return@any false
             window.getBoundsInScreen(rect)
-            rect.height() > height * 0.7f
+            if (rect.height() <= height * 0.7f) return@any false
+            // Açık bir WhatsApp sohbeti ya da rehber de bu boyda; arama ekranı sanılınca düğmeler
+            // hiç çıkmıyordu. Yalnız arama ekranı olan uygulamalarda boy yetiyor.
+            CALL_SCREENS.any { pkg.contains(it) } || (ANSWER_WORDS + DECLINE_WORDS).any { word ->
+                runCatching { root.findAccessibilityNodeInfosByText(word) }.getOrNull().orEmpty()
+                    .any { n -> listOf(n.text, n.contentDescription).any { (it?.length ?: 0) in 1..40 } }
+            }
         }
     }
 
     private fun hide() {
+        handler.removeCallbacks(timeoutRunnable)
+        handler.removeCallbacks(watchRunnable)
         val view = root ?: return
         root = null
+        callerView = null
         shownKey = null
         val service = QuickCursorService.current() ?: return
         runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }
@@ -542,7 +756,12 @@ object CallButtons {
     private val END_WORDS = listOf("sonlandır", "aramayı bitir", "görüşmeyi bitir", "end call", "hang up")
     // Telefon uygulamaları: Honor'un kişiler/telefon uygulaması ve Android'in arama ekranı.
     private val CALL_PACKAGES = listOf("incallui", "dialer", "contacts", "telecom", "phone")
+    // Bunların penceresi hep arama ekranı; ötekilerin rehberi, sohbeti de var.
+    private val CALL_SCREENS = listOf("incallui", "telecom")
     private const val TIMEOUT_MS = 60_000L
+
+    /** Hiçbir arama bu kadar çalmıyor; "çalıyor" haberi takılı kalsa da zil geri konuyor. */
+    private const val SILENCE_MAX_MS = 5 * 60_000L
     private const val WATCH_MS = 400L
 
     /**

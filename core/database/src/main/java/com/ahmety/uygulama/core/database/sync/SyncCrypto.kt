@@ -3,6 +3,7 @@ package com.ahmety.uygulama.core.database.sync
 import android.content.Context
 import android.util.Base64
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.security.MessageDigest
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
@@ -39,6 +40,12 @@ class SyncCrypto @Inject constructor(
     }
 
     fun currentKey(): String? = prefs.getString(KEY_NAME, null)
+
+    /** Anahtarın değişip değişmediğini anlamaya yeten özet; anahtar buradan çıkmıyor. */
+    fun fingerprint(): String = currentKey()?.let { key ->
+        val digest = MessageDigest.getInstance("SHA-256").digest("gonderim:$key".toByteArray())
+        Base64.encodeToString(digest, Base64.NO_WRAP)
+    }.orEmpty()
 
     /**
      * İkinci cihazda kurtarma anahtarını içeri alır.

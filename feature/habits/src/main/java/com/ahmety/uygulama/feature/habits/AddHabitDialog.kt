@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -15,12 +16,11 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,24 +34,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezPalette
 import com.ahmety.uygulama.core.designsystem.MerkezSheet
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsStepperRow
-import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
 import com.ahmety.uygulama.core.designsystem.Swatch
+import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
 import com.ahmety.uygulama.core.model.Habit
 import com.ahmety.uygulama.core.model.HabitSchedule
 
@@ -89,6 +91,8 @@ private val accentNames = listOf(
  * sıklığı değiştirilemiyordu. Şimdi [editing] verilirse aynı pencere
  * 'Alışkanlığı düzenle' olarak açılır ve alanları o kayıttan doldurur.
  *
+ * @param suggestedColor yeni alışkanlıkta seçili gelen renk; seçimsiz açılınca hangi rengi
+ *  alacağı eklenene kadar belli olmuyordu.
  * @param onConfirm ad, sıklık, günde kaç kez ve renk (null = kimliğe göre
  *  kendiliğinden atanan renk).
  */
@@ -97,6 +101,7 @@ fun AddHabitDialog(
     onDismiss: () -> Unit,
     onConfirm: (name: String, schedule: HabitSchedule, targetPerDay: Int, colorArgb: Int?) -> Unit,
     editing: Habit? = null,
+    suggestedColor: Color? = null,
 ) {
     val initial = editing?.schedule
     var name by rememberSaveable { mutableStateOf(editing?.name.orEmpty()) }
@@ -118,9 +123,11 @@ fun AddHabitDialog(
     var targetPerDay by rememberSaveable {
         mutableIntStateOf((editing?.targetPerDay ?: 1).coerceIn(TargetPerDayRange))
     }
-    // null: kullanıcı renk seçmedi, alışkanlık kimliğinden kalıcı bir renk alır
-    // (eski davranış). Düzenlemede kayıttaki değer olduğu gibi başlar.
-    var colorArgb by rememberSaveable { mutableStateOf(editing?.colorArgb) }
+    // null: alışkanlık kimliğinden kalıcı bir renk alır (eski kayıtlar).
+    // Düzenlemede kayıttaki değer olduğu gibi başlar.
+    var colorArgb by rememberSaveable {
+        mutableStateOf(if (editing == null) suggestedColor?.toArgb() else editing.colorArgb)
+    }
 
     val schedule = when (kind) {
         ScheduleKind.DAILY -> HabitSchedule.Daily
@@ -234,8 +241,8 @@ fun AddHabitDialog(
             horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = { close {} }) { Text("Vazgeç") }
-            Button(
+            MerkezTextButton(onClick = { close {} }) { Text("Vazgeç") }
+            MerkezButton(
                 onClick = submit,
                 enabled = valid,
                 modifier = Modifier.heightIn(min = MerkezSizes.touch),
@@ -278,21 +285,20 @@ private fun RadioRow(label: String, selected: Boolean, onSelect: () -> Unit) {
 
 /**
  * Yedi yuvarlak gün düğmesi. Çip sırası dar ekranda taşıyordu; yuvarlaklar
- * 40'lık görünür, 48'lik dokunma alanıyla aralarına eşit dağılıyor.
+ * 40'lık görünür; dokunma alanı 48 yüksek, eni satırın yedide biri. Sabit 48 en dar
+ * ekranda yedi güne yetmiyor, pazar kesiliyordu.
  */
 @Composable
 private fun DayPicker(mask: Int, onToggle: (Int) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
+    Row(modifier = Modifier.fillMaxWidth()) {
         dayNarrowNames.forEachIndexed { index, label ->
             val selected = (mask shr index) and 1 == 1
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(MerkezSizes.touch)
+                    .weight(1f)
+                    .height(MerkezSizes.touch)
                     .clip(CircleShape)
                     .toggleable(value = selected, role = Role.Checkbox, onValueChange = { onToggle(index) })
                     .semantics { contentDescription = dayFullNames[index] },

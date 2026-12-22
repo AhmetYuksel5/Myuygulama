@@ -97,7 +97,9 @@ open class EdgeGestureService : AccessibilityService() {
         val on = waPrefs?.getBoolean("assistantActive", false) == true
         info.eventTypes = if (on) info.eventTypes or extra else info.eventTypes and extra.inv()
         // Çerez penceresini kapatmak sayfa değişikliklerini duymayı istiyor; yalnız ayar açıkken
-        // (kullanıcı 2026-12-20: "çerez mevzusu olmadı": bu haber hiç gelmiyordu).
+        // (kullanıcı 2026-12-20: "çerez mevzusu olmadı": bu haber hiç gelmiyordu). Buraya ayar
+        // değişince geliniyor: on saniyelik eski değere bakılırsa abonelik ters kalıyordu.
+        CookieBannerCloser.invalidate()
         if (CookieBannerCloser.wanted(this)) info.eventTypes = info.eventTypes or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         info.flags = if (on) {
             info.flags or android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
@@ -201,6 +203,8 @@ open class EdgeGestureService : AccessibilityService() {
             settings.prefs.unregisterOnSharedPreferenceChangeListener(prefsListener)
         }
         ClipboardWatcher.stop(this)
+        // Kart bu servisin penceresiydi; servis ölünce geçersiz kalıyor.
+        runCatching { ScreenAsk.release(this) }
         waPrefs?.unregisterOnSharedPreferenceChangeListener(waListener)
         waCevirmen?.let { runCatching { it.stop() } }
         waCevirmen = null

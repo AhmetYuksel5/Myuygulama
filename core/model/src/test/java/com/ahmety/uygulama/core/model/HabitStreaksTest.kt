@@ -164,4 +164,20 @@ class HabitStreaksTest {
         assertTrue(HabitStreaks.needsToday(schedule, emptySet(), monday))
         assertFalse(HabitStreaks.needsToday(schedule, emptySet(), monday + 1))
     }
+
+    @Test
+    fun `hedef artinca yalniz eskiden biten gunler yukseltiliyor`() {
+        fun check(date: Int, count: Int) = HabitCheck("a", date, count, updatedAt = 0)
+        val checks = listOf(check(10, 1), check(11, 2), check(12, 3), check(13, 5), check(14, 2))
+        // Eski hedef 2, yeni 5: yarım gün, yeni hedefi tutan gün ve bugün (14) dışarıda.
+        assertEquals(listOf(11, 12), checksToRaise(checks, oldTarget = 2, newTarget = 5, today = 14).map { it.date })
+        assertTrue(checksToRaise(checks, oldTarget = 5, newTarget = 2, today = 14).isEmpty())
+    }
+
+    @Test
+    fun `bu haftanin sayaci pazartesiden basliyor`() {
+        val completed = setOf(monday - 1, monday, monday + 2, monday + 7)
+        assertEquals(2, HabitStreaks.doneInWeekOf(completed, monday + 3))
+        assertEquals(1, HabitStreaks.doneInWeekOf(completed, monday + 7))
+    }
 }

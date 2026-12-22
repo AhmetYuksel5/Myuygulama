@@ -4,8 +4,10 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import com.ahmety.uygulama.feature.gestures.AccessibilityGuard
 import io.github.muntashirakon.adb.AbsAdbConnectionManager
 import io.github.muntashirakon.adb.android.AdbMdns
 import org.bouncycastle.asn1.x500.X500Name
@@ -48,6 +50,7 @@ object LocalAdb {
     private const val KEY_PORT = "kapi"
     private const val IDLE_CLOSE_MS = 20_000L
     private const val DISCOVER_TIMEOUT_MS = 15_000L
+    private const val FAILURE_MEMORY_MS = 2 * 60_000L
 
     /** Komutlar sırayla; aynı bağlantıdan iki akış aynı anda açılmasın. */
     private val executor = Executors.newSingleThreadExecutor()
@@ -125,8 +128,29 @@ object LocalAdb {
             discover(context, AdbMdns.SERVICE_TYPE_TLS_CONNECT)?.let { if (tryPort(context, adb, it)) return true }
         }
         if (lastError.isBlank()) lastError = "Kablosuz hata ayıklama kapalı ya da Wi-Fi yok."
+        failedAt = SystemClock.elapsedRealtime()
+        failedNetwork = networkId(context)
         return false
     }
+
+    // Bağlantı baştan sona denenip kurulamadıysa ne zaman ve hangi ağda.
+    @Volatile
+    private var failedAt = 0L
+    @Volatile
+    private var failedNetwork = 0L
+
+    private fun networkId(context: Context): Long = runCatching {
+        context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork?.networkHandle
+    }.getOrNull() ?: 0L
+
+    /**
+     * Az önce aynı ağda denenip olmadı mı. Olmayan bir bağlantıyı aramak yarım dakika sürüyor ve
+     * kablosuz hata ayıklamayı kapatıp açıyor; "Tümünü temizle"de bu her uygulama için baştan
+     * yapılıyor, sıra dakikalarca bitmiyordu.
+     */
+    private fun recentlyFailed(context: Context): Boolean =
+        failedAt > 0L && networkId(context) == failedNetwork &&
+            SystemClock.elapsedRealtime() - failedAt < FAILURE_MEMORY_MS
 
     private fun tryPort(context: Context, adb: Manager, port: Int): Boolean {
         val ok = runCatching { adb.connect(port) }
@@ -134,6 +158,7 @@ object LocalAdb {
             .getOrDefault(false)
         if (ok) {
             lastError = ""
+            failedAt = 0L
             prefs(context).edit().putInt(KEY_PORT, port).apply()
         }
         return ok
@@ -184,16 +209,32 @@ object LocalAdb {
     /**
      * Uygulamayı tamamen kapatır. Sonuç arka planda geliyor: kapatılamazsa
      * (eşleşme yok, Wi-Fi yok) [onFallback] çağrılıyor ki eski yol denensin.
+     *
+     * [stillClosed]: bağlanmak saniyeler, bazen yarım dakika sürüyor; kullanıcı bu arada
+     * uygulamayı yeniden açtıysa kapatılmıyor, önündeki ekran ve yazdığı gitmesin.
      */
-    fun forceStop(context: Context, pkg: String, onFallback: () -> Unit) {
+    fun forceStop(context: Context, pkg: String, stillClosed: () -> Boolean = { true }, onFallback: () -> Unit) {
         val app = context.applicationContext
         executor.execute {
+            if (recentlyFailed(app)) {
+                if (stillClosed()) onFallback()
+                return@execute
+            }
+            if (!connect(app)) {
+                if (stillClosed()) onFallback()
+                scheduleIdleClose(app)
+                return@execute
+            }
             // force-stop uygulamayı durduruyor ama telefonun kendi son
             // uygulamalar listesindeki kartı silmiyor (kullanıcı 2026-12-11:
             // "Gmail kapanmış gözüküyor ama telefonun kendi listesinde duruyor").
             // Kart bir "görev"; numarası dumpsys'ten okunup `am stack remove`
             // ile siliniyor. Komut Android 13-16 kaynağında var.
             val recents = shell(app, "dumpsys activity recents")
+            if (!stillClosed()) {
+                scheduleIdleClose(app)
+                return@execute
+            }
             val removes = taskIdsOf(recents.orEmpty(), pkg).joinToString("") { "am stack remove $it; " }
             val done = shell(app, "${removes}am force-stop $pkg") != null
             if (!done) onFallback()
@@ -252,11 +293,15 @@ object LocalAdb {
     private fun close(context: Context) {
         runCatching { manager?.disconnect() }
         if (!hasSecureSettings(context)) return
+        // Sorun giderme'de "açık kalsın" denmişse kablosuz hata ayıklama kullanıcının; kapatılmaz.
+        if (AccessibilityGuard.keepWirelessAdb(context)) return
         runCatching { Settings.Global.putInt(context.contentResolver, "adb_wifi_enabled", 0) }
     }
 
     /** Kendi son uygulamalar paneli kapatılınca: bağlantı ve kablosuz hata ayıklama hemen kapanıyor. */
     fun shutdown(context: Context) {
+        // Hiç eşleşilmediyse açık olan kablosuz hata ayıklamayı bu uygulama açmamıştır.
+        if (!isPaired(context)) return
         idleTask?.cancel(false)
         val app = context.applicationContext
         executor.execute { close(app) }

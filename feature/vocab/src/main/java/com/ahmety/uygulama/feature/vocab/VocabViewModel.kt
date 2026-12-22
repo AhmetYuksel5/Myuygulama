@@ -8,6 +8,8 @@ import com.ahmety.uygulama.core.ai.AiSettings
 import com.ahmety.uygulama.core.ai.LearnLanguage
 import com.ahmety.uygulama.core.designsystem.ExampleHelp
 import com.ahmety.uygulama.core.designsystem.ExampleHelpers
+import com.ahmety.uygulama.core.designsystem.highlightKey
+import com.ahmety.uygulama.core.designsystem.sameCardKey
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import com.ahmety.uygulama.core.ai.OpenAiClient
@@ -20,18 +22,27 @@ import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.VocabSource
 import com.ahmety.uygulama.core.model.VocabStatus
 import com.ahmety.uygulama.core.model.VocabWord
+import com.ahmety.uygulama.core.model.isDueOn
 import com.ahmety.uygulama.core.model.startOfDay
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -73,14 +84,6 @@ enum class VocabPen(val label: String) {
     BOTH("Hepsi"),
     RED("İfade"),
     BLUE("Kelime"),
-    ;
-
-    /** Düğmeye her basışta sıradaki: her ikisi → kırmızı → mavi → her ikisi. */
-    fun next(): VocabPen = when (this) {
-        BOTH -> RED
-        RED -> BLUE
-        BLUE -> BOTH
-    }
 }
 
 /** Kaynak süzgeci: tümü, yalnız kitaplar, yalnız filmler ya da tek bir başlık. */
@@ -149,14 +152,18 @@ data class VocabUiState(
     val blueCount: Int = 0,
     /** Seçili kapsamdaki her kelime, alfabetik: "hepsini gör" listesi için. */
     val list: List<VocabListItem> = emptyList(),
-    /** Bugün vadesi gelen kelime sayısı (kuyruk sınırından önce). */
-    val dueToday: Int = 0,
+    /** Bugünkü iş: vadesi gelen tekrarlar ve bugünün yeni kelimeleri. */
+    val dueReviews: Int = 0,
+    val dueNew: Int = 0,
     /** Sonraki tekrarın kaç gün sonra olduğu; deste bitince gösteriliyor. */
     val nextDueInDays: Int? = null,
     /** Süzgeç listesi için: elindeki kitap ve film adları. */
     val sources: List<Pair<VocabSource, String>> = emptyList(),
-    /** Süzgeçte her eserin yanında yazan kelime sayısı (kalem süzgecine uyar). */
-    val sourceCounts: Map<String, Int> = emptyMap(),
+    /**
+     * Süzgeçte her eserin yanında yazan kelime sayısı (kalem süzgecine uyar). Anahtar tür ve
+     * ad: filmi olan kitabın adı aynı oluyor, ikisinin kelimeleri tek satırda toplanıyordu.
+     */
+    val sourceCounts: Map<Pair<VocabSource, String>, Int> = emptyMap(),
     /**
      * Bu kapsamda (kip + süzgeç) şimdiye dek karar verilen kelime sayısı ve
      * oturumun toplamı. Destenin altındaki '3/20' bundan geliyor.
@@ -174,6 +181,9 @@ data class VocabUiState(
     val turn: Int = 0,
 ) {
     val remaining: Int get() = deck.size
+
+    /** Tekrar destesindeki kelime sayısı. */
+    val dueToday: Int get() = dueReviews + dueNew
 }
 
 @HiltViewModel
@@ -187,9 +197,24 @@ class VocabViewModel @Inject constructor(
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
 
-    /** Anlamı getirilen kelime (yükleniyor göstergesi için). */
-    private val _enriching = MutableStateFlow<String?>(null)
-    val enriching: StateFlow<String?> = _enriching
+    /**
+     * Anlamı getirilen kelimeler (yükleniyor göstergesi için). Birden çok: kartlar yanıttan
+     * hızlı geçiliyor; tek kelime tutulurken sonraki kartın isteği sessizce düşüyordu.
+     */
+    private val _enriching = MutableStateFlow<Set<String>>(emptySet())
+    val enriching: StateFlow<Set<String>> = _enriching
+
+    private fun whileEnriching(word: VocabWord, block: suspend () -> Unit) {
+        if (word.word in _enriching.value) return
+        _enriching.update { it + word.word }
+        viewModelScope.launch {
+            try {
+                block()
+            } finally {
+                _enriching.update { it - word.word }
+            }
+        }
+    }
 
     /** Görseli üretilen kelime. */
     private val _imaging = MutableStateFlow<String?>(null)
@@ -212,7 +237,10 @@ class VocabViewModel @Inject constructor(
      * yakardı hem beklerdin. Bir kez üretiliyor, sonra dosyadan geliyor.
      */
     fun generateImage(word: VocabWord) {
-        if (_imaging.value != null) return
+        if (_imaging.value != null) {
+            if (_imaging.value != word.word) _aiMessage.value = "Başka bir görsel hazırlanıyor."
+            return
+        }
         if (!aiSettings.configured) {
             _aiMessage.value = AI_KEY_MISSING
             return
@@ -221,7 +249,7 @@ class VocabViewModel @Inject constructor(
         viewModelScope.launch {
             when (val result = openAi.generateImage(word.word, word.meaning)) {
                 is AiResult.Ok -> {
-                    val saved = images.save(word.word, result.value)
+                    val saved = withContext(Dispatchers.IO) { images.save(word.word, result.value) }
                     _aiMessage.value = if (saved) null else "Görsel kaydedilemedi."
                     if (saved) _imageTurn.value = _imageTurn.value + 1
                 }
@@ -230,12 +258,6 @@ class VocabViewModel @Inject constructor(
             }
             _imaging.value = null
         }
-    }
-
-    /** Görseli beğenmediysen at; bir daha istersen yenisi üretilir. */
-    fun forgetImage(word: VocabWord) {
-        images.delete(word.word)
-        _imageTurn.value = _imageTurn.value + 1
     }
 
     private val _aiMessage = MutableStateFlow<String?>(null)
@@ -339,9 +361,7 @@ class VocabViewModel @Inject constructor(
      * gönderiliyor: kelimenin hangi anlamda kullanıldığı oradan anlaşılıyor.
      */
     fun enrich(word: VocabWord) {
-        if (_enriching.value != null) return
-        _enriching.value = word.word
-        viewModelScope.launch {
+        whileEnriching(word) {
             val brief = briefFor(word)
             when (
                 val result = openAi.describeWord(
@@ -353,7 +373,7 @@ class VocabViewModel @Inject constructor(
                 )
             ) {
                 is AiResult.Ok -> {
-                    repository.saveEnrichment(result.value)
+                    repository.saveMissing(result.value)
                     _aiMessage.value = null
                     // Deste yeniden hesaplansın: zenginleştirme veritabanında
                     // değil kendi deposunda durduğu için akış kendiliğinden
@@ -362,7 +382,6 @@ class VocabViewModel @Inject constructor(
                 }
                 is AiResult.Failed -> _aiMessage.value = result.reason
             }
-            _enriching.value = null
         }
     }
 
@@ -377,7 +396,10 @@ class VocabViewModel @Inject constructor(
         val work = word.sourceName.trim()
         if (work.isBlank()) return ""
         briefs.get(work)?.let { return it }
-        val sample = runCatching { books.sampleFor(work) }.getOrDefault("")
+        val sample = runCatching { books.sampleFor(work) }.getOrElse {
+            if (it is CancellationException) throw it
+            ""
+        }
         if (sample.isBlank()) return ""
         return when (val result = openAi.describeWork(work, sample)) {
             is AiResult.Ok -> result.value.also { briefs.put(work, it) }
@@ -394,11 +416,16 @@ class VocabViewModel @Inject constructor(
     private val _question = MutableStateFlow<QuestionUiState?>(null)
     val question: StateFlow<QuestionUiState?> = _question
 
+    /** Süren soru; pencere kapanınca bırakılıyor, yanıtı başka kelimenin penceresine düşmesin. */
+    private var questionJob: Job? = null
+
     fun openQuestion(word: VocabWord) {
+        questionJob?.cancel()
         _question.value = QuestionUiState(word = word)
     }
 
     fun closeQuestion() {
+        questionJob?.cancel()
         _question.value = null
     }
 
@@ -406,7 +433,7 @@ class VocabViewModel @Inject constructor(
         val current = _question.value ?: return
         if (current.busy || text.isBlank()) return
         _question.value = current.copy(busy = true, asked = text.trim(), answer = "", error = null)
-        viewModelScope.launch {
+        questionJob = viewModelScope.launch {
             val word = current.word
             val brief = briefFor(word)
             when (
@@ -521,6 +548,18 @@ class VocabViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.Eagerly, prefs.dailyNew)
 
 
+    /**
+     * Ana ekrandaki tekrar kartı burada verilen kararı kendiliğinden görmüyor, yarım saatlik
+     * yenilemeyi bekliyordu. Ekrandan çıkarken bir kez tazeleniyor; her kararda değil.
+     */
+    private var widgetStale = false
+
+    fun refreshWidget() {
+        if (!widgetStale) return
+        widgetStale = false
+        widgetScope.launch { runCatching { VocabWidget.refreshAll(appContext) } }
+    }
+
     val uiState: StateFlow<VocabUiState> = combine(
         repository.observeProgress(),
         mode,
@@ -538,9 +577,9 @@ class VocabViewModel @Inject constructor(
             when {
                 // Kaynağı silinmişlerde başlık boş kalıyor; kelimenin
                 // kendisiyle seçtiklerim karışmasın diye tür de bakılıyor.
-                filter.orphan -> word.sourceName.isBlank() &&
-                    word.source != VocabSource.SELECTION
-                filter.sourceName.isNotBlank() -> word.sourceName == filter.sourceName
+                filter.orphan -> word.isOrphan()
+                filter.sourceName.isNotBlank() -> word.sourceName == filter.sourceName &&
+                    (filter.source == null || word.source == filter.source)
                 filter.source != null -> word.source == filter.source
                 else -> true
             }
@@ -558,7 +597,9 @@ class VocabViewModel @Inject constructor(
         // kelime mavi.
         val penWords = byPen(words)
 
-        val schedules = progress.associateBy({ it.word }, { it.toSchedule() })
+        val byCard = schedulesByCard(progress)
+        // Anahtar kelime başına bir kez: aşağıda her kelimeye birkaç kez bakılıyor.
+        val schedules = words.associate { it.word to byCard[highlightKey(it.word)] }
 
         // Sayaçlar seçili kaynağın içinden: kitap seçiliyken "öğrendiklerim"
         // bütün kelimelerin toplamını gösterirse seçim işe yaramıyor gibi
@@ -580,22 +621,13 @@ class VocabViewModel @Inject constructor(
         val untouchedCount = filtered.count { untouched(it) }
         val nowMillis = repository.nowMillis()
         val dayStart = startOfDay(nowMillis, repository.zoneOffsetMillis(nowMillis))
-        val endOfToday = dayStart + DAY_MILLIS
 
         // Programdaki kelimeler: vadesi gelmiş olanlar en çok bekleyenden
         // başlayarak, sonra kademesi düşük olanlar. Karıştırma yok —
         // "rastgele olmasın" istenen tam olarak buydu.
         fun scheduled(word: VocabWord) = schedules[word.word]
         val due = filtered
-            .filter { word ->
-                val plan = scheduled(word)
-                plan != null &&
-                    plan.status == VocabStatus.LEARNING &&
-                    // Çalışılmamış kelimenin tekrarı olmaz.
-                    plan.lastReviewedAt != null &&
-                    plan.dueAt != null &&
-                    plan.dueAt!! <= endOfToday
-            }
+            .filter { scheduled(it)?.isDueOn(dayStart) == true }
             .sortedWith(
                 compareBy(
                     { scheduled(it)?.dueAt ?: Long.MAX_VALUE },
@@ -612,7 +644,7 @@ class VocabViewModel @Inject constructor(
         // Günlük yeni kelime: önce tekrarlar, sonra hedef kadar yeni kelime
         // (Blarma'daki gibi). Bugün öğrenmeye başladıkların hedeften düşüyor;
         // hedef dolunca deste yalnız tekrarlardan oluşuyor.
-        val startedToday = schedules.values.count { plan ->
+        val startedToday = byCard.values.count { plan ->
             plan.lastReviewedAt != null &&
                 plan.status != VocabStatus.KNOWN &&
                 plan.status != VocabStatus.IGNORED &&
@@ -625,8 +657,9 @@ class VocabViewModel @Inject constructor(
             // Tümü: öğrendiğin ve önemsize attığın dışındaki her kelime.
             // Vadesi gelenler başa geliyor ki tekrar aksamasın.
             VocabMode.ALL -> {
+                val dueWords = due.mapTo(HashSet()) { it.word }
                 val rest = filtered
-                    .filter { it !in due }
+                    .filter { it.word !in dueWords }
                     .filter {
                         val status = scheduled(it)?.status
                         status != VocabStatus.KNOWN && status != VocabStatus.IGNORED
@@ -650,9 +683,9 @@ class VocabViewModel @Inject constructor(
             .sortedBy { if (it.word in sessionState.skipped) 1 else 0 }
             .sortedBy { if (it.word == sessionState.pinned) 0 else 1 }
 
-        val nextDue = schedules.values
+        val nextDue = byCard.values
             .mapNotNull { it.dueAt }
-            .filter { it > endOfToday }
+            .filter { it >= dayStart + DAY_MILLIS }
             .minOrNull()
             ?.let { ((it - dayStart) / DAY_MILLIS).toInt() }
 
@@ -678,9 +711,7 @@ class VocabViewModel @Inject constructor(
             listCount = penWords.count { it.source == VocabSource.LIST },
             articleCount = penWords.count { it.source == VocabSource.ARTICLE },
             manualCount = penWords.count { it.source == VocabSource.MANUAL },
-            orphanCount = penWords.count {
-                it.sourceName.isBlank() && it.source != VocabSource.SELECTION
-            },
+            orphanCount = penWords.count { it.isOrphan() },
             sources = penWords
                 .filter { it.sourceName.isNotBlank() }
                 .map { it.source to it.sourceName }
@@ -688,18 +719,22 @@ class VocabViewModel @Inject constructor(
                 .sortedBy { it.second.lowercase() },
             sourceCounts = penWords
                 .filter { it.sourceName.isNotBlank() }
-                .groupingBy { it.sourceName }
+                .groupingBy { it.source to it.sourceName }
                 .eachCount(),
             progressDone = sessionState.scopeDone.size,
             progressTotal = sessionState.scopeDone.size +
                 ordered.count { it.word !in sessionState.scopeDone },
             filter = sessionState.filter,
-            dueToday = due.size + newToday.size,
+            dueReviews = due.size,
+            dueNew = newToday.size,
             nextDueInDays = nextDue,
             loaded = true,
             turn = sessionState.turn,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VocabUiState())
+    }
+        // Her karar bütün listeyi yeniden süzüp sıralıyor; ana iş parçacığında uzun liste takılıyordu.
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), VocabUiState())
 
     /** Yukarı: öğrendim, bir daha gösterme. */
     fun markKnown(word: VocabWord, revealed: Boolean) =
@@ -739,7 +774,9 @@ class VocabViewModel @Inject constructor(
         if (target.isBlank()) return
         viewModelScope.launch {
             val color = if (passage) HighlightColor.RED else HighlightColor.BLUE
-            repository.addWord(target, color)
+            val added = repository.addWord(target, color)
+            widgetStale = true
+            _messages.tryEmit(if (added) "“${shortCard(target)}” eklendi" else "“${shortCard(target)}” zaten listende")
             session.value = session.value.copy(
                 pinned = target,
                 refresh = session.value.refresh + 1,
@@ -749,6 +786,7 @@ class VocabViewModel @Inject constructor(
 
     /** Listeden tamamen kaldır. */
     fun delete(word: VocabWord) {
+        widgetStale = true
         advance(word)
         viewModelScope.launch { repository.deleteWord(word) }
     }
@@ -756,13 +794,14 @@ class VocabViewModel @Inject constructor(
     /**
      * Listede görünen ne varsa hepsini siler.
      *
-     * Süzgeç ne gösteriyorsa o siliniyor — "şu filmden gelenler", "kaynağı
+     * Süzgeç ve arama ne gösteriyorsa o siliniyor — "şu filmden gelenler", "kaynağı
      * silinmişler", "yalnız kırmızılar". Yüz kelimeyi tek tek silmenin
-     * karşılığı bu; kapsamı daraltmak süzgecin işi.
+     * karşılığı bu. Kelimeler ekrandan geliyor: arama yalnız orada, burada
+     * bütün süzgeç silinince görünmeyen kelimeler de gidiyordu.
      */
-    fun deleteListed() {
-        val targets = uiState.value.list.map { it.word }
+    fun deleteListed(targets: List<VocabWord>) {
         if (targets.isEmpty()) return
+        widgetStale = true
         viewModelScope.launch { repository.deleteWords(targets) }
     }
 
@@ -774,19 +813,17 @@ class VocabViewModel @Inject constructor(
      * eşdizimler siliniyor. Kart boş kalıyor — yanlış kelimenin bilgisini
      * taşımaktansa boş durması iyi. Yenisini kartın altındaki düğmeyle
      * getiriyorsun; kendiliğinden istek atmıyoruz.
+     *
+     * Yalnız büyük/küçük harf değiştiyse kelime aynı kelime: bilgisi kalıyor.
      */
     fun saveEdit(original: VocabWord, edited: VocabWord) {
-        val renamed = edited.word.trim() != original.word.trim()
-        if (!renamed) {
-            repository.saveEdit(edited)
-            session.value = session.value.copy(
-                refresh = session.value.refresh + 1,
-                pinned = edited.word,
-            )
-            return
+        widgetStale = true
+        val same = sameCardKey(edited.word, original.word)
+        if (same) {
+            repository.saveEdit(mergeEdit(repository.stored(original), original, edited))
         }
         viewModelScope.launch {
-            repository.renameWord(original, edited.word)
+            if (same) repository.recaseWord(original, edited.word) else repository.renameWord(original, edited.word)
             session.value = session.value.copy(
                 refresh = session.value.refresh + 1,
                 pinned = edited.word.trim(),
@@ -802,9 +839,7 @@ class VocabViewModel @Inject constructor(
      * baştan yazıyoruz ki eski, eksik veri kalmasın.
      */
     fun refresh(word: VocabWord) {
-        if (_enriching.value != null) return
-        _enriching.value = word.word
-        viewModelScope.launch {
+        whileEnriching(word) {
             val brief = briefFor(word)
             when (
                 val result = openAi.describeWord(
@@ -823,7 +858,6 @@ class VocabViewModel @Inject constructor(
 
                 is AiResult.Failed -> _aiMessage.value = result.reason
             }
-            _enriching.value = null
         }
     }
 
@@ -833,9 +867,7 @@ class VocabViewModel @Inject constructor(
      * görmek işe yarıyor.
      */
     fun addMoreExamples(word: VocabWord) {
-        if (_enriching.value != null) return
-        _enriching.value = word.word
-        viewModelScope.launch {
+        whileEnriching(word) {
             val brief = briefFor(word)
             when (
                 val result = openAi.describeWord(
@@ -848,16 +880,18 @@ class VocabViewModel @Inject constructor(
             ) {
                 is AiResult.Ok -> {
                     val fresh = result.value
+                    // Kart istek sürerken düzenlenmiş olabilir; ekleme şu anki hâline yapılıyor.
+                    val current = repository.stored(word)
                     repository.saveEdit(
-                        word.copy(
-                            meaning = word.meaning.ifBlank { fresh.meaning },
-                            definition = word.definition.ifBlank { fresh.definition },
-                            examples = (word.examples + fresh.examples).distinct(),
-                            related = (word.related + fresh.related).distinct(),
-                            root = word.root.ifBlank { fresh.root },
-                            family = (word.family + fresh.family).distinct(),
-                            confusions = (word.confusions + fresh.confusions).distinct(),
-                            collocations = mergeCollocations(word.collocations, fresh.collocations),
+                        current.copy(
+                            meaning = current.meaning.ifBlank { fresh.meaning },
+                            definition = current.definition.ifBlank { fresh.definition },
+                            examples = (current.examples + fresh.examples).distinct(),
+                            related = (current.related + fresh.related).distinct(),
+                            root = current.root.ifBlank { fresh.root },
+                            family = (current.family + fresh.family).distinct(),
+                            confusions = (current.confusions + fresh.confusions).distinct(),
+                            collocations = mergeCollocations(current.collocations, fresh.collocations),
                         ),
                     )
                     _aiMessage.value = null
@@ -866,7 +900,6 @@ class VocabViewModel @Inject constructor(
 
                 is AiResult.Failed -> _aiMessage.value = result.reason
             }
-            _enriching.value = null
         }
     }
 
@@ -898,18 +931,6 @@ class VocabViewModel @Inject constructor(
         prefs.pen = VocabPen.BOTH
         session.value = session.value.copy(
             filter = VocabFilter(),
-            turn = session.value.turn + 1,
-            scopeDone = emptySet(),
-        )
-    }
-
-    /** Kalem düğmesi: her ikisi → kırmızı → mavi → her ikisi. */
-    fun cyclePen() {
-        val current = session.value.filter
-        val next = current.pen.next()
-        prefs.pen = next
-        session.value = session.value.copy(
-            filter = current.copy(pen = next),
             turn = session.value.turn + 1,
             scopeDone = emptySet(),
         )
@@ -947,7 +968,13 @@ class VocabViewModel @Inject constructor(
     /** Karar bildirimleri; ekran 'Geri al' düğmeli snackbar gösteriyor. */
     val notices: SharedFlow<DecisionNotice> = _notices
 
+    private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+    /** Geri alınacak bir şeyi olmayan kısa bildirimler. */
+    val messages: SharedFlow<String> = _messages
+
     private fun decide(word: VocabWord, decision: VocabDecision, revealed: Boolean) {
+        widgetStale = true
         val wasSkipped = word.word in session.value.skipped
         advance(word)
         session.value = session.value.copy(scopeDone = session.value.scopeDone + word.word)
@@ -972,7 +999,7 @@ class VocabViewModel @Inject constructor(
                 days != null -> "$days gün sonra"
                 else -> "sonraya kaldı"
             }
-            _notices.tryEmit(DecisionNotice("${word.word} · $tail"))
+            _notices.tryEmit(DecisionNotice("${shortCard(word.word)} · $tail"))
         }
     }
 
@@ -984,6 +1011,7 @@ class VocabViewModel @Inject constructor(
     fun undoLastDecision() {
         val last = lastDecision ?: return
         lastDecision = null
+        widgetStale = true
         val word = last.word.word
         session.value = session.value.copy(
             turn = session.value.turn + 1,
@@ -1015,6 +1043,26 @@ class VocabViewModel @Inject constructor(
         prefs.fontScale = value
         _fontScale.value = prefs.fontScale
     }
+}
+
+/** Ekran kapanırken de bitmesi gereken widget tazelemesi için; görünüm modeliyle iptal olmuyor. */
+private val widgetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+/**
+ * Kaynağı silinmiş kelime. Dışarıdan gönderilen ve elle yazılan kelimenin zaten eseri yok;
+ * elle eklenenler buraya düşünce grubu temizleyen onları da siliyordu.
+ */
+internal fun VocabWord.isOrphan(): Boolean =
+    sourceName.isBlank() && source != VocabSource.SELECTION && source != VocabSource.MANUAL
+
+/** Bildirimde kartın yazısı: uzun ifade iki satırı doldurup "Geri al"ı sıkıştırmasın. */
+internal fun shortCard(text: String, max: Int = 30): String {
+    val line = text.trim().replace(Regex("\\s+"), " ")
+    if (line.length <= max) return line
+    val cut = line.take(max)
+    // Kelimenin ortasından kesmemek için son boşluğa dönülüyor; çok geride kalıyorsa olduğu yerden.
+    val space = cut.lastIndexOf(' ')
+    return (if (space >= max / 2) cut.take(space) else cut).trimEnd(' ', ',', ';', ':', '.') + "…"
 }
 
 /**

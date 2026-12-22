@@ -1,23 +1,32 @@
 package com.ahmety.uygulama.feature.gestures.wacevirmen
 
+import com.ahmety.uygulama.feature.gestures.QuickCursorService
 import com.ahmety.uygulama.feature.gestures.R
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Color
+import android.content.res.ColorStateList
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.StateListDrawable
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
+import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -28,22 +37,16 @@ class OverlayController(
     private val onInstructionSubmitted: (String) -> Unit,
     private val onDirectTranslateSubmitted: (String) -> Unit,
     private val onInsertReplyRequested: (String) -> Unit,
-    private val onOpenPanelRequested: () -> Unit,
     private val onWriteReplyRequested: () -> Unit,
-    private val onStopAssistantRequested: () -> Unit
+    /** Açık panel kapandı; bekleyen çeviri onu kendiliğinden geri açmasın. */
+    private val onPanelClosed: () -> Unit
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var launcherView: View? = null
     private var floatBtnView: View? = null
-    private var topPanelView: View? = null
-
-    private var topPanelParams: WindowManager.LayoutParams? = null
-    var isTopPanelOpen: Boolean = false
-        private set
-    private var isMinimized = false
+    private var panel: Panel? = null
 
     private var latestForeignReply = ""
     private var pendingTranslateText = ""
@@ -51,9 +54,37 @@ class OverlayController(
 
     private var savedPanelX: Int? = null
     private var savedPanelY: Int? = null
+
+    /** Metin alanının en büyük boyu; tutamakla değişiyor. */
     private var savedCardsHeightPx: Int? = null
 
     private val autoHideFloatRunnable = Runnable { hideFloatTranslateButton() }
+
+    /** Açık panelin parçaları. */
+    private class Panel(
+        val root: View,
+        val params: WindowManager.LayoutParams,
+        val palette: OverlayStyle.Palette,
+        val minimize: ImageButton,
+        val writeReply: TextView,
+        val writeToBox: TextView,
+        val applyInstruction: TextView,
+        val translateOnly: TextView,
+    ) {
+        var minimized = false
+        val body: View = root.findViewById(R.id.panelBody)
+        val badge: TextView = root.findViewById(R.id.txtLangBadge)
+        val scrollTranslation: MaxHeightScrollView = root.findViewById(R.id.scrollTranslation)
+        val scrollReply: MaxHeightScrollView = root.findViewById(R.id.scrollReply)
+        val translation: TextView = root.findViewById(R.id.txtTurkishTranslation)
+        val reply: TextView = root.findViewById(R.id.txtForeignReply)
+        val replyDivider: View = root.findViewById(R.id.replyDivider)
+        val replyMeaning: TextView = root.findViewById(R.id.txtReplyTrMeaning)
+        val status: TextView = root.findViewById(R.id.txtStatusLine)
+        val draftArea: View = root.findViewById(R.id.draftArea)
+        val input: EditText = root.findViewById(R.id.edtInstruction)
+        val buttons get() = listOf(writeReply, writeToBox, applyInstruction, translateOnly)
+    }
 
     private val screenWidth: Int
         get() = context.resources.displayMetrics.widthPixels
@@ -61,91 +92,56 @@ class OverlayController(
     private val screenHeight: Int
         get() = context.resources.displayMetrics.heightPixels
 
-    private val statusBarApproxPx: Int
-        get() {
-            val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
-            return if (resId > 0) context.resources.getDimensionPixelSize(resId)
-            else (24 * context.resources.displayMetrics.density).toInt()
-        }
-
-    fun showLauncherPill() {
-        if (isTopPanelOpen) {
-            hideLauncherPill()
-            return
-        }
-        if (launcherView != null) return
-
-        val view = LayoutInflater.from(context).inflate(R.layout.wac_overlay_launcher_pill, null)
-        view.setOnClickListener { onOpenPanelRequested() }
-
-        val density = context.resources.displayMetrics.density
-        val boxPx = (42 * density).toInt()
-        val params = WindowManager.LayoutParams(
-            boxPx,
-            boxPx,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.END
-            x = (12 * density).toInt()
-            y = (58 * density).toInt()
-        }
-
-        runCatching {
-            windowManager.addView(view, params)
-            launcherView = view
-        }
-    }
-
-    fun hideLauncherPill() {
-        launcherView?.let { v -> runCatching { windowManager.removeView(v) } }
-        launcherView = null
-    }
+    private fun dp(value: Number): Int = OverlayStyle.dp(context, value)
 
     fun showFloatTranslateButton(
         messageText: String,
         targetBounds: Rect?,
-        buttonLabel: String = "Çeviri",
+        buttonLabel: String = "Çevir",
         autoHideMs: Long = 12_000L
     ) {
         pendingTranslateText = messageText
         pendingTranslateBounds = targetBounds
         hideFloatTranslateButton()
 
+        val p = OverlayStyle.palette(context)
         val view = LayoutInflater.from(context).inflate(R.layout.wac_overlay_float_button, null)
-        view.findViewById<TextView>(R.id.txtFloatBtnLabel)?.text = buttonLabel
+        view.background = OverlayStyle.rippleBackground(context, p, p.accent, dp(p.corner(40)).toFloat())
+        view.findViewById<ImageView>(R.id.imgFloatBtnIcon).imageTintList = ColorStateList.valueOf(p.onAccent)
+        view.findViewById<TextView>(R.id.txtFloatBtnLabel).apply {
+            style(this, OverlayStyle.TextRole.LABEL, p.onAccent)
+            text = buttonLabel
+        }
         view.setOnClickListener {
             hideFloatTranslateButton()
             if (pendingTranslateText.isNotBlank()) {
                 onTranslateRequested(pendingTranslateText, pendingTranslateBounds)
             }
         }
+        view.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
 
-        val density = context.resources.displayMetrics.density
-        val btnHeightPx = (34 * density).toInt()
-        val minY = (56 * density).toInt()
+        val statusBar = OverlayStyle.statusBarHeight(context)
+        val minY = dp(56)
 
         var yPos = if (targetBounds != null && targetBounds.width() > 0) {
-            (targetBounds.top - statusBarApproxPx - (btnHeightPx / 2)).coerceAtLeast(minY)
+            (targetBounds.top - statusBar - (view.measuredHeight / 2)).coerceAtLeast(minY)
         } else {
-            minY + (18 * density).toInt()
+            minY + dp(18)
         }
 
-        if (isTopPanelOpen && topPanelView != null) {
+        panel?.let { open ->
             val panelLoc = IntArray(2)
-            topPanelView!!.getLocationOnScreen(panelLoc)
-            val panelBottom = (panelLoc[1] - statusBarApproxPx) + topPanelView!!.height
-            if (panelBottom > 0 && yPos < panelBottom + (8 * density).toInt()) {
-                yPos = panelBottom + (8 * density).toInt()
+            open.root.getLocationOnScreen(panelLoc)
+            val panelBottom = (panelLoc[1] - statusBar) + open.root.height
+            if (panelBottom > 0 && yPos < panelBottom + dp(8)) {
+                yPos = panelBottom + dp(8)
             }
         }
 
         val xPos = if (targetBounds != null && targetBounds.width() > 0) {
-            targetBounds.left.coerceIn((10 * density).toInt(), (screenWidth - (130 * density).toInt()).coerceAtLeast(10))
+            targetBounds.left.coerceIn(dp(10), (screenWidth - view.measuredWidth - dp(10)).coerceAtLeast(dp(10)))
         } else {
-            (16 * density).toInt()
+            dp(16)
         }
 
         val params = WindowManager.LayoutParams(
@@ -164,7 +160,7 @@ class OverlayController(
         runCatching {
             windowManager.addView(view, params)
             floatBtnView = view
-            com.ahmety.uygulama.feature.gestures.QuickCursorService.raise()
+            QuickCursorService.raise()
             mainHandler.removeCallbacks(autoHideFloatRunnable)
             if (autoHideMs > 0L) {
                 mainHandler.postDelayed(autoHideFloatRunnable, autoHideMs)
@@ -178,80 +174,65 @@ class OverlayController(
         floatBtnView = null
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    fun openOrUpdateTopPanel() {
-        hideLauncherPill()
-        if (topPanelView == null) {
-            val view = LayoutInflater.from(context).inflate(R.layout.wac_overlay_top_panel, null)
-            val density = context.resources.displayMetrics.density
-            val sideMarginPx = (8 * density).toInt()
-            val panelWidthPx = (screenWidth - sideMarginPx * 2).coerceAtLeast((260 * density).toInt())
+    private fun openPanel(): Panel? {
+        panel?.let { return it }
+        val p = OverlayStyle.palette(context)
+        val view = LayoutInflater.from(context).inflate(R.layout.wac_overlay_top_panel, null)
+        val sideMarginPx = dp(8)
+        val panelWidthPx = (screenWidth - sideMarginPx * 2).coerceAtLeast(dp(260))
 
-            val defaultX = sideMarginPx
-            val defaultY = (52 * density).toInt()
-
-            val params = WindowManager.LayoutParams(
-                panelWidthPx,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.START
-                x = savedPanelX ?: defaultX
-                y = savedPanelY ?: defaultY
-            }
-
-            savedCardsHeightPx?.let { h ->
-                val cards = view.findViewById<LinearLayout>(R.id.cardsContainer)
-                cards.layoutParams = cards.layoutParams.apply { height = h }
-            }
-
-            bindTopPanelListeners(view, panelWidthPx)
-
-            runCatching {
-                windowManager.addView(view, params)
-                topPanelView = view
-                topPanelParams = params
-                // Fare ve kenar şeritleri çevirmenin altında kalıyordu (kullanıcı 2026-12-18).
-                com.ahmety.uygulama.feature.gestures.QuickCursorService.raise()
-            }
+        val params = WindowManager.LayoutParams(
+            panelWidthPx,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            // Kayıtlı yer öbür tutuştan (yan/dik) kalmış olabilir; ekranın dışına düşmesin.
+            x = (savedPanelX ?: sideMarginPx).coerceIn(0, (screenWidth - panelWidthPx).coerceAtLeast(0))
+            y = (savedPanelY ?: dp(52)).coerceIn(0, (screenHeight - dp(160)).coerceAtLeast(0))
         }
 
-        isTopPanelOpen = true
+        val built = build(view, params, p)
+        bindListeners(built, panelWidthPx)
+        applyCardsHeight(built)
+        if (runCatching { windowManager.addView(view, params) }.isFailure) return null
+        panel = built
+        // Fare ve kenar şeritleri çevirmenin altında kalıyordu (kullanıcı 2026-12-18).
+        QuickCursorService.raise()
+        return built
     }
 
     fun closeTopPanel() {
+        val open = panel ?: return
         setInputFocusable(false)
-        topPanelView?.let { v -> runCatching { windowManager.removeView(v) } }
-        topPanelView = null
-        topPanelParams = null
-        isTopPanelOpen = false
-        isMinimized = false
+        runCatching { windowManager.removeView(open.root) }
+        panel = null
+        // Görünmeyen taslak sonra açılan başka bir sohbete yazılmasın.
+        latestForeignReply = ""
+        onPanelClosed()
     }
 
     fun hideAllOverlays() {
         hideFloatTranslateButton()
-        hideLauncherPill()
         closeTopPanel()
     }
 
-    fun showLoading(statusMsg: String) {
-        openOrUpdateTopPanel()
-        val v = topPanelView ?: return
-        isMinimized = false
-        v.findViewById<View>(R.id.panelBody).visibility = View.VISIBLE
-        v.findViewById<ImageButton>(R.id.btnMinimize).setImageResource(R.drawable.wac_ic_chevron_up)
-        val statusView = v.findViewById<TextView>(R.id.txtStatusLine)
-        statusView.setTextColor(Color.parseColor("#69416F"))
-        statusView.text = statusMsg
-        statusView.visibility = View.VISIBLE
-        v.findViewById<TextView>(R.id.txtApplyLabel).text = "Hazırlanıyor..."
-        v.findViewById<View>(R.id.btnApplyInstruction).isEnabled = false
-        v.findViewById<TextView>(R.id.txtTranslateOnlyLabel).text = "Çevriliyor..."
-        v.findViewById<View>(R.id.btnTranslateOnly).isEnabled = false
-        v.findViewById<View>(R.id.btnWriteReply).isEnabled = false
+    /** [newMessage]: başka bir mesaj çevriliyor; öncekinin çevirisi ve taslağı kalkıyor. */
+    fun showLoading(statusMsg: String, newMessage: Boolean = false) {
+        val open = openPanel() ?: return
+        setMinimized(open, false)
+        if (newMessage) {
+            latestForeignReply = ""
+            open.badge.visibility = View.GONE
+            open.scrollTranslation.visibility = View.GONE
+            open.input.setText("")
+            showDraft(open, "", "")
+        }
+        setStatus(open, statusMsg, isError = false)
+        setBusy(open, true)
     }
 
     fun showResult(
@@ -259,71 +240,174 @@ class OverlayController(
         statusMsg: String? = null,
         clearInstructionInput: Boolean = false
     ) {
-        openOrUpdateTopPanel()
-        val v = topPanelView ?: return
-
+        val open = openPanel() ?: return
         latestForeignReply = outcome.replyInCustomerLanguage
 
-        v.findViewById<TextView>(R.id.txtSourceLang).text = outcome.detectedLang.uppercase()
-        v.findViewById<TextView>(R.id.txtTurkishTranslation).text = outcome.turkishTranslation
-        v.findViewById<TextView>(R.id.txtForeignReply).text = outcome.replyInCustomerLanguage
-        // Önce yalnız çeviri gelir (kullanıcı 2026-12-18: "ilk etapta çevirisini görmek
-        // isteyebilirsin"); cevap kutusu "Cevap yaz"a basılıp taslak gelene kadar gizli.
-        v.findViewById<View>(R.id.scrollReply).visibility =
-            if (outcome.replyInCustomerLanguage.isBlank()) View.GONE else View.VISIBLE
+        open.badge.text = "${outcome.detectedLang.uppercase(java.util.Locale.ROOT)} → TR"
+        open.badge.visibility = View.VISIBLE
+        open.translation.text = outcome.turkishTranslation
+        open.scrollTranslation.visibility = if (outcome.turkishTranslation.isBlank()) View.GONE else View.VISIBLE
+        showDraft(open, outcome.replyInCustomerLanguage, outcome.replyTurkishMeaning)
 
-        val divider = v.findViewById<View>(R.id.replyDivider)
-        val meaningView = v.findViewById<TextView>(R.id.txtReplyTrMeaning)
-        if (outcome.replyTurkishMeaning.isNotBlank()) {
-            meaningView.text = outcome.replyTurkishMeaning
-            meaningView.visibility = View.VISIBLE
-            divider.visibility = View.VISIBLE
-        } else {
-            meaningView.visibility = View.GONE
-            divider.visibility = View.GONE
-        }
+        open.scrollTranslation.scrollTo(0, 0)
+        open.scrollReply.scrollTo(0, 0)
 
-        v.findViewById<ScrollView>(R.id.scrollTranslation).scrollTo(0, 0)
-        v.findViewById<ScrollView>(R.id.scrollReply).scrollTo(0, 0)
-
-        if (clearInstructionInput) {
-            v.findViewById<EditText>(R.id.edtInstruction).setText("")
-        }
-        resetActionButtons(v)
-
-        val statusView = v.findViewById<TextView>(R.id.txtStatusLine)
-        if (!statusMsg.isNullOrBlank()) {
-            statusView.setTextColor(Color.parseColor("#69416F"))
-            statusView.text = statusMsg
-            statusView.visibility = View.VISIBLE
-        } else {
-            statusView.visibility = View.GONE
-        }
+        if (clearInstructionInput) open.input.setText("")
+        setBusy(open, false)
+        setStatus(open, statusMsg.orEmpty(), isError = false)
     }
 
     fun updateStatus(message: String, isError: Boolean = true) {
-        openOrUpdateTopPanel()
-        val v = topPanelView ?: return
-        resetActionButtons(v)
-        val statusView = v.findViewById<TextView>(R.id.txtStatusLine)
-        statusView.setTextColor(Color.parseColor(if (isError) "#B42318" else "#69416F"))
-        statusView.text = message
-        statusView.visibility = View.VISIBLE
+        val open = openPanel() ?: return
+        setBusy(open, false)
+        setStatus(open, message, isError)
+    }
+
+    /** Cevap beklenirken düğmeler soluk ve kapalı: boşa basılmasın, basılamadığı da belli olsun. */
+    private fun setBusy(open: Panel, busy: Boolean) = open.buttons.forEach {
+        it.isEnabled = !busy
+        it.alpha = if (busy) 0.45f else 1f
+    }
+
+    private fun setStatus(open: Panel, message: String, isError: Boolean) {
+        open.status.setTextColor(if (isError) open.palette.danger else open.palette.muted)
+        open.status.text = message
+        open.status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * Önce yalnız çeviri gelir (kullanıcı 2026-12-18: "ilk etapta çevirisini görmek
+     * isteyebilirsin"); cevap kutusu, düzeltme alanı ve düğmeleri "Cevap yaz"a basılıp
+     * taslak gelene kadar gizli.
+     */
+    private fun showDraft(open: Panel, reply: String, meaning: String) {
+        val hasDraft = reply.isNotBlank()
+        open.reply.text = reply
+        open.replyMeaning.text = meaning
+        val meaningVisibility = if (meaning.isBlank()) View.GONE else View.VISIBLE
+        open.replyMeaning.visibility = meaningVisibility
+        open.replyDivider.visibility = meaningVisibility
+        val draftVisibility = if (hasDraft) View.VISIBLE else View.GONE
+        open.scrollReply.visibility = draftVisibility
+        open.draftArea.visibility = draftVisibility
+        open.writeToBox.visibility = draftVisibility
+        open.writeReply.visibility = if (hasDraft) View.GONE else View.VISIBLE
+    }
+
+    private fun setMinimized(open: Panel, minimized: Boolean) {
+        open.minimized = minimized
+        open.body.visibility = if (minimized) View.GONE else View.VISIBLE
+        open.minimize.setImageResource(if (minimized) R.drawable.wac_ic_chevron_down else R.drawable.wac_ic_chevron_up)
+        val name = if (minimized) "Genişlet" else "Küçült"
+        open.minimize.contentDescription = name
+        open.minimize.tooltipText = name
+    }
+
+    // ---- Görünüm ----
+
+    private fun box(fill: Int, radiusDp: Number, line: Int?): GradientDrawable = GradientDrawable().apply {
+        setColor(fill)
+        cornerRadius = dp(radiusDp).toFloat()
+        if (line != null) setStroke(dp(1).coerceAtLeast(1), line)
+    }
+
+    private fun style(view: TextView, role: OverlayStyle.TextRole, color: Int) {
+        view.typeface = OverlayStyle.font(context, role.weight)
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, role.sp)
+        view.setTextColor(color)
+        view.includeFontPadding = false
+        view.setLineHeight(
+            TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP, role.sp * role.lineMultiplier, context.resources.displayMetrics,
+            ).toInt(),
+        )
+    }
+
+    /** İskeleti temanın renkleri, köşeleri ve yazı tipiyle giydirir, düğmeleri ekler. */
+    private fun build(view: View, params: WindowManager.LayoutParams, p: OverlayStyle.Palette): Panel {
+        view.background = box(p.surface, p.cardRadius, p.stroke)
+        style(view.findViewById(R.id.txtTitle), OverlayStyle.TextRole.LABEL, p.onSurface)
+        view.findViewById<TextView>(R.id.txtLangBadge).apply {
+            style(this, OverlayStyle.TextRole.MICRO, p.onAccentContainer)
+            background = box(p.accentContainer, p.corner(24), null)
+        }
+
+        view.findViewById<View>(R.id.scrollTranslation).background = box(p.surfaceInner, p.panelRadius, null)
+        view.findViewById<View>(R.id.scrollReply).background = box(p.surfaceInner, p.panelRadius, p.accent)
+        style(view.findViewById(R.id.txtTurkishTranslation), OverlayStyle.TextRole.BODY, p.onSurface)
+        style(view.findViewById(R.id.txtForeignReply), OverlayStyle.TextRole.BODY, p.onSurface)
+        style(view.findViewById(R.id.txtReplyTrMeaning), OverlayStyle.TextRole.CAPTION, p.muted)
+        view.findViewById<View>(R.id.replyDivider).setBackgroundColor(p.stroke)
+        style(view.findViewById(R.id.txtStatusLine), OverlayStyle.TextRole.CAPTION, p.muted)
+        view.findViewById<View>(R.id.resizeGrip).background = box(p.hint, 2, null)
+
+        view.findViewById<EditText>(R.id.edtInstruction).apply {
+            style(this, OverlayStyle.TextRole.BODY, p.onSurface)
+            setHintTextColor(p.hint)
+            highlightColor = p.accentContainer
+            // Uzun cümle alt satıra geçsin; klavyedeki "bitti" tuşu yine klavyeyi kapatıyor.
+            setHorizontallyScrolling(false)
+            maxLines = 3
+            val radius = p.corner(OverlayStyle.Size.TOUCH)
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), box(p.field, radius, p.accent))
+                addState(intArrayOf(), box(p.field, radius, p.stroke))
+            }
+            textCursorDrawable = GradientDrawable().apply {
+                setColor(p.accent)
+                setSize(dp(2), 0)
+            }
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+        }
+
+        val header = view.findViewById<LinearLayout>(R.id.headerDragArea)
+        val touch = dp(OverlayStyle.Size.TOUCH)
+        val minimize = OverlayStyle.iconButton(context, p, R.drawable.wac_ic_chevron_up, "Küçült", onClick = {})
+        header.addView(minimize, LinearLayout.LayoutParams(touch, touch))
+        header.addView(
+            OverlayStyle.closeButton(context, p) { closeTopPanel() },
+            // Simge 20, dokunma alanı 48: ✕ metin alanının sağ kenarıyla hizalı dursun.
+            LinearLayout.LayoutParams(touch, touch).apply { marginEnd = -dp(8) },
+        )
+
+        fun button(label: String, tone: OverlayStyle.Tone) = OverlayStyle.button(context, p, label, tone) {}.apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val wide = { LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+        val writeReply = button("Cevap yaz", OverlayStyle.Tone.PRIMARY)
+        val writeToBox = button("Kutuya yaz", OverlayStyle.Tone.PRIMARY).apply { visibility = View.GONE }
+        view.findViewById<LinearLayout>(R.id.mainActionRow).apply {
+            addView(writeReply, wide())
+            addView(writeToBox, wide())
+        }
+        val half = { LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f) }
+        val applyInstruction = button("Cevabı düzelt", OverlayStyle.Tone.NEUTRAL)
+        val translateOnly = button("Bunu çevir", OverlayStyle.Tone.NEUTRAL)
+        view.findViewById<LinearLayout>(R.id.draftActionRow).apply {
+            addView(applyInstruction, half())
+            addView(translateOnly, half().apply { marginStart = dp(8) })
+        }
+        return Panel(view, params, p, minimize, writeReply, writeToBox, applyInstruction, translateOnly)
+    }
+
+    /** Klavye açıkken metin alanı kısalıyor ki yazı kutusu ve düğmeler klavyenin üstünde kalsın. */
+    private fun applyCardsHeight(open: Panel) {
+        val wanted = savedCardsHeightPx ?: (screenHeight * 0.28f).toInt()
+        val typing = (open.params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
+        val height = if (typing) wanted.coerceAtMost(dp(110)) else wanted
+        open.scrollTranslation.maxHeightPx = height
+        open.scrollReply.maxHeightPx = height
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun bindTopPanelListeners(view: View, panelWidthPx: Int) {
-        val density = context.resources.displayMetrics.density
+    private fun bindListeners(open: Panel, panelWidthPx: Int) {
+        val view = open.root
+        val params = open.params
         val headerDrag = view.findViewById<View>(R.id.headerDragArea)
         val resizeHandle = view.findViewById<View>(R.id.resizeHandle)
         val cardsContainer = view.findViewById<LinearLayout>(R.id.cardsContainer)
-
-        val edt = view.findViewById<EditText>(R.id.edtInstruction)
-        val btnApply = view.findViewById<LinearLayout>(R.id.btnApplyInstruction)
-        val btnTranslateOnly = view.findViewById<LinearLayout>(R.id.btnTranslateOnly)
-        val btnMin = view.findViewById<ImageButton>(R.id.btnMinimize)
-        val btnClose = view.findViewById<ImageButton>(R.id.btnClose)
-        val body = view.findViewById<View>(R.id.panelBody)
+        val edt = open.input
 
         view.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_OUTSIDE) {
@@ -340,12 +424,11 @@ class OverlayController(
         var touchStartRawX = 0f
         var touchStartRawY = 0f
         headerDrag.setOnTouchListener { _, event ->
-            val p = topPanelParams ?: return@setOnTouchListener false
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     setInputFocusable(false)
-                    dragStartX = p.x
-                    dragStartY = p.y
+                    dragStartX = params.x
+                    dragStartY = params.y
                     touchStartRawX = event.rawX
                     touchStartRawY = event.rawY
                     true
@@ -354,12 +437,12 @@ class OverlayController(
                     val dx = (event.rawX - touchStartRawX).toInt()
                     val dy = (event.rawY - touchStartRawY).toInt()
                     val maxX = (screenWidth - panelWidthPx).coerceAtLeast(0)
-                    val maxY = (screenHeight - view.height.coerceAtLeast((80 * density).toInt())).coerceAtLeast(0)
-                    p.x = (dragStartX + dx).coerceIn(0, maxX)
-                    p.y = (dragStartY + dy).coerceIn(0, maxY)
-                    savedPanelX = p.x
-                    savedPanelY = p.y
-                    runCatching { windowManager.updateViewLayout(view, p) }
+                    val maxY = (screenHeight - view.height.coerceAtLeast(dp(80))).coerceAtLeast(0)
+                    params.x = (dragStartX + dx).coerceIn(0, maxX)
+                    params.y = (dragStartY + dy).coerceIn(0, maxY)
+                    savedPanelX = params.x
+                    savedPanelY = params.y
+                    runCatching { windowManager.updateViewLayout(view, params) }
                     true
                 }
                 MotionEvent.ACTION_UP,
@@ -376,17 +459,15 @@ class OverlayController(
                 MotionEvent.ACTION_DOWN -> {
                     setInputFocusable(false)
                     resizeStartY = event.rawY
-                    resizeStartHeight = cardsContainer.height.takeIf { it > 0 } ?: cardsContainer.layoutParams.height
+                    resizeStartHeight = cardsContainer.height
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = (event.rawY - resizeStartY).toInt()
-                    val minH = (84 * density).toInt()
+                    val minH = dp(84)
                     val maxH = (screenHeight * 0.56f).toInt().coerceAtLeast(minH + 40)
-                    val nextH = (resizeStartHeight + dy).coerceIn(minH, maxH)
-                    cardsContainer.layoutParams = cardsContainer.layoutParams.apply { height = nextH }
-                    savedCardsHeightPx = nextH
-                    cardsContainer.requestLayout()
+                    savedCardsHeightPx = (resizeStartHeight + dy).coerceIn(minH, maxH)
+                    applyCardsHeight(open)
                     true
                 }
                 MotionEvent.ACTION_UP,
@@ -402,8 +483,8 @@ class OverlayController(
             }
             false
         }
-        view.findViewById<ScrollView>(R.id.scrollTranslation).setOnTouchListener(scrollTouchListener)
-        view.findViewById<ScrollView>(R.id.scrollReply).setOnTouchListener(scrollTouchListener)
+        open.scrollTranslation.setOnTouchListener(scrollTouchListener)
+        open.scrollReply.setOnTouchListener(scrollTouchListener)
 
         edt.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_UP) {
@@ -425,26 +506,6 @@ class OverlayController(
             }
         }
 
-        val submitInstruction = {
-            val txt = edt.text?.toString()?.trim().orEmpty()
-            setInputFocusable(false)
-            if (txt.isNotEmpty()) {
-                onInstructionSubmitted(txt)
-            } else {
-                updateStatus("Önce güncelleme talimatı yazın.", isError = true)
-            }
-        }
-
-        val submitDirectTranslate = {
-            val txt = edt.text?.toString()?.trim().orEmpty()
-            setInputFocusable(false)
-            if (txt.isNotEmpty()) {
-                onDirectTranslateSubmitted(txt)
-            } else {
-                updateStatus("Önce doğrudan çevrilecek metni yazın.", isError = true)
-            }
-        }
-
         edt.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE || actionId == EditorInfo.IME_ACTION_SEND) {
                 setInputFocusable(false)
@@ -454,51 +515,32 @@ class OverlayController(
             }
         }
 
-        btnApply.setOnClickListener { submitInstruction() }
-        btnTranslateOnly.setOnClickListener { submitDirectTranslate() }
-
-        btnMin.setOnClickListener {
-            isMinimized = !isMinimized
+        fun submit(action: (String) -> Unit) {
+            val txt = edt.text?.toString()?.trim().orEmpty()
             setInputFocusable(false)
-            body.visibility = if (isMinimized) View.GONE else View.VISIBLE
-            btnMin.setImageResource(if (isMinimized) R.drawable.wac_ic_chevron_down else R.drawable.wac_ic_chevron_up)
+            if (txt.isNotEmpty()) action(txt) else setStatus(open, "Kutu boş", isError = true)
+        }
+        open.applyInstruction.setOnClickListener { submit(onInstructionSubmitted) }
+        open.translateOnly.setOnClickListener { submit(onDirectTranslateSubmitted) }
+
+        open.minimize.setOnClickListener {
+            setInputFocusable(false)
+            setMinimized(open, !open.minimized)
         }
 
-        btnClose.setOnClickListener {
-            closeTopPanel()
-        }
+        open.writeReply.setOnClickListener { onWriteReplyRequested() }
 
-        view.findViewById<View>(R.id.btnWriteReply).setOnClickListener {
-            onWriteReplyRequested()
-        }
-
-        view.findViewById<View>(R.id.btnStopAssistant).setOnClickListener {
-            hideAllOverlays()
-            onStopAssistantRequested()
-        }
-
-        view.findViewById<ImageButton>(R.id.btnWriteToBox).setOnClickListener {
+        open.writeToBox.setOnClickListener {
             if (latestForeignReply.isNotBlank()) {
                 setInputFocusable(false)
                 onInsertReplyRequested(latestForeignReply)
-            } else {
-                updateStatus("Önce bir mesaj çevirin veya cevap hazırlayın.", isError = true)
             }
         }
     }
 
-    private fun resetActionButtons(v: View) {
-        v.findViewById<TextView>(R.id.txtApplyLabel).text = "Güncellemeyi Uygula"
-        v.findViewById<View>(R.id.btnApplyInstruction).isEnabled = true
-        v.findViewById<TextView>(R.id.txtTranslateOnlyLabel).text = "Sadece Bunu Çevir"
-        v.findViewById<View>(R.id.btnTranslateOnly).isEnabled = true
-        v.findViewById<TextView>(R.id.txtWriteReplyLabel).text = "Cevap yaz"
-        v.findViewById<View>(R.id.btnWriteReply).isEnabled = true
-    }
-
     private fun setInputFocusable(focusable: Boolean) {
-        val view = topPanelView ?: return
-        val params = topPanelParams ?: return
+        val open = panel ?: return
+        val params = open.params
         val currentlyFocusable = (params.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0
         if (currentlyFocusable == focusable) return
 
@@ -508,13 +550,38 @@ class OverlayController(
         } else {
             baseFlags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         }
+        applyCardsHeight(open)
         runCatching {
-            windowManager.updateViewLayout(view, params)
+            windowManager.updateViewLayout(open.root, params)
             if (!focusable) {
-                val edt = view.findViewById<EditText>(R.id.edtInstruction)
-                imm.hideSoftInputFromWindow(edt.windowToken, 0)
-                edt.clearFocus()
+                imm.hideSoftInputFromWindow(open.input.windowToken, 0)
+                open.input.clearFocus()
             }
         }
+    }
+}
+
+/** İçeriği kadar uzayan, [maxHeightPx]'i geçince içinde kayan alan. */
+class MaxHeightScrollView(context: Context, attrs: AttributeSet?) : ScrollView(context, attrs) {
+    var maxHeightPx: Int = Int.MAX_VALUE
+        set(value) {
+            if (field == value) return
+            field = value
+            requestLayout()
+        }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        // Yan yana iki alan eşit boya getirilirken kesin ölçü geliyor; ona karışılmıyor.
+        if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            return
+        }
+        val room = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.AT_MOST) MeasureSpec.getSize(heightMeasureSpec) else Int.MAX_VALUE
+        super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(minOf(room, maxHeightPx, MAX_SIZE), MeasureSpec.AT_MOST))
+    }
+
+    private companion object {
+        /** MeasureSpec'in taşıyabildiği en büyük ölçü. */
+        const val MAX_SIZE = (1 shl 30) - 1
     }
 }

@@ -44,16 +44,16 @@ internal fun DrawerSettingsSheet(onDismiss: () -> Unit) {
         )
     }
     removing?.let { c ->
-        androidx.compose.material3.AlertDialog(
+        com.ahmety.uygulama.core.designsystem.MerkezAlertDialog(
             onDismissRequest = { removing = null },
             title = { androidx.compose.material3.Text("\"${c.name}\" kaldırılsın mı?") },
             confirmButton = {
-                androidx.compose.material3.TextButton(onClick = { CategoryStore.removeCustom(c.id); removing = null }) {
+                com.ahmety.uygulama.core.designsystem.MerkezTextButton(onClick = { CategoryStore.removeCustom(c.id); removing = null }) {
                     androidx.compose.material3.Text("Kaldır")
                 }
             },
             dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { removing = null }) { androidx.compose.material3.Text("Vazgeç") }
+                com.ahmety.uygulama.core.designsystem.MerkezTextButton(onClick = { removing = null }) { androidx.compose.material3.Text("Vazgeç") }
             },
         )
     }

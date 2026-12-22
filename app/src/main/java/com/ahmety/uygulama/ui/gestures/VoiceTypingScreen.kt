@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.ai.AiSettings
 import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
 import com.ahmety.uygulama.core.designsystem.InfoSpec
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
@@ -41,12 +42,15 @@ import com.ahmety.uygulama.core.designsystem.Swatch
 import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.VoiceTyping
+import kotlin.math.roundToInt
 
 /**
  * Düğme renklerinin adları; [VoiceTyping.COLORS] ile aynı sırada. Eskiden
  * etiketsiz bir renk sırasıydı, neyi boyadığı anlaşılmıyordu.
  */
 private val MIKROFON_RENK_ADLARI = listOf("Koyu gri", "Turuncu", "Mavi", "Yeşil", "Mor", "Siyah")
+
+private val DUGME_BOYLARI = VoiceTyping.MIN_SIZE_DP.toInt()..VoiceTyping.MAX_SIZE_DP.toInt()
 
 /**
  * Sesli yazma ayarları.
@@ -76,6 +80,7 @@ fun VoiceTypingScreen(
 
     fun micGranted() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
         PackageManager.PERMISSION_GRANTED
+    val edge by rememberEdgeServiceState()
     var hasMic by remember { mutableStateOf(micGranted()) }
     var hasKey by remember { mutableStateOf(aiSettings.configured) }
 
@@ -102,8 +107,9 @@ fun VoiceTypingScreen(
     }
 
     MerkezScreen(title = "Sesli yazma", onBack = onBack, modifier = modifier) {
-        if (!hasMic || !hasKey) {
+        if (!hasMic || !hasKey || edge != EdgeServiceState.WORKING) {
             settingsGroup(key = "missing") {
+                EdgeServiceLine(edge)
                 if (!hasMic) {
                     StatusLine(
                         text = "Mikrofon izni yok",
@@ -168,7 +174,7 @@ fun VoiceTypingScreen(
                 },
                 valueRange = VoiceTyping.MIN_SIZE_DP..VoiceTyping.MAX_SIZE_DP,
                 step = 2f,
-                valueLabel = { "${it.toInt()} dp" },
+                valueLabel = { MerkezFormat.word(it.roundToInt(), DUGME_BOYLARI, SIMGE_SOZLERI) },
                 startLabel = "Küçük",
                 endLabel = "Büyük",
             )

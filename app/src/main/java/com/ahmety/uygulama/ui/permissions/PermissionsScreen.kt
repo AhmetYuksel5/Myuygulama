@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,6 +46,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTonalButton
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -296,7 +296,7 @@ private fun PermissionRow(
         Box(Modifier.width(TrailingWidth), contentAlignment = Alignment.CenterEnd) {
             when {
                 granted -> GrantedBadge(external = spec.kind == PermissionKind.SPECIAL && spec.settingsIntent != null)
-                grantable -> FilledTonalButton(
+                grantable -> MerkezTonalButton(
                     onClick = onRequest,
                     contentPadding = PaddingValues(horizontal = MerkezSpacing.md),
                 ) {

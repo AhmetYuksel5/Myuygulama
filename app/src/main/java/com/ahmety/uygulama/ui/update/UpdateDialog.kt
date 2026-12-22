@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -32,8 +30,10 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -77,10 +77,8 @@ fun UpdateDialog(
     val available = state.available
     val busy = state.checking || downloading || state.installing
 
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         // Otomatik güncelleme ana ekranda ayrı satır kaplıyordu; güncellemeyle
         // ilgili olduğu için bu pencerenin başlığına taşındı (kullanıcı 2026-12-13).
         title = {
@@ -155,7 +153,7 @@ fun UpdateDialog(
         // devre dışı: düğmeler gelip gidince pencere zıplıyordu.
         confirmButton = {
             when {
-                available != null && !state.canInstall -> TextButton(
+                available != null && !state.canInstall -> MerkezTextButton(
                     onClick = {
                         viewModel.openInstallPermissionSettings { intent ->
                             runCatching { context.startActivity(intent) }
@@ -163,21 +161,21 @@ fun UpdateDialog(
                     },
                 ) { Text("İzin ver") }
 
-                available != null -> TextButton(
+                available != null -> MerkezTextButton(
                     onClick = { viewModel.downloadAndInstall() },
                     enabled = !busy,
                 ) {
                     Text(if (state.downloadFailed || state.installFailed) "Yeniden dene" else "Güncelle")
                 }
 
-                state.checkFailed -> TextButton(onClick = { viewModel.check() }, enabled = !busy) {
+                state.checkFailed -> MerkezTextButton(onClick = { viewModel.check() }, enabled = !busy) {
                     Text("Yeniden dene")
                 }
 
                 // Güncelken denetlenecek bir şey yok: tek düğme Kapat.
-                state.upToDate -> TextButton(onClick = onDismiss) { Text("Kapat") }
+                state.upToDate -> MerkezTextButton(onClick = onDismiss) { Text("Kapat") }
 
-                else -> TextButton(onClick = { viewModel.check() }, enabled = !busy) {
+                else -> MerkezTextButton(onClick = { viewModel.check() }, enabled = !busy) {
                     Text("Denetle")
                 }
             }
@@ -189,7 +187,7 @@ fun UpdateDialog(
             null
         } else {
             {
-                TextButton(onClick = onDismiss) {
+                MerkezTextButton(onClick = onDismiss) {
                     Text(
                         when {
                             downloading || state.installing -> "Arka planda devam et"

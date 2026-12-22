@@ -2,6 +2,8 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import java.io.FileInputStream
@@ -9,7 +11,11 @@ import java.io.FileOutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
-import java.util.concurrent.Executors
+import java.net.SocketTimeoutException
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Reklam engelleyici: telefonun DNS sorgularını AdGuard'ın reklam engelleyen
@@ -25,7 +31,25 @@ class AdBlockDns : VpnService() {
 
     private var tun: ParcelFileDescriptor? = null
     private var reader: Thread? = null
-    private val pool = Executors.newFixedThreadPool(4)
+    // Dört iş parçacığı azdı: zayıf çekimde dört cevap kaybolunca hepsi beklemeye geçiyor,
+    // telefonda hiçbir ad çözülmüyordu.
+    private val pool = ThreadPoolExecutor(24, 24, 30L, TimeUnit.SECONDS, LinkedBlockingQueue())
+        .apply { allowCoreThreadTimeOut(true) }
+
+    /** AdGuard susup ağın kendi DNS'i cevap verdikçe artıyor. */
+    private val misses = AtomicInteger()
+
+    /** Dışarıdaki DNS'e izin vermeyen ağ ve oraya kadar onun kendi DNS'inin önce sorulacağı an. */
+    @Volatile
+    private var ownDnsNetwork = 0L
+
+    @Volatile
+    private var ownDnsUntil = 0L
+
+    @Volatile
+    private var networkDns: NetworkDns? = null
+
+    private class NetworkDns(val network: Long, val servers: List<InetAddress>, val readAt: Long)
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -50,6 +74,11 @@ class AdBlockDns : VpnService() {
                 .addDnsServer(FAKE_DNS)
                 // Yalnız sahte DNS adresi tünelden geçiyor.
                 .addRoute(FAKE_DNS, 32)
+                // Söylenmezse Android VPN'li Wi-Fi'ı ücretli bağlantı sayıyor: yedekler ve
+                // "yalnız Wi-Fi" güncellemeleri engelleyici açık kaldıkça bekliyordu.
+                .setMetered(false)
+                // Yalnız IPv4 verilince Android IPv6'yı bütünüyle kapatıyor.
+                .allowFamily(android.system.OsConstants.AF_INET6)
                 .setBlocking(true)
                 .establish()
         }.getOrNull()
@@ -74,7 +103,8 @@ class AdBlockDns : VpnService() {
             if (n == -2) break
             if (n <= 0) continue
             val query = DnsPacket.parseQuery(buf, n) ?: continue
-            pool.execute { answer(query, output) }
+            // Kapanırken havuz iş almıyor; o an okunan sorgu uygulamayı düşürmesin.
+            runCatching { pool.execute { answer(query, output) } }
         }
     }
 
@@ -93,23 +123,88 @@ class AdBlockDns : VpnService() {
             return
         }
         val upstream = if (name != null && matches(name, cfg.allow)) UPSTREAM_OPEN else UPSTREAM
-        val reply = runCatching {
-            DatagramSocket().use { socket ->
-                // Sorgu tünele geri dönmesin: soket VPN'in dışından gidiyor.
-                protect(socket)
-                socket.soTimeout = 5_000
-                val server = InetAddress.getByName(upstream)
-                socket.send(DatagramPacket(q.payload, q.payload.size, server, 53))
-                val resp = ByteArray(4096)
-                val packet = DatagramPacket(resp, resp.size)
-                socket.receive(packet)
-                resp.copyOf(packet.length)
-            }
-        }.getOrNull() ?: return
+        val reply = resolve(name, upstream, q.payload) ?: return
         // AdGuard engellediği adrese 0.0.0.0 dönüyor; sayaç ve son engellenenler buradan.
         if (name != null && DnsPacket.isNullAnswer(reply)) noteBlocked(name)
         val packet = DnsPacket.buildReply(q, reply)
         synchronized(output) { runCatching { output.write(packet) } }
+    }
+
+    /**
+     * Önce AdGuard. Cevap gelmezse bağlı ağın kendi DNS'i: bazı iş yeri, otel ve okul ağları
+     * dışarıdaki DNS'e izin vermiyor, orada internet bütünüyle kesiliyordu. Böyle bir ağda
+     * bir süre doğrudan ağın DNS'i önce soruluyor ki her ad saniyelerce beklemesin.
+     */
+    private fun resolve(name: String?, upstream: String, query: ByteArray): ByteArray? {
+        val local = name != null && isLocalName(name)
+        if (local || android.os.SystemClock.elapsedRealtime() < ownDnsUntil) {
+            networkDns()?.takeIf { local || it.network == ownDnsNetwork }
+                ?.let { askAny(it.servers, query) }
+                ?.let { return it }
+        }
+        ask(InetAddress.getByName(upstream), query, tries = 2)?.let {
+            misses.set(0)
+            return it
+        }
+        val own = networkDns() ?: return null
+        val reply = askAny(own.servers, query) ?: return null
+        // Yalnız AdGuard susup ağın DNS'i konuşunca sayılıyor: çekim yokken ikisi de susar,
+        // o durumda reklam süzgeci boşuna devreden çıkmasın.
+        if (misses.incrementAndGet() >= 3) {
+            misses.set(0)
+            ownDnsNetwork = own.network
+            ownDnsUntil = android.os.SystemClock.elapsedRealtime() + OWN_DNS_MS
+        }
+        return reply
+    }
+
+    private fun askAny(servers: List<InetAddress>, query: ByteArray): ByteArray? =
+        servers.take(2).firstNotNullOfOrNull { ask(it, query, tries = 1) }
+
+    private fun ask(server: InetAddress, query: ByteArray, tries: Int): ByteArray? = runCatching {
+        DatagramSocket().use { socket ->
+            // Sorgu tünele geri dönmesin: soket VPN'in dışından gidiyor.
+            protect(socket)
+            socket.soTimeout = 2_000
+            val resp = ByteArray(4096)
+            repeat(tries) {
+                socket.send(DatagramPacket(query, query.size, server, 53))
+                val packet = DatagramPacket(resp, resp.size)
+                val got = try {
+                    socket.receive(packet)
+                    true
+                } catch (_: SocketTimeoutException) {
+                    false
+                }
+                if (got) return@use resp.copyOf(packet.length)
+            }
+            null
+        }
+    }.getOrNull()
+
+    /** VPN'in altındaki ağ ve onun DNS sunucuları; birkaç saniye hatırlanıyor. */
+    private fun networkDns(): NetworkDns? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        networkDns?.let { if (now - it.readAt < 5_000L) return it }
+        val found = runCatching {
+            val cm = getSystemService(ConnectivityManager::class.java)
+            @Suppress("DEPRECATION")
+            cm.allNetworks.mapNotNull { net ->
+                val caps = cm.getNetworkCapabilities(net) ?: return@mapNotNull null
+                if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                ) return@mapNotNull null
+                val servers = cm.getLinkProperties(net)?.dnsServers.orEmpty()
+                    .sortedBy { if (it is java.net.Inet4Address) 0 else 1 }
+                if (servers.isEmpty()) return@mapNotNull null
+                // Wi-Fi ile mobil hat aynı anda bağlı kalabiliyor; trafik çalışan Wi-Fi'dan gidiyor.
+                val rank = (if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 2 else 0) +
+                    (if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) 0 else 1)
+                rank to NetworkDns(net.networkHandle, servers, now)
+            }.maxByOrNull { it.first }?.second
+        }.getOrNull()
+        networkDns = found
+        return found
     }
 
     private fun noteBlocked(name: String) {
@@ -167,6 +262,9 @@ class AdBlockDns : VpnService() {
 
         /** AdGuard'ın süzgeçsiz sunucusu: izin verilen adresler buradan çözülüyor. */
         private const val UPSTREAM_OPEN = "94.140.14.140"
+
+        /** Ağın kendi DNS'i önce sorulurken geçen süre; sonra AdGuard yeniden deneniyor. */
+        private const val OWN_DNS_MS = 10 * 60_000L
         private const val KEY_COOKIES = "cerez"
         private const val KEY_SOCIAL = "sosyal"
         private const val KEY_ALLOW = "izinli"
@@ -192,13 +290,14 @@ class AdBlockDns : VpnService() {
         /**
          * Sitelere gömülü sosyal medya düğmeleri ve paylaşım çubukları (kullanıcı 2026-12-20:
          * "sosyal medya butonları da engellensin"). Sitelerin "Facebook ile giriş" düğmesi de
-         * bunlardan geldiği için o çalışmaz; uygulamaların kendileri etkilenmiyor.
+         * bunlardan geldiği için o çalışmaz; uygulamaların kendileri etkilenmiyor. Facebook'un
+         * static.xx.fbcdn.net adresi burada yok: facebook.com'un kendi sayfası da ondan yükleniyor.
          */
         val SOCIAL_DOMAINS = listOf(
             "connect.facebook.net", "platform.twitter.com", "platform.x.com", "syndication.twitter.com",
             "platform.linkedin.com", "assets.pinterest.com", "widgets.pinterest.com", "platform.instagram.com",
             "addthis.com", "addtoany.com", "sharethis.com", "shareaholic.com", "sumo.com", "po.st",
-            "widgets.getsitecontrol.com", "static.xx.fbcdn.net",
+            "widgets.getsitecontrol.com",
         )
 
         @Volatile
@@ -245,7 +344,7 @@ class AdBlockDns : VpnService() {
         fun setCookies(context: Context, on: Boolean) {
             edit(context) { putBoolean(KEY_COOKIES, on) }
             // Servis sayfa değişikliklerini dinlemeye başlasın ya da bıraksın.
-            QuickCursorService.current()?.let { s -> android.os.Handler(android.os.Looper.getMainLooper()).post { s.applyWaEvents() } }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { QuickCursorService.current()?.applyWaEvents() }
         }
 
         fun setSocial(context: Context, on: Boolean) = edit(context) { putBoolean(KEY_SOCIAL, on) }
@@ -278,12 +377,21 @@ class AdBlockDns : VpnService() {
          * Geçersizse null; böylece listeye boşluk ya da yarım adres girmiyor.
          */
         fun normalize(raw: String): String? {
-            var d = raw.trim().lowercase()
+            var d = raw.trim().replace('İ', 'i').lowercase()
             d = d.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore(':')
             d = d.removePrefix("www.").trim('.')
             if (d.isEmpty() || '.' !in d || d.any { !(it.isLetterOrDigit() || it == '-' || it == '.') }) return null
-            return d
+            // DNS sorgusunda Türkçe harfli ad "xn--…" olarak geliyor; öyle saklanmazsa hiç eşleşmiyor.
+            return runCatching { java.net.IDN.toASCII(d) }.getOrNull()
         }
+
+        /** Yalnız ev ya da iş yeri ağının bildiği ad ("yazici", "nas.lan"); AdGuard bunları bilemez. */
+        internal fun isLocalName(name: String): Boolean {
+            val n = name.trimEnd('.')
+            return n.isNotEmpty() && ('.' !in n || matches(n, LOCAL_SUFFIXES))
+        }
+
+        private val LOCAL_SUFFIXES = listOf("lan", "local", "home", "internal", "intranet", "corp", "home.arpa")
 
         private fun parseList(raw: String?): List<String> =
             raw.orEmpty().lines().mapNotNull { normalize(it) }.distinct()

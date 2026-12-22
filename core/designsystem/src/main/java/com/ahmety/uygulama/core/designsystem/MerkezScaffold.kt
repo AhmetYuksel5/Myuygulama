@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -33,14 +32,11 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,7 +73,7 @@ private val FabClearance = 96.dp
  * Eskiden başlık kaydırılan sütunun içindeydi ve iç Scaffold durum çubuğu
  * boşluğunu ikinci kez ekliyordu; alt sayfalarda başlığın üstünde boş bir
  * şerit kalıyordu. Burada pencere boşluğunu yalnız dış Scaffold veriyor,
- * başlık kaydırmanın dışında duruyor ve içerik altından geçince renkleniyor.
+ * başlık kaydırmanın dışında duruyor ve içerik altından geçince çizgiyle ayrılıyor.
  */
 @Composable
 fun MerkezScreen(
@@ -196,8 +192,9 @@ fun MerkezScreenColumn(
  *
  * @param onTitleClick başlığı bir seçiciye çevirir (örneğin deste seçimi):
  *  başlık ve aşağı ok tek bir dokunma alanı olur.
- * @param elevated içerik başlığın altından geçiyor; zemin bir ton koyulaşır
- *  ve alt çizgi görünür.
+ * @param elevated içerik başlığın altından geçiyor; altta ince bir çizgi belirir.
+ *  Zemin değişmiyor: değişince üstteki durum çubuğu eski renkte kalıyor, başlığın
+ *  tepesinde ayrı bir şerit duruyordu.
  */
 @Composable
 fun MerkezTopBar(
@@ -210,11 +207,6 @@ fun MerkezTopBar(
     elevated: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
-    val bg by animateColorAsState(
-        targetValue = if (elevated) colors.surfaceContainer else colors.background,
-        animationSpec = tween(150),
-        label = "topBarBg",
-    )
     val line by animateColorAsState(
         targetValue = if (elevated) colors.outlineVariant else colors.outlineVariant.copy(alpha = 0f),
         animationSpec = tween(150),
@@ -223,12 +215,13 @@ fun MerkezTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(bg)
+            .background(colors.background)
             .drawBehind {
                 val y = size.height - 0.5.dp.toPx()
                 drawLine(line, Offset(0f, y), Offset(size.width, y), strokeWidth = 1.dp.toPx())
             }
-            .height(if (subtitle != null) MerkezSizes.rowTwoLine else MerkezSizes.topBar)
+            // En az yükseklik: sabitken büyük yazı tipinde başlığın altı kesiliyordu.
+            .heightIn(min = if (subtitle != null) MerkezSizes.rowTwoLine else MerkezSizes.topBar)
             .padding(start = if (onBack != null) MerkezSpacing.xs else MerkezSpacing.gutter, end = MerkezSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -331,12 +324,12 @@ fun MerkezEmptyState(
             )
         }
         if (actionLabel != null && onAction != null) {
-            Button(onClick = onAction, modifier = Modifier.padding(top = MerkezSpacing.xs)) {
+            MerkezButton(onClick = onAction, modifier = Modifier.padding(top = MerkezSpacing.xs)) {
                 Text(actionLabel)
             }
         }
         if (secondaryLabel != null && onSecondary != null) {
-            OutlinedButton(onClick = onSecondary) { Text(secondaryLabel) }
+            MerkezOutlinedButton(onClick = onSecondary) { Text(secondaryLabel) }
         }
     }
 }
@@ -423,10 +416,10 @@ fun ErrorState(
                 Icon(MerkezIcons.Warning, contentDescription = null, tint = error, modifier = Modifier.size(MerkezSizes.iconSmall))
                 Text(message, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
                 if (detail != null) {
-                    TextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Gizle" else "Ayrıntı") }
+                    MerkezTextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Gizle" else "Ayrıntı") }
                 }
                 if (actionLabel != null && onAction != null) {
-                    TextButton(onClick = onAction) { Text(actionLabel) }
+                    MerkezTextButton(onClick = onAction) { Text(actionLabel) }
                 }
             }
             if (showDetail && detail != null) CopyableText(detail, label = "Ayrıntı")
@@ -442,10 +435,10 @@ fun ErrorState(
             Icon(MerkezIcons.Warning, contentDescription = null, tint = error, modifier = Modifier.size(MerkezSizes.progressScreen))
             Text(message, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             if (actionLabel != null && onAction != null) {
-                Button(onClick = onAction) { Text(actionLabel) }
+                MerkezButton(onClick = onAction) { Text(actionLabel) }
             }
             if (detail != null) {
-                TextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Ayrıntıyı gizle" else "Ayrıntı") }
+                MerkezTextButton(onClick = { showDetail = !showDetail }) { Text(if (showDetail) "Ayrıntıyı gizle" else "Ayrıntı") }
                 if (showDetail) CopyableText(detail, label = "Ayrıntı")
             }
         }
@@ -469,7 +462,7 @@ fun InlineEmpty(text: String, modifier: Modifier = Modifier, actionLabel: String
             textAlign = TextAlign.Center,
         )
         if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) { Text(actionLabel) }
+            MerkezTextButton(onClick = onAction) { Text(actionLabel) }
         }
     }
 }
@@ -508,7 +501,7 @@ fun CopyableText(text: String, modifier: Modifier = Modifier, label: String = "K
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs)) {
-            TextButton(
+            MerkezTextButton(
                 onClick = {
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText(label, text))
@@ -521,7 +514,7 @@ fun CopyableText(text: String, modifier: Modifier = Modifier, label: String = "K
                 Text("Kopyala")
             }
             if (overflows || expanded) {
-                TextButton(onClick = { expanded = !expanded }) {
+                MerkezTextButton(onClick = { expanded = !expanded }) {
                     Text(if (expanded) "Kısalt" else "Tümünü göster")
                 }
             }

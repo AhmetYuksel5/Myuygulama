@@ -2407,7 +2407,7 @@ internal object ScreenAgent {
             error is ApiException && (error.code == 401 || error.code == 403) ->
                 "$name anahtarı geçersiz veya yetkisiz."
             error is ApiException && error.code == 429 -> "$name kotası veya hız sınırı doldu."
-            error is ApiException && error.code == 404 -> "$name modeli bulunamadı. Anahtarlar ve modeller sayfasından başka model seç."
+            error is ApiException && error.code == 404 -> "$name modeli bulunamadı. Anahtarlar sayfasından başka model seç."
             // Ham "… hatası: <İngilizce API metni>" yerine insan dili; ayrıntı günlükte.
             else -> "Yapay zekâ cevap vermedi. Biraz sonra yeniden dene."
         }

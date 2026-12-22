@@ -5,7 +5,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,15 +30,14 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,9 +50,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -71,7 +71,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmety.uygulama.core.model.Collocation
 import com.ahmety.uygulama.core.model.VocabWord
-import java.util.Locale
 
 /**
  * Kelime kartı: kapalı yüzde kelime (ve kitaptaki cümlesi), dokununca
@@ -85,10 +84,6 @@ import java.util.Locale
 fun WordCard(
     word: VocabWord,
     tint: Color,
-    /** Kaydırılırken verilecek kararın adı ve rengi; duruyorken null. */
-    decision: Pair<String, Color>? = null,
-    /** Kararın ne kadar yaklaştığı (0..1); yazının koyuluğunu veriyor. */
-    decisionStrength: Float = 0f,
     fontScale: Int = 100,
     image: ImageBitmap? = null,
     imaging: Boolean = false,
@@ -159,6 +154,8 @@ fun WordCard(
             // duruyordu; hafif bir gölge kaldırılabilir olduğunu söylüyor.
             // Daha derini destenin arkasındaki kartla üst üste kirleniyordu.
             elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            // Öteki kartlarla aynı kenar.
+            border = groupBorder(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -226,7 +223,6 @@ fun WordCard(
                                 ClosedFace(
                                     word = word,
                                     context = context,
-                                    interactive = interactive,
                                     levelLabel = levelLabel,
                                 )
                             }
@@ -249,11 +245,8 @@ fun WordCard(
                     }
                 }
 
-                DecisionOverlay(
-                    tint = tint,
-                    decision = decision,
-                    strength = decisionStrength,
-                )
+                // Kaydırırken kartın üstüne düşen karar rengi.
+                Box(Modifier.fillMaxSize().background(tint))
             }
         }
     }
@@ -263,14 +256,12 @@ fun WordCard(
  * Kapalı yüz: yalnız hatırlamaya çalışacağın şey.
  *
  * Üstteki kalem noktası ve kaynak, kelimeyi nerede gördüğünü hatırlatıyor;
- * kelimenin kendisi kartın ortasında. Alttaki ipucu ilk kez kullanana
- * kartın çevrilebildiğini söylüyor.
+ * kelimenin kendisi kartın ortasında.
  */
 @Composable
 private fun ColumnScope.ClosedFace(
     word: VocabWord,
     context: String,
-    interactive: Boolean,
     levelLabel: String?,
 ) {
     SourceLine(word, levelLabel)
@@ -296,16 +287,6 @@ private fun ColumnScope.ClosedFace(
     }
 
     Spacer(Modifier.weight(1f))
-
-    if (interactive) {
-        Text(
-            text = "Anlamı için dokun",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
 }
 
 /** Kalem rengi nokta + 'Kelime'/'İfade' + kaynak (kitap ya da film adı). */
@@ -504,6 +485,11 @@ private fun CardActions(
     val moreExamples = onMoreExamples.takeIf { !empty }
     if (main == null && moreExamples == null && onGenerateImage == null) return
 
+    // Örnek ekleme de anlam ve soru da aynı "sürüyor" bilgisini taşıyor;
+    // halka basılan düğmede dönsün diye hangisine basıldığı tutuluyor.
+    var examplesPressed by remember(word.word) { mutableStateOf(false) }
+    val examplesRunning = enriching && moreExamples != null && (examplesPressed || main == null)
+
     // Tek sıra, yalnız simgeler: yazılı düğmeler iki satıra taşıp açık
     // kartın okunacak alanını daraltıyordu. Adı uzun basınca çıkıyor.
     Row(
@@ -513,20 +499,16 @@ private fun CardActions(
         horizontalArrangement = Arrangement.End,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (enriching || imaging) {
-            CircularProgressIndicator(
-                modifier = Modifier
-                    .padding(horizontal = MerkezSpacing.sm)
-                    .size(MerkezSizes.progressInline),
-                strokeWidth = PROGRESS_STROKE,
-            )
-        }
         if (moreExamples != null) {
             CardIconAction(
                 label = "Örnek ekle",
                 icon = MerkezIcons.Add,
                 enabled = !enriching,
-                onClick = moreExamples,
+                running = examplesRunning,
+                onClick = {
+                    examplesPressed = true
+                    moreExamples()
+                },
             )
         }
         if (onGenerateImage != null) {
@@ -534,6 +516,7 @@ private fun CardActions(
                 label = if (hasImage) "Görseli yenile" else "Görsel üret",
                 icon = MerkezIcons.Image,
                 enabled = !imaging,
+                running = imaging,
                 onClick = onGenerateImage,
             )
         }
@@ -542,14 +525,21 @@ private fun CardActions(
                 label = if (empty) "Anlamını getir" else "Soru sor",
                 icon = if (empty) MerkezIcons.Sparkle else MerkezIcons.Chat,
                 enabled = !enriching,
+                running = enriching && !examplesRunning,
                 tonal = true,
-                onClick = main,
+                onClick = {
+                    examplesPressed = false
+                    main()
+                },
             )
         }
     }
 }
 
-/** Kart eylemi: simge düğmesi; adı uzun basınca ipucu olarak görünüyor. */
+/**
+ * Kart eylemi: simge düğmesi; adı uzun basınca ipucu olarak görünüyor.
+ * Sürerken simgenin yerinde halka dönüyor: hangi işin beklendiği belli olsun.
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun CardIconAction(
@@ -557,120 +547,33 @@ private fun CardIconAction(
     icon: ImageVector,
     enabled: Boolean,
     onClick: () -> Unit,
+    running: Boolean = false,
     tonal: Boolean = false,
 ) {
+    val face: @Composable () -> Unit = {
+        if (running) {
+            CircularProgressIndicator(
+                modifier = Modifier
+                    .size(MerkezSizes.progressInline)
+                    .semantics { contentDescription = label },
+                strokeWidth = PROGRESS_STROKE,
+            )
+        } else {
+            Icon(icon, contentDescription = label, modifier = Modifier.size(MerkezSizes.iconSmall))
+        }
+    }
     androidx.compose.material3.TooltipBox(
         positionProvider = androidx.compose.material3.TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = { PlainTooltip { Text(label) } },
         state = androidx.compose.material3.rememberTooltipState(),
     ) {
         if (tonal) {
-            androidx.compose.material3.FilledTonalIconButton(onClick = onClick, enabled = enabled) {
-                Icon(icon, contentDescription = label, modifier = Modifier.size(MerkezSizes.iconSmall))
-            }
+            androidx.compose.material3.FilledTonalIconButton(onClick = onClick, enabled = enabled) { face() }
         } else {
-            androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled) {
-                Icon(icon, contentDescription = label, modifier = Modifier.size(MerkezSizes.iconSmall))
-            }
+            androidx.compose.material3.IconButton(onClick = onClick, enabled = enabled) { face() }
         }
     }
 }
-
-/**
- * Kaydırırken kartın üstüne düşen karar: zemin rengi ve ortada simgeli
- * ad. Eşiğe yaklaştıkça koyulaşıyor; yarıdan sonra tam görünür.
- *
- * Rengi çağıran verir ama eski sabitlerden biriyse temanın karar rengine
- * çeviriyoruz: koyu temada açık mavi/yeşil okunuyor, sabit koyu tonlar
- * okunmuyordu.
- */
-@Composable
-private fun DecisionOverlay(tint: Color, decision: Pair<String, Color>?, strength: Float) {
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(tint),
-        contentAlignment = Alignment.Center,
-    ) {
-        decision?.let { (label, color) ->
-            val kind = decisionKindOf(label, color)
-            val shown = kind?.color() ?: color
-            val alpha = (strength * 1.8f).coerceIn(0f, 1f)
-            Row(
-                modifier = Modifier
-                    .background(
-                        MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.85f * alpha),
-                        MaterialTheme.shapes.small,
-                    )
-                    .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                kind?.icon?.let { icon ->
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = shown.copy(alpha = alpha),
-                        modifier = Modifier.size(MerkezSizes.icon),
-                    )
-                    Spacer(Modifier.width(MerkezSpacing.xs))
-                }
-                Text(
-                    text = kind?.label ?: sentenceCase(label),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = shown.copy(alpha = alpha),
-                )
-            }
-        }
-    }
-}
-
-/** Dört kaydırma kararı; ad, simge ve tema rengi tek yerde. */
-private enum class DecisionKind(val label: String, val icon: ImageVector) {
-    Learned("Öğrendim", MerkezIcons.Check),
-    Studied("Çalıştım", MerkezIcons.Refresh),
-    Later("Sonra", MerkezIcons.Clock),
-    Ignored("Önemsiz", MerkezIcons.Close),
-}
-
-@Composable
-private fun DecisionKind.color(): Color = when (this) {
-    DecisionKind.Learned -> MaterialTheme.merkezColors.decisionLearned
-    DecisionKind.Studied -> MaterialTheme.merkezColors.decisionStudied
-    DecisionKind.Later -> MaterialTheme.merkezColors.decisionLater
-    DecisionKind.Ignored -> MaterialTheme.merkezColors.decisionIgnored
-}
-
-/**
- * Çağıranın verdiği addan ya da renkten kararı bulur. Ad eski büyük harfli
- * biçimde ('ÖĞRENDİM', 'GEÇ') ya da yeni biçimde gelebilir; renk eski
- * sabitlerden ya da temanın karar renklerinden biri olabilir.
- */
-@Composable
-private fun decisionKindOf(label: String, color: Color): DecisionKind? {
-    val key = label.trim().lowercase(CARD_LOCALE)
-    val byLabel = when (key) {
-        "öğrendim" -> DecisionKind.Learned
-        "çalıştım" -> DecisionKind.Studied
-        "sonra", "geç" -> DecisionKind.Later
-        "önemsiz" -> DecisionKind.Ignored
-        else -> null
-    }
-    if (byLabel != null) return byLabel
-    val m = MaterialTheme.merkezColors
-    return when (color) {
-        DECISION_LEARNED, m.decisionLearned -> DecisionKind.Learned
-        DECISION_STUDIED, m.decisionStudied -> DecisionKind.Studied
-        DECISION_LATER, m.decisionLater -> DecisionKind.Later
-        DECISION_SKIP, m.decisionIgnored -> DecisionKind.Ignored
-        else -> null
-    }
-}
-
-private val CARD_LOCALE: Locale = Locale("tr", "TR")
-
-/** 'ÖĞRENDİM' → 'Öğrendim'; büyük harf bağırıyor gibi okunuyordu. */
-private fun sentenceCase(text: String): String =
-    text.lowercase(CARD_LOCALE).replaceFirstChar { it.titlecase(CARD_LOCALE) }
 
 /**
  * Kartın başlığındaki kelime ya da ifade.
@@ -693,8 +596,13 @@ private fun CardTitle(text: String, passage: Boolean, revealed: Boolean) {
         .fillMaxWidth()
         .semantics { heading() }
     val top = if (revealed) TITLE_MAX_OPEN else TITLE_MAX
+    // Tek satır yalnız gerçekten tek kelimeyse: elle eklenen "in spite of the
+    // fact that" kelime kartında duruyor ve satırın dışına taşıp kesiliyordu.
+    val single = !passage && text.trim().none { it.isWhitespace() }
+    // Büyük yazıda aynı ifade daha çok satır tutuyor; sınır onunla daralıyor.
+    val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
     when {
-        !passage -> BasicText(
+        single -> BasicText(
             text = text,
             style = style,
             softWrap = false,
@@ -705,7 +613,7 @@ private fun CardTitle(text: String, passage: Boolean, revealed: Boolean) {
 
         // Uzun ifade beş satıra sığmıyorsa kesmek anlamını götürür; en
         // küçük boyda tamamı yazılıyor, kart zaten kayıyor.
-        text.length > LONG_PASSAGE -> BasicText(
+        text.length * scale > LONG_PASSAGE -> BasicText(
             text = text,
             style = style.copy(fontSize = TITLE_MIN),
             modifier = modifier,
@@ -806,7 +714,9 @@ fun CollocationLines(
 ) {
     // Sol sütun en uzun tür adı kadar: satırların kelimeleri aynı yerden başlasın.
     val widest = groups.maxOfOrNull { collocationLabel(it.pattern).length } ?: 0
-    val labelWidth = (widest * 9 + 12).coerceAtLeast(44).dp
+    // Harfle birlikte büyüyor: büyük yazıda "sıfat" sabit sütunda ikiye bölünüyordu.
+    val fontScale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val labelWidth = ((widest * 9 + 12).coerceAtLeast(44) * fontScale).dp
     Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs)) {
         groups.forEach { group ->
             Row(modifier = Modifier.fillMaxWidth()) {
@@ -914,7 +824,10 @@ private fun ExampleSentence(text: String, helpers: ExampleHelpers) {
                     onTap = { latest.value.onTap(text) },
                     onLongPress = { position ->
                         val offset = layout?.getOffsetForPosition(position) ?: return@detectTapGestures
-                        val picked = wordAt(text, offset)
+                        // Okuyucudaki seçimle aynı kelime sınırı.
+                        val picked = wordRangeAt(text, offset)
+                            ?.let { text.substring(it.first, it.last + 1) }
+                            .orEmpty()
                         if (picked.isNotEmpty()) latest.value.onWordLongPress(text, picked)
                     },
                 )
@@ -937,16 +850,6 @@ private fun ExampleSentence(text: String, helpers: ExampleHelpers) {
             )
         }
     }
-}
-
-/** Dokunulan yerdeki kelime: harf, kesme ve tire dizisi. */
-private fun wordAt(text: String, offset: Int): String {
-    fun part(c: Char) = c.isLetter() || c == '\'' || c == '’' || c == '-'
-    var start = offset.coerceIn(0, text.length)
-    var end = start
-    while (start > 0 && part(text[start - 1])) start--
-    while (end < text.length && part(text[end])) end++
-    return text.substring(start, end).trim('\'', '’', '-')
 }
 
 @Composable
@@ -974,10 +877,10 @@ class ExampleHelpers(
     val onWordLongPress: (sentence: String, word: String) -> Unit,
 )
 
-/** Metin Arapçaysa içeriği sağdan sola diziyor. */
+/** Metnin çoğu Arapçaysa içeriği sağdan sola diziyor. */
 @Composable
 private fun RightToLeftIfArabic(text: String, content: @Composable () -> Unit) {
-    if (text.any { it in '؀'..'ۿ' }) {
+    if (isMostlyRightToLeft(text)) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
             content()
         }
@@ -1018,38 +921,6 @@ private val PROGRESS_STROKE = 2.dp
 
 /** Görsel kartın tamamını kaplayınca metin ekrandan çıkıyordu. */
 private const val IMAGE_WIDTH = 0.72f
-
-/**
- * Eski karar renkleri. Herkese açık oldukları için kaldırılmadı: tema
- * okunamayan çizim bloklarında hâlâ işe yarıyorlar ve kart, eski adla
- * gelen kararı bu renklerden tanıyor. Değerler artık tasarım dilinin açık tema
- * karar renklerinden geliyor; Compose içinde
- * `MaterialTheme.merkezColors.decision*` kullan, o koyu temaya da uyuyor.
- */
-val DECISION_LEARNED = Color(MerkezTokens.ExtendedLight.decisionLearned)
-
-/** Bkz. [DECISION_LEARNED]; yerine `MaterialTheme.merkezColors.decisionStudied`. */
-val DECISION_STUDIED = Color(MerkezTokens.ExtendedLight.decisionStudied)
-
-/** Bkz. [DECISION_LEARNED]; yerine `MaterialTheme.merkezColors.decisionLater`. */
-val DECISION_LATER = Color(MerkezTokens.ExtendedLight.decisionLater)
-
-/** Bkz. [DECISION_LEARNED]; yerine `MaterialTheme.merkezColors.decisionIgnored`. */
-val DECISION_SKIP = Color(MerkezTokens.ExtendedLight.decisionIgnored)
-
-/**
- * Eski mavi kalem rengi (kelime). Liste satırındaki işaret çizimi hâlâ
- * kullanıyor; yeni kodda `MaterialTheme.merkezColors.penWord` ya da
- * [WordChip] kullan.
- */
-val CHIP_BLUE = Color(MerkezTokens.ExtendedLight.penWord)
-
-/**
- * Eski kırmızı kalem rengi (ifade). Yeni kodda
- * `MaterialTheme.merkezColors.penPhrase` ya da [WordChip] kullan; hata
- * renginden bilerek ayrı.
- */
-val CHIP_RED = Color(MerkezTokens.ExtendedLight.penPhrase)
 
 /** "kalıp: kelime, kelime" satırlarını çözer; bozuk satırları atlar. */
 fun parseCollocations(text: String): List<Collocation> = text.lines()

@@ -616,15 +616,13 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         active = java.lang.ref.WeakReference(this)
         startedAt = SystemClock.uptimeMillis()
         button?.state = MicButton.RECORDING
-        if (prefs.getBoolean(KEY_PREVIEW, true)) {
-            // İptalin yolu görünmüyordu; ilk birkaç kullanımda balonda söyleniyor.
-            val tips = prefs.getInt(KEY_CANCEL_TIPS, 0)
-            bubble.tip = tips < CANCEL_TIP_TIMES
-            if (bubble.tip) prefs.edit().putInt(KEY_CANCEL_TIPS, tips + 1).apply()
-            bubble.show("", anchor())
-        }
+        if (prefs.getBoolean(KEY_PREVIEW, true)) bubble.show("", anchor())
+        handler.postDelayed(timeUp, MAX_RECORD_MS)
         GestureFeedback.vibrateOnce(service, 15L)
     }
+
+    /** Unutulan ya da çok uzayan kayıt: sunucunun dosya sınırı aşılmadan bitirilip yazılıyor. */
+    private val timeUp = Runnable { stopAndTranscribe() }
 
     /** Önizleme balonunun dayanacağı yer: mikrofonun sol üst köşesi ve boyu. */
     private fun anchor(): Rect {
@@ -634,6 +632,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     }
 
     private fun cancelRecording() {
+        handler.removeCallbacks(timeUp)
         recorder?.cancel()
         recorder = null
         if (active?.get() === this) active = null
@@ -644,6 +643,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
 
     private fun stopAndTranscribe() {
         val rec = recorder ?: return
+        handler.removeCallbacks(timeUp)
         recorder = null
         if (active?.get() === this) active = null
         val duration = SystemClock.uptimeMillis() - startedAt
@@ -668,7 +668,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         button?.state = MicButton.BUSY
         bubble.busy()
         val key = apiKey()
-        val hint = hint(heard)
+        val preview = heard.trim()
+        val hint = hint(preview)
         Thread {
             val result = runCatching { transcribe(file, key, hint) }
             file.delete()
@@ -678,7 +679,15 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 result
                     .onSuccess { text -> if (text.isNotBlank()) insert(text.trim()) else toast("Konuşma anlaşılamadı") }
                     // Sunucunun İngilizce hata metni gösterilmiyor (DESIGN §7.6).
-                    .onFailure { toast("Ses yazıya çevrilemedi. Biraz sonra yeniden dene.") }
+                    .onFailure {
+                        if (preview.isEmpty()) {
+                            toast("Ses yazıya çevrilemedi. Biraz sonra yeniden dene.")
+                        } else {
+                            // Söylenenler kaybolmasın: canlı önizlemenin duyduğu yazılıyor.
+                            toast("Ses çevrilemedi, önizleme kullanıldı.")
+                            insert(preview)
+                        }
+                    }
                 handler.post(refresh)
             }
         }.start()
@@ -687,10 +696,20 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
     /**
      * Yeni model reddederse eski modelle bir kez daha dener: `gpt-transcribe`
      * telefonda denenmeden geliyor, eski model 26 Şubat 2027'ye kadar açık.
+     *
+     * Kopan bağlantı ve yoğun sunucu da bir kez daha deneniyor: kayıt sonradan
+     * silindiği için söylenen kayboluyordu. Zaman aşımında yok, o zaten uzun bekledi.
      */
     private fun transcribe(file: File, key: String, hint: String): String =
         runCatching { transcribe(file, key, MODEL, hint) }.getOrElse { first ->
-            if (first is ModelRejected) transcribe(file, key, OLD_MODEL, hint) else throw first
+            when {
+                first is ModelRejected -> transcribe(file, key, OLD_MODEL, hint)
+                first is java.io.IOException && first !is java.net.SocketTimeoutException -> {
+                    Thread.sleep(RETRY_MS)
+                    transcribe(file, key, MODEL, hint)
+                }
+                else -> throw first
+            }
         }
 
     /**
@@ -733,6 +752,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                     JSONObject(text).getJSONObject("error").getString("message")
                 }.getOrDefault("HTTP ${response.code}")
                 if (response.code in setOf(400, 404, 422)) throw ModelRejected("OpenAI: $reason")
+                if (response.code == 429 || response.code >= 500) throw java.io.IOException("OpenAI: $reason")
                 throw IllegalStateException("OpenAI: $reason")
             }
             return JSONObject(text).optString("text")
@@ -765,7 +785,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             KEY_LAST_FIELD,
             "${java.text.SimpleDateFormat("d MMM HH:mm:ss", java.util.Locale.forLanguageTag("tr")).format(java.util.Date())} · " +
                 "$pkg · ${node.className} · kimlik=${node.viewIdResourceName} · " +
-                "metin=\"$raw\" · ipucu=\"$hint\" · ipucuGösteriliyor=${node.isShowingHintText} · " +
+                "metin=${fieldForLog(raw)} · ipucu=\"$hint\" · ipucuGösteriliyor=${node.isShowingHintText} · " +
                 "açıklama=\"${node.contentDescription}\" · seçim=${node.textSelectionStart}..${node.textSelectionEnd} · " +
                 "boş sayıldı=${current.isEmpty() && raw.isNotEmpty()}",
         ).apply()
@@ -843,6 +863,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         // üç nokta eşleşmeyi bozmasın diye yalnız harf ve boşluk bırakılıyor.
         val bare = low.filter { it.isLetter() || it == ' ' }.trim()
         if (low in HINT_WORDS || bare in HINT_WORDS) return true
+        // "Ara" yazılmış bir kelime de olabiliyor; imleç yazının sonundaysa ipucu değil.
+        if (low in SEARCH_WORDS || bare in SEARCH_WORDS) return node.textSelectionStart != raw.length
         val caretAtStart = node.textSelectionStart <= 0 && node.textSelectionEnd <= 0
         val description = node.contentDescription?.toString()?.trim().orEmpty()
         return caretAtStart && description.isNotEmpty() && description == text
@@ -917,10 +939,6 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val KEY_CLIP_RIGHT = "clip_right_dp"
         private const val KEY_CLIP_UP = "clip_up_dp"
 
-        /** "Uzun basınca iptal olur" ipucunun kaç kez gösterildiği. */
-        private const val KEY_CANCEL_TIPS = "iptal_ipucu"
-        private const val CANCEL_TIP_TIMES = 3
-
         // Anahtar, yapay zekâ ayarlarının durduğu dosyadan okunuyor; bu
         // modül o modüle bağlı değil, anahtarı ikinci bir yere yazmamak için.
         private const val AI_PREFS = "merkez_yapay_zeka"
@@ -941,8 +959,14 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         // Boş kutularda metin gibi gelen ipucu sözleri (WhatsApp, Telegram, SMS, arama kutuları).
         private val HINT_WORDS = setOf(
             "mesaj", "mesaj yazın", "mesaj yaz", "bir mesaj yazın", "mesaj yazın…", "metin mesajı",
-            "message", "type a message", "text message", "ara", "ara…", "search", "search…",
+            "message", "type a message", "text message",
         )
+        private val SEARCH_WORDS = setOf("ara", "ara…", "search", "search…")
+
+        /** Tanı satırına kutunun yazısı: ipucu olabilecek kısa söz aynen, kullanıcının yazdığı yalnız boyuyla. */
+        internal fun fieldForLog(raw: String): String =
+            if (raw.length <= 40 && '\n' !in raw) "\"$raw\"" else "<${raw.length} harf>"
+
         private const val NUMERIC_CACHE_MS = 4_000L
         private const val SETTLE_MS = 150L
         private const val SETTLE_CHECK_MS = 120L
@@ -952,6 +976,10 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         private const val DISAPPEAR_FADE_MS = 150L
         private const val LONG_MS = 600L
         private const val MIN_MS = 500L
+
+        /** Sunucu 25 MB alıyor; bu ses biçiminde dokuz dakika. */
+        private const val MAX_RECORD_MS = 8 * 60_000L
+        private const val RETRY_MS = 1_500L
 
         /** Bunun altındaki en yüksek ses seviyesi "hiç ses yok" sayılıyor. */
         private const val SILENCE = 200
@@ -1139,19 +1167,14 @@ internal class PreviewBubble(private val service: AccessibilityService) {
     private var view: android.widget.LinearLayout? = null
     private var scroll: android.widget.ScrollView? = null
     private var label: android.widget.TextView? = null
-    private var tipLabel: android.widget.TextView? = null
     private var params: WindowManager.LayoutParams? = null
     private var anchor = Rect()
-
-    /** Balonun altında "Uzun basınca iptal olur" görünsün mü; ilk birkaç kullanımda. */
-    var tip = false
 
     fun show(text: String, at: Rect) {
         anchor = at
         val shown = view ?: create() ?: return
         label?.text = text.ifBlank { "Dinliyor…" }
         label?.alpha = if (text.isBlank()) 0.7f else 1f
-        tipLabel?.visibility = if (tip) View.VISIBLE else View.GONE
         place(shown)
         // Konuştukça metin film şeridi gibi yukarı kaysın; en son söylenen hep altta görünsün.
         scroll?.post {
@@ -1166,8 +1189,6 @@ internal class PreviewBubble(private val service: AccessibilityService) {
         val current = label?.text?.toString()?.takeIf { it != "Dinliyor…" }.orEmpty()
         label?.text = if (current.isBlank()) "Yazıya çevriliyor…" else current
         label?.alpha = 0.7f
-        // Kayıt bitti; iptal ipucu artık geçerli değil.
-        tipLabel?.visibility = View.GONE
         place(shown)
     }
 
@@ -1176,7 +1197,6 @@ internal class PreviewBubble(private val service: AccessibilityService) {
         view = null
         scroll = null
         label = null
-        tipLabel = null
         params = null
     }
 
@@ -1197,27 +1217,17 @@ internal class PreviewBubble(private val service: AccessibilityService) {
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(text)
         }
-        val hint = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Uzun basınca iptal olur", color = p.muted).apply {
-            visibility = View.GONE
-        }
         val box = android.widget.LinearLayout(service).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             val padH = OverlayStyle.dp(service, OverlayStyle.Space.SM)
             val padV = OverlayStyle.dp(service, 10)
             setPadding(padH, padV, padH, padV)
             background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = OverlayStyle.dp(service, OverlayStyle.Radius.BUBBLE).toFloat()
+                cornerRadius = OverlayStyle.dp(service, p.bubbleRadius).toFloat()
                 setColor(p.surface)
                 setStroke(maxOf(1, OverlayStyle.dp(service, 1)), p.stroke)
             }
             addView(scroller)
-            addView(
-                hint,
-                android.widget.LinearLayout.LayoutParams(
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                    android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { topMargin = OverlayStyle.dp(service, OverlayStyle.Space.XXS) },
-            )
         }
         val lp = WindowManager.LayoutParams(
             (WIDTH_DP * density).toInt(),
@@ -1235,7 +1245,6 @@ internal class PreviewBubble(private val service: AccessibilityService) {
             scroll = scroller
             QuickCursorService.raise()
             label = text
-            tipLabel = hint
             box
         }.getOrNull()?.also { params = lp }
     }

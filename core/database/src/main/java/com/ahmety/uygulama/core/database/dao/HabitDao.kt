@@ -37,9 +37,6 @@ interface HabitDao {
     @Query("SELECT COALESCE(MAX(position), -1) + 1 FROM habit WHERE deletedAt IS NULL")
     suspend fun nextPosition(): Int
 
-    @Query("UPDATE habit SET deletedAt = :now, updatedAt = :now WHERE uuid = :uuid")
-    suspend fun softDelete(uuid: String, now: Long)
-
     @Upsert
     suspend fun upsertCheck(check: HabitCheckEntity)
 
@@ -64,8 +61,4 @@ interface HabitDao {
         """,
     )
     fun observeChecksForHabit(habitUuid: String): Flow<List<HabitCheckEntity>>
-
-    /** Tüm zamanların toplam tamamlama günü sayısı (puan hesabı için). */
-    @Query("SELECT COUNT(*) FROM habit_check WHERE deletedAt IS NULL AND count > 0")
-    fun observeTotalCompletions(): Flow<Int>
 }

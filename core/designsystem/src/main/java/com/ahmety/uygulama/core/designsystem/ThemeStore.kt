@@ -125,6 +125,12 @@ data class DesignStyle(
     val borderWidth: Dp = 0.dp,
     val iconShape: Shape = CircleShape,
     val iconBorderWidth: Dp = 0.dp,
+    /**
+     * Düğme ve seçici köşesi. Material düğmeleri her temada tam hap çiziyordu;
+     * köşeli kartların (İsviçre, Brütalizm, Bauhaus) içinde başka bir
+     * uygulamanın düğmesi gibi duruyordu.
+     */
+    val buttonShape: Shape = CircleShape,
 )
 
 val LocalDesignStyle = staticCompositionLocalOf { DesignStyle() }
@@ -173,18 +179,27 @@ object ThemeStore {
     }
 }
 
+/**
+ * Açık zeminde vurgu rengi yazı ve simge rengi de oluyor. Kehribar, altın ve turkuaz
+ * gibi açık renkler sayfanın üstünde seçilmiyordu; 3:1'e varana kadar koyulaştırılıyor,
+ * zaten yeten renkler olduğu gibi kalıyor.
+ */
+internal fun readableAccent(color: Color, page: Color): Color {
+    val target = (page.luminance() + 0.05f) / 3f - 0.05f
+    var result = color
+    var step = 0
+    while (step < 25 && result.luminance() > target) {
+        step++
+        result = lerp(color, Color.Black, step * 0.02f)
+    }
+    return result
+}
+
 /** Akım, zemin tonu, vurgu rengi ve renk ağırlığından Material 3 renk şeması kurar. */
 internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorScheme {
     val dark = config.tone.isDark(systemDark)
     val mv = config.movement
     val rawAccent = config.accent.color ?: mv.defaultAccent
-    val primary = if (config.accent == AccentPreset.MONO) {
-        if (dark) Color(0xFFE5E7EB) else Color(0xFF1F2328)
-    } else if (dark) {
-        lerp(rawAccent, Color.White, 0.22f)
-    } else {
-        rawAccent
-    }
     val secondary = if (dark) lerp(mv.secondaryAccent, Color.White, 0.25f) else mv.secondaryAccent
     val tertiary = if (dark) lerp(mv.tertiaryAccent, Color.White, 0.25f) else mv.tertiaryAccent
 
@@ -212,6 +227,14 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
         }
     }
 
+    val primary = if (config.accent == AccentPreset.MONO) {
+        if (dark) Color(0xFFE5E7EB) else Color(0xFF1F2328)
+    } else if (dark) {
+        lerp(rawAccent, Color.White, 0.22f)
+    } else {
+        readableAccent(rawAccent, baseBg)
+    }
+
     val tint = config.weight.surfaceTint
     val bg = if (config.tone == SurfaceTone.OLED || mv == DesignMovement.BRUTALISM || mv == DesignMovement.SWISS) {
         baseBg
@@ -235,29 +258,54 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
     val onMuted = if (dark) Color(0xFFA2A8B2) else Color(0xFF5D6470)
     val outline = when (mv) {
         DesignMovement.BRUTALISM -> if (dark) Color(0xFFF1F2F4) else Color(0xFF111111)
-        DesignMovement.SWISS -> if (dark) Color(0xFF6B7280) else Color(0xFF222222)
-        else -> if (dark) Color(0xFF3A3F47) else Color(0xFFC5C9D0)
+        // İsviçre'nin çizgisi keskin ama ince olmalı: tam siyahken kapalı anahtarlar,
+        // yazı alanları ve seçiciler sayfanın en koyu şeyi oluyordu.
+        DesignMovement.SWISS -> if (dark) Color(0xFF7C828C) else Color(0xFF868C96)
+        // Kapalı anahtarın ve yazı alanının çerçevesi zeminden ayrılmıyordu (1,7:1);
+        // denetimlerin sınırı en az 3:1 olunca nereye dokunulacağı görünüyor.
+        else -> if (dark) Color(0xFF7C828C) else Color(0xFF858B95)
     }
+    // Kart kenarı ve ayraç: denetim çizgisinden bağımsız, yumuşak kalıyor.
+    val softLine = if (dark) Color(0xFF3A3F47) else Color(0xFFC5C9D0)
     val outlineVar = when (mv) {
         DesignMovement.BRUTALISM -> if (dark) Color(0xFFD0D4DC) else Color(0xFF181818)
-        DesignMovement.CUBISM, DesignMovement.ART_DECO -> lerp(outline, primary, 0.35f)
-        DesignMovement.BOHEMIAN -> lerp(outline, primary, 0.28f)
-        else -> if (dark) Color(0xFF282C33) else Color(0xFFE3E5EA)
+        DesignMovement.CUBISM, DesignMovement.ART_DECO -> lerp(softLine, primary, 0.35f)
+        DesignMovement.BOHEMIAN -> lerp(softLine, primary, 0.28f)
+        // Koyu temada çip kenarı ve ayraç kartın üstünde hiç seçilmiyordu (1,1:1).
+        else -> if (dark) Color(0xFF363A42) else Color(0xFFE3E5EA)
     }
 
     // Dolu renkli zeminde yazı: beyaz ile koyu, ikisinin karşıtlığının eşitlendiği
     // parlaklıkta (~0.18) ayrılıyor. Eski 0.45 eşiği hardal ve açılmış kiremitte
     // okunmaz beyaz yazı veriyordu; diğer akımların alışılmış görünümü değişmesin
     // diye yalnız Bohem'de.
-    val onThreshold = if (mv == DesignMovement.BOHEMIAN) 0.18f else 0.45f
+    // Koyu temada vurgu zaten açılmış oluyor: beyaz yazı orada da okunmuyordu.
+    val onThreshold = if (dark || mv == DesignMovement.BOHEMIAN) 0.18f else 0.45f
     val cTint = config.weight.containerTint
-    val primaryContainer = if (dark) lerp(cardBase, primary, cTint + 0.08f) else lerp(Color.White, primary, cTint)
+    // Monokrom vurgu koyu temada neredeyse beyaz: aynı oranla karışınca orta gri çıkıyor,
+    // üstündeki beyaz yazı seçilmiyordu.
+    val darkMix = if (config.accent == AccentPreset.MONO) cTint * 0.7f else cTint + 0.08f
+    val primaryContainer = if (dark) lerp(cardBase, primary, darkMix) else lerp(Color.White, primary, cTint)
     val onPrimary = if (primary.luminance() > onThreshold) Color(0xFF111111) else Color(0xFFFFFFFF)
     val onPrimaryContainer = if (dark) lerp(primary, Color.White, 0.65f) else lerp(primary, Color.Black, 0.48f)
 
-    val secondaryContainer = if (dark) lerp(cardBase, secondary, cTint + 0.05f) else lerp(Color.White, secondary, cTint)
+    // Tonlu düğme, seçili çip ve rozet bu renkle çiziliyor. İsviçre ve Minimalizm'in
+    // ikincil rengi gri olduğu için hepsi "devre dışı" gibi görünüyordu; bu iki akımda
+    // zemin vurgu renginin açık tonundan geliyor. Monokrom vurguda gri bilerek kalıyor.
+    val graySecondary = (mv == DesignMovement.SWISS || mv == DesignMovement.MINIMALISM) && config.accent != AccentPreset.MONO
+    val softTint = (cTint * 0.7f).coerceAtLeast(0.12f)
+    val secondaryContainer = when {
+        graySecondary && dark -> lerp(cardBase, primary, softTint + 0.08f)
+        graySecondary -> lerp(Color.White, primary, softTint)
+        dark -> lerp(cardBase, secondary, cTint + 0.05f)
+        else -> lerp(Color.White, secondary, cTint)
+    }
     val onSecondary = if (secondary.luminance() > onThreshold) Color(0xFF111111) else Color(0xFFFFFFFF)
-    val onSecondaryContainer = if (dark) lerp(secondary, Color.White, 0.65f) else lerp(secondary, Color.Black, 0.48f)
+    val onSecondaryContainer = when {
+        graySecondary -> onPrimaryContainer
+        dark -> lerp(secondary, Color.White, 0.65f)
+        else -> lerp(secondary, Color.Black, 0.48f)
+    }
 
     val tertiaryContainer = if (dark) lerp(cardBase, tertiary, cTint + 0.05f) else lerp(Color.White, tertiary, cTint)
     val onTertiary = if (tertiary.luminance() > onThreshold) Color(0xFF111111) else Color(0xFFFFFFFF)
@@ -266,6 +314,16 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
     val error = if (dark) Color(0xFFF87171) else Color(0xFFC62828)
     val errorContainer = if (dark) Color(0xFF4C1414) else Color(0xFFFDE8E8)
     val onErrorContainer = if (dark) Color(0xFFFECACA) else Color(0xFF7F1D1D)
+
+    // Alttan çıkan bildirim ("Geri al") ters zeminde duruyor. Bu üçü verilmeyince
+    // Material'ın hazır moru çıkıyordu; hiçbir temaya ait olmayan tek renk oydu.
+    val inverseSurface = if (dark) Color(0xFFE8E9EC) else Color(0xFF2B2D31)
+    val inverseOnSurface = if (dark) Color(0xFF1C1E22) else Color(0xFFF1F2F4)
+    val inversePrimary = when {
+        config.accent == AccentPreset.MONO -> inverseOnSurface
+        dark -> lerp(rawAccent, Color.Black, 0.25f)
+        else -> lerp(rawAccent, Color.White, 0.40f)
+    }
 
     return if (dark) {
         darkColorScheme(
@@ -294,6 +352,9 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
             surfaceContainerHighest = surfaceHighest,
             outline = outline,
             outlineVariant = outlineVar,
+            inverseSurface = inverseSurface,
+            inverseOnSurface = inverseOnSurface,
+            inversePrimary = inversePrimary,
             error = error,
             onError = Color(0xFF1A0707),
             errorContainer = errorContainer,
@@ -326,6 +387,9 @@ internal fun buildColorScheme(config: ThemeConfig, systemDark: Boolean): ColorSc
             surfaceContainerHighest = surfaceHighest,
             outline = outline,
             outlineVariant = outlineVar,
+            inverseSurface = inverseSurface,
+            inverseOnSurface = inverseOnSurface,
+            inversePrimary = inversePrimary,
             error = error,
             onError = Color.White,
             errorContainer = errorContainer,
@@ -423,30 +487,35 @@ internal fun buildDesignStyle(movement: DesignMovement): DesignStyle = when (mov
         borderWidth = 2.dp,
         iconShape = RoundedCornerShape(0.dp),
         iconBorderWidth = 1.5.dp,
+        buttonShape = RoundedCornerShape(0.dp),
     )
     DesignMovement.CUBISM -> DesignStyle(
         movement = movement,
         borderWidth = 1.2.dp,
         iconShape = CutCornerShape(7.dp),
         iconBorderWidth = 1.dp,
+        buttonShape = CutCornerShape(8.dp),
     )
     DesignMovement.ART_DECO -> DesignStyle(
         movement = movement,
         borderWidth = 1.dp,
         iconShape = CutCornerShape(topStart = 9.dp, bottomEnd = 9.dp),
         iconBorderWidth = 1.dp,
+        buttonShape = CutCornerShape(topStart = 9.dp, bottomEnd = 9.dp),
     )
     DesignMovement.SWISS -> DesignStyle(
         movement = movement,
         borderWidth = 1.dp,
         iconShape = RoundedCornerShape(2.dp),
         iconBorderWidth = 0.dp,
+        buttonShape = RoundedCornerShape(4.dp),
     )
     DesignMovement.BAUHAUS -> DesignStyle(
         movement = movement,
         borderWidth = 1.dp,
         iconShape = RoundedCornerShape(4.dp),
         iconBorderWidth = 0.dp,
+        buttonShape = RoundedCornerShape(6.dp),
     )
     // Simge kutusu bohem dekorun kemer motifi: üstü yuvarlak, altı az kıvrık.
     DesignMovement.BOHEMIAN -> DesignStyle(
@@ -454,6 +523,7 @@ internal fun buildDesignStyle(movement: DesignMovement): DesignStyle = when (mov
         borderWidth = 1.dp,
         iconShape = RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 18, bottomStartPercent = 18),
         iconBorderWidth = 1.dp,
+        buttonShape = RoundedCornerShape(topStart = 16.dp, topEnd = 8.dp, bottomEnd = 16.dp, bottomStart = 8.dp),
     )
     DesignMovement.RETRO_NEON -> DesignStyle(
         movement = movement,
@@ -536,6 +606,8 @@ data class OverlayThemeColors(
     val onAccentContainer: Int,
     /** Kartın köşe yarıçapı (dp); akımın karakterine göre. */
     val cardRadiusDp: Int,
+    /** Düğme, çip ve yazı kutusunun köşesi (dp); null ise hap. */
+    val controlRadiusDp: Int?,
     /** Başlıklar serif mi (Bohem, Art Deco, Zen); uygulamanın başlıklarıyla aynı. */
     val serifTitles: Boolean,
 )
@@ -566,7 +638,9 @@ fun overlayThemeColors(context: Context, systemDark: Boolean, forceDark: Boolean
         dark = dark,
         surface = s.surfaceContainerLow.argb(),
         surfaceInner = s.surfaceContainerHigh.argb(),
-        field = s.surfaceContainerHighest.argb(),
+        // Açıkta kutu ve düğme beyaz + ince çizgi: koyu gri dolgu hepsini "kapalı"
+        // gibi gösteriyordu. Koyuda bir ton açık dolgu zaten ayrılıyor.
+        field = (if (dark) s.surfaceContainerHighest else Color.White).argb(),
         stroke = s.outlineVariant.argb(),
         onSurface = s.onSurface.argb(),
         muted = s.onSurfaceVariant.argb(),
@@ -576,6 +650,14 @@ fun overlayThemeColors(context: Context, systemDark: Boolean, forceDark: Boolean
         accentContainer = s.primaryContainer.argb(),
         onAccentContainer = s.onPrimaryContainer.argb(),
         cardRadiusDp = radius,
+        controlRadiusDp = when (config.movement) {
+            DesignMovement.BRUTALISM -> 0
+            DesignMovement.SWISS -> 4
+            DesignMovement.BAUHAUS -> 6
+            DesignMovement.CUBISM, DesignMovement.ART_DECO -> 8
+            DesignMovement.BOHEMIAN -> 14
+            else -> null
+        },
         serifTitles = config.movement == DesignMovement.BOHEMIAN ||
             config.movement == DesignMovement.ART_DECO || config.movement == DesignMovement.WABI_SABI,
     )

@@ -1,7 +1,6 @@
 package com.ahmety.uygulama.feature.subtitles
 
 import androidx.compose.foundation.layout.Arrangement
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,20 +14,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,20 +39,24 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.ExpandableSettingsGroup
 import com.ahmety.uygulama.core.designsystem.InlineEmpty
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.MerkezBottomActionBar
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezCard
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezOutlinedButton
 import com.ahmety.uygulama.core.designsystem.MerkezReadingType
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
-import com.ahmety.uygulama.core.designsystem.SettingsGroup
-import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
+import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
@@ -206,11 +206,11 @@ fun SubtitleRoute(
                     // Sonuç gelince birincil eylem alttaki "Kitaplığa ekle";
                     // ekranda iki dolu düğme olmasın diye arama ikincile iniyor.
                     if (state.pair == null) {
-                        Button(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
+                        MerkezButton(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
                             Text("Altyazıları getir")
                         }
                     } else {
-                        OutlinedButton(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
+                        MerkezOutlinedButton(onClick = search, enabled = searchEnabled, modifier = searchModifier) {
                             Text("Altyazıları getir")
                         }
                     }

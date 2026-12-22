@@ -35,10 +35,15 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.MerkezBottomActionBar
@@ -47,6 +52,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.model.HabitCheck
+import com.ahmety.uygulama.core.model.HabitSchedule
 import com.ahmety.uygulama.core.model.HabitStreaks
 import kotlinx.datetime.LocalDate
 
@@ -82,9 +88,12 @@ private val RingStroke = 10.dp
 @Composable
 internal fun HabitDetailScreen(
     item: HabitUiItem,
-    checks: List<HabitCheck>,
+    /** Bütün geçmiş; dosyadan okunana kadar null. */
+    checks: List<HabitCheck>?,
     today: Int,
-    onToggleDay: (date: Int, done: Boolean) -> Unit,
+    /** [count] günün şimdiki sayacı; geri alınınca ona dönülüyor. */
+    onToggleDay: (date: Int, done: Boolean, count: Int) -> Unit,
+    onSetCount: (date: Int, count: Int) -> Unit,
     onAdvanceDay: (date: Int) -> Unit,
     onDismiss: () -> Unit,
     onMore: () -> Unit,
@@ -94,24 +103,40 @@ internal fun HabitDetailScreen(
     val schedule = item.habit.schedule
     val target = item.habit.targetPerDay.coerceAtLeast(1)
 
-    val completed = remember(checks, target) {
-        checks.filter { it.count >= target }.map { it.date }.toSet()
+    // Geçmiş gelene kadar satırdaki son yedi gün: ekran boş açılıp bir an sonra
+    // sayıları ve düğmesi değişmesin.
+    val counts = remember(checks, item.week) {
+        checks?.associate { it.date to it.count } ?: item.week.associate { it.date to it.count }
     }
+    val completed = remember(counts, target) { counts.filterValues { it >= target }.keys }
     val longest = remember(completed, schedule, today) {
         HabitStreaks.longestStreak(schedule, completed, today)
     }
     // Izgaranın kapsadığı aralık: bugünün haftasının sonundan geriye bir yıl.
     val gridEnd = remember(today) { HabitStreaks.weekStart(today) + 6 }
     val gridStart = remember(gridEnd) { gridEnd - WEEKS * 7 + 1 }
-    val inWindow = remember(completed, gridStart, gridEnd) {
-        completed.count { it in gridStart..gridEnd }
-    }
+    // Izgara tam haftalarla bir yıldan biraz uzun; sayı "son bir yıl" dediği kadar.
+    val inWindow = remember(completed, today) { completed.count { it in (today - 364)..today } }
 
     // Açılışta bugün seçili: alttaki çubuk hemen bugünün durumunu söylüyor
     // ve kareye dokunmanın ne yaptığı ayrıca anlatılmadan görülüyor.
     var selected by rememberSaveable(item.habit.uuid) { mutableIntStateOf(today) }
+    // Ekran açıkken gün dönerse seçim de bugüne geçsin; elle seçilmiş gün yerinde kalıyor.
+    var lastToday by rememberSaveable(item.habit.uuid) { mutableIntStateOf(today) }
+    LaunchedEffect(today) {
+        if (selected == lastToday) selected = today
+        lastToday = today
+    }
     val selectedDone = selected in completed
-    val selectedCount = checks.firstOrNull { it.date == selected }?.count ?: 0
+    val selectedCount = counts[selected] ?: 0
+    val selectedState = when {
+        selectedDone -> "Yapıldı"
+        target > 1 && selectedCount > 0 -> "$selectedCount/$target"
+        !HabitStreaks.isDue(schedule, selected) -> "Planda yok"
+        else -> "Yapılmadı"
+    }
+    val selectedLabel = (if (selected == today) "Bugün, " else "") +
+        "${dayLongLabel(selected, today)} · $selectedState"
 
     MerkezScreen(
         title = item.habit.name,
@@ -131,18 +156,18 @@ internal fun HabitDetailScreen(
                     else -> "Yapıldı olarak işaretle"
                 },
                 onPrimary = {
-                    if (selectedDone || target == 1) onToggleDay(selected, !selectedDone) else onAdvanceDay(selected)
-                },
-                status = {
-                    val state = when {
-                        selectedDone -> "Yapıldı"
-                        target > 1 && selectedCount > 0 -> "$selectedCount/$target"
-                        !HabitStreaks.isDue(schedule, selected) -> "Planda yok"
-                        else -> "Yapılmadı"
+                    if (selectedDone || target == 1) {
+                        onToggleDay(selected, !selectedDone, selectedCount)
+                    } else {
+                        onAdvanceDay(selected)
                     }
-                    val prefix = if (selected == today) "Bugün, " else ""
+                },
+                // Yarım günde fazla basılanı geri almanın yolu hedefe varıp sıfırlamaktı.
+                secondaryLabel = "Azalt".takeIf { !selectedDone && selectedCount > 0 },
+                onSecondary = { onSetCount(selected, selectedCount - 1) },
+                status = {
                     Text(
-                        text = "$prefix${dayLongLabel(selected, today)} · $state",
+                        text = selectedLabel,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -152,7 +177,11 @@ internal fun HabitDetailScreen(
     ) {
         item(key = "siklik") {
             Text(
-                text = scheduleLabel(schedule),
+                text = if (schedule is HabitSchedule.TimesPerWeek) {
+                    "${scheduleLabel(schedule)} · ${weekProgressLabel(item.doneThisWeek, schedule)}"
+                } else {
+                    scheduleLabel(schedule)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -175,8 +204,8 @@ internal fun HabitDetailScreen(
                     accent = accent,
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm)) {
-                    Stat("En uzun seri", streakLabel(schedule, longest))
-                    Stat("Son bir yılda", "$inWindow gün")
+                    Stat("En uzun seri", if (checks == null) "–" else streakLabel(schedule, longest))
+                    Stat("Son bir yılda", if (checks == null) "–" else "$inWindow gün")
                 }
             }
         }
@@ -186,8 +215,11 @@ internal fun HabitDetailScreen(
             YearGrid(
                 gridStart = gridStart,
                 today = today,
-                completed = completed,
+                counts = counts,
+                target = target,
+                isDue = { HabitStreaks.isDue(schedule, it) },
                 selected = selected,
+                selectedLabel = selectedLabel,
                 accent = accent,
                 onSelect = { selected = it },
             )
@@ -214,6 +246,7 @@ private fun StreakRing(streak: Int, unit: String, accent: Color) {
         label = "seriHalkasi",
     )
     val track = MaterialTheme.colorScheme.surfaceContainerHighest
+    val arc = accent.readableOn(track, MaterialTheme.colorScheme.onSurface)
     val caption = if (streak >= MILESTONES.last()) unit else "/ $milestone $unit"
 
     Box(
@@ -235,7 +268,7 @@ private fun StreakRing(streak: Int, unit: String, accent: Color) {
                 style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
             drawArc(
-                color = accent,
+                color = arc,
                 startAngle = -90f,
                 sweepAngle = 360f * fraction,
                 useCenter = false,
@@ -248,7 +281,8 @@ private fun StreakRing(streak: Int, unit: String, accent: Color) {
             Text(
                 text = "$streak",
                 style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
-                color = accent,
+                // Sayı alışkanlığın renginde değil: hardal ve arduvazda okunmuyordu.
+                color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
                 text = caption,
@@ -278,7 +312,8 @@ private fun Stat(label: String, value: String) {
 }
 
 /**
- * Bir yıllık ızgara: sütun hafta, satır haftanın günü.
+ * Bir yıllık ızgara: sütun hafta, satır haftanın günü. Yarım gün alttan sayacı kadar
+ * dolu, planda olmayan gün hafta şeridindeki gibi soluk.
  *
  * Tek bir [Canvas]; üç yüz yetmiş bir ayrı bileşen kurmak ekranı
  * yavaşlatırdı. Dokunma noktası aynı hesapla güne çevriliyor. Gün harfleri
@@ -289,14 +324,18 @@ private fun Stat(label: String, value: String) {
 private fun YearGrid(
     gridStart: Int,
     today: Int,
-    completed: Set<Int>,
+    counts: Map<Int, Int>,
+    target: Int,
+    isDue: (Int) -> Boolean,
     selected: Int,
+    selectedLabel: String,
     accent: Color,
     onSelect: (Int) -> Unit,
 ) {
     val density = LocalDensity.current
     val colors = MaterialTheme.colorScheme
     val empty = colors.surfaceVariant
+    val fill = accent.readableOn(empty, colors.onSurface)
     val todayRing = colors.onSurfaceVariant
     val selectionRing = colors.onSurface
 
@@ -331,7 +370,15 @@ private fun YearGrid(
                     .width(Step * WEEKS)
                     .height(Step * 7)
                     .semantics {
-                        contentDescription = "Son bir yılın takvimi. Bir gün seçince alttaki düğmeyle işaretlenir."
+                        // Kareler tek bir çizim; ekran okuyucuyla gün gün gezmenin yolu eylemler.
+                        contentDescription = "Son bir yılın takvimi"
+                        stateDescription = selectedLabel
+                        customActions = listOfNotNull(
+                            CustomAccessibilityAction("Önceki gün") { onSelect(selected - 1); true }
+                                .takeIf { selected > gridStart },
+                            CustomAccessibilityAction("Sonraki gün") { onSelect(selected + 1); true }
+                                .takeIf { selected < today },
+                        )
                     }
                     .pointerInput(gridStart, today) {
                         detectTapGestures { offset ->
@@ -354,12 +401,25 @@ private fun YearGrid(
                         val date = gridStart + week * 7 + day
                         if (date > today) continue
                         val topLeft = Offset(week * stepPx, day * stepPx)
-                        drawRoundRect(
-                            color = if (date in completed) accent else empty,
-                            topLeft = topLeft,
-                            size = Size(cellPx, cellPx),
-                            cornerRadius = radius,
-                        )
+                        val part = ((counts[date] ?: 0).toFloat() / target).coerceIn(0f, 1f)
+                        if (part < 1f) {
+                            drawRoundRect(
+                                color = if (isDue(date)) empty else empty.copy(alpha = 0.35f),
+                                topLeft = topLeft,
+                                size = Size(cellPx, cellPx),
+                                cornerRadius = radius,
+                            )
+                        }
+                        if (part > 0f) {
+                            clipRect(top = topLeft.y + cellPx * (1f - part)) {
+                                drawRoundRect(
+                                    color = fill,
+                                    topLeft = topLeft,
+                                    size = Size(cellPx, cellPx),
+                                    cornerRadius = radius,
+                                )
+                            }
+                        }
                         if (date == selected) {
                             // Seçim çerçevesi hücrenin dışında, aralığın içinde:
                             // hücrenin rengi (yapıldı/yapılmadı) örtülmesin.
@@ -408,6 +468,8 @@ private fun MonthLabels(gridStart: Int, step: Dp) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 softWrap = false,
+                // Ad 24'lük sütundan taşabilir: yanındaki hafta zaten boş.
+                overflow = TextOverflow.Visible,
                 modifier = Modifier.width(step),
             )
         }

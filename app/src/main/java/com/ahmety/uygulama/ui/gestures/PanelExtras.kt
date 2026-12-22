@@ -1,30 +1,35 @@
 package com.ahmety.uygulama.ui.gestures
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Slider
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.SettingsActionRow
+import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.feature.gestures.PanelWidgets
 import com.ahmety.uygulama.launcher.WidgetPicker
+import com.ahmety.uygulama.ui.permissions.findActivity
 import kotlin.math.roundToInt
 
 /**
@@ -40,7 +45,8 @@ internal fun PanelExtrasRows() {
     var picking by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<PanelWidgets.Entry?>(null) }
     // Ekleme sürerken ayrılan kimlik ve ilk boy; izin ve kurulum ekranları dönünce tamamlanıyor.
-    var pending by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    // O sırada telefon çevrilirse sayfa baştan kuruluyor, kimlik kaybolmasın.
+    var pending by rememberSaveable { mutableStateOf<Pair<Int, Int>?>(null) }
 
     fun refresh() {
         entries = PanelWidgets.entries(context)
@@ -78,8 +84,25 @@ internal fun PanelExtrasRows() {
         val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_CONFIGURE)
             .setComponent(info.configure)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-        // Kurulum ekranı açılamazsa widget yine konuyor; çoğu varsayılanla çalışır.
-        if (runCatching { configure.launch(intent) }.isFailure) finish()
+        if (runCatching { configure.launch(intent) }.isFailure) {
+            // Dışarıya kapalı kurulum ekranını yalnız widget hostu açabiliyor. Sonucu
+            // buraya dönmüyor; widget hemen konuyor, ayarı bitince kendisi tazeleniyor.
+            // O da açılamazsa widget varsayılanla kalıyor.
+            context.findActivity()?.let { activity ->
+                // Android 14'ten beri açıkça izin verilmeyen açılış sessizce engelleniyor.
+                val options = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                        .toBundle()
+                } else {
+                    null
+                }
+                runCatching {
+                    PanelWidgets.host(context).startAppWidgetConfigureActivityForResult(activity, id, 0, CONFIGURE_REQUEST, options)
+                }
+            }
+            finish()
+        }
     }
 
     val bind = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -141,25 +164,42 @@ internal fun PanelExtrasRows() {
 
     editing?.let { e ->
         var h by remember(e.id) { mutableFloatStateOf(e.heightDp.toFloat()) }
-        AlertDialog(
+        MerkezAlertDialog(
             onDismissRequest = { editing = null },
             title = { Text(PanelWidgets.label(context, e.id)) },
             text = {
-                Slider(value = h, onValueChange = { h = it }, valueRange = MIN_H.toFloat()..MAX_H.toFloat())
+                Column {
+                    SettingsSliderRow(
+                        title = "Yükseklik",
+                        value = h,
+                        onValueChange = { h = it },
+                        valueRange = MIN_H.toFloat()..MAX_H.toFloat(),
+                        step = 10f,
+                        valueLabel = { MerkezFormat.word(it.roundToInt(), MIN_H..MAX_H, BOY_SOZLERI) },
+                        startLabel = "Kısa",
+                        endLabel = "Uzun",
+                    )
+                    SettingsActionRow(
+                        title = "Kaldır",
+                        icon = MerkezIcons.Trash,
+                        destructive = true,
+                        onClick = {
+                            PanelWidgets.remove(context, e.id)
+                            editing = null
+                            refresh()
+                        },
+                    )
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
+                MerkezTextButton(onClick = {
                     PanelWidgets.setHeight(context, e.id, h.roundToInt())
                     editing = null
                     refresh()
-                }) { Text("Kaydet") }
+                }) { Text("Tamam") }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    PanelWidgets.remove(context, e.id)
-                    editing = null
-                    refresh()
-                }) { Text("Kaldır") }
+                MerkezTextButton(onClick = { editing = null }) { Text("Vazgeç") }
             },
         )
     }
@@ -167,3 +207,5 @@ internal fun PanelExtrasRows() {
 
 private const val MIN_H = 80
 private const val MAX_H = 420
+private const val CONFIGURE_REQUEST = 7301
+private val BOY_SOZLERI = listOf("Çok kısa", "Kısa", "Orta", "Uzun", "Çok uzun")

@@ -29,10 +29,8 @@ import com.ahmety.uygulama.core.designsystem.StatusLineSpec
 import com.ahmety.uygulama.core.designsystem.StatusTone
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.settingsGroup
-import com.ahmety.uygulama.feature.gestures.QuickCursorService
 import com.ahmety.uygulama.takvim.TakvimBildirimi
 import com.ahmety.uygulama.ui.permissions.hasPermission
-import com.ahmety.uygulama.ui.permissions.isAccessibilityServiceOn
 import com.ahmety.uygulama.ui.permissions.isEdgeServiceStuck
 import com.ahmety.uygulama.ui.permissions.isEdgeServiceWorking
 import com.ahmety.uygulama.ui.permissions.permissionSpecs
@@ -156,6 +154,9 @@ fun MoreScreen(
         }
     }
 
+    // Hizmet de izin listesinde sayılıyor ama kendi satırı var; burada düşülüyor
+    // ki karttaki sayı ile İzinler satırındaki aynı olsun.
+    val otherMissing = attention.missingPermissions - (if (attention.serviceOff) 1 else 0)
     val available = updateState.available
     val version = updateState.currentVersion
 
@@ -168,9 +169,6 @@ fun MoreScreen(
     ) {
         item(key = "durum") {
             val lines = buildList {
-                // Hizmet de izin listesinde sayılıyor; kapalıysa aşağıda kendi
-                // satırı var, burada ikinci kez sayılırsa tek sorun iki konu görünür.
-                val otherMissing = attention.missingPermissions - (if (attention.serviceOff) 1 else 0)
                 if (otherMissing > 0) {
                     add(
                         StatusLineSpec(
@@ -210,32 +208,20 @@ fun MoreScreen(
             }
         }
 
-        if (attention.missingPermissions > 0) {
+        if (otherMissing > 0) {
             settingsGroup(key = "izinler_ust") {
                 SettingsNavRow(
                     title = "İzinler",
                     icon = MerkezIcons.Shield,
                     iconTone = IconTone.Warning,
-                    value = "${attention.missingPermissions} eksik",
+                    value = "$otherMissing eksik",
                     status = StatusTone.Warning,
                     onClick = { onNavigate(Route.PERMISSIONS) },
                 )
             }
         }
 
-        settingsGroup(key = "ana") {
-            SettingsNavRow(
-                title = "Arama kartı",
-                icon = MerkezIcons.CallCard,
-                iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.CALLS) },
-            )
-            SettingsNavRow(
-                title = "Bildirim engelleyici",
-                icon = MerkezIcons.Bell,
-                iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.FILTER) },
-            )
+        settingsGroup(key = "hareketler", title = "Hareketler") {
             SettingsNavRow(
                 title = "Kenar hareketleri",
                 icon = MerkezIcons.EdgeSwipe,
@@ -255,22 +241,10 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.SHORTCUTS) },
             )
             SettingsNavRow(
-                title = "Sesli yazma",
-                icon = MerkezIcons.Mic,
+                title = "Önceki uygulama",
+                icon = MerkezIcons.Swap,
                 iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.VOICE) },
-            )
-            SettingsNavRow(
-                title = "Pano",
-                icon = MerkezIcons.Clipboard,
-                iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.CLIPBOARD) },
-            )
-            SettingsNavRow(
-                title = "WhatsApp özellikleri",
-                icon = MerkezIcons.Translate,
-                iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.WA_CEVIRMEN) },
+                onClick = { onNavigate(Route.APP_SWITCH) },
             )
             SettingsNavRow(
                 title = "Son uygulamalar",
@@ -278,17 +252,14 @@ fun MoreScreen(
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.RECENTS) },
             )
+        }
+
+        settingsGroup(key = "yapay_zeka", title = "Yapay zekâ") {
             SettingsNavRow(
-                title = "Önceki uygulama",
-                icon = MerkezIcons.Swap,
+                title = "Ekran ajanı",
+                icon = MerkezIcons.Agent,
                 iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.APP_SWITCH) },
-            )
-            SettingsNavRow(
-                title = "Başlatıcı",
-                icon = MerkezIcons.Apps,
-                iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.LAUNCHER) },
+                onClick = { onNavigate(Route.AGENT) },
             )
             SettingsNavRow(
                 title = "Ekrana sor",
@@ -297,10 +268,37 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.SCREEN_ASK) },
             )
             SettingsNavRow(
-                title = "Ekran ajanı",
-                icon = MerkezIcons.Agent,
+                title = "Sesli yazma",
+                icon = MerkezIcons.Mic,
                 iconTone = IconTone.Primary,
-                onClick = { onNavigate(Route.AGENT) },
+                onClick = { onNavigate(Route.VOICE) },
+            )
+            SettingsNavRow(
+                title = "WhatsApp özellikleri",
+                icon = MerkezIcons.Translate,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.WA_CEVIRMEN) },
+            )
+            SettingsNavRow(
+                title = "Anahtarlar",
+                icon = MerkezIcons.Key,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.AI_KEYS) },
+            )
+        }
+
+        settingsGroup(key = "telefon", title = "Telefon") {
+            SettingsNavRow(
+                title = "Arama kartı",
+                icon = MerkezIcons.CallCard,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.CALLS) },
+            )
+            SettingsNavRow(
+                title = "Bildirim engelleyici",
+                icon = MerkezIcons.Bell,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.FILTER) },
             )
             // Aç/kapat ve ayrıntılar kendi sayfasında (kullanıcı 2026-12-18: "basınca içeri girsin").
             SettingsNavRow(
@@ -310,8 +308,15 @@ fun MoreScreen(
                 value = if (reklamAcik || reklamOzelDns) "Açık" else "Kapalı",
                 onClick = { onNavigate(Route.ADBLOCK) },
             )
+            SettingsNavRow(
+                title = "Pano",
+                icon = MerkezIcons.Clipboard,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.CLIPBOARD) },
+            )
+            // Yüzen butonun panelindeki takvim barından ayrı: bu, bildirimdeki takvim.
             SettingsSwitchRow(
-                title = "Takvim barı",
+                title = "Takvim bildirimi",
                 icon = MerkezIcons.Calendar,
                 iconTone = IconTone.Primary,
                 checked = takvimAcik,
@@ -319,7 +324,7 @@ fun MoreScreen(
             )
         }
 
-        settingsGroup(key = "ikincil") {
+        settingsGroup(key = "uygulama", title = "Uygulama") {
             SettingsNavRow(
                 title = "Görünüm",
                 icon = MerkezIcons.Eye,
@@ -327,12 +332,18 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.APPEARANCE) },
             )
             SettingsNavRow(
-                title = "Anahtarlar",
-                icon = MerkezIcons.Key,
+                title = "Başlatıcı",
+                icon = MerkezIcons.Apps,
                 iconTone = IconTone.Neutral,
-                onClick = { onNavigate(Route.AI_KEYS) },
+                onClick = { onNavigate(Route.LAUNCHER) },
             )
-            if (attention.missingPermissions == 0) {
+            SettingsNavRow(
+                title = "Eşitleme",
+                icon = MerkezIcons.Sync,
+                iconTone = IconTone.Neutral,
+                onClick = { onNavigate(Route.SYNC) },
+            )
+            if (otherMissing <= 0) {
                 SettingsNavRow(
                     title = "İzinler",
                     icon = MerkezIcons.Shield,
@@ -340,15 +351,6 @@ fun MoreScreen(
                     onClick = { onNavigate(Route.PERMISSIONS) },
                 )
             }
-            SettingsNavRow(
-                title = "Eşitleme",
-                icon = MerkezIcons.Sync,
-                iconTone = IconTone.Neutral,
-                onClick = { onNavigate(Route.SYNC) },
-            )
-        }
-
-        settingsGroup(key = "gelismis", title = "Diğer") {
             SettingsNavRow(
                 title = "Sorun giderme",
                 icon = MerkezIcons.Wrench,

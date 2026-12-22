@@ -11,7 +11,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -39,7 +38,6 @@ import com.ahmety.uygulama.core.designsystem.IconCircle
 import com.ahmety.uygulama.core.designsystem.IconTone
 import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
 import com.ahmety.uygulama.core.designsystem.MerkezChoiceSheet
-import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezListRow
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
@@ -66,7 +64,7 @@ import kotlinx.coroutines.withContext
  *
  * Eskiden Tek elle imleç sayfasının ortasında bir bölümdü; uzun sayfada
  * kayboluyordu ve çubuğun nasıl açıldığı yalnız uzun basınca okunuyordu.
- * Artık kendi sayfası var, açılış hareketi en üstte görünür yazıyor.
+ * Artık kendi sayfası var.
  * Sıra ve içerik eskisi gibi [ShortcutStore]'da; panel aynı listeyi okur.
  */
 @Composable
@@ -109,6 +107,8 @@ fun ShortcutsScreen(
     // geri konur: onay penceresi her seferinde sormaktan daha az yorucu.
     fun remove(index: Int) {
         val removed = list.getOrNull(index) ?: return
+        // Kısayolun paneldeki yeri de siliniyor; geri alınınca aynı yere dönsün.
+        val spot = store.positions()[removed.id]
         store.removeAt(index)
         list = store.items
         snackbar.showUndo(
@@ -117,6 +117,7 @@ fun ShortcutsScreen(
                 val now = store.items.toMutableList()
                 now.add(index.coerceAtMost(now.size), removed)
                 store.items = now
+                if (spot != null) store.setPosition(removed, spot)
                 list = store.items
             },
         )
@@ -175,21 +176,9 @@ fun ShortcutsScreen(
                 },
             )
         }
-        item(key = "intro") {
-            Text(
-                "Tutamağa hızlıca iki kez dokununca açılır.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
-            )
-        }
         if (list.isEmpty()) {
-            item(key = "empty") {
-                MerkezEmptyState(
-                    title = "Kısayol yok",
-                    actionLabel = "Kısayol ekle",
-                    onAction = { adding = true },
-                )
+            settingsGroup(key = "list") {
+                SettingsActionRow(title = "Kısayol ekle", icon = MerkezIcons.Add, onClick = { adding = true })
             }
         } else {
             // Ekleme listenin başlığında sabit bir +: yüzen düğme listenin üstünü
@@ -404,13 +393,15 @@ private fun systemIcon(key: String): ImageVector = when (key) {
     "ask_screen" -> MerkezIcons.Sparkle
     "screen_agent" -> MerkezIcons.Agent
     "numbers" -> MerkezIcons.Phone
+    "clipboard" -> MerkezIcons.Clipboard
     "notifications" -> MerkezIcons.Bell
     "quick_settings" -> MerkezIcons.Settings
-    "recents" -> MerkezIcons.Recents
+    "recents", "system_recents" -> MerkezIcons.Recents
     "home" -> MerkezIcons.Home
     "back" -> MerkezIcons.Back
     "screenshot" -> MerkezIcons.Image
     "lock" -> MerkezIcons.Lock
+    "power" -> PowerIcon
     else -> MerkezIcons.Apps
 }
 
@@ -438,5 +429,5 @@ private fun readContact(context: Context, uri: Uri): Pair<String, String>? = run
     }
 }.getOrNull()
 
-private val SIMGE_SOZLERI = listOf("Çok küçük", "Küçük", "Orta", "Büyük", "Çok büyük")
+internal val SIMGE_SOZLERI = listOf("Çok küçük", "Küçük", "Orta", "Büyük", "Çok büyük")
 private val ARALIK_SOZLERI = listOf("Bitişik", "Sık", "Orta", "Geniş", "Çok geniş")

@@ -244,6 +244,7 @@ fun SyncScreen(
                             "Mobil veriyle de çalışır; giden her şey eşitleme anahtarıyla şifrelenir.",
                     ),
                     removeConfirmText = "Depo adı ve jeton bu telefondan silinir. Depodaki veriye dokunulmaz.",
+                    initiallyOpen = true,
                     modifier = Modifier.padding(top = MerkezSpacing.sm),
                 )
             }
@@ -284,11 +285,6 @@ fun SyncScreen(
     val key = state.recoveryKey
     if (showKey && key != null) {
         MerkezSheet(onDismiss = { showKey = false }, title = "Eşitleme anahtarı") {
-            Text(
-                "Bu anahtarı diğer telefonda 'Başka telefonun anahtarını kullan' ile gir.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             CopyableText(text = groupKey(key), label = "Eşitleme anahtarı")
         }
     }

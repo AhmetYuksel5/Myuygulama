@@ -29,7 +29,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
-import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.ahmety.uygulama.core.designsystem.R
@@ -72,8 +71,7 @@ internal object RecentAppsPanel {
     private var root: FrameLayout? = null
     private var column: LinearLayout? = null
     private var grid: View? = null
-    private var hint: TextView? = null
-    private var countLabel: TextView? = null
+    private var headerBar: View? = null
     private var settingsButton: android.widget.ImageButton? = null
     private var undoStrip: View? = null
     private val cards = mutableListOf<View>()
@@ -110,6 +108,9 @@ internal object RecentAppsPanel {
         current = when {
             AppHistory.isAtHome() -> null
             frontApp != null && frontApp in snapshot -> frontApp
+            // Öndeki belli ama listede tutulmuyor (Google, gizlenen uygulama): başka bir
+            // uygulamayı "açık" göstermek, dokununca ona gitmemek demekti.
+            AppHistory.isUnlistedFront(service, front) -> null
             else -> head
         }
         // Kartında güncel görüntüsü olsun: panel görüntü alındıktan sonra açılıyor.
@@ -143,7 +144,7 @@ internal object RecentAppsPanel {
         val apps = buildAppList(current, AppHistory.snapshot(service, COUNT), COUNT)
         if (apps.isEmpty()) {
             // Panel açılmadığı için mesajın gidecek kartı yok; kısa bildirim yeterli.
-            OverlayStyle.toast(service, "Henüz son uygulama yok. Uygulamalar arasında geçtikçe dolar.")
+            OverlayStyle.toast(service, "Henüz son uygulama yok.")
             return false
         }
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return false
@@ -190,14 +191,9 @@ internal object RecentAppsPanel {
         }
         column = stack
         val p = OverlayStyle.palette(service, hud = true)
-        hint = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Bilgisini açmak istediğin uygulamaya dokun", color = p.muted).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(d, OverlayStyle.Space.XS))
-            visibility = View.GONE
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        }
-        stack.addView(hint)
-        stack.addView(header(service, d))
+        val bar = header(service, d)
+        headerBar = bar
+        stack.addView(bar)
         stack.addView(undoBar(service, p, d))
         val built = buildGrid(service, apps, d)
         grid = built
@@ -317,7 +313,7 @@ internal object RecentAppsPanel {
         backdropShot: Bitmap?,
     ) {
         blurTarget = 0
-        frame.setBackgroundColor(0xE6121418.toInt())
+        frame.setBackgroundColor(backdrop(service, 0xE6))
         if (backdropShot != null) {
             frame.post { applyBackdrop(service, frame, backdropShot) }
         } else {
@@ -347,7 +343,7 @@ internal object RecentAppsPanel {
             alpha = 0f
         }
         val shade = View(service).apply {
-            background = gradient(0xB3101318.toInt(), 0xE60B0D10.toInt())
+            background = gradient(backdrop(service, 0xB3), backdrop(service, 0xE6))
             alpha = 0f
         }
         frame.addView(image, 0, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -401,6 +397,10 @@ internal object RecentAppsPanel {
         }
     }
 
+    /** Zemin temanın koyu yüzeyinden; sabit renk temayla uyuşmuyordu. */
+    private fun backdrop(context: Context, alpha: Int): Int =
+        (OverlayStyle.palette(context, hud = true).surface and 0x00FFFFFF) or (alpha shl 24)
+
     private fun gradient(top: Int, bottom: Int) =
         GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(top, bottom))
 
@@ -411,19 +411,6 @@ internal object RecentAppsPanel {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(d, 4), 0, 0, dp(d, OverlayStyle.Space.XS))
         }
-        // Sayı ve "yana kaydır" ipucu kalabalık ediyordu (kullanıcı 2026-12-06);
-        // yazı yalnız liste boşalınca görünüyor.
-        val count = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, color = p.muted, maxLines = 2).apply {
-            visibility = View.GONE
-        }
-        countLabel = count
-        block.addView(
-            count,
-            LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { topMargin = dp(d, 2) },
-        )
         // Başlık yok, düğmeler yazısız simge ve sağa yaslı (kullanıcı
         // 2026-12-06): kartlara yer kalsın, sağ başparmak da kolay ulaşsın.
         val buttons = LinearLayout(service).apply {
@@ -468,7 +455,7 @@ internal object RecentAppsPanel {
                 service,
                 p,
                 p.surface,
-                dp(d, OverlayStyle.Radius.BUBBLE).toFloat(),
+                dp(d, p.bubbleRadius).toFloat(),
                 p.stroke,
             )
             elevation = dp(d, OverlayStyle.Size.ELEVATION_HUD).toFloat()
@@ -503,6 +490,9 @@ internal object RecentAppsPanel {
         pendingClear = run
         pendingClearContext = service.applicationContext ?: service
         handler.postDelayed(run, UNDO_MS)
+        // Şerit dururken ikisinin de yapacağı iş yok; bilgi kipi de düğmesi gizliyken açık kalmasın.
+        if (settingsMode) toggleSettings(service, d)
+        headerBar?.visibility = View.GONE
         replaceGrid(service, keep, d)
         undoStrip?.visibility = View.VISIBLE
     }
@@ -513,6 +503,7 @@ internal object RecentAppsPanel {
         pendingClear = null
         pendingClearContext = null
         undoStrip?.visibility = View.GONE
+        headerBar?.visibility = View.VISIBLE
         val apps = buildAppList(current, AppHistory.snapshot(service, COUNT), COUNT)
         replaceGrid(service, apps, d)
     }
@@ -526,13 +517,16 @@ internal object RecentAppsPanel {
             // Listeden silinenler gerçekten de kapansın: Shizuku ya da Wi-Fi varsa ADB;
             // ikisi de yoksa yalnız listeden düşüyor (Ayarlar açılmıyor).
             val cleared = AppHistory.snapshot(context, COUNT).filter { it != current && it != context.packageName }
+            // Önce liste: yeniden açılan uygulama listeye geri girdiğinden tanınıyor.
+            AppHistory.clearOthers(context, keep = current)
+            AppThumbnails.clear(context, keep = current)
             cleared.forEach { pkg ->
                 when {
                     ShizukuCloser.status() == ShizukuCloser.Status.READY -> ShizukuCloser.forceStop(context, pkg)
-                    LocalAdb.isPaired(context) && LocalAdb.hasWifi(context) -> LocalAdb.forceStop(context, pkg) {}
+                    LocalAdb.isPaired(context) && LocalAdb.hasWifi(context) ->
+                        LocalAdb.forceStop(context, pkg, stillClosed = { !AppHistory.isListed(context, pkg) }) {}
                 }
             }
-            AppHistory.clearOthers(context)
         }
         pendingClearContext = null
     }
@@ -544,8 +538,6 @@ internal object RecentAppsPanel {
         val index = stack.indexOfChild(old)
         stack.removeView(old)
         val fresh = if (apps.isEmpty()) {
-            countLabel?.text = "Liste boş"
-            countLabel?.visibility = View.VISIBLE
             cards.clear()
             Space(service)
         } else {
@@ -571,9 +563,8 @@ internal object RecentAppsPanel {
     }
 
     /**
-     * Bilgi kipini düğmeye, ipucuna ve kartlara yansıtır. Açıkken düğme
-     * dolu vurgu rengine geçer: kipin açık olduğu yalnız ipucu satırından
-     * anlaşılmıyordu.
+     * Bilgi kipini düğmeye ve kartlara yansıtır. Açıkken düğme dolu vurgu
+     * rengine, kart çerçeveleri vurgu rengine geçer.
      */
     private fun applySettingsMode(service: Context, d: Float) {
         val p = OverlayStyle.palette(service, hud = true)
@@ -588,7 +579,6 @@ internal object RecentAppsPanel {
             )
             ViewCompat.setStateDescription(it, if (on) "Açık" else "Kapalı")
         }
-        hint?.visibility = if (on) View.VISIBLE else View.GONE
         cards.forEach { card ->
             (card.tag as? GradientDrawable)?.setStroke(
                 dp(d, if (on) 2 else 1),
@@ -648,7 +638,6 @@ internal object RecentAppsPanel {
             // Altta taşma var, sadece yukarı kaydırırken üst kenar yumuşakça erisin.
             override fun getBottomFadingEdgeStrength(): Float = 0f
         }
-        countLabel?.visibility = View.GONE
         return scroll.apply {
             isVerticalScrollBarEnabled = false
             isVerticalFadingEdgeEnabled = true
@@ -701,7 +690,7 @@ internal object RecentAppsPanel {
             val edge = dp(d, 2)
             setPadding(edge, edge, edge, edge)
         }
-        val strip = dp(d, LABEL_STRIP)
+        val strip = stripHeight(service)
         if (shot != null) {
             // Görüntünün durum çubuğu kesiliyor, yerine ad şeridi geliyor: ad
             // uygulamanın kendi başlığının üstüne binip okunmaz oluyordu
@@ -860,7 +849,7 @@ internal object RecentAppsPanel {
         var radius = 24f * d
         // Kartta görüntü ad şeridinin altından, durum çubuğu kesilmiş başlıyor;
         // hayalet de oradan başlamazsa ilk karede yukarı zıplıyordu.
-        val startOff = dp(d, LABEL_STRIP) - OverlayStyle.statusBarHeight(service) *
+        val startOff = stripHeight(service) - OverlayStyle.statusBarHeight(service) *
             card.width.toFloat() / service.resources.displayMetrics.widthPixels
         val ghost = ImageView(service).apply {
             if (shot != null) {
@@ -1009,6 +998,9 @@ internal object RecentAppsPanel {
             }
             return
         }
+        // Yeniden açılan uygulama listeye geri giriyor. Açık uygulama kapatılırken panel kalkınca
+        // penceresi bir an öne gelip listeye girebiliyor; ana ekrandaysak yine kapatılıyor.
+        val stillClosed = { !AppHistory.isListed(service, pkg) || (wasCurrent && AppHistory.isAtHome()) }
         val killOld = {
             if (!wasCurrent) {
                 runCatching {
@@ -1020,9 +1012,9 @@ internal object RecentAppsPanel {
         if (LocalAdb.isPaired(service) && LocalAdb.hasWifi(service)) {
             if (wasCurrent) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
-                handler.postDelayed({ LocalAdb.forceStop(service, pkg) {} }, 120L)
+                handler.postDelayed({ LocalAdb.forceStop(service, pkg, stillClosed) {} }, 120L)
             } else {
-                LocalAdb.forceStop(service, pkg) { handler.post { killOld() } }
+                LocalAdb.forceStop(service, pkg, stillClosed) { handler.post { killOld() } }
             }
             return
         }
@@ -1131,6 +1123,16 @@ internal object RecentAppsPanel {
     private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
     private fun dp(d: Float, v: Int) = (v * d).toInt()
+
+    /** Ad şeridi: yazı büyütülünce şerit de uzuyor, ad kesilmiyor. */
+    private fun stripHeight(context: Context): Int {
+        val m = context.resources.displayMetrics
+        val role = OverlayStyle.TextRole.LABEL
+        val line = android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, role.sp * role.lineMultiplier, m,
+        ).toInt()
+        return maxOf(dp(m.density, LABEL_STRIP), line + dp(m.density, OverlayStyle.Space.SM))
+    }
 
     private fun label(context: Context, pkg: String): String = runCatching {
         context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(pkg, 0)).toString()

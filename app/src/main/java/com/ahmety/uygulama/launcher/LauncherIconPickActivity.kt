@@ -3,6 +3,7 @@ package com.ahmety.uygulama.launcher
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,10 +26,13 @@ class LauncherIconPickActivity : ComponentActivity() {
             return@registerForActivityResult
         }
         lifecycleScope.launch {
-            LauncherIconFiles.save(this@LauncherIconPickActivity, pkg, uri)?.let { icon ->
+            val icon = LauncherIconFiles.save(this@LauncherIconPickActivity, pkg, uri)
+            if (icon != null) {
                 val old = LauncherStore.customIcons.value[pkg]
                 LauncherStore.setCustomIcon(pkg, icon)
                 if (old != icon) LauncherIconFiles.deleteUnused(this@LauncherIconPickActivity, old)
+            } else {
+                Toast.makeText(this@LauncherIconPickActivity, "Resim alınamadı", Toast.LENGTH_SHORT).show()
             }
             finish()
         }
@@ -51,7 +55,9 @@ class LauncherIconPickActivity : ComponentActivity() {
             context.startActivity(
                 Intent(context, LauncherIconPickActivity::class.java)
                     .putExtra(EXTRA_PKG, pkg)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    // Galeri açıkken Ana tuşuna basıldıysa eski görev duruyor ve yalnız öne geliyordu:
+                    // seçilen resim önceki uygulamaya gidiyordu.
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
             )
         }
     }

@@ -1,6 +1,18 @@
 package com.ahmety.uygulama.core.model
 
 /**
+ * Günlük hedef [oldTarget]'tan [newTarget]'a çıkınca yeni hedefe yükseltilecek eski günler.
+ *
+ * Günün kaydında hedef yok, yalnız sayaç var; geçmiş bugünkü hedefe göre okunuyor. Hedef
+ * artınca eskiden tamamlanmış günler yarım görünüyor, seri sıfırlanıyordu. Bugün dışarıda:
+ * bugünün işi yeni hedefe göre sürüyor.
+ */
+fun checksToRaise(checks: List<HabitCheck>, oldTarget: Int, newTarget: Int, today: Int): List<HabitCheck> {
+    val done = oldTarget.coerceAtLeast(1)
+    return checks.filter { it.date < today && it.count in done until newTarget }
+}
+
+/**
  * Seri (streak) hesapları. Saf fonksiyonlar — veritabanına, saate veya
  * Android'e bağlı değiller, bu yüzden test edilebilirler.
  *
@@ -127,6 +139,10 @@ object HabitStreaks {
         }
         return streak
     }
+
+    /** [epochDay]'in haftasında kaç gün tamamlandı; "Bu hafta 2/3" bununla yazılıyor. */
+    fun doneInWeekOf(completedDates: Set<Int>, epochDay: Int): Int =
+        completedInWeek(completedDates, weekStart(epochDay))
 
     private fun completedInWeek(completedDates: Set<Int>, weekStart: Int): Int =
         (0..6).count { weekStart + it in completedDates }

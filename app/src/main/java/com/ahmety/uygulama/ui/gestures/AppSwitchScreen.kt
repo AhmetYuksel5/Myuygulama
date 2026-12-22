@@ -1,5 +1,19 @@
 package com.ahmety.uygulama.ui.gestures
 
+import android.Manifest
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.ui.draw.alpha
+import com.ahmety.uygulama.core.designsystem.MerkezListRow
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.designsystem.settingsRow
+import com.ahmety.uygulama.ui.permissions.hasPermission
 import kotlin.math.roundToInt
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import android.content.Intent
@@ -31,7 +45,8 @@ import com.ahmety.uygulama.feature.gestures.adb.AdbPairing
 import com.ahmety.uygulama.feature.gestures.adb.LocalAdb
 
 /**
- * Uygulama geçişi: son uygulamalar paneli ve önceki uygulamaya dönüş.
+ * Önceki uygulama sayfası; [recentsOnly] ile Son uygulamalar sayfası. İkisi
+ * Araçlar'da ayrı satır: her biri yalnız kendi ayarlarını gösterir.
  *
  * Bu ayarlar eskiden Kenar hareketleri ile Tek elle imleç arasında
  * bölünmüştü; "kaç uygulama arasında" iki sayfada iki ayrı adla duruyordu
@@ -49,6 +64,7 @@ fun AppSwitchScreen(
     recentsOnly: Boolean = false,
 ) {
     val context = LocalContext.current
+    val snackbar = rememberMerkezSnackbar()
     val gestureSettings = remember { GestureSettings(context) }
     val cursorSettings = remember { QuickCursorSettings(context) }
 
@@ -78,8 +94,44 @@ fun AppSwitchScreen(
         }
     }
 
-    MerkezScreen(title = if (recentsOnly) "Son uygulamalar" else "Uygulama geçişi", onBack = onBack, modifier = modifier) {
-        settingsGroup(key = "recents", title = "Son uygulamalar") {
+    // Eşleşme kodu ve bağlantı sonucu yalnız bildirimde; izin yokken satır
+    // Ayarlar'ı açıyor ama kodu yazacak yer çıkmıyordu.
+    var afterPermission by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val next = afterPermission
+        afterPermission = null
+        if (granted) {
+            next?.invoke()
+        } else {
+            snackbar.show(
+                "Bildirim izni kapalı",
+                actionLabel = "Ayarlar",
+                onAction = {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun withNotifications(action: () -> Unit) {
+        val missing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !context.hasPermission(Manifest.permission.POST_NOTIFICATIONS)
+        if (missing) {
+            afterPermission = action
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            action()
+        }
+    }
+
+    MerkezScreen(title = if (recentsOnly) "Son uygulamalar" else "Önceki uygulama", onBack = onBack, modifier = modifier) {
+        if (recentsOnly) settingsGroup(key = "recents") {
             SettingsSwitchRow(
                 title = "Kendi son uygulamalar panelini kullan",
                 checked = ownRecents,
@@ -107,28 +159,32 @@ fun AppSwitchScreen(
             )
             // Shizuku kuruluysa o, değilse uygulamanın kendi kablosuz ADB
             // bağlantısı (kullanıcı 2026-12-11: "Shizuku'ya gerek kalmadan").
-            SettingsNavRow(
-                title = "Uygulamaları tamamen kapat",
-                onClick = {
-                    when {
-                        shizukuStatus == ShizukuCloser.Status.NEED_PERMISSION ->
-                            ShizukuCloser.requestPermission { shizukuStatus = ShizukuCloser.status() }
-                        shizukuStatus == ShizukuCloser.Status.READY -> Unit
-                        adbPaired -> AdbPairing.check(context)
-                        else -> AdbPairing.start(context)
-                    }
-                },
-                value = when {
-                    shizukuStatus == ShizukuCloser.Status.READY -> "Etkin (Shizuku)"
-                    adbPaired -> "Etkin"
-                    shizukuStatus == ShizukuCloser.Status.NEED_PERMISSION -> "İzin ver"
-                    else -> "Eşleştir"
-                },
-                enabled = ownRecents,
-                dependent = true,
-            )
+            when {
+                shizukuStatus == ShizukuCloser.Status.READY ->
+                    ReadyRow(value = "Etkin (Shizuku)", enabled = ownRecents)
+                // İzin bekleyen Shizuku ile eşleşmiş telefon birlikteyse değer
+                // "Etkin" derken dokunuş Shizuku izni soruyordu.
+                adbPaired ->
+                    ReadyRow(value = "Etkin", enabled = ownRecents, onClick = { withNotifications { AdbPairing.check(context) } })
+                shizukuStatus == ShizukuCloser.Status.NEED_PERMISSION -> SettingsNavRow(
+                    title = CLOSE_TITLE,
+                    onClick = { ShizukuCloser.requestPermission { shizukuStatus = ShizukuCloser.status() } },
+                    value = "İzin ver",
+                    enabled = ownRecents,
+                    dependent = true,
+                )
+                // Kablosuz eşleşme Android 11'de geldi; eski telefonda satır
+                // hiçbir yere varmayan bir akış başlatıyordu.
+                LocalAdb.supported -> SettingsNavRow(
+                    title = CLOSE_TITLE,
+                    onClick = { withNotifications { AdbPairing.start(context) } },
+                    value = "Eşleştir",
+                    enabled = ownRecents,
+                    dependent = true,
+                )
+            }
         }
-        if (!recentsOnly) settingsGroup(key = "previous", title = "Önceki uygulama") {
+        if (!recentsOnly) settingsGroup(key = "previous") {
             SettingsSegmentedRow(
                 title = "Kaç uygulama arasında geçilsin",
                 options = listOf(2, 3, 4),
@@ -147,7 +203,7 @@ fun AppSwitchScreen(
                 onValueChangeFinished = { cursorSettings.carouselVisibleMs = carouselMs },
                 valueRange = QuickCursorSettings.CAROUSEL_MS_MIN.toFloat()..QuickCursorSettings.CAROUSEL_MS_MAX.toFloat(),
                 step = 100f,
-                valueLabel = { "${it.roundToInt()} ms" },
+                valueLabel = { MerkezFormat.seconds(it.roundToInt()) },
                 startLabel = "Kısa",
                 endLabel = "Uzun",
             )
@@ -166,10 +222,9 @@ fun AppSwitchScreen(
                     quickSwitch = it
                     cursorSettings.systemQuickSwitch = it
                 },
-                badge = "Deneysel",
                 info = InfoSpec(
                     title = "Sistemin hızlı geçişi",
-                    text = "Açıkken önceki uygulama, telefonun kendi hızlı geçişiyle açılır; " +
+                    text = "Deneysel. Açıkken önceki uygulama, telefonun kendi hızlı geçişiyle açılır; " +
                         "uygulama içi pencereler bıraktığın yerden gelir. Bazı telefonlarda " +
                         "arada siyah bir ekranda kalınabiliyor; öyle olursa kapalı tut.",
                 ),
@@ -189,3 +244,34 @@ fun AppSwitchScreen(
         )
     }
 }
+
+private const val CLOSE_TITLE = "Uygulamaları tamamen kapat"
+
+/** Kurulumu bitmiş durum: gidilecek bir yer olmadığı için ok yok, yalnız değer. */
+@Composable
+private fun ReadyRow(value: String, enabled: Boolean, onClick: (() -> Unit)? = null) {
+    MerkezListRow(
+        headline = CLOSE_TITLE,
+        headlineStyle = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier
+            .settingsRow(dependent = true)
+            .alpha(if (enabled) 1f else DISABLED_ALPHA),
+        onClick = onClick.takeIf { enabled },
+        contentPadding = PaddingValues(
+            start = MerkezSpacing.md + MerkezSpacing.md,
+            end = MerkezSpacing.md,
+            top = MerkezSpacing.xs,
+            bottom = MerkezSpacing.xs,
+        ),
+        trailing = {
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        },
+    )
+}
+
+/** Kitin kapalı satır soluğuyla aynı. */
+private const val DISABLED_ALPHA = 0.38f

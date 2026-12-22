@@ -509,6 +509,9 @@ object MerkezIcons {
     val Key: ImageVector by lazy { outlinedPath("MerkezKey", "M4.5 15a3.5 3.5 0 1 1 7 0a3.5 3.5 0 1 1 -7 0ZM10.5 12.5L19.5 3.5M15.5 7.5L18 10M18 5L20.5 7.5") }
 
     /** Uyarı: üçgen içinde ünlem. */
+    /** Hata: uyarının üçgeninden ayrı, daire içinde ünlem. İkisi yalnız renkle ayrılıyordu. */
+    val Error: ImageVector by lazy { outlinedPath("MerkezError", "M3 12a9 9 0 1 1 18 0a9 9 0 1 1 -18 0ZM12 7.5V13M12 16.2V16.3") }
+
     val Warning: ImageVector by lazy { outlinedPath("MerkezWarning", "M12 4L21 19.5H3ZM12 10V14M12 16.8V16.9") }
 
     /** Ekran ajanı: imleç ve kıvılcım. */

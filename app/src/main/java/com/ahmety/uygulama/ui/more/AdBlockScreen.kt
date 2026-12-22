@@ -4,10 +4,12 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -16,19 +18,29 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.InfoSpec
+import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezListRow
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.SettingsActionRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
 import com.ahmety.uygulama.core.designsystem.StatusTone
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.AdBlockDns
 import kotlinx.coroutines.delay
 
@@ -50,7 +62,6 @@ fun AdBlockScreen(onBack: () -> Unit) {
     var count by remember { mutableIntStateOf(AdBlockDns.blockedToday(context)) }
     var recent by remember { mutableStateOf(AdBlockDns.recentBlocked()) }
     var adding by remember { mutableStateOf<AdList?>(null) }
-    var removing by remember { mutableStateOf<Pair<AdList, String>?>(null) }
     var allowing by remember { mutableStateOf<String?>(null) }
 
     val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -92,6 +103,15 @@ fun AdBlockScreen(onBack: () -> Unit) {
     fun toggle(want: Boolean) {
         val host = AdBlockDns.privateDnsHost(context)
         when {
+            // Kendi engelleyicimiz çalışıyorsa önce o kapanır; Özel DNS de
+            // açıksa eskiden yalnız uyarı çıkıyor, engelleyici kapanmıyordu.
+            !want && on -> {
+                AdBlockDns.stop(context)
+                on = false
+                if (host != null && AdBlockDns.privateDnsIsAdGuard(context)) {
+                    snackbar.show("Kapatmak için Özel DNS'i Otomatik yap", actionLabel = "Ayarlar", onAction = openNetwork)
+                }
+            }
             host != null && AdBlockDns.privateDnsIsAdGuard(context) ->
                 snackbar.show(
                     if (want) "Özel DNS'te AdGuard zaten açık" else "Kapatmak için Özel DNS'i Otomatik yap",
@@ -122,6 +142,20 @@ fun AdBlockScreen(onBack: () -> Unit) {
             AdList.BLOCK -> AdBlockDns.setBlock(context, items)
         }
         config = AdBlockDns.current(context)
+    }
+
+    fun remove(list: AdList, domain: String) {
+        val before = if (list == AdList.ALLOW) config.allow else config.block
+        val index = before.indexOf(domain)
+        if (index < 0) return
+        save(list, before - domain)
+        snackbar.showUndo(
+            message = "Site silindi",
+            onUndo = {
+                val now = AdBlockDns.current(context).let { if (list == AdList.ALLOW) it.allow else it.block }
+                if (domain !in now) save(list, now.toMutableList().apply { add(index.coerceAtMost(size), domain) })
+            },
+        )
     }
 
     MerkezScreen(title = "Reklam engelleyici", onBack = onBack) {
@@ -178,14 +212,14 @@ fun AdBlockScreen(onBack: () -> Unit) {
             ),
         ) {
             config.allow.forEach { d ->
-                SettingsActionRow(title = d, icon = MerkezIcons.Check, onClick = { removing = AdList.ALLOW to d })
+                DomainRow(domain = d, onRemove = { remove(AdList.ALLOW, d) })
             }
             SettingsActionRow(title = "Site ekle", icon = MerkezIcons.Add, onClick = { adding = AdList.ALLOW })
         }
 
         settingsGroup(key = "engelli", title = "Engellenen siteler") {
             config.block.forEach { d ->
-                SettingsActionRow(title = d, icon = MerkezIcons.Close, onClick = { removing = AdList.BLOCK to d })
+                DomainRow(domain = d, onRemove = { remove(AdList.BLOCK, d) })
             }
             SettingsActionRow(title = "Site ekle", icon = MerkezIcons.Add, onClick = { adding = AdList.BLOCK })
         }
@@ -202,19 +236,20 @@ fun AdBlockScreen(onBack: () -> Unit) {
     adding?.let { list ->
         var text by remember(list) { mutableStateOf("") }
         val domain = AdBlockDns.normalize(text)
-        AlertDialog(
+        MerkezAlertDialog(
             onDismissRequest = { adding = null },
             title = { Text(if (list == AdList.ALLOW) "İzin verilecek site" else "Engellenecek site") },
             text = {
-                OutlinedTextField(
+                MerkezTextField(
                     value = text,
                     onValueChange = { text = it },
-                    singleLine = true,
-                    placeholder = { Text("ornek.com") },
+                    label = "Site adresi",
+                    placeholder = "ornek.com",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 )
             },
             confirmButton = {
-                TextButton(
+                MerkezTextButton(
                     enabled = domain != null,
                     onClick = {
                         val current = if (list == AdList.ALLOW) config.allow else config.block
@@ -223,38 +258,47 @@ fun AdBlockScreen(onBack: () -> Unit) {
                     },
                 ) { Text("Ekle") }
             },
-            dismissButton = { TextButton(onClick = { adding = null }) { Text("Vazgeç") } },
-        )
-    }
-
-    removing?.let { (list, d) ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text(d) },
-            confirmButton = {
-                TextButton(onClick = {
-                    val current = if (list == AdList.ALLOW) config.allow else config.block
-                    save(list, current - d)
-                    removing = null
-                }) { Text("Listeden çıkar") }
-            },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Vazgeç") } },
+            dismissButton = { MerkezTextButton(onClick = { adding = null }) { Text("Vazgeç") } },
         )
     }
 
     // Son engellenenlerden birine dokununca: bozulan bir şey varsa tek dokunuşla izin.
     allowing?.let { d ->
         val root = AdBlockDns.normalize(d) ?: d
-        AlertDialog(
+        MerkezAlertDialog(
             onDismissRequest = { allowing = null },
             title = { Text(root) },
             confirmButton = {
-                TextButton(onClick = {
+                MerkezTextButton(onClick = {
                     save(AdList.ALLOW, (config.allow + root).distinct())
                     allowing = null
                 }) { Text("İzin ver") }
             },
-            dismissButton = { TextButton(onClick = { allowing = null }) { Text("Vazgeç") } },
+            dismissButton = { MerkezTextButton(onClick = { allowing = null }) { Text("Vazgeç") } },
         )
     }
+}
+
+/** Elle eklenen site; çöp kutusu hemen siler, yanlışlık snackbar'dan geri alınır. */
+@Composable
+private fun DomainRow(domain: String, onRemove: () -> Unit) {
+    // Türkçe harfli adres "xn--…" diye saklanıyor; okunan hâli gösteriliyor.
+    val name = remember(domain) { runCatching { java.net.IDN.toUnicode(domain) }.getOrDefault(domain) }
+    MerkezListRow(
+        headline = name,
+        headlineStyle = MaterialTheme.typography.bodyLarge,
+        headlineMaxLines = 1,
+        modifier = Modifier.settingsRow(),
+        contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs),
+        trailing = {
+            MerkezIconButton(onClick = onRemove, tip = "Siteyi sil") {
+                Icon(
+                    MerkezIcons.Trash,
+                    contentDescription = "$name sitesini sil",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(MerkezSizes.iconSmall),
+                )
+            }
+        },
+    )
 }

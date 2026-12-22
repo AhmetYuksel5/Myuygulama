@@ -469,7 +469,9 @@ fun MerkezTheme(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    androidx.compose.runtime.LaunchedEffect(context) { ThemeStore.load(context) }
+    // İlk karede hazır: sonradan yüklenince uygulama bir an varsayılan temayla açılıp
+    // seçilen temaya atlıyordu.
+    remember(context) { ThemeStore.load(context) }
     val config by ThemeStore.config.collectAsState()
     val effectiveDark = config.tone.isDark(darkTheme)
 

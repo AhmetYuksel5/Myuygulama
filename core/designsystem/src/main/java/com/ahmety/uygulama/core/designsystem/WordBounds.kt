@@ -28,6 +28,23 @@ fun isWordCore(c: Char): Boolean = c.isLetterOrDigit() || when (Character.getTyp
 fun isWordChar(c: Char): Boolean = isWordCore(c) || c == '\'' || c == '’' || c == '-'
 
 /**
+ * Yazının harflerinin çoğu sağdan sola mı (Arapça, İbranice). Tek harfe
+ * bakılmıyor: içinde bir Arapça kelime geçen Türkçe satır da ters diziliyordu.
+ */
+fun isMostlyRightToLeft(text: String): Boolean {
+    var rtl = 0
+    var other = 0
+    for (c in text) {
+        if (!c.isLetter()) continue
+        when (Character.getDirectionality(c)) {
+            Character.DIRECTIONALITY_RIGHT_TO_LEFT, Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC -> rtl++
+            else -> other++
+        }
+    }
+    return rtl > other
+}
+
+/**
  * [start, end) aralığını iki uçta da kelime sınırına genişletir ve
  * kenardaki boşluğu atar.
  *

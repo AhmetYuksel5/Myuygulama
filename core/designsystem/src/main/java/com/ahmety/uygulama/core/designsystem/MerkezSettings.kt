@@ -42,26 +42,18 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MultiChoiceSegmentedButtonRow
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
@@ -73,6 +65,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -88,6 +81,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.ParentDataModifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -104,6 +98,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
@@ -160,23 +155,46 @@ internal fun StatusTone.containerColors(): Pair<Color, Color> {
 internal fun StatusTone.icon(): ImageVector = when (this) {
     StatusTone.Ok -> MerkezIcons.CheckCircle
     StatusTone.Warning -> MerkezIcons.Warning
-    StatusTone.Error -> MerkezIcons.Warning
+    StatusTone.Error -> MerkezIcons.Error
     StatusTone.Neutral -> MerkezIcons.Info
 }
 
-/** Satır içindeki küçük ton işareti: ✓ / ! / × — renkten bağımsız okunur. */
+/** Satır içindeki küçük ton işareti; renkten bağımsız okunur. × kullanılmıyor, kapatma düğmesi sanılıyordu. */
 private fun StatusTone.lineIcon(): ImageVector = when (this) {
     StatusTone.Ok -> MerkezIcons.Check
     StatusTone.Warning -> MerkezIcons.Warning
-    StatusTone.Error -> MerkezIcons.Close
+    StatusTone.Error -> MerkezIcons.Error
     StatusTone.Neutral -> MerkezIcons.Info
 }
 
-/** Grup kartının zemini: koyu temada bir ton açık, yoksa sayfadan ayrılmıyor. */
+/** Alt pencerenin içinde miyiz; [groupColor] bunu okuyor. */
+internal val LocalOnSheet = staticCompositionLocalOf { false }
+
 @Composable
-private fun groupColor(): Color {
+internal fun isDarkScheme(): Boolean = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+/**
+ * Grup kartının zemini: koyu temada bir ton açık, yoksa sayfadan ayrılmıyor. Alt
+ * pencerenin kendisi koyuda zaten kart renginde; içindeki grup bir ton daha açılıyor.
+ */
+@Composable
+internal fun groupColor(): Color {
     val c = MaterialTheme.colorScheme
-    return if (c.background.luminance() < 0.5f) c.surfaceContainer else c.surfaceContainerLow
+    return when {
+        !isDarkScheme() -> c.surfaceContainerLow
+        LocalOnSheet.current -> c.surfaceContainerHigh
+        else -> c.surfaceContainer
+    }
+}
+
+/**
+ * Kartların ince çerçevesi; akım çerçevesizse null. Bütün kartlar bunu kullanır:
+ * aynı sayfada kimi kart çerçeveli kimi çerçevesiz duruyordu.
+ */
+@Composable
+fun groupBorder(): BorderStroke? {
+    val width = LocalDesignStyle.current.borderWidth
+    return if (width > 0.dp) BorderStroke(width, MaterialTheme.colorScheme.outlineVariant) else null
 }
 
 // ---------------------------------------------------------------------------
@@ -315,15 +333,10 @@ fun SettingsGroup(
         } else {
             Spacer(Modifier.heightIn(min = MerkezSpacing.sm))
         }
-        val designStyle = LocalDesignStyle.current
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = groupColor(),
-            border = if (designStyle.borderWidth > 0.dp) {
-                BorderStroke(designStyle.borderWidth, MaterialTheme.colorScheme.outlineVariant)
-            } else {
-                null
-            },
+            border = groupBorder(),
             modifier = Modifier.fillMaxWidth(),
         ) {
             SettingsColumn(dividerInset, content)
@@ -419,7 +432,7 @@ private fun SettingsRowScaffold(
                     text = title,
                     style = MaterialTheme.typography.bodyLarge,
                     color = titleColor,
-                    maxLines = 2,
+                    maxLines = rowTitleLines(),
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
@@ -459,6 +472,16 @@ private fun RowBadge(text: String, tone: StatusTone?) {
             .background(bg)
             .padding(horizontal = MerkezSpacing.xs, vertical = 2.dp),
     )
+}
+
+/**
+ * Bilgi düğmesinin 48 dp'lik dokunma alanı kalıyor, satırın boyuna yalnız [height]'i
+ * sayılıyor: ⓘ taşıyan satırlar komşularından yüksek durup listeyi dalgalandırıyordu.
+ */
+private fun Modifier.rowHeightAs(height: Dp): Modifier = layout { measurable, constraints ->
+    val p = measurable.measure(constraints)
+    val h = height.roundToPx().coerceAtMost(p.height)
+    layout(p.width, h) { p.place(0, (h - p.height) / 2) }
 }
 
 /** Değer metni satır genişliğinin en çok %40'ını alır; başlık hep okunur kalsın. */
@@ -590,11 +613,12 @@ fun SettingsSwitchRow(
         badge = badge?.let { { RowBadge(it, null) } },
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (info != null) InfoButton(info)
+                if (info != null) InfoButton(info, Modifier.rowHeightAs(32.dp))
+                // Kapalı satırın tamamı zaten soluyor; anahtar bir kez daha solunca
+                // açık mı kapalı mı olduğu seçilemiyordu. Dokunma satırda, burada değil.
                 Switch(
                     checked = checked,
                     onCheckedChange = null,
-                    enabled = enabled,
                     thumbContent = if (checked) {
                         { Icon(MerkezIcons.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
                     } else {
@@ -625,6 +649,7 @@ private fun RepeatButton(
 ) {
     val step by rememberUpdatedState(onStep)
     val release by rememberUpdatedState(onRelease)
+    val active by rememberUpdatedState(enabled)
     val haptic = LocalHapticFeedback.current
     val interaction = remember { MutableInteractionSource() }
     val colors = MaterialTheme.colorScheme
@@ -646,32 +671,44 @@ private fun RepeatButton(
                     true
                 }
             }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
+            // Anahtar sabit: değer uca varınca düğme sönüyor; jest o anda baştan kurulunca
+            // basılı tutmanın sonu hiç gelmiyor ve varılan değer kaydedilmiyordu.
+            .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = { offset ->
-                        val press = PressInteraction.Press(offset)
-                        interaction.emit(press)
-                        tick()
-                        val released = withTimeoutOrNull(HOLD_START_MS) { tryAwaitRelease() }
-                        if (released == null) {
-                            coroutineScope {
-                                val repeat = launch {
-                                    var period = HOLD_PERIOD_MS
-                                    while (isActive) {
-                                        delay(period)
-                                        tick()
-                                        // Tuttukça hızlanıyor: uzak bir değere
-                                        // gitmek dakikalar sürmesin.
-                                        period = (period - 6).coerceAtLeast(HOLD_FASTEST_MS)
+                        if (active) {
+                            val press = PressInteraction.Press(offset)
+                            interaction.emit(press)
+                            var stepped = false
+                            try {
+                                // Adım parmak kalkınca (ya da basılı tutma başlayınca) atılıyor:
+                                // sayfayı kaydırmaya düğmenin üstünden başlamak ayarı değiştiriyordu.
+                                val released = withTimeoutOrNull(HOLD_START_MS) { tryAwaitRelease() }
+                                if (released != false) {
+                                    tick()
+                                    stepped = true
+                                }
+                                if (released == null) {
+                                    coroutineScope {
+                                        val repeat = launch {
+                                            var period = HOLD_PERIOD_MS
+                                            while (isActive && active) {
+                                                delay(period)
+                                                if (active) tick()
+                                                // Tuttukça hızlanıyor: uzak bir değere
+                                                // gitmek dakikalar sürmesin.
+                                                period = (period - 6).coerceAtLeast(HOLD_FASTEST_MS)
+                                            }
+                                        }
+                                        tryAwaitRelease()
+                                        repeat.cancel()
                                     }
                                 }
-                                tryAwaitRelease()
-                                repeat.cancel()
+                            } finally {
+                                interaction.tryEmit(PressInteraction.Release(press))
+                                if (stepped) release()
                             }
                         }
-                        interaction.emit(PressInteraction.Release(press))
-                        release()
                     },
                 )
             },
@@ -708,8 +745,13 @@ private val COMPACT_SLIDER_ROW = 36.dp
 private const val HOLD_PERIOD_MS = 110L
 private const val HOLD_FASTEST_MS = 30L
 
-/** Kaydırıcı değerini adıma yuvarlar ve simetrik aralıkta ortaya yapıştırır. */
-private fun snapValue(raw: Float, range: ClosedFloatingPointRange<Float>, step: Float): Float {
+/**
+ * Kaydırıcı değerini adıma yuvarlar ve simetrik aralıkta ortaya yapıştırır.
+ *
+ * [magnet] − / + düğmelerinde kapalı: bir adım mıknatısın içinde kalınca düğme ortadan
+ * hiç uzaklaşamıyordu.
+ */
+internal fun snapValue(raw: Float, range: ClosedFloatingPointRange<Float>, step: Float, magnet: Boolean = true): Float {
     var v = raw.coerceIn(range.start, range.endInclusive)
     if (step > 0f) {
         v = range.start + ((v - range.start) / step).roundToInt() * step
@@ -717,7 +759,7 @@ private fun snapValue(raw: Float, range: ClosedFloatingPointRange<Float>, step: 
     }
     val span = range.endInclusive - range.start
     // "Ortada" tam sıfırı bulmak parmakla zor; ±%2 içinde sıfıra çekiyoruz.
-    if (range.start < 0f && abs(range.start + range.endInclusive) < span * 0.001f && abs(v) <= span * 0.02f) v = 0f
+    if (magnet && range.start < 0f && abs(range.start + range.endInclusive) < span * 0.001f && abs(v) <= span * 0.02f) v = 0f
     return v
 }
 
@@ -764,18 +806,18 @@ fun SettingsSliderRow(
                 // Sıkı satır (kullanıcı 2026-12-13: "gereksiz şekilde aşırı büyük").
                 top = MerkezSpacing.xs,
                 bottom = 2.dp,
-            )
-            .let { if (enabled) it else it.alphaDisabled() },
+            ),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        val faded = if (enabled) Modifier else Modifier.alphaDisabled()
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = faded) {
             Text(
                 title,
                 style = MaterialTheme.typography.bodyLarge,
-                maxLines = 2,
+                maxLines = rowTitleLines(),
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (info != null) InfoButton(info)
+            if (info != null) InfoButton(info, Modifier.rowHeightAs(24.dp))
             Text(
                 label,
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
@@ -792,10 +834,11 @@ fun SettingsSliderRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
+                modifier = faded,
             )
         }
         if (preview != null) {
-            Box(Modifier.fillMaxWidth().padding(top = MerkezSpacing.xs)) { preview() }
+            Box(faded.fillMaxWidth().padding(top = MerkezSpacing.xs)) { preview() }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.height(COMPACT_SLIDER_ROW)) {
             // Uç adları ("Dar", "Geniş") altta ayrı satır olarak yer kaplıyordu
@@ -803,11 +846,11 @@ fun SettingsSliderRow(
             // sağ üstteki değer yazısından okunuyor.
             RepeatButton(
                 icon = MerkezIcons.Minus,
-                contentDescription = startLabel,
+                contentDescription = "$title: $startLabel",
                 enabled = enabled && current > valueRange.start,
                 tonal = false,
                 size = COMPACT_SLIDER_ROW,
-                onStep = { change(snapValue(current - buttonStep, valueRange, step)) },
+                onStep = { change(snapValue(current - buttonStep, valueRange, step, magnet = false)) },
                 onRelease = { finished?.invoke() },
             )
             // İnce iz ve küçük tutamak: hazır kaydırıcının kalın izi ve uzun
@@ -833,20 +876,26 @@ fun SettingsSliderRow(
                         sliderState = state,
                         enabled = enabled,
                         thumbTrackGapSize = 3.dp,
+                        // Uçtaki nokta kademeli kaydırıcının son durağı demek; burada
+                        // kademe yok, başıboş bir leke gibi duruyordu.
+                        drawStopIndicator = null,
                         modifier = Modifier.height(6.dp),
                     )
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .semantics { stateDescription = label },
+                    .semantics {
+                        contentDescription = title
+                        stateDescription = label
+                    },
             )
             RepeatButton(
                 icon = MerkezIcons.Add,
-                contentDescription = endLabel,
+                contentDescription = "$title: $endLabel",
                 enabled = enabled && current < valueRange.endInclusive,
                 tonal = false,
                 size = COMPACT_SLIDER_ROW,
-                onStep = { change(snapValue(current + buttonStep, valueRange, step)) },
+                onStep = { change(snapValue(current + buttonStep, valueRange, step, magnet = false)) },
                 onRelease = { finished?.invoke() },
             )
         }
@@ -943,65 +992,6 @@ fun SettingsStepperRow(
     )
 }
 
-/**
- * 2–5 kısa seçenekten biri. Seçili olan çivit zeminde ve onay işaretli:
- * renk tek başına seçimi anlatmasın.
- */
-@Composable
-fun <T> MerkezSegmented(
-    options: List<T>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    label: (T) -> String,
-    modifier: Modifier = Modifier,
-    icon: ((T) -> ImageVector?)? = null,
-    count: ((T) -> Int?)? = null,
-    enabled: Boolean = true,
-) {
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            val isSelected = option == selected
-            val own = icon?.invoke(option)
-            SegmentedButton(
-                selected = isSelected,
-                onClick = { onSelect(option) },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                enabled = enabled,
-                colors = segmentedColors(),
-                icon = {
-                    SegmentedButtonDefaults.Icon(
-                        active = isSelected,
-                        activeContent = { Icon(MerkezIcons.Check, null, Modifier.size(SegmentedButtonDefaults.IconSize)) },
-                        inactiveContent = own?.let { { Icon(it, null, Modifier.size(SegmentedButtonDefaults.IconSize)) } },
-                    )
-                },
-                label = { SegmentLabel(label(option), count?.invoke(option)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun segmentedColors() = SegmentedButtonDefaults.colors(
-    activeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-    activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-)
-
-@Composable
-private fun SegmentLabel(text: String, count: Int?) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(text, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (count != null) {
-            Text(
-                " $count",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
 /** Başlık üstte, seçenekler tam genişlikte altta: dar ekranda etiket kırpılmasın. */
 @Composable
 private fun StackedRow(
@@ -1025,22 +1015,39 @@ private fun StackedRow(
             .let { if (enabled) it else it.alphaDisabled() },
         verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
     ) {
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (summary != null) {
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
+        RowTitle(title, summary)
         control()
     }
 }
 
+/** Büyük yazıda başlık iki satıra sığmayıp üç noktayla bitiyordu; satır uzasın, ad okunsun. */
+@Composable
+private fun rowTitleLines(): Int = if (LocalDensity.current.fontScale > 1.15f) 4 else 2
+
+@Composable
+private fun RowTitle(title: String, summary: String?, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = rowTitleLines(), overflow = TextOverflow.Ellipsis)
+        if (summary != null) {
+            Text(
+                summary,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * Birkaç kısa seçenekten biri; satır kendi düzenini seçiyor.
+ *
+ * Başlık ile seçici yan yana sığıyorsa tek satır, sığmıyorsa seçici altta tam
+ * genişlikte. İki seçenek için bütün satırı kaplayan düğmeler sayfayı gereksiz
+ * uzatıyordu (kullanıcı 2026-12-19: "çok yer kaplıyor"); büyük yazı tipinde ya da uzun
+ * etikette ise yan yana sıkışmasın diye karar yazının gerçek genişliğine göre.
+ */
 @Composable
 fun <T> SettingsSegmentedRow(
     title: String,
@@ -1053,15 +1060,52 @@ fun <T> SettingsSegmentedRow(
     enabled: Boolean = true,
     dependent: Boolean = false,
 ) {
-    StackedRow(title, summary, modifier, enabled, dependent) {
-        MerkezSegmented(options, selected, onSelect, label, enabled = enabled)
+    Layout(
+        content = {
+            RowTitle(title, summary)
+            CompactSegmented(options, selected, onSelect, label, enabled = enabled)
+        },
+        modifier = modifier
+            .settingsRow(dependent = dependent)
+            .fillMaxWidth()
+            .heightIn(min = RowMinOneLine)
+            .padding(
+                start = MerkezSpacing.md + if (dependent) MerkezSpacing.md else 0.dp,
+                end = MerkezSpacing.md,
+                top = RowPadV,
+                bottom = RowPadV,
+            )
+            .let { if (enabled) it else it.alphaDisabled() },
+    ) { (titleBox, control), constraints ->
+        val gap = MerkezSpacing.sm.roundToPx()
+        val width = constraints.maxWidth
+        val controlWidth = control.maxIntrinsicWidth(Constraints.Infinity)
+        val inline = titleBox.maxIntrinsicWidth(Constraints.Infinity) + gap + controlWidth <= width
+        if (inline) {
+            val c = control.measure(Constraints(maxWidth = width))
+            val t = titleBox.measure(Constraints(maxWidth = width - gap - c.width))
+            val height = maxOf(t.height, c.height, constraints.minHeight)
+            layout(width, height) {
+                t.placeRelative(0, (height - t.height) / 2)
+                c.placeRelative(width - c.width, (height - c.height) / 2)
+            }
+        } else {
+            val t = titleBox.measure(Constraints(maxWidth = width))
+            val c = control.measure(Constraints.fixedWidth(width))
+            val between = MerkezSpacing.xxs.roundToPx() + 2.dp.roundToPx()
+            val height = maxOf(t.height + between + c.height, constraints.minHeight)
+            layout(width, height) {
+                t.placeRelative(0, 0)
+                c.placeRelative(0, t.height + between)
+            }
+        }
     }
 }
 
 /**
- * Az seçenekten birkaçı. [minSelected]'e inildiğinde kalan seçenekler
- * kaldırılamaz ve özet nedenini söyler; sessizce yok sayılan dokunuş
- * "bozuk" sanılıyordu.
+ * Az seçenekten birkaçı. [minSelected]'e inildiğinde kalan seçenek kaldırılamaz ve
+ * nedeni o anda söylenir; sessizce yok sayılan dokunuş "bozuk" sanılıyordu. Satırda
+ * sürekli duran uyarı ise kural gereği yok.
  */
 @Composable
 fun <T> SettingsMultiChoiceRow(
@@ -1075,27 +1119,24 @@ fun <T> SettingsMultiChoiceRow(
     summary: String? = null,
     enabled: Boolean = true,
 ) {
+    val snackbar = rememberMerkezSnackbar()
     val atMinimum = minSelected > 0 && selected.size <= minSelected
     StackedRow(
         title = title,
-        summary = if (atMinimum) "En az biri seçili kalmalı" else summary,
+        summary = summary,
         modifier = modifier,
         enabled = enabled,
         dependent = false,
     ) {
-        MultiChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            options.forEachIndexed { index, option ->
-                val isSelected = option in selected
-                SegmentedButton(
-                    checked = isSelected,
-                    onCheckedChange = { if (!(isSelected && atMinimum)) onToggle(option) },
-                    shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                    enabled = enabled,
-                    colors = segmentedColors(),
-                    label = { SegmentLabel(label(option), null) },
-                )
-            }
-        }
+        MultiSegmented(
+            options = options,
+            selected = selected,
+            onToggle = { option ->
+                if (option in selected && atMinimum) snackbar.show("En az biri seçili kalmalı") else onToggle(option)
+            },
+            label = label,
+            enabled = enabled,
+        )
     }
 }
 
@@ -1174,8 +1215,8 @@ fun <T> MerkezChoiceSheet(
                 modifier = Modifier.padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.xs),
             )
         }
-        val needle = query.trim().lowercase(MerkezFormat.TR)
-        val visible = if (needle.isEmpty()) choices else choices.filter { it.label.lowercase(MerkezFormat.TR).contains(needle) }
+        val needle = MerkezFormat.fold(query.trim())
+        val visible = if (needle.isEmpty()) choices else choices.filter { MerkezFormat.fold(it.label).contains(needle) }
         // Grup başlıkları listeye ayrı öğe olarak giriyor; ilk kaydırma
         // konumu bu yüzden düz liste üzerinden hesaplanıyor.
         val entries = remember(visible) {
@@ -1290,11 +1331,11 @@ private fun ActionButton(action: RowAction) {
     }
     val enabled = action.enabled && !action.busy
     when (action.emphasis) {
-        ActionEmphasis.Primary -> Button(action.onClick, enabled = enabled) { inner() }
-        ActionEmphasis.Tonal -> FilledTonalButton(action.onClick, enabled = enabled) { inner() }
-        ActionEmphasis.Outlined -> OutlinedButton(action.onClick, enabled = enabled) { inner() }
-        ActionEmphasis.Text -> TextButton(action.onClick, enabled = enabled) { inner() }
-        ActionEmphasis.Destructive -> TextButton(
+        ActionEmphasis.Primary -> MerkezButton(action.onClick, enabled = enabled) { inner() }
+        ActionEmphasis.Tonal -> MerkezTonalButton(action.onClick, enabled = enabled) { inner() }
+        ActionEmphasis.Outlined -> MerkezOutlinedButton(action.onClick, enabled = enabled) { inner() }
+        ActionEmphasis.Text -> MerkezTextButton(action.onClick, enabled = enabled) { inner() }
+        ActionEmphasis.Destructive -> MerkezTextButton(
             action.onClick,
             enabled = enabled,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -1329,9 +1370,9 @@ fun InfoSheet(spec: InfoSpec, onDismiss: () -> Unit) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
         ) {
-            TextButton(onClick = { close {} }) { Text("Kapat") }
+            MerkezTextButton(onClick = { close {} }) { Text("Kapat") }
             if (spec.actionLabel != null && spec.onAction != null) {
-                FilledTonalButton(onClick = { close(spec.onAction) }) { Text(spec.actionLabel) }
+                MerkezTonalButton(onClick = { close(spec.onAction) }) { Text(spec.actionLabel) }
             }
         }
     }
@@ -1365,10 +1406,18 @@ private fun StatusLineContent(
         horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
     ) {
         Icon(tone.lineIcon(), contentDescription = null, tint = tone.color(), modifier = Modifier.size(MerkezSizes.progressInline))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = textColor, modifier = Modifier.weight(1f))
-        if (actionLabel != null && onAction != null) {
-            TextButton(onClick = onAction) { Text(actionLabel) }
+        val action: (@Composable () -> Unit)? = if (actionLabel != null && onAction != null) {
+            { MerkezTextButton(onClick = onAction) { Text(actionLabel) } }
+        } else {
+            null
         }
+        // Büyük yazıda uzun cümle düğmenin yanında bir iki heceye kadar daralıyordu; düğme alta iniyor.
+        val below = action != null && text.length > 28 && LocalDensity.current.fontScale > 1.15f
+        Column(Modifier.weight(1f)) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = textColor)
+            if (below) Box(Modifier.align(Alignment.End)) { action?.invoke() }
+        }
+        if (!below) action?.invoke()
     }
 }
 
@@ -1401,13 +1450,35 @@ fun StatusCard(
         StatusTone.Error -> c.onErrorContainer
         else -> tone.color()
     }
+    val actionButton: (@Composable () -> Unit)? = if (actionLabel != null && onAction != null) {
+        {
+            when (tone) {
+                StatusTone.Error -> MerkezButton(onClick = onAction) { Text(actionLabel) }
+                StatusTone.Warning -> MerkezTonalButton(onClick = onAction) { Text(actionLabel) }
+                else -> MerkezTextButton(onClick = onAction) { Text(actionLabel) }
+            }
+        }
+    } else {
+        null
+    }
+    // Tek kısa eylem başlığın yanında duruyor; alta inince kartın yarısı boş kalıyordu.
+    val inlineAction = secondaryLabel == null && lines.isEmpty() && (actionLabel?.length ?: 0) <= 12
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = bg,
         contentColor = fg,
+        // Renkli zeminli uyarının çerçevesi yok: rengi onu zaten ayırıyor.
+        border = if (tone == StatusTone.Warning || tone == StatusTone.Error) null else groupBorder(),
         modifier = modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(start = MerkezSpacing.md, end = MerkezSpacing.xs, top = MerkezSpacing.sm, bottom = MerkezSpacing.xs)) {
+        Column(
+            Modifier.padding(
+                start = MerkezSpacing.md,
+                end = if (inlineAction && tone == StatusTone.Error) MerkezSpacing.md else MerkezSpacing.xs,
+                top = MerkezSpacing.xs,
+                bottom = MerkezSpacing.xs,
+            ),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.sm)) {
                 Icon(tone.icon(), contentDescription = null, tint = iconTint, modifier = Modifier.size(MerkezSizes.icon))
                 Column(Modifier.weight(1f).padding(vertical = MerkezSpacing.xxs)) {
@@ -1417,27 +1488,22 @@ fun StatusCard(
                     }
                 }
                 if (info != null) InfoButton(info)
+                if (inlineAction) actionButton?.invoke()
             }
             lines.forEach { line ->
                 StatusLineContent(line.text, line.tone, line.actionLabel, line.onAction, Modifier, textColor = fg)
             }
-            if ((actionLabel != null && onAction != null) || (secondaryLabel != null && onSecondary != null)) {
+            if (!inlineAction && (actionButton != null || (secondaryLabel != null && onSecondary != null))) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs, Alignment.End),
                 ) {
                     if (secondaryLabel != null && onSecondary != null) {
-                        TextButton(onClick = onSecondary, colors = ButtonDefaults.textButtonColors(contentColor = fg)) {
+                        MerkezTextButton(onClick = onSecondary, colors = ButtonDefaults.textButtonColors(contentColor = fg)) {
                             Text(secondaryLabel)
                         }
                     }
-                    if (actionLabel != null && onAction != null) {
-                        when (tone) {
-                            StatusTone.Error -> Button(onClick = onAction) { Text(actionLabel) }
-                            StatusTone.Warning -> FilledTonalButton(onClick = onAction) { Text(actionLabel) }
-                            else -> TextButton(onClick = onAction) { Text(actionLabel) }
-                        }
-                    }
+                    actionButton?.invoke()
                 }
             }
         }
@@ -1466,7 +1532,8 @@ fun StatusLine(
 
 /**
  * Bir sistem hizmetinin (erişilebilirlik, bildirim erişimi) durumu.
- * Açıkken sakin tek satır, kapalıyken sonucunu söyleyen hata kartı.
+ * Açıkken sakin tek satır, kapalıyken tek eylemli hata kartı; kart yalnız ne
+ * olduğunu söyler, açıklama ⓘ'nin arkasında.
  *
  * @param restrictedHint Android 13+'te yandan yüklenen uygulamada hizmet
  *  anahtarı soluk geliyor; nedenini bilmeyen kullanıcı orada takılıyordu.
@@ -1477,7 +1544,6 @@ fun ServiceBanner(
     enabled: Boolean,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
-    consequence: String = "Bu sayfadaki ayarlar çalışmaz",
     restrictedHint: Boolean = false,
 ) {
     if (enabled) {
@@ -1487,13 +1553,16 @@ fun ServiceBanner(
             title = "$name kapalı",
             tone = StatusTone.Error,
             modifier = modifier,
-            summary = consequence,
             actionLabel = "Aç",
             onAction = onOpen,
-            lines = if (restrictedHint) {
-                listOf(StatusLineSpec("Soluk görünüyorsa: Uygulama bilgisi › ⋮ › Kısıtlı ayarlara izin ver", StatusTone.Neutral))
+            info = if (restrictedHint) {
+                InfoSpec(
+                    title = "Anahtar soluk görünüyorsa",
+                    text = "Telefonun Ayarlar › Uygulamalar › MyUygulama sayfasını aç, sağ üstteki ⋮ menüsünden " +
+                        "\"Kısıtlı ayarlara izin ver\"i seç, sonra yeniden dene.",
+                )
             } else {
-                emptyList()
+                null
             },
         )
     }
@@ -1519,7 +1588,7 @@ fun ExpandableSettingsGroup(
         label = "chevron",
     )
     Column(modifier.fillMaxWidth().padding(top = MerkezSpacing.sm)) {
-        Surface(shape = MaterialTheme.shapes.medium, color = groupColor(), modifier = Modifier.fillMaxWidth()) {
+        Surface(shape = MaterialTheme.shapes.medium, color = groupColor(), border = groupBorder(), modifier = Modifier.fillMaxWidth()) {
             Column {
                 Row(
                     modifier = Modifier
@@ -1584,13 +1653,20 @@ sealed interface CheckState {
 }
 
 /**
- * API anahtarı / hesap kartı. Kayıtlıyken kapalı durur ve yalnız 'Bağlı'
- * der; anahtarı her açılışta göstermek hem kalabalık hem omuz üstünden
- * okunabilir.
+ * API anahtarı / hesap kartı.
+ *
+ * Kapalı gelir: başlık ve durumu tek satır, dokununca alanlar açılır. Kurulmamış
+ * her sağlayıcı eskiden boş alanı ve basılamayan "Kaydet"iyle açık duruyordu;
+ * sayfanın yarısı hiç kullanılmayacak formlardan oluşuyordu. Anahtar kapalı kartta
+ * zaten görünmüyor (omuz üstünden okunmasın), yalnız son hanesi yazıyor.
  *
  * 'Bağlantıyı dene' yazılan değerleri dener; alanlar boşsa boş eşlem
  * gider ve çağıran kayıtlı değerleri dener. Böylece kaydetmeden önce
  * yanlış anahtar yakalanabiliyor.
+ *
+ * @param purpose ne işe yaradığı; görünmez, ⓘ ile açılır ([help] verilmişse o açılır).
+ * @param initiallyOpen kartın tek iş olduğu yerlerde (altyazı hesabı penceresi)
+ *  kurulmamışken açık gelsin diye.
  */
 @Composable
 fun CredentialCard(
@@ -1606,116 +1682,145 @@ fun CredentialCard(
     checkState: CheckState = CheckState.Idle,
     help: InfoSpec? = null,
     removeConfirmText: String = "Kayıtlı bilgiler bu telefondan silinir.",
+    initiallyOpen: Boolean = false,
     extra: (@Composable () -> Unit)? = null,
 ) {
     val snackbar = rememberMerkezSnackbar()
-    var editing by rememberSaveable { mutableStateOf(false) }
+    val saved = savedHint != null
+    var open by rememberSaveable { mutableStateOf(initiallyOpen && !saved) }
     var confirmRemove by rememberSaveable { mutableStateOf(false) }
     var showDetail by rememberSaveable { mutableStateOf(false) }
     val values = remember(fields) { mutableStateMapOf<String, String>().apply { fields.forEach { put(it.key, it.initial) } } }
     var baseline by remember(fields) { mutableStateOf(fields.associate { it.key to it.initial }) }
-    val open = savedHint == null || editing
 
     val requiredFilled = fields.filterNot { it.optional }.all { values[it.key].orEmpty().isNotBlank() }
     val changed = fields.any { values[it.key].orEmpty() != baseline[it.key].orEmpty() }
     val typed = values.filterValues { it.isNotBlank() }.mapValues { it.value.trim() }
+    val toggle = {
+        // Kapatmak vazgeçmek demek: yarım yazılan anahtar bir sonraki açılışta durmasın.
+        if (open) fields.forEach { values[it.key] = baseline[it.key].orEmpty() }
+        open = !open
+    }
 
-    Surface(shape = MaterialTheme.shapes.medium, color = groupColor(), modifier = modifier.fillMaxWidth()) {
-        Column(
-            Modifier.padding(start = MerkezSpacing.md, end = MerkezSpacing.md, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
-            verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Surface(shape = MaterialTheme.shapes.medium, color = groupColor(), border = groupBorder(), modifier = modifier.fillMaxWidth()) {
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MerkezSizes.rowOneLine)
+                    .clickable(role = Role.Button, onClickLabel = if (open) "Kapat" else "Düzenle", onClick = toggle)
+                    .semantics { stateDescription = if (open) "Açık" else "Kapalı" }
+                    .padding(start = MerkezSpacing.md, end = MerkezSpacing.md, top = MerkezSpacing.xs, bottom = MerkezSpacing.xs),
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium)
-                    Text(purpose, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (account != null) {
-                        Text(account, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(account, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                if (help != null) InfoButton(help)
-            }
-            if (savedHint != null) {
-                StatusLineContent(
-                    text = "Bağlı · $savedHint",
-                    tone = StatusTone.Ok,
-                    actionLabel = if (open) null else "Değiştir",
-                    onAction = { editing = true },
-                    modifier = Modifier,
+                InfoButton(help ?: InfoSpec(title, purpose), Modifier.rowHeightAs(32.dp))
+                if (saved) {
+                    Icon(
+                        MerkezIcons.CheckCircle,
+                        contentDescription = null,
+                        tint = StatusTone.Ok.color(),
+                        modifier = Modifier.padding(end = 6.dp).size(18.dp),
+                    )
+                }
+                Text(
+                    text = savedHint ?: "Kurulmadı",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.valueWidth(),
                 )
-            } else {
-                StatusLineContent("Kurulmadı", StatusTone.Neutral, null, null, Modifier)
+                Spacer(Modifier.width(MerkezSpacing.xs))
+                Icon(
+                    MerkezIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(MerkezSizes.iconSmall).rotate(if (open) 180f else 0f),
+                )
             }
-            if (open) {
-                fields.forEachIndexed { index, field ->
-                    val last = index == fields.lastIndex
-                    MerkezTextField(
-                        value = values[field.key].orEmpty(),
-                        onValueChange = { values[field.key] = it },
-                        label = if (field.optional) "${field.label} (isteğe bağlı)" else field.label,
-                        placeholder = field.placeholder,
-                        supporting = field.supporting,
-                        secret = field.secret,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = field.keyboardType,
-                            imeAction = if (last) ImeAction.Done else ImeAction.Next,
-                        ),
-                    )
-                }
-            }
-            extra?.invoke()
-            when (checkState) {
-                CheckState.Idle -> Unit
-                CheckState.Running -> InlineProgress("Deneniyor…")
-                is CheckState.Ok -> StatusLineContent(checkState.message, StatusTone.Ok, null, null, Modifier)
-                is CheckState.Failed -> {
-                    StatusLineContent(
-                        text = checkState.message,
-                        tone = StatusTone.Error,
-                        actionLabel = if (checkState.detail != null) (if (showDetail) "Gizle" else "Ayrıntı") else null,
-                        onAction = { showDetail = !showDetail },
-                        modifier = Modifier,
-                    )
-                    if (showDetail && checkState.detail != null) CopyableText(checkState.detail, label = "Ayrıntı")
-                }
-            }
-            val actions = buildList {
-                if (open) {
-                    add(
-                        RowAction(
-                            label = "Kaydet",
-                            onClick = {
-                                onSave(typed)
-                                baseline = values.toMap()
-                                editing = false
-                                snackbar.show("Kaydedildi")
+            val showBody = open || (saved && extra != null) || checkState != CheckState.Idle
+            if (showBody) {
+                Column(
+                    Modifier.padding(start = MerkezSpacing.md, end = MerkezSpacing.md, bottom = MerkezSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+                ) {
+                    if (open) {
+                        fields.forEachIndexed { index, field ->
+                            val last = index == fields.lastIndex
+                            MerkezTextField(
+                                value = values[field.key].orEmpty(),
+                                onValueChange = { values[field.key] = it },
+                                label = if (field.optional) "${field.label} (isteğe bağlı)" else field.label,
+                                placeholder = field.placeholder,
+                                supporting = field.supporting,
+                                secret = field.secret,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = field.keyboardType,
+                                    imeAction = if (last) ImeAction.Done else ImeAction.Next,
+                                ),
+                            )
+                        }
+                    }
+                    // Model seçimi anahtarsız bir işe yaramıyor; anahtar girilince geliyor.
+                    if (saved) extra?.invoke()
+                    when (checkState) {
+                        CheckState.Idle -> Unit
+                        CheckState.Running -> InlineProgress("Deneniyor…")
+                        is CheckState.Ok -> StatusLineContent(checkState.message, StatusTone.Ok, null, null, Modifier)
+                        is CheckState.Failed -> {
+                            StatusLineContent(
+                                text = checkState.message,
+                                tone = StatusTone.Error,
+                                actionLabel = if (checkState.detail != null) (if (showDetail) "Gizle" else "Ayrıntı") else null,
+                                onAction = { showDetail = !showDetail },
+                                modifier = Modifier,
+                            )
+                            if (showDetail && checkState.detail != null) CopyableText(checkState.detail, label = "Ayrıntı")
+                        }
+                    }
+                    if (open) {
+                        SettingsButtonRow(
+                            buildList {
+                                add(
+                                    RowAction(
+                                        label = "Kaydet",
+                                        onClick = {
+                                            onSave(typed)
+                                            // Kaydedilen anahtar kutuda durmasın: kaldırılıp aynısı yeniden
+                                            // yazılınca "değişmedi" sayılıyor ve Kaydet hiç açılmıyordu.
+                                            fields.filter { it.secret }.forEach { values[it.key] = "" }
+                                            baseline = values.toMap()
+                                            open = false
+                                            snackbar.show("Kaydedildi")
+                                        },
+                                        emphasis = ActionEmphasis.Primary,
+                                        enabled = requiredFilled && changed,
+                                    ),
+                                )
+                                if (onCheck != null) {
+                                    add(
+                                        RowAction(
+                                            label = "Bağlantıyı dene",
+                                            onClick = { onCheck(typed) },
+                                            emphasis = ActionEmphasis.Tonal,
+                                            busy = checkState == CheckState.Running,
+                                        ),
+                                    )
+                                }
+                                if (saved) {
+                                    add(RowAction("Kaldır", onClick = { confirmRemove = true }, emphasis = ActionEmphasis.Destructive))
+                                }
                             },
-                            emphasis = ActionEmphasis.Primary,
-                            enabled = requiredFilled && changed,
-                        ),
-                    )
-                }
-                if (onCheck != null) {
-                    add(
-                        RowAction(
-                            label = "Bağlantıyı dene",
-                            onClick = { onCheck(typed) },
-                            emphasis = ActionEmphasis.Tonal,
-                            busy = checkState == CheckState.Running,
-                        ),
-                    )
-                }
-                if (open && savedHint != null) {
-                    add(RowAction("Vazgeç", onClick = {
-                        fields.forEach { values[it.key] = baseline[it.key].orEmpty() }
-                        editing = false
-                    }, emphasis = ActionEmphasis.Text))
-                }
-                if (savedHint != null) {
-                    add(RowAction("Kaldır", onClick = { confirmRemove = true }, emphasis = ActionEmphasis.Destructive))
+                        )
+                    }
                 }
             }
-            if (actions.isNotEmpty()) SettingsButtonRow(actions)
         }
     }
     if (confirmRemove) {
@@ -1726,7 +1831,9 @@ fun CredentialCard(
             destructive = true,
             onConfirm = {
                 confirmRemove = false
-                editing = false
+                open = false
+                fields.forEach { values[it.key] = "" }
+                baseline = values.toMap()
                 onRemove()
             },
             onDismiss = { confirmRemove = false },

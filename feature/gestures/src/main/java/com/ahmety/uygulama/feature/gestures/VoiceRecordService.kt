@@ -41,7 +41,9 @@ class VoiceRecordService : Service() {
         )
         val notification = MerkezNotifier.builder(this, MerkezNotifier.Kind.VOICE)
             .setContentTitle("Dinleniyor")
-            .setContentText("Bitirmek için mikrofona dokun.")
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setUsesChronometer(true)
             .setOngoing(true)
             .setAutoCancel(false)
             .setOnlyAlertOnce(true)
@@ -54,6 +56,12 @@ class VoiceRecordService : Service() {
                 startForeground(ID, notification)
             }
         }.onFailure { stopSelf() }
+        starting = false
+        // Kayıt, hizmet daha başlamadan bitmişti (mikrofon açılamadı, hemen iptal edildi).
+        if (stopWhenStarted) {
+            stopWhenStarted = false
+            stopSelf()
+        }
         return START_NOT_STICKY
     }
 
@@ -61,15 +69,27 @@ class VoiceRecordService : Service() {
         private const val ID = 4107
         private const val ACTION_FINISH = "com.ahmety.uygulama.SESLI_YAZMA_BITIR"
 
+        // Başlatma istendi ama startForeground daha çağrılmadı. Hizmet bu aralıkta
+        // durdurulursa Android bütün süreci (erişilebilirlik hizmetiyle birlikte)
+        // çökertiyor; durdurma isteği not edilip başladıktan sonra uygulanıyor.
+        // İkisine de yalnız ana iş parçacığından dokunuluyor.
+        private var starting = false
+        private var stopWhenStarted = false
+
         fun start(context: Context) {
+            stopWhenStarted = false
             // Başlatılamazsa kayıt yine denenir; ses gelmezse kullanıcıya
             // söyleniyor.
-            runCatching {
+            starting = runCatching {
                 context.startForegroundService(Intent(context, VoiceRecordService::class.java))
-            }
+            }.isSuccess
         }
 
         fun stop(context: Context) {
+            if (starting) {
+                stopWhenStarted = true
+                return
+            }
             runCatching { context.stopService(Intent(context, VoiceRecordService::class.java)) }
         }
     }

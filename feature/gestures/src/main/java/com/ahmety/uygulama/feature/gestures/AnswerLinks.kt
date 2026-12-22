@@ -12,8 +12,10 @@ internal object AnswerLinks {
     data class Link(val start: Int, val end: Int, val url: String)
     data class Result(val text: String, val links: List<Link>)
 
-    private val MARKDOWN = Regex("""\[([^\]\n]{1,200})]\((https?://[^\s)]+)\)""")
-    private val BARE = Regex("""(?i)\b(?:https?://|www\.)[^\s<>"'()\[\]]+""")
+    // Adresin içinde açılıp kapanan parantez ("Merkür_(gezegen)") adresin parçası;
+    // açılmadan kapanan parantez cümlenin.
+    private val MARKDOWN = Regex("""\[([^\]\n]{1,200})]\((https?://(?:[^\s()]|\([^\s()]*\))+)\)""")
+    private val BARE = Regex("""(?i)\b(?:https?://|www\.)(?:[^\s<>"'()\[\]]|\([^\s<>"'()\[\]]*\))+""")
     // Cümle sonundaki noktalama adresin parçası değil.
     private const val TRAILING = ".,;:!?…»”’"
 

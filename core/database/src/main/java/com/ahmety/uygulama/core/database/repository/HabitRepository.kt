@@ -10,8 +10,13 @@ import com.ahmety.uygulama.core.database.sync.Now
 import com.ahmety.uygulama.core.model.Habit
 import com.ahmety.uygulama.core.model.HabitCheck
 import com.ahmety.uygulama.core.model.HabitSchedule
+import com.ahmety.uygulama.core.model.checksToRaise
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.datetime.Clock
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.todayIn
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import javax.inject.Inject
@@ -41,10 +46,6 @@ class HabitRepository @Inject constructor(
 
     fun observeChecksForHabit(habitUuid: String): Flow<List<HabitCheck>> =
         habitDao.observeChecksForHabit(habitUuid).map { list -> list.map(HabitCheckEntity::toDomain) }
-
-    fun observeTotalCompletions(): Flow<Int> = habitDao.observeTotalCompletions()
-
-    suspend fun getHabit(uuid: String): Habit? = habitDao.getByUuid(uuid)?.toDomain()
 
     /** Yeni alışkanlık oluşturur ve kalıcı kimliğini (uuid) döndürür. */
     suspend fun createHabit(
@@ -76,6 +77,14 @@ class HabitRepository @Inject constructor(
 
     suspend fun updateHabit(habit: Habit) {
         val existing = habitDao.getByUuid(habit.uuid) ?: return
+        val newTarget = habit.targetPerDay.coerceAtLeast(1)
+        // Önce günler, sonra hedef: ters sırada seri bir an sıfır görünürdü.
+        if (newTarget > existing.targetPerDay) {
+            val today = Clock.System.todayIn(TimeZone.currentSystemDefault()).toEpochDays()
+            val checks = habitDao.observeChecksForHabit(habit.uuid).first().map(HabitCheckEntity::toDomain)
+            checksToRaise(checks, existing.targetPerDay, newTarget, today)
+                .forEach { setCheckCount(habit.uuid, it.date, newTarget) }
+        }
         writeHabit(
             existing.copy(
                 name = habit.name.trim(),
@@ -83,7 +92,7 @@ class HabitRepository @Inject constructor(
                 scheduleType = habit.schedule.typeName(),
                 scheduleDaysMask = (habit.schedule as? HabitSchedule.SpecificDays)?.daysMask ?: 0,
                 scheduleTimesPerWeek = (habit.schedule as? HabitSchedule.TimesPerWeek)?.times ?: 0,
-                targetPerDay = habit.targetPerDay.coerceAtLeast(1),
+                targetPerDay = newTarget,
                 colorArgb = habit.colorArgb,
                 reminderMinuteOfDay = habit.reminderMinuteOfDay,
                 archived = habit.archived,

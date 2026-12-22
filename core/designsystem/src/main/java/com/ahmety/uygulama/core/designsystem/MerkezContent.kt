@@ -4,6 +4,7 @@ package com.ahmety.uygulama.core.designsystem
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,6 +41,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.contentColorFor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -180,11 +183,14 @@ fun MerkezCard(
     contentPadding: PaddingValues = PaddingValues(MerkezSpacing.md),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val border = groupBorder()
     CompositionLocalProvider(LocalContentColor provides contentColorFor(color).takeOrElse(MaterialTheme.colorScheme.onSurface)) {
         Column(
             modifier = modifier
                 .clip(MaterialTheme.shapes.medium)
                 .background(color)
+                // Ayar gruplarıyla aynı çerçeve: yan yana iki kartın biri çizgili biri çizgisizdi.
+                .then(if (border != null) Modifier.border(border, MaterialTheme.shapes.medium) else Modifier)
                 .let {
                     if (onClick != null || onLongClick != null) {
                         it.combinedClickable(role = Role.Button, onClick = onClick ?: {}, onLongClick = onLongClick)
@@ -268,6 +274,7 @@ fun MerkezTextField(
     onImeAction: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     pasteButton: Boolean = false,
+    enabled: Boolean = true,
 ) {
     var revealed by rememberSaveable { mutableStateOf(false) }
     @Suppress("DEPRECATION")
@@ -282,6 +289,7 @@ fun MerkezTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
         label = { Text(label) },
         placeholder = placeholder?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
         supportingText = supporting?.let { { Text(it) } },
@@ -382,7 +390,18 @@ fun <T> MerkezFilterChips(
         }
     } else {
         val fade = MerkezSpacing.xl
+        // Seçili çip sağda kalınca adı solan kenarın altında kesiliyordu.
+        val listState = rememberLazyListState()
+        val chosen = options.indexOfFirst { it in selected }
+        LaunchedEffect(chosen) {
+            if (chosen < 0) return@LaunchedEffect
+            val info = listState.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == chosen }
+            val fits = item != null && item.offset >= 0 && item.offset + item.size <= info.viewportEndOffset - info.afterContentPadding
+            if (!fits) listState.animateScrollToItem(chosen)
+        }
         LazyRow(
+            state = listState,
             modifier = modifier
                 .fillMaxWidth()
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }

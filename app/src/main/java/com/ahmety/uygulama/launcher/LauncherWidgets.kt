@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.launcher
 
 import android.app.Activity
+import android.app.ActivityOptions
 import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
@@ -116,13 +117,16 @@ object LauncherWidgets {
      * bekleniyor. Kurulumdan dönünce etkinlik yeniden kurulmuş olabileceği
      * için Compose durumunda değil burada.
      */
-    private data class Pending(val id: Int, val w: Int, val h: Int, val provider: String)
+    private data class Pending(val id: Int, val w: Int, val h: Int, val provider: String, val page: Int)
 
     @Volatile
     private var pending: Pending? = null
 
-    /** Kimlik ayırıp sistemin izniyle bağlamaya çalışır; izin ekranı gerekiyorsa niyeti döner. */
-    fun begin(activity: Activity, info: AppWidgetProviderInfo): Intent? {
+    /**
+     * Kimlik ayırıp sistemin izniyle bağlamaya çalışır; izin ekranı gerekiyorsa niyeti döner.
+     * [page]: widget'ın konacağı, seçerken açık olan sayfa.
+     */
+    fun begin(activity: Activity, info: AppWidgetProviderInfo, page: Int): Intent? {
         val pending0 = pending
         if (pending0 != null) cancel(activity)
         val id = runCatching { host(activity).allocateAppWidgetId() }.getOrNull()
@@ -137,7 +141,7 @@ object LauncherWidgets {
             areaW,
             areaH,
         )
-        pending = Pending(id, w, h, info.provider.flattenToString())
+        pending = Pending(id, w, h, info.provider.flattenToString(), page)
         val bound = runCatching {
             manager(activity).bindAppWidgetIdIfAllowed(id, info.profile, info.provider, null)
         }.getOrDefault(false)
@@ -176,11 +180,25 @@ object LauncherWidgets {
             return
         }
         val started = runCatching {
-            host(activity).startAppWidgetConfigureActivityForResult(activity, p.id, 0, REQ_CONFIGURE, null)
+            host(activity).startAppWidgetConfigureActivityForResult(activity, p.id, 0, REQ_CONFIGURE, configureOptions())
         }.isSuccess
         // Kurulum ekranı açılamadıysa widget yine de konuyor; çoğu varsayılanla çalışır.
         if (!started) finish()
     }
+
+    /**
+     * Android 14'ten beri kurulum ekranını sistemin bekleyen niyeti açıyor ve
+     * gönderen açıkça izin vermezse arka plan açılışı sayılıp engelleniyor;
+     * hata da vermediği için widget sessizce eklenmiyordu.
+     */
+    private fun configureOptions(): Bundle? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                .toBundle()
+        } else {
+            null
+        }
 
     /**
      * Konmuş widget'ın kurulum ekranını yeniden açıyor. Bekleyen ekleme
@@ -190,7 +208,7 @@ object LauncherWidgets {
         val info = manager(activity).getAppWidgetInfo(id) ?: return false
         if (info.configure == null) return false
         return runCatching {
-            host(activity).startAppWidgetConfigureActivityForResult(activity, id, 0, REQ_CONFIGURE, null)
+            host(activity).startAppWidgetConfigureActivityForResult(activity, id, 0, REQ_CONFIGURE, configureOptions())
         }.isSuccess
     }
 
@@ -205,7 +223,7 @@ object LauncherWidgets {
     private fun finish() {
         val p = pending ?: return
         pending = null
-        LauncherStore.addWidget(HomeWidget(p.id, null, p.w, p.h, p.provider))
+        LauncherStore.addWidget(HomeWidget(p.id, null, p.w, p.h, p.provider, p.page))
     }
 
     private fun cancel(context: Context) {

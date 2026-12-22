@@ -6,6 +6,8 @@ import android.content.pm.ApplicationInfo
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,25 +19,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.runtime.setValue
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -205,8 +209,19 @@ internal fun railEntry(key: String, customs: List<CustomCategory>): RailEntry? =
 /** Çekmecenin altındaki şerit: yalnız simge; seçilenin altında kısa çizgi. */
 @Composable
 internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: (RailEntry) -> Unit) {
+    val scroll = rememberScrollState()
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            // Şeridi yana kaydırmak çekmeceyi kapatmasın: dokunuş şeridin, çekmece karışmıyor.
+            .pointerInput(scroll) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    if (scroll.maxValue > 0) HorizontalSwipeOwner.strip = true
+                }
+            }
+            .horizontalScroll(scroll)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         entries.forEach { e ->
@@ -244,7 +259,7 @@ internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: 
 @Composable
 internal fun CategoryNameDialog(onDone: (String) -> Unit, onDismiss: () -> Unit) {
     var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Yeni kategori") },
         text = {
@@ -256,9 +271,9 @@ internal fun CategoryNameDialog(onDone: (String) -> Unit, onDismiss: () -> Unit)
             )
         },
         confirmButton = {
-            TextButton(onClick = { onDone(name) }, enabled = name.isNotBlank()) { Text("Ekle") }
+            MerkezTextButton(onClick = { onDone(name) }, enabled = name.isNotBlank()) { Text("Ekle") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+        dismissButton = { MerkezTextButton(onClick = onDismiss) { Text("Vazgeç") } },
     )
 }
 
@@ -277,7 +292,7 @@ internal fun CategoryPickerDialog(
     // burada okunmuyordu (kullanıcı 2026-12-18: "simgeler beyaz olmamalı").
     val accent = androidx.compose.material3.MaterialTheme.colorScheme.primary
     val plain = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Kategori") },
         text = {
@@ -313,6 +328,6 @@ internal fun CategoryPickerDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+        confirmButton = { MerkezTextButton(onClick = onDismiss) { Text("Vazgeç") } },
     )
 }

@@ -93,6 +93,28 @@ class DnsPacketTest {
         assertNull(AdBlockDns.normalize("ör nek.com"))
     }
 
+    // Türkçe harfli adres sorguda "xn--…" olarak geliyor; listede de öyle durmalı.
+    @Test fun turkceHarfliAdresEslesiyor() {
+        val d = AdBlockDns.normalize("Örnek.com")!!
+        assertEquals("xn--rnek-4qa.com", d)
+        assertEquals(true, AdBlockDns.matches("ads.xn--rnek-4qa.com", listOf(d)))
+        assertEquals(d, AdBlockDns.normalize(d))
+        assertEquals("istanbul.com", AdBlockDns.normalize("İSTANBUL.com"))
+    }
+
+    @Test fun yerelAdAgaSoruluyor() {
+        assertEquals(true, AdBlockDns.isLocalName("yazici"))
+        assertEquals(true, AdBlockDns.isLocalName("nas.lan"))
+        assertEquals(false, AdBlockDns.isLocalName("ornek.com"))
+        assertEquals(false, AdBlockDns.isLocalName("ornekhome.com"))
+    }
+
+    // Bu adres engellenirse facebook.com'un kendisi açılmıyor.
+    @Test fun facebookKendiSayfasiEngellenmiyor() {
+        assertEquals(false, AdBlockDns.matches("static.xx.fbcdn.net", AdBlockDns.SOCIAL_DOMAINS))
+        assertEquals(true, AdBlockDns.matches("connect.facebook.net", AdBlockDns.SOCIAL_DOMAINS))
+    }
+
     @Test fun altAdresEslesiyor() {
         assertEquals(true, AdBlockDns.matches("cdn.cookielaw.org", listOf("cookielaw.org")))
         assertEquals(false, AdBlockDns.matches("notcookielaw.org", listOf("cookielaw.org")))

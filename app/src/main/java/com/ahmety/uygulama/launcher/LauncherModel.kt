@@ -325,7 +325,14 @@ object HomeLayout {
     /** Hücre boyu: simge + kenar payı (+ adlar açıksa iki satırlık yazı). */
     fun cellWidth(iconDp: Int): Int = iconDp + CELL_PAD * 2
 
-    fun cellHeight(iconDp: Int, labels: Boolean): Int = iconDp + CELL_PAD * 2 + if (labels) LABEL_DP else 0
+    fun cellHeight(iconDp: Int, labels: Boolean, labelDp: Int = LABEL_DP): Int = iconDp + CELL_PAD * 2 + if (labels) labelDp else 0
+
+    /**
+     * Adın payı: iki satır + üst boşluk. [lineDp] satırın o anki yazı ölçeğindeki
+     * boyu; büyük yazıda ikinci satır kesiliyordu. Olağan yazıda pay değişmiyor,
+     * kayıtlı yerler oynamasın.
+     */
+    fun labelDp(lineDp: Float): Int = kotlin.math.ceil(lineDp * 2 + LABEL_GAP - 0.01f).toInt().coerceAtLeast(LABEL_DP)
 
     /**
      * Yerleşim sonucu. [fits] false olan simge ekrana sığmadığı için geçici
@@ -384,4 +391,8 @@ object HomeLayout {
 
     const val CELL_PAD = 6
     const val LABEL_DP = 30
+    private const val LABEL_GAP = 4
+
+    /** Sayfa noktalarının payı: birden çok sayfada en alttaki simge sırası bunun üstünde duruyor. */
+    const val DOTS_DP = 16
 }

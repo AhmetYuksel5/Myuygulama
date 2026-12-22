@@ -19,7 +19,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
@@ -35,7 +33,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -215,10 +212,17 @@ fun MerkezSheet(
     val scope = rememberCoroutineScope()
     val dismiss by rememberUpdatedState(onDismiss)
     val close: (() -> Unit) -> Unit = remember(state, scope) {
+        // Kapanma hareketi sürerken gelen ikinci dokunuş işi bir kez daha yapıyordu
+        // (aynı alışkanlık iki kez ekleniyordu).
+        var closing = false
         { after ->
-            scope.launch { state.hide() }.invokeOnCompletion {
-                dismiss()
-                after()
+            if (!closing) {
+                closing = true
+                scope.launch { state.hide() }.invokeOnCompletion {
+                    closing = false
+                    dismiss()
+                    after()
+                }
             }
         }
     }
@@ -226,10 +230,13 @@ fun MerkezSheet(
         onDismissRequest = onDismiss,
         modifier = modifier,
         sheetState = state,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        // Açıkta sayfa rengi: içindeki gruplar kart olarak ayrılsın (kart rengiyle aynıyken
+        // çerçevesiz akımlarda hepsi tek yüzeyde eriyordu). Koyuda pencere bir ton açık
+        // kalıyor, yoksa arkadaki sayfadan ayrılmıyor; gruplar orada bir ton daha açılıyor.
+        containerColor = if (isDarkScheme()) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.background,
         scrimColor = if (lightScrim) Color.Black.copy(alpha = 0.1f) else BottomSheetDefaults.ScrimColor,
     ) {
-        CompositionLocalProvider(LocalSheetClose provides close) {
+        CompositionLocalProvider(LocalSheetClose provides close, LocalOnSheet provides true) {
             Column(Modifier.fillMaxWidth()) {
                 if (title != null) {
                     Text(
@@ -264,6 +271,32 @@ fun MerkezSheet(
 }
 
 /**
+ * Uygulamanın ortadaki penceresi. Hazır pencere, Canlı renk ağırlığında vurgu rengiyle
+ * boyanmış bir zeminde açılıyordu; kart zeminiyle aynı olunca pencere uygulamanın
+ * parçası gibi duruyor.
+ */
+@Composable
+fun MerkezAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+) = AlertDialog(
+    onDismissRequest = onDismissRequest,
+    confirmButton = confirmButton,
+    modifier = modifier,
+    dismissButton = dismissButton,
+    icon = icon,
+    title = title,
+    text = text,
+    shape = MaterialTheme.shapes.extraLarge,
+    containerColor = if (isDarkScheme()) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.surfaceContainerLow,
+)
+
+/**
  * Onay penceresi. Başlık bir soru olmalı ('124 kelime silinsin mi?').
  *
  * Onaylayınca yalnız [onConfirm] çağrılır; pencereyi kapatmak çağıranın
@@ -284,11 +317,9 @@ fun MerkezConfirmDialog(
     content: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
         modifier = modifier,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = colors.surfaceContainerHigh,
         icon = if (destructive) {
             { Icon(MerkezIcons.Warning, contentDescription = null, tint = colors.error) }
         } else {
@@ -306,26 +337,24 @@ fun MerkezConfirmDialog(
             null
         },
         confirmButton = {
-            TextButton(
+            MerkezTextButton(
                 onClick = onConfirm,
                 enabled = confirmEnabled,
                 colors = if (destructive) ButtonDefaults.textButtonColors(contentColor = colors.error) else ButtonDefaults.textButtonColors(),
             ) { Text(confirmLabel) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(dismissLabel) } },
+        dismissButton = { MerkezTextButton(onClick = onDismiss) { Text(dismissLabel) } },
     )
 }
 
 /** Kısa bilgi penceresi: tek düğme, yalnız kapatır. */
 @Composable
 fun MerkezInfoDialog(title: String, text: String, onDismiss: () -> Unit, closeLabel: String = "Kapat") {
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text(title) },
         text = { Text(text, style = MaterialTheme.typography.bodyMedium) },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(closeLabel) } },
+        confirmButton = { MerkezTextButton(onClick = onDismiss) { Text(closeLabel) } },
     )
 }
 
@@ -438,11 +467,11 @@ fun MerkezBottomActionBar(
                     horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
                 ) {
                     if (secondaryLabel != null && onSecondary != null) {
-                        OutlinedButton(onClick = onSecondary, modifier = Modifier.height(MerkezSizes.touch)) {
+                        MerkezOutlinedButton(onClick = onSecondary, modifier = Modifier.height(MerkezSizes.touch)) {
                             Text(secondaryLabel)
                         }
                     }
-                    Button(
+                    MerkezButton(
                         onClick = onPrimary,
                         enabled = primaryEnabled && !busy,
                         modifier = Modifier

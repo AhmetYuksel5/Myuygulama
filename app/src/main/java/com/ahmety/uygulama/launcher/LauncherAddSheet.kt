@@ -23,10 +23,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -65,6 +67,7 @@ private fun AddKind.icon(): ImageVector = when (this) {
  */
 @Composable
 internal fun AddSheet(onDismiss: () -> Unit, onPick: (AddKind) -> Unit) {
+    val home by LauncherStore.state.collectAsState()
     MerkezSheet(onDismiss = onDismiss, title = "Ekle", edgeToEdge = true) {
         Column(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -73,12 +76,15 @@ internal fun AddSheet(onDismiss: () -> Unit, onPick: (AddKind) -> Unit) {
             AddKind.entries.chunked(3).forEach { row ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { kind ->
+                        // Sayfa sınırı dolunca dokunmak hiçbir şey yapmıyordu; artık soluk duruyor.
+                        val full = kind == AddKind.PAGE && home.pages >= HomePages.MAX
                         Column(
                             Modifier
                                 .weight(1f)
+                                .alpha(if (full) 0.38f else 1f)
                                 .clip(RoundedCornerShape(20.dp))
                                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                .clickable { onPick(kind) }
+                                .clickable(enabled = !full) { onPick(kind) }
                                 .padding(vertical = 18.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {
@@ -139,9 +145,8 @@ internal fun ShortcutPickerSheet(onDismiss: () -> Unit, onPicked: () -> Unit, pa
                             Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    if (pinToHome(context, s, page)) {
-                                        Toast.makeText(context, "Ana ekrana eklendi", Toast.LENGTH_SHORT).show()
-                                    }
+                                    val added = pinToHome(context, s, page)
+                                    Toast.makeText(context, if (added) "Ana ekrana eklendi" else "Zaten ana ekranda", Toast.LENGTH_SHORT).show()
                                     onPicked()
                                 }
                                 .padding(horizontal = 20.dp, vertical = 12.dp),

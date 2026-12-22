@@ -62,7 +62,8 @@ object MerkezNotifier {
         ensureChannel(context, kind)
         return NotificationCompat.Builder(context, kind.channelId)
             .setSmallIcon(kind.smallIcon)
-            .setColor(MerkezTokens.Light.primary)
+            // Uygulamanın kendi vurgusu: bildirim sabit mor geliyordu, temada olmayan bir renk.
+            .setColor(overlayThemeColors(context, systemDark = false).accent)
             .setAutoCancel(true)
     }
 
@@ -83,13 +84,15 @@ object MerkezNotifier {
         tag: String? = null,
         actions: List<NotificationCompat.Action> = emptyList(),
         contentIntent: PendingIntent? = null,
+        /** Aynı bildirim perdede dururken yenisi gelirse yine ses çıkarsın mı (tekrarlanan görev). */
+        alertAgain: Boolean = false,
     ) {
         val builder = builder(context, kind)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(ongoing)
             .setAutoCancel(!ongoing)
-            .setOnlyAlertOnce(true)
+            .setOnlyAlertOnce(!alertAgain)
         if (bigText != null) {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
         }

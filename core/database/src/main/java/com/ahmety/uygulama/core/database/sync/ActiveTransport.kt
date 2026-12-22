@@ -2,6 +2,7 @@ package com.ahmety.uygulama.core.database.sync
 
 import android.content.Context
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,7 +22,8 @@ enum class SyncMode {
  * Seçili taşıyıcıya yönlendiren ince katman.
  *
  * Senkron motoru hangi yolun kullanıldığını bilmiyor; veri biçimi ikisinde
- * de aynı olduğu için yolu değiştirmek veriyi bozmuyor.
+ * de aynı olduğu için yolu değiştirmek veriyi bozmuyor; motor yeni yere
+ * geçmişi de baştan gönderiyor ([target]).
  */
 @Singleton
 class ActiveTransport @Inject constructor(
@@ -61,7 +63,14 @@ class ActiveTransport @Inject constructor(
         bytes: ByteArray,
     ): Boolean = current.write(deviceFolder, fileName, bytes)
 
-    override suspend fun publish() = current.publish()
+    override suspend fun publish(): Boolean = current.publish()
+
+    /** Dosyaların gittiği yer; değiştiyse oraya geçmişin de gitmesi gerekiyor. */
+    fun target(): String = when (mode) {
+        SyncMode.LAN -> "LAN"
+        SyncMode.GITHUB -> "GITHUB:${github.repository.lowercase(Locale.ROOT)}"
+        SyncMode.FOLDER -> "FOLDER:${folder.folderUri()}"
+    }
 
     private companion object {
         const val PREFS_NAME = "merkez_senkron_yol"

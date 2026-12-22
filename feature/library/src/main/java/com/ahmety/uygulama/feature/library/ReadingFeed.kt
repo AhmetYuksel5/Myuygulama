@@ -21,6 +21,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Collections
 
+/** Yenilemenin sonucu: liste ve bu turda tek akışa bile ulaşılamadı mı. */
+internal data class FeedRefresh(val items: List<FeedItem>, val failed: Boolean = false)
+
 /**
  * Pocket'taki "Keşfet" listesi: seçilmiş yazar ve dergilerin akışlarından
  * süzülmüş, kategorili okumalar. Kurallar ve kaynaklar [FeedCore] içinde;
@@ -54,27 +57,41 @@ internal object ReadingFeed {
         return next
     }
 
+    /** Gizlemeyi geri alır. */
+    fun restore(context: Context, url: String): Set<String> {
+        val next = dismissed(context) - url
+        context.applicationContext.getSharedPreferences(DISMISS_PREFS, Context.MODE_PRIVATE)
+            .edit().putStringSet(KEY_DISMISSED, next).apply()
+        return next
+    }
+
     /** Önbellekteki liste; yoksa boş. Ağ beklemeden ilk çizim için. */
     suspend fun cached(context: Context): List<FeedItem> = withContext(Dispatchers.IO) {
         runCatching { decode(cacheFile(context).readText()) }.getOrDefault(emptyList())
     }
 
     /** Önbellek eskiyse (ya da [force]) akışları yeniden çeker; başarısızsa eldekini döner. */
-    suspend fun refresh(context: Context, force: Boolean = false): List<FeedItem> = withContext(Dispatchers.IO) {
+    suspend fun refresh(context: Context, force: Boolean = false): FeedRefresh = withContext(Dispatchers.IO) {
         // Sekmeye hızlı gidip gelince iki tur aynı anda dosyaya yazmasın.
         refreshLock.withLock { refreshLocked(context, force) }
     }
 
-    private suspend fun refreshLocked(context: Context, force: Boolean): List<FeedItem> {
+    private suspend fun refreshLocked(context: Context, force: Boolean): FeedRefresh {
         val file = cacheFile(context)
         OLD_CACHE_FILES.forEach { runCatching { File(context.filesDir, it).delete() } }
         val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < TTL_MS
         val old = cached(context)
-        if (fresh && !force && old.isNotEmpty()) return old
+        if (fresh && !force && old.isNotEmpty()) return FeedRefresh(old)
 
         val now = System.currentTimeMillis()
         val health = loadHealth(context).toMutableMap()
-        val due = FeedSources.ALL.filter { health[it.url]?.shouldFetch(now) ?: true }
+        // "Yenile" bekletilen akışları da deniyor: elle istenince "daha günü
+        // gelmedi" demek düğmeyi çalışmaz gösteriyordu. Eldeki liste boşken de.
+        val due = if (force || old.isEmpty()) {
+            FeedSources.ALL
+        } else {
+            FeedSources.ALL.filter { health[it.url]?.shouldFetch(now) ?: true }
+        }
 
         // Her akış kendi işinde ve kendi süresiyle: biri takılsa ya da hata
         // verse öbürleri etkilenmiyor.
@@ -100,6 +117,10 @@ internal object ReadingFeed {
                 perSource += src to items
             }
         }
+        // Hiçbir akış gelmediyse sorun akışlarda değil bağlantıda. Hata sayılıp
+        // yazılırsa internetsiz üç deneme bütün akışları günlerce bekletiyor;
+        // dosyaya dokunmak da eski listeyi altı saat taze gösteriyordu.
+        if (okSources.isEmpty()) return FeedRefresh(old, failed = due.isNotEmpty())
         saveHealth(context, health)
 
         // Bu tur çekilemeyen (ya da bekletilen) akışların eski yazıları
@@ -109,9 +130,9 @@ internal object ReadingFeed {
         val weights = FeedSources.ALL.groupBy { it.name }.mapValues { (_, v) -> v.maxOf { it.weight } }
         val merged = FeedFilter.rank(FeedFilter.select(perSource, now) + carried, weights, now)
 
-        if (merged.isEmpty()) return old
+        if (merged.isEmpty()) return FeedRefresh(old)
         runCatching { file.writeText(encode(merged)) }
-        return merged
+        return FeedRefresh(merged)
     }
 
     private fun cacheFile(context: Context) = File(context.filesDir, CACHE_FILE)
@@ -132,29 +153,11 @@ internal object ReadingFeed {
         conn.setRequestProperty("Accept", "application/rss+xml, application/atom+xml, application/xml;q=0.9, */*;q=0.8")
         return try {
             if (conn.responseCode !in 200..299) return null
-            val bytes = conn.inputStream.use { readLimited(it) } ?: return null
+            val bytes = conn.inputStream.use { readLimited(it, MAX_FEED_BYTES, FEED_DEADLINE_MS) } ?: return null
             FeedParser.parse(ByteArrayInputStream(bytes), src.site)
         } finally {
             conn.disconnect()
         }
-    }
-
-    /**
-     * Akışı süre ve boy sınırıyla okur. readTimeout yalnız tek okumayı
-     * sınırlıyor; damla damla gelen bir sunucu yenilemeyi dakikalarca
-     * tutabiliyordu.
-     */
-    private fun readLimited(input: java.io.InputStream): ByteArray? {
-        val deadline = System.currentTimeMillis() + FEED_DEADLINE_MS
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(16 * 1024)
-        while (true) {
-            val n = input.read(buf)
-            if (n < 0) break
-            out.write(buf, 0, n)
-            if (out.size() > MAX_FEED_BYTES || System.currentTimeMillis() > deadline) return null
-        }
-        return out.toByteArray()
     }
 
     private fun encode(items: List<FeedItem>): String = JSONArray().apply {
@@ -192,12 +195,34 @@ internal object ReadingFeed {
 }
 
 /**
+ * Gövdeyi süre ve boy sınırıyla okur; aşarsa null. readTimeout yalnız tek
+ * okumayı sınırlıyor; damla damla gelen bir sunucu yenilemeyi dakikalarca
+ * tutabiliyordu.
+ */
+private fun readLimited(input: java.io.InputStream, maxBytes: Int, deadlineMs: Long): ByteArray? {
+    val deadline = System.currentTimeMillis() + deadlineMs
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        out.write(buf, 0, n)
+        if (out.size() > maxBytes || System.currentTimeMillis() > deadline) return null
+    }
+    return out.toByteArray()
+}
+
+/**
  * Keşfet kapak resimleri için bellek önbellekli yükleyici. Kötü duran
  * görseller (küçük simge, upuzun şerit, açılmayan dosya) null döner ve
  * satırda hiç yer tutmaz: boş gri kutu listeyi ucuz gösteriyordu.
  */
 internal object FeedImages {
-    private val cache = object : LruCache<String, Bitmap>(48) {}
+    // Sınır bayt: kırk sekiz büyük görsel süreç kapanana kadar onlarca
+    // megabayt tutuyordu.
+    private val cache = object : LruCache<String, Bitmap>(CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
     private val rejected = Collections.synchronizedSet(HashSet<String>())
 
     fun cached(url: String): Bitmap? = cache.get(url)
@@ -218,7 +243,12 @@ internal object FeedImages {
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) MyUygulama")
             try {
                 if (conn.responseCode !in 200..299) return@runCatching null
-                val bytes = conn.inputStream.use { it.readBytes() }
+                if (conn.contentLengthLong > MAX_IMAGE_BYTES) {
+                    bad = true
+                    return@runCatching null
+                }
+                val bytes = conn.inputStream.use { readLimited(it, MAX_IMAGE_BYTES, IMAGE_DEADLINE_MS) }
+                    ?: return@runCatching null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                 val w = bounds.outWidth
@@ -228,11 +258,10 @@ internal object FeedImages {
                     bad = true
                     return@runCatching null
                 }
-                // Satırdaki kare küçük resim 3x ekranda ~260 piksel.
-                val target = 320
                 var sample = 1
-                while (w / (sample * 2) >= target && h / (sample * 2) >= target) sample *= 2
+                while (minOf(w, h) / (sample * 2) >= TARGET_SIDE) sample *= 2
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?.let(::shrink)
             } finally {
                 conn.disconnect()
             }
@@ -244,5 +273,23 @@ internal object FeedImages {
         bmp
     }
 
+    /** Örnekleme ikinin katlarıyla gidiyor; kalanı burada küçültülüyor. */
+    private fun shrink(bitmap: Bitmap): Bitmap {
+        val short = minOf(bitmap.width, bitmap.height)
+        if (short <= TARGET_SIDE) return bitmap
+        return Bitmap.createScaledBitmap(
+            bitmap,
+            bitmap.width * TARGET_SIDE / short,
+            bitmap.height * TARGET_SIDE / short,
+            true,
+        )
+    }
+
     private const val MIN_SIDE = 240
+
+    /** Kısa kenar: satırdaki kare küçük resim 3x ekranda ~260 piksel. */
+    private const val TARGET_SIDE = 260
+    private const val CACHE_BYTES = 12 * 1024 * 1024
+    private const val MAX_IMAGE_BYTES = 8 * 1024 * 1024
+    private const val IMAGE_DEADLINE_MS = 20_000L
 }

@@ -36,6 +36,7 @@ enum class GestureAction(val label: String) {
  */
 class GestureSettings(context: Context) {
 
+    private val appContext = context.applicationContext ?: context
     val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     var enabled: Boolean
@@ -143,7 +144,11 @@ class GestureSettings(context: Context) {
     var ownRecents: Boolean
         // Varsayılan telefonun kendi ekranı; bizim panel ayardan açılınca (kullanıcı 2026-12-18).
         get() = prefs.getBoolean(KEY_OWN_RECENTS, false)
-        set(value) = prefs.edit().putBoolean(KEY_OWN_RECENTS, value).apply()
+        set(value) {
+            prefs.edit().putBoolean(KEY_OWN_RECENTS, value).apply()
+            // Panel kullanılmayacaksa uygulamaların ekran görüntüleri de telefonda durmasın.
+            if (!value) AppThumbnails.clear(appContext)
+        }
 
     /** Son uygulamalar panelinin görünümü: [RECENTS_CARDS] ya da [RECENTS_GRID]. */
     var recentsStyle: Int

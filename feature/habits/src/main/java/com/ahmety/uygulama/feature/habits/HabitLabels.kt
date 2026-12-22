@@ -49,6 +49,10 @@ internal fun scheduleLabel(schedule: HabitSchedule): String = when (schedule) {
     }
 }
 
+/** 'Bu hafta 2/3': haftalık hedefin neresinde olduğun. */
+internal fun weekProgressLabel(done: Int, schedule: HabitSchedule.TimesPerWeek): String =
+    "Bu hafta $done/${schedule.times}"
+
 /**
  * Seri birimi programa göre değişiyor: haftada birkaç gün yapılan
  * alışkanlıklarda seri gün değil hafta cinsinden sayılıyor.

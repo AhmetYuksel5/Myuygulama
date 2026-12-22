@@ -25,7 +25,4 @@ interface VocabDao {
      */
     @Query("SELECT * FROM vocab_progress WHERE word = :word LIMIT 1")
     suspend fun getIncludingDeleted(word: String): VocabProgressEntity?
-
-    @Query("SELECT COUNT(*) FROM vocab_progress WHERE status = :status AND deletedAt IS NULL")
-    fun observeCountByStatus(status: String): Flow<Int>
 }

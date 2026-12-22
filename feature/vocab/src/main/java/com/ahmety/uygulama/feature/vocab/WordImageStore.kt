@@ -50,22 +50,25 @@ class WordImageStore @Inject constructor(
         return runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
     }
 
-    /** Ham baytları küçültüp kaydeder. Başarısız olursa dosya bırakmıyor. */
+    /**
+     * Ham baytları küçültüp kaydeder. Önce yan dosyaya yazılıyor, eski görselin yerine
+     * ancak tamamlanınca geçiyor: yarıda kalan yazma eldeki görseli de götürüyordu.
+     */
     fun save(word: String, bytes: ByteArray): Boolean = runCatching {
         val source = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
             ?: return@runCatching false
         val scaled = downscale(source)
-        val file = pathFor(word)
-        file.outputStream().use { out ->
+        val written = tempFor(word).outputStream().use { out ->
             scaled.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)
         }
         if (scaled !== source) scaled.recycle()
         source.recycle()
-        true
-    }.getOrElse {
-        runCatching { pathFor(word).delete() }
-        false
+        written && tempFor(word).renameTo(pathFor(word))
+    }.getOrDefault(false).also { saved ->
+        if (!saved) runCatching { tempFor(word).delete() }
     }
+
+    private fun tempFor(word: String): File = File(dir, pathFor(word).name + ".yeni")
 
     fun delete(word: String) {
         runCatching { pathFor(word).delete() }

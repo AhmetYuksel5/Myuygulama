@@ -2,8 +2,10 @@
 
 package com.ahmety.uygulama.feature.library
 
+import android.content.Context
 import android.graphics.BitmapFactory
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
@@ -33,41 +35,20 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
-import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
-import com.ahmety.uygulama.core.designsystem.MerkezIcons
-import com.ahmety.uygulama.core.designsystem.MonogramTile
-import com.ahmety.uygulama.core.designsystem.highlightPaint
-import com.ahmety.uygulama.core.designsystem.InlineProgress
-import com.ahmety.uygulama.core.designsystem.MerkezHighlight
-import com.ahmety.uygulama.core.designsystem.MerkezListRow
-import com.ahmety.uygulama.core.designsystem.MerkezReadingType
-import com.ahmety.uygulama.core.designsystem.MerkezScreen
-import com.ahmety.uygulama.core.designsystem.MerkezSegmented
-import com.ahmety.uygulama.core.designsystem.MerkezSizes
-import com.ahmety.uygulama.core.designsystem.MerkezSpacing
-import com.ahmety.uygulama.core.designsystem.SectionHeader
-import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.MenuDefaults
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -75,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,21 +64,47 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.platform.LocalContext
+import com.ahmety.uygulama.core.designsystem.ErrorState
+import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.MerkezCard
+import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
+import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
+import com.ahmety.uygulama.core.designsystem.MerkezHighlight
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezListRow
+import com.ahmety.uygulama.core.designsystem.MerkezOutlinedButton
+import com.ahmety.uygulama.core.designsystem.MerkezReadingType
+import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSegmented
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
+import com.ahmety.uygulama.core.designsystem.MerkezTonalButton
+import com.ahmety.uygulama.core.designsystem.MonogramTile
+import com.ahmety.uygulama.core.designsystem.SectionHeader
+import com.ahmety.uygulama.core.designsystem.highlightPaint
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.model.Entry
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightRef
+import java.io.File
+import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /**
  * Keep benzeri not panosu: renkli kartlar, iki sütunlu serbest yükseklikli
@@ -141,7 +149,7 @@ fun NotesRoute(
                 )
                 // Arşiv, gösterilecek bir yer olmadan sessiz silmeye dönüşüyordu.
                 if (state.archivedNotes.isNotEmpty() || showArchive) {
-                    OutlinedButton(onClick = { showArchive = !showArchive }) {
+                    MerkezOutlinedButton(onClick = { showArchive = !showArchive }) {
                         Text(
                             if (showArchive) {
                                 "Notlara dön"
@@ -383,13 +391,35 @@ fun PocketRoute(
     var feedCategory by rememberSaveable { mutableStateOf(FeedCategory.ALL) }
     var feedShown by rememberSaveable { mutableStateOf(FEED_PAGE) }
     var dismissedUrls by remember { mutableStateOf(ReadingFeed.dismissed(context)) }
+    // Son deneme akışların hiçbirine ulaşamadıysa söylenecek söz; liste
+    // boşsa sayfada, doluysa yalnız "Yenile"ye basınca görünüyor.
+    var feedError by remember { mutableStateOf<String?>(null) }
     fun loadFeed(force: Boolean) {
         scope.launch {
             feedLoading = true
-            if (feed.isEmpty()) feed = ReadingFeed.cached(context)
-            feed = ReadingFeed.refresh(context, force)
-            feedLoading = false
+            try {
+                if (feed.isEmpty()) feed = ReadingFeed.cached(context)
+                val result = ReadingFeed.refresh(context, force)
+                feed = result.items
+                feedError = if (result.failed) feedErrorText(context) else null
+                if (force && feed.isNotEmpty()) feedError?.let { snackbar.show(it) }
+            } finally {
+                feedLoading = false
+            }
         }
+    }
+    fun dismissSuggestion(url: String) {
+        dismissedUrls = ReadingFeed.dismiss(context, url)
+        snackbar.showUndo(
+            message = "Yazı gizlendi",
+            onUndo = { dismissedUrls = ReadingFeed.restore(context, url) },
+        )
+    }
+    // İndirme sürerken başka sekmeye geçildiyse okuyucu orada açılmasın;
+    // makale zaten kaydedildi, listenin başında duruyor.
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val openSaved: (Long) -> Unit = { id ->
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onOpenArticle(id)
     }
     LaunchedEffect(Unit) { loadFeed(force = false) }
 
@@ -580,12 +610,12 @@ fun PocketRoute(
                             onOpen = {
                                 viewModel.openSuggestion(
                                     url = item.url,
-                                    onOpened = onOpenArticle,
+                                    onOpened = openSaved,
                                     onFailed = { snackbar.show(it) },
                                 )
                             },
-                            onSave = { viewModel.saveSuggestion(item.url) },
-                            onDismiss = { dismissedUrls = ReadingFeed.dismiss(context, item.url) },
+                            onSave = { viewModel.saveSuggestion(item.url) { snackbar.show(it) } },
+                            onDismiss = { dismissSuggestion(item.url) },
                         )
                     }
                     if (filteredLive.size > feedShown) {
@@ -596,10 +626,22 @@ fun PocketRoute(
                                     .padding(vertical = MerkezSpacing.md),
                                 contentAlignment = Alignment.Center,
                             ) {
-                                OutlinedButton(onClick = { feedShown += FEED_PAGE }) {
+                                MerkezOutlinedButton(onClick = { feedShown += FEED_PAGE }) {
                                     Text("Daha fazla")
                                 }
                             }
+                        }
+                    }
+                }
+                if (feed.isEmpty() && !feedLoading) {
+                    feedError?.let { message ->
+                        item(key = "feed-error") {
+                            ErrorState(
+                                message = message,
+                                actionLabel = "Yeniden dene",
+                                onAction = { loadFeed(force = true) },
+                                inline = true,
+                            )
                         }
                     }
                 }
@@ -627,12 +669,12 @@ fun PocketRoute(
                             onOpen = {
                                 viewModel.openSuggestion(
                                     url = suggestion.url,
-                                    onOpened = onOpenArticle,
+                                    onOpened = openSaved,
                                     onFailed = { snackbar.show(it) },
                                 )
                             },
-                            onSave = { viewModel.saveSuggestion(suggestion.url) },
-                            onDismiss = { dismissedUrls = ReadingFeed.dismiss(context, suggestion.url) },
+                            onSave = { viewModel.saveSuggestion(suggestion.url) { snackbar.show(it) } },
+                            onDismiss = { dismissSuggestion(suggestion.url) },
                         )
                     }
                 }
@@ -674,8 +716,8 @@ private fun ArticleRow(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val image = articleImage(entry.id, preview)
-    val minutes = remember(entry.id) { readingMinutes(entry.body) }
+    val image = articleImage(entry.id, entry.createdAt, preview)
+    val minutes = remember(entry.id) { FeedText.readingMinutes(FeedText.wordCount(entry.body)) }
     val site = remember(entry.source) { siteOf(entry.source) }
 
     Column(modifier) {
@@ -802,7 +844,8 @@ private val SavedTitleStyle = MerkezReadingType.title.copy(
  * Keşfet'te bir yazı. Dergi içindekiler sayfası gibi: büyük serif başlık,
  * iki üç satır giriş, en altta tek sessiz künye satırı. Görsel yalnız
  * gerçekten varsa ve düzgün duruyorsa sağda çıkar; yoksa yazı tüm genişliği
- * alır, boş kutu kalmaz. Dokununca okuyucuda açılır, uzun basınca gizlenir.
+ * alır, boş kutu kalmaz. Dokununca okuyucuda açılır; ⋮ ve uzun basış aynı
+ * menüyü açar.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -891,18 +934,28 @@ private fun EditorialRow(
                         )
                     }
                 }
+                Box {
+                    MerkezIconButton(onClick = { menuOpen = true }, tip = "Seçenekler") {
+                        Icon(
+                            MerkezIcons.MoreVert,
+                            contentDescription = "Seçenekler",
+                            tint = colors.onSurfaceVariant,
+                            modifier = Modifier.size(MerkezSizes.iconSmall),
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Bir daha gösterme") },
+                            leadingIcon = { Icon(MerkezIcons.EyeOff, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onDismiss()
+                            },
+                        )
+                    }
+                }
             }
             RowDivider()
-        }
-        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-            DropdownMenuItem(
-                text = { Text("Bir daha gösterme") },
-                leadingIcon = { Icon(MerkezIcons.EyeOff, contentDescription = null) },
-                onClick = {
-                    menuOpen = false
-                    onDismiss()
-                },
-            )
         }
     }
 }
@@ -1000,7 +1053,7 @@ fun NoteEditorRoute(
                     state.images.forEach { path ->
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             NoteImage(path = path, modifier = Modifier.width(150.dp))
-                            TextButton(onClick = { viewModel.removeImage(path) }) {
+                            MerkezTextButton(onClick = { viewModel.removeImage(path) }) {
                                 Text("Kaldır", style = MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -1049,10 +1102,10 @@ fun NoteEditorRoute(
 
         run {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { viewModel.addChecklistItem() }) {
+                MerkezOutlinedButton(onClick = { viewModel.addChecklistItem() }) {
                     Text("Madde ekle")
                 }
-                OutlinedButton(onClick = { pickImage.launch("image/*") }) {
+                MerkezOutlinedButton(onClick = { pickImage.launch("image/*") }) {
                     Text("Fotoğraf")
                 }
             }
@@ -1182,23 +1235,36 @@ fun SearchRoute(
 /**
  * Kartın resmi. Dosyadan okuma ana iş parçacığında yapılmıyor: listede on
  * kart varsa on JPEG açılıyor ve kaydırma takılıyor.
+ *
+ * Resim kayıttan sonra iniyor: yeni kaydedilen makalede bir süre daha
+ * bakılıyor, yoksa satır sayfadan çıkılana kadar resimsiz kalıyordu.
  */
 @Composable
-private fun articleImage(entryId: Long, preview: (Long) -> File?): ImageBitmap? {
+private fun articleImage(entryId: Long, createdAt: Long, preview: (Long) -> File?): ImageBitmap? {
     val state = produceState<ImageBitmap?>(null, entryId) {
-        value = withContext(Dispatchers.IO) {
-            preview(entryId)
-                ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
-                ?.asImageBitmap()
+        while (true) {
+            value = withContext(Dispatchers.IO) {
+                preview(entryId)
+                    ?.let { runCatching { BitmapFactory.decodeFile(it.absolutePath) }.getOrNull() }
+                    ?.asImageBitmap()
+            }
+            if (value != null || System.currentTimeMillis() - createdAt > PREVIEW_WAIT_MS) break
+            delay(PREVIEW_RETRY_MS)
         }
     }
     return state.value
 }
 
-/** Kaba okuma süresi: dakikada iki yüz kelime. Pocket da böyle sayıyordu. */
-private fun readingMinutes(body: String): Int {
-    val words = body.split(' ', '\n', '\t').count { it.isNotBlank() }
-    return (words / 200).coerceAtLeast(1)
+/** Yeni kaydedilen makalenin resmi en çok bu kadar bekleniyor. */
+private const val PREVIEW_WAIT_MS = 60_000L
+private const val PREVIEW_RETRY_MS = 2_000L
+
+/** Akışlara ulaşılamadı: bağlantı yoksa onu, varsa yalnız olmadığını söyler. */
+private fun feedErrorText(context: Context): String {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    val online = manager?.getNetworkCapabilities(manager.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+    return if (online) "Yenilenemedi" else "İnternet yok"
 }
 
 /** Adresin görünen adı: "www." ve yol atılıyor. */
@@ -1217,15 +1283,13 @@ private fun EntryCard(
 ) {
     var menuOpen by remember { mutableStateOf(false) }
 
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+    MerkezCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onClick,
+        contentPadding = PaddingValues(MerkezSpacing.sm),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
         ) {
             // İşaretin rengi: mavi bilmediğin kelime, kırmızı ifade.
@@ -1359,16 +1423,9 @@ private val ARTICLE_SUGGESTIONS = listOf(
 private fun feedMeta(item: FeedItem): String {
     val parts = mutableListOf(item.source)
     // Özet akışlarında yazının boyu bilinmiyor; tahmin yazılmıyor.
-    if (item.words > 0) parts += "${((item.words + 229) / 230).coerceAtLeast(1)} dk"
+    if (item.words > 0) parts += "${FeedText.readingMinutes(item.words)} dk"
     if (item.published > 0L) {
-        val days = ((System.currentTimeMillis() - item.published) / 86_400_000L).coerceAtLeast(0)
-        parts += when {
-            days == 0L -> "bugün"
-            days == 1L -> "dün"
-            days < 7 -> "$days gün önce"
-            days < 30 -> "${days / 7} hafta önce"
-            else -> "${days / 30} ay önce"
-        }
+        parts += FeedText.ageLabel(item.published, System.currentTimeMillis(), ZoneId.systemDefault())
     }
     return parts.joinToString(" · ")
 }

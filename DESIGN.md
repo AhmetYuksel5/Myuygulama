@@ -1170,7 +1170,7 @@ Yeni sayfalar; §2.4'teki içerikleri taşır.
 - Arama ve harf başlıklı liste; alt pencere menüler.
 
 ### Kelime kartı
-- Kapalı yüz: kelime Literata, 'Anlamı için dokun'.
+- Kapalı yüz: kelime Literata.
 - Açık yüz: anlam önce, sonra tanım, alıntı, örnekler, etiketli bloklar, görsel en sonda.
 - Yapay zekâ eylemleri altta tek sıra; anahtar yoksa 'Anahtar ekle'.
 

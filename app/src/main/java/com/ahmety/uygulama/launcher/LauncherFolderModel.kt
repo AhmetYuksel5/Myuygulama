@@ -96,6 +96,33 @@ object HomeFolders {
     /** Ana sayfadan ya da klasörden kaldırma; klasörün kendisi kaldırılırsa içindekiler de gidiyor. */
     fun remove(items: List<HomeItem>, id: String): List<HomeItem> = normalize(detach(items, id))
 
+    /** Kaldırılan öğenin yeri: sırası ve (içindeyse) klasörü; geri alınca aynen oraya dönsün. */
+    data class Place(val item: HomeItem, val index: Int, val folderId: String?)
+
+    fun placeOf(items: List<HomeItem>, id: String): Place? {
+        val top = items.indexOfFirst { it.pkg == id }
+        if (top >= 0) return Place(items[top], top, null)
+        val folder = folderOf(items, id) ?: return null
+        val inside = folder.children.indexOfFirst { it.pkg == id }
+        return Place(folder.children[inside], inside, folder.pkg)
+    }
+
+    /**
+     * Kaldırmayı geri alma. Arada yeniden eklenmiş olan ikinci kez konmuyor;
+     * klasörü de kalkmışsa öğe ana sayfada ilk boş yere iniyor.
+     */
+    fun putBack(items: List<HomeItem>, place: Place): List<HomeItem> {
+        val item = place.item.copy(children = place.item.children.filterNot { contains(items, it.pkg) })
+        if (contains(items, item.pkg)) return items
+        val folder = place.folderId?.let { id -> items.firstOrNull { it.pkg == id && it.isFolder } }
+        if (folder != null) {
+            val kids = folder.children.toMutableList().apply { add(place.index.coerceIn(0, size), item) }
+            return items.map { if (it.pkg == folder.pkg) it.copy(children = kids) else it }
+        }
+        if (place.folderId != null) return items + item.copy(spot = null)
+        return items.toMutableList().apply { add(place.index.coerceIn(0, size), item) }
+    }
+
     fun rename(items: List<HomeItem>, id: String, name: String): List<HomeItem> =
         mapAll(items) { if (it.pkg == id) it.copy(name = name.trim()) else it }
 

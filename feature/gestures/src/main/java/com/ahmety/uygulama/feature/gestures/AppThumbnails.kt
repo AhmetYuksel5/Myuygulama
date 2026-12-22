@@ -15,7 +15,8 @@ import android.view.Display
  *
  * Android başka uygulamaların görev resmini dışarı vermiyor. Bu yüzden bir
  * uygulama öne geldikten kısa süre sonra ekranın görüntüsü alınıp küçültülerek
- * saklanıyor. Yalnız bellekte: diske yazılmıyor, servis kapanınca gidiyor.
+ * saklanıyor: bellekte ve uygulamanın kendi önbelleğinde. Uygulama listeden
+ * çıkınca, liste temizlenince ya da panel kapatılınca siliniyor.
  * Banka gibi görüntü vermeyen uygulamalarda simge gösteriliyor.
  */
 object AppThumbnails {
@@ -24,6 +25,9 @@ object AppThumbnails {
     private val cache = object : LruCache<String, Bitmap>(MAX_ITEMS) {}
     private var lastShot = 0L
     private var pending: Runnable? = null
+
+    /** Tam ekran görüntüyü kopyalayıp küçültmek ana iş parçacığında o anki hareketi takıltıyordu. */
+    private val worker by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
 
     /**
      * Uygulamanın son görüntüsü. Bellekte yoksa diskten: önceden yalnız
@@ -46,8 +50,20 @@ object AppThumbnails {
         runCatching { fileFor(context, pkg).delete() }
     }
 
+    /** Bütün görüntüleri siler; [keep] listede kalan (açık) uygulamanınki, o kalıyor. */
+    fun clear(context: android.content.Context, keep: String? = null) {
+        val kept = keep?.let { cache.get(it) }
+        cache.evictAll()
+        if (keep != null && kept != null) cache.put(keep, kept)
+        runCatching {
+            folder(context).listFiles()?.filter { it.name != "$keep.jpg" }?.forEach { it.delete() }
+        }
+    }
+
+    private fun folder(context: android.content.Context) = java.io.File(context.cacheDir, "son_uygulamalar")
+
     private fun fileFor(context: android.content.Context, pkg: String) =
-        java.io.File(java.io.File(context.cacheDir, "son_uygulamalar").apply { mkdirs() }, "$pkg.jpg")
+        java.io.File(folder(context).apply { mkdirs() }, "$pkg.jpg")
 
     private fun save(context: android.content.Context, pkg: String, bitmap: Bitmap) {
         Thread {
@@ -92,7 +108,7 @@ object AppThumbnails {
         runCatching {
             service.takeScreenshot(
                 Display.DEFAULT_DISPLAY,
-                service.mainExecutor,
+                worker,
                 object : AccessibilityService.TakeScreenshotCallback {
                     override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                         val buffer = result.hardwareBuffer
@@ -108,24 +124,29 @@ object AppThumbnails {
                             }
                         }.getOrNull()
                         buffer.close()
-                        if (small != null) {
-                            cache.put(pkg, small)
-                            save(service, pkg, small)
-                            note(service, "Çekildi: $pkg")
-                        } else {
-                            note(service, "Çekildi ama görüntü işlenemedi: $pkg")
+                        // Gerisi ana iş parçacığında: [onDone] paneli kuruyor.
+                        handler.post {
+                            if (small != null) {
+                                cache.put(pkg, small)
+                                save(service, pkg, small)
+                                note(service, "Çekildi: $pkg")
+                            } else {
+                                note(service, "Çekildi ama görüntü işlenemedi: $pkg")
+                            }
+                            onDone?.invoke(small ?: get(service, pkg))
                         }
-                        onDone?.invoke(small ?: get(service, pkg))
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        note(service, "Telefon reddetti: $pkg, ${errorName(errorCode)}")
-                        // "Çok sık" ret: bazı telefonlar (Samsung) sınırı daha
-                        // sıkı uyguluyor; bir kez biraz sonra yeniden deneniyor.
-                        if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && !retried && onDone == null) {
-                            handler.postDelayed({ capture(service, retried = true) }, RETRY_MS)
+                        handler.post {
+                            note(service, "Telefon reddetti: $pkg, ${errorName(errorCode)}")
+                            // "Çok sık" ret: bazı telefonlar (Samsung) sınırı daha
+                            // sıkı uyguluyor; bir kez biraz sonra yeniden deneniyor.
+                            if (errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT && !retried && onDone == null) {
+                                handler.postDelayed({ capture(service, retried = true) }, RETRY_MS)
+                            }
+                            fallback()
                         }
-                        fallback()
                     }
                 },
             )

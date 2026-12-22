@@ -31,6 +31,7 @@ class WordEnrichmentStore @Inject constructor(
      */
     private val cache = ConcurrentHashMap<String, VocabWord>()
     private val missing = ConcurrentHashMap.newKeySet<String>()
+    private val lock = Any()
 
     /**
      * [shared]: eski anahtarı başka bir kartla ortak olabilir mi
@@ -39,6 +40,15 @@ class WordEnrichmentStore @Inject constructor(
      */
     fun get(word: String, shared: Boolean = 'I' in word): VocabWord? {
         val key = WordStoreKey.of(word)
+        cache[key]?.let { return it }
+        return synchronized(lock) { read(word, key, shared) }
+    }
+
+    /**
+     * Dosyadan okuma. Kilitli: liste arka planda kuruluyor; aynı anda silinen kaydın
+     * okunmuş hâli belleğe geri yazılmasın.
+     */
+    private fun read(word: String, key: String, shared: Boolean): VocabWord? {
         cache[key]?.let { return it }
         val probe = key + "|" + WordStoreKey.legacy(word, shared).orEmpty()
         if (probe in missing) return null
@@ -57,8 +67,9 @@ class WordEnrichmentStore @Inject constructor(
             val json = JSONObject(raw)
             // Türkçe anlamın yerine Farsça gelmiş kart (kullanıcı 2026-12-10,
             // "unbedingt"): anlam Arap harfiyle yazılmışsa kart bozuk sayılıyor,
-            // dokununca yeniden getiriliyor.
-            if (json.optString("t").any { it in '\u0600'..'\u06FF' }) return null
+            // dokununca yeniden getiriliyor. İçinde Latin harfi de varsa elle yazılmış
+            // Türkçe anlamdır; kart notlarıyla birlikte duruyor.
+            if (isForeignMeaning(json.optString("t"))) return null
             VocabWord(
                 word = word,
                 meaning = json.optString("t"),
@@ -106,9 +117,7 @@ class WordEnrichmentStore @Inject constructor(
             )
         }
         val key = WordStoreKey.of(info.word)
-        prefs.edit().putString(key, json.toString()).apply()
-        missing.removeAll { it.startsWith("$key|") }
-        cache[key] = VocabWord(
+        val card = VocabWord(
             word = info.word,
             meaning = info.meaning,
             definition = info.definition,
@@ -124,10 +133,12 @@ class WordEnrichmentStore @Inject constructor(
             answers = info.answers,
             language = info.language,
         )
+        synchronized(lock) {
+            prefs.edit().putString(key, json.toString()).apply()
+            missing.removeAll { it.startsWith("$key|") }
+            cache[key] = card
+        }
     }
-
-    fun has(word: String): Boolean =
-        WordStoreKey.find(word, 'I' in word) { prefs.getString(it, null) }.raw != null
 
     /**
      * Kelime düzeltilince eski yazımın bilgisi ortada kalmasın.
@@ -139,12 +150,14 @@ class WordEnrichmentStore @Inject constructor(
      */
     fun forget(word: String) {
         val key = WordStoreKey.of(word)
-        val edit = prefs.edit()
-        if (word.lowercase() != key) edit.putString(key, "") else edit.remove(key)
-        WordStoreKey.legacy(word)?.let { edit.remove(it) }
-        edit.apply()
-        cache.remove(key)
-        missing.removeAll { it.startsWith("$key|") }
+        synchronized(lock) {
+            val edit = prefs.edit()
+            if (word.lowercase() != key) edit.putString(key, "") else edit.remove(key)
+            WordStoreKey.legacy(word)?.let { edit.remove(it) }
+            edit.apply()
+            cache.remove(key)
+            missing.removeAll { it.startsWith("$key|") }
+        }
     }
 
     private fun JSONArray?.toCollocations(): List<Collocation> {
@@ -166,3 +179,8 @@ class WordEnrichmentStore @Inject constructor(
         const val PREFS_NAME = "merkez_kelime_ai"
     }
 }
+
+/** Anlam bütünüyle Arap harfleriyle mi yazılmış; tek bir Latin harfi bile onu elle yazılmış sayıyor. */
+internal fun isForeignMeaning(meaning: String): Boolean =
+    meaning.any { it in '\u0600'..'\u06FF' } &&
+        meaning.none { it.isLetter() && it < '\u0250' }

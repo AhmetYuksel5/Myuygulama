@@ -24,6 +24,11 @@ class WordListImportViewModel @Inject constructor(
     private val _state = MutableStateFlow(WordListImportUiState())
     val state: StateFlow<WordListImportUiState> = _state.asStateFlow()
 
+    /** Pencere yeniden açılınca önceki yüklemenin iletisi görünmesin; süren yükleme bozulmuyor. */
+    fun clearMessage() {
+        if (!_state.value.busy) _state.value = WordListImportUiState()
+    }
+
     fun load(uri: Uri) {
         if (_state.value.busy) return
         _state.value = WordListImportUiState(busy = true)

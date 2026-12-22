@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.core.database.sync
 
 import com.ahmety.uygulama.core.database.dao.ChangeLogDao
+import com.ahmety.uygulama.core.database.entity.ChangeEntityType
 import com.ahmety.uygulama.core.database.entity.ChangeLogEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +53,11 @@ class ChangeRecorder @Inject constructor(
                     createdAt = now.millis(),
                 ),
             )
+            // Okurken her duruşta bir satır düşüyor ve yalnız sonuncusunun
+            // anlamı var; eskiler kalınca günlük sınırsız büyüyordu.
+            if (entityType == ChangeEntityType.READING) {
+                changeLogDao.dropOlder(deviceId, entityType, entityUuid, seq)
+            }
         }
     }
 }

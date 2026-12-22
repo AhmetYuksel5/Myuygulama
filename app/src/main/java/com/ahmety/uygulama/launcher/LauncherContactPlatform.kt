@@ -3,6 +3,7 @@ package com.ahmety.uygulama.launcher
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.database.ContentObserver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -10,7 +11,9 @@ import android.provider.ContactsContract
 import android.util.LruCache
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
@@ -162,21 +165,61 @@ object ContactLinks {
         runCatching { context.startActivity(intent) }.isSuccess
 
     /** Kişi fotoğrafları; yoksa harfli yuvarlak çiziliyor, o yüzden "yok" da saklanıyor. */
-    private val photos = object : LruCache<String, Any>(8 * 1024 * 1024) {
-        override fun sizeOf(key: String, value: Any) = (value as? ImageBitmap)?.let { it.width * it.height * 4 } ?: 1
+    private val photos = object : LruCache<String, Photo>(8 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Photo) = value.image?.let { it.width * it.height * 4 } ?: 1
     }
-    private val NO_PHOTO = Any()
+
+    /** [version]: fotoğrafın okunduğu andaki [photoVersion]. */
+    private class Photo(val image: ImageBitmap?, val version: Int)
+
+    /** Artınca saklanan fotoğraflar yeniden okunuyor; okunana dek eskisi ekranda kalıyor. */
+    private var photoVersion by mutableIntStateOf(0)
+
+    @Volatile
+    private var contactsChanged = false
+    private var watching = false
+
+    /**
+     * Ana ekran her öne gelişte çağırıyor. Süreç günlerce yaşadığı için değişen kişi
+     * fotoğrafı ana sayfaya hiç yansımıyordu; rehber değiştiyse (ya da izin yeni
+     * verildiyse) fotoğraflar bir kez yeniden okunuyor.
+     */
+    fun refreshPhotos(context: Context) {
+        if (!LauncherPlatform.hasContacts(context)) {
+            contactsChanged = true
+            return
+        }
+        if (!watching) {
+            watching = runCatching {
+                context.applicationContext.contentResolver.registerContentObserver(
+                    ContactsContract.Contacts.CONTENT_URI,
+                    true,
+                    object : ContentObserver(null) {
+                        override fun onChange(selfChange: Boolean) {
+                            contactsChanged = true
+                        }
+                    },
+                )
+            }.isSuccess
+        }
+        if (contactsChanged) {
+            contactsChanged = false
+            photoVersion++
+        }
+    }
 
     @Composable
     fun rememberPhoto(c: ContactShortcut): ImageBitmap? {
         val context = LocalContext.current
         val key = c.contactId.toString() + "|" + c.lookupKey
-        val photo by produceState(photos.get(key) as? ImageBitmap, key) {
+        val version = photoVersion
+        val photo by produceState(photos.get(key)?.image, key, version) {
             // Anahtar değişince eski fotoğraf kalmasın (simgedeki gibi).
-            value = photos.get(key) as? ImageBitmap
-            if (value == null && photos.get(key) == null && c.contactId > 0) {
+            val known = photos.get(key)
+            value = known?.image
+            if (known?.version != version && c.contactId > 0) {
                 val loaded = withContext(Dispatchers.IO) { loadPhoto(context, c) }
-                photos.put(key, loaded ?: NO_PHOTO)
+                photos.put(key, Photo(loaded, version))
                 value = loaded
             }
         }

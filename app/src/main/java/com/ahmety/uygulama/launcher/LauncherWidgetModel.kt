@@ -256,8 +256,20 @@ object WidgetSizing {
 /** Simgeler ve widget'lar aynı serbest alanda; ikisinin ortak yerleşimi. */
 object MixedLayout {
 
-    /** Yerleşecek bir kutu: boyu ve kayıtlı yeri (yoksa null). */
-    data class Box(val w: Int, val h: Int, val saved: FreePlacement.Spot?)
+    /**
+     * Yerleşecek bir kutu: boyu ve kayıtlı yeri (yoksa null). [floor]: alttan en
+     * az bu kadar boşluk (sayfa noktaları). [slack]: boyun yazı büyüdüğü için
+     * uzayan kısmı; üst kenardaki simge yalnız bu yüzden taşıyorsa başka yere
+     * atılmıyor, o kadar aşağı iniyor.
+     */
+    data class Box(val w: Int, val h: Int, val saved: FreePlacement.Spot?, val floor: Int = 0, val slack: Int = 0) {
+        /** Kayıtlı yerin alt boşluğu, [heightDp] boyundaki alana göre. */
+        internal fun bottomIn(heightDp: Int): Int {
+            val s = (saved?.bottom ?: 0).coerceAtLeast(floor)
+            val room = heightDp - h
+            return if (s > room && s - slack <= room && room >= floor) room else s
+        }
+    }
 
     /**
      * Kayıtlı yeri ekrana sığanlar orada kalıyor (yalnız yana taşmışsa içeri
@@ -275,7 +287,7 @@ object MixedLayout {
         boxes.forEachIndexed { i, b ->
             val s = b.saved ?: return@forEachIndexed
             val maxRight = (widthDp - b.w).coerceAtLeast(0)
-            val spot = FreePlacement.Spot(s.right.coerceIn(0, maxRight), s.bottom.coerceAtLeast(0))
+            val spot = FreePlacement.Spot(s.right.coerceIn(0, maxRight), b.bottomIn(heightDp))
             if (spot.bottom + b.h <= heightDp) {
                 out[i] = spot
                 fits[i] = true
@@ -288,10 +300,10 @@ object MixedLayout {
             if (out[i] != null) return@forEachIndexed
             val maxRight = widthDp - b.w
             val maxBottom = heightDp - b.h
-            val found = if (maxRight < 0 || maxBottom < 0) {
+            val found = if (maxRight < 0 || maxBottom < b.floor) {
                 null
             } else {
-                candidates(maxRight, maxBottom, stepX, stepY, gapDp, taken)
+                candidates(maxRight, maxBottom, stepX, stepY, gapDp, taken, b.floor)
                     .firstOrNull { c -> taken.none { it.overlaps(Rect(c.right, c.bottom, b.w, b.h)) } }
             }
             if (found != null) {
@@ -313,7 +325,7 @@ object MixedLayout {
         // ekran eski boyuna dönünce kendi yerine dönsün.
         boxes.forEachIndexed { i, b ->
             val s = b.saved
-            if (s != null && s.bottom + b.h > heightDp) fits[i] = false
+            if (s != null && b.bottomIn(heightDp) + b.h > heightDp) fits[i] = false
         }
         return HomeLayout.Placed(out.map { it!! }, fits.toList())
     }
@@ -325,14 +337,15 @@ object MixedLayout {
         stepY: Int,
         gap: Int,
         taken: List<Rect>,
+        floor: Int,
     ): List<FreePlacement.Spot> {
         val xs = sortedSetOf(0)
-        val ys = sortedSetOf(0)
+        val ys = sortedSetOf(floor)
         if (stepX > 0) generateSequence(0) { it + stepX }.takeWhile { it <= maxRight }.forEach { xs += it }
-        if (stepY > 0) generateSequence(0) { it + stepY }.takeWhile { it <= maxBottom }.forEach { ys += it }
+        if (stepY > 0) generateSequence(floor) { it + stepY }.takeWhile { it <= maxBottom }.forEach { ys += it }
         taken.forEach { r ->
             (r.right + r.w + gap).takeIf { it <= maxRight }?.let { xs += it }
-            (r.bottom + r.h + gap).takeIf { it <= maxBottom }?.let { ys += it }
+            (r.bottom + r.h + gap).takeIf { it in floor..maxBottom }?.let { ys += it }
         }
         // Önce alttaki satır, satırda önce sağdaki: başparmağa en yakın yer.
         return ys.flatMap { y -> xs.map { x -> FreePlacement.Spot(x, y) } }

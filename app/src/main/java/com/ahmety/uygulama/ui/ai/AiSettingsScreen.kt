@@ -33,6 +33,8 @@ import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
+import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
+import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.feature.gestures.ScreenAgentStorage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -197,7 +199,7 @@ class AiSettingsViewModel @Inject constructor(
 }
 
 /**
- * Anahtarlar ve modeller: OpenAI, Gemini, Claude anahtarları ile Google
+ * Anahtarlar: OpenAI, Gemini, Claude anahtarları ile Google
  * köprüleri.
  *
  * Anahtarlar yalnızca bu cihazda, uygulamanın kendi özel alanında tutuluyor;
@@ -214,12 +216,12 @@ fun AiSettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
 
-    MerkezScreen(title = "Anahtarlar ve modeller", onBack = onBack, modifier = modifier) {
+    MerkezScreen(title = "Anahtarlar", onBack = onBack, modifier = modifier) {
         item(key = "h_ai") { SectionHeader("Yapay zekâ") }
         item(key = "openai") {
             ProviderCard(
                 title = "OpenAI",
-                purpose = "Sözlük ve sesli yazma kullanır; Claude yoksa Ekrana sor da",
+                purpose = "Sesli yazma ve kelime görselleri kullanır; Claude anahtarı yoksa Ekrana sor da. Kelime kartları ve WhatsApp çevirisi için de seçilebilir.",
                 fieldLabel = "OpenAI anahtarı",
                 placeholder = "sk-…",
                 key = state.openAi,
@@ -233,7 +235,7 @@ fun AiSettingsScreen(
             Spacer(Modifier.height(MerkezSpacing.sm))
             ProviderCard(
                 title = "Gemini",
-                purpose = "Ekran ajanı · hızlı ve ucuz",
+                purpose = "Ekran ajanı, kelime kartları ve WhatsApp çevirisi için seçilebilir.",
                 fieldLabel = "Gemini anahtarı",
                 placeholder = "AIza…",
                 key = state.gemini,
@@ -247,7 +249,7 @@ fun AiSettingsScreen(
             Spacer(Modifier.height(MerkezSpacing.sm))
             ProviderCard(
                 title = "Claude",
-                purpose = "Ekrana sor ve ekran ajanı · daha güçlü",
+                purpose = "Ekrana sor kullanır. Ekran ajanı, kelime kartları ve WhatsApp çevirisi için de seçilebilir.",
                 fieldLabel = "Claude anahtarı",
                 placeholder = "sk-ant-…",
                 key = state.claude,
@@ -258,50 +260,40 @@ fun AiSettingsScreen(
             )
         }
 
-        // Ekrana sor'un modeli ajanınkinden ayrı: tek soruluk iş, akıllı model.
-        item(key = "ask_model") {
-            Spacer(Modifier.height(MerkezSpacing.sm))
-            com.ahmety.uygulama.core.designsystem.SettingsGroup(
-            ) {
-                com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
-                    title = "Ekrana sor modeli",
-                    options = AiSettings.ASK_MODELS,
-                    selected = state.askModel.takeIf { it in AiSettings.ASK_MODELS } ?: AiSettings.DEFAULT_ASK_MODEL,
-                    onSelect = viewModel::saveAskModel,
-                    label = { if (it.contains("opus")) "Opus · en akıllı" else "Sonnet · hızlı" },
-                    enabled = state.claude.configured,
+        settingsGroup(key = "modeller", title = "Modeller") {
+            // Ekrana sor'un modeli ajanınkinden ayrı: tek soruluk iş, akıllı model.
+            SettingsSegmentedRow(
+                title = "Ekrana sor modeli",
+                options = AiSettings.ASK_MODELS,
+                selected = state.askModel.takeIf { it in AiSettings.ASK_MODELS } ?: AiSettings.DEFAULT_ASK_MODEL,
+                onSelect = viewModel::saveAskModel,
+                label = { if (it.contains("opus")) "Opus · en akıllı" else "Sonnet · hızlı" },
+                enabled = state.claude.configured,
+            )
+            // Kelime kartları üç sağlayıcıdan biriyle; anahtarı olmayan seçenek
+            // seçilebiliyor ama kart açılınca "anahtar girilmemiş" diyor.
+            SettingsSegmentedRow(
+                title = "Kelime kartları",
+                options = WordProvider.entries,
+                selected = state.wordProvider,
+                onSelect = viewModel::saveWordProvider,
+                label = { it.label },
+            )
+            if (state.wordProvider == WordProvider.CLAUDE) {
+                SettingsSegmentedRow(
+                    title = "Kelime kartlarının Claude modeli",
+                    options = AiSettings.CLAUDE_MODELS,
+                    selected = state.wordClaudeModel.takeIf { it in AiSettings.CLAUDE_MODELS }
+                        ?: AiSettings.DEFAULT_WORD_CLAUDE_MODEL,
+                    onSelect = viewModel::saveWordClaudeModel,
+                    label = {
+                        when {
+                            it.contains("haiku") -> "Haiku"
+                            it.contains("opus") -> "Opus"
+                            else -> "Sonnet"
+                        }
+                    },
                 )
-            }
-        }
-
-        // Kelime kartları üç sağlayıcıdan biriyle; anahtarı olmayan seçenek
-        // seçilebiliyor ama kart açılınca "anahtar girilmemiş" diyor.
-        item(key = "word_provider") {
-            Spacer(Modifier.height(MerkezSpacing.sm))
-            com.ahmety.uygulama.core.designsystem.SettingsGroup {
-                com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
-                    title = "Kelimeler",
-                    options = WordProvider.entries,
-                    selected = state.wordProvider,
-                    onSelect = viewModel::saveWordProvider,
-                    label = { it.label },
-                )
-                if (state.wordProvider == WordProvider.CLAUDE) {
-                    com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow(
-                        title = "Kelimelerin Claude modeli",
-                        options = AiSettings.CLAUDE_MODELS,
-                        selected = state.wordClaudeModel.takeIf { it in AiSettings.CLAUDE_MODELS }
-                            ?: AiSettings.DEFAULT_WORD_CLAUDE_MODEL,
-                        onSelect = viewModel::saveWordClaudeModel,
-                        label = {
-                            when {
-                                it.contains("haiku") -> "Haiku"
-                                it.contains("opus") -> "Opus"
-                                else -> "Sonnet"
-                            }
-                        },
-                    )
-                }
             }
         }
 
@@ -310,14 +302,12 @@ fun AiSettingsScreen(
             val work = state.work
             BridgeCard(
                 title = "İş hesabı",
-                account = "yesiltemizlik@gmail.com",
                 purpose = "Drive, Gmail, Takvim ve ajan notları",
                 bridge = work,
                 // Jeton kayıtlıyken yalnız adres değiştirilebilsin: eski
                 // ekran da boş jetonla kaydetmeye izin veriyordu.
                 tokenLabel = "Erişim jetonu",
                 tokenOptional = work.configured,
-                tokenSupporting = if (work.configured) "Boş bırakırsan kayıtlı jeton kalır" else null,
                 savedHint = if (work.configured) shortMask(work.maskedToken) else null,
                 help = InfoSpec(
                     title = "İş hesabı köprüsü",
@@ -333,7 +323,6 @@ fun AiSettingsScreen(
             Spacer(Modifier.height(MerkezSpacing.sm))
             BridgeCard(
                 title = "Kişisel hesap",
-                account = "ahmetyuksel5@gmail.com",
                 purpose = "Kişisel Gmail, Drive ve Takvim",
                 bridge = personal,
                 tokenLabel = "Erişim jetonu",
@@ -343,11 +332,6 @@ fun AiSettingsScreen(
                 // jetonsuz kayıt köprüyü kurmuş saymaz; eski ekran da o
                 // durumda Kaydet'i kapalı tutuyordu.
                 tokenOptional = state.work.configured || personal.configured,
-                tokenSupporting = when {
-                    state.work.configured -> "Boş bırakırsan iş hesabının jetonu kullanılır"
-                    personal.configured -> "Boş bırakırsan kayıtlı jeton kalır"
-                    else -> null
-                },
                 savedHint = when {
                     !personal.configured -> null
                     personal.ownToken -> shortMask(personal.maskedToken)
@@ -409,8 +393,7 @@ private fun ProviderCard(
 private const val OTHER_MODEL = "\u0000başka"
 
 /**
- * Model kimlikleri dostça ada çevriliyor; kimlik yalnız seçim penceresinin
- * özetinde görünüyor. Sıra ucuzdan güçlüye: kullanıcı fiyat/güç ölçeğini
+ * Model kimlikleri dostça ada çevriliyor. Sıra ucuzdan güçlüye: kullanıcı fiyat/güç ölçeğini
  * yukarıdan aşağı okuyabilsin.
  */
 private val MODEL_TIERS: List<Pair<String, String>> = listOf(
@@ -440,7 +423,7 @@ private fun ModelRow(provider: String, current: String, presets: List<String>, o
     val known = current in presets
     val choices = buildList {
         presets.sortedBy(::tierRank).forEach { id ->
-            add(Choice(value = id, label = tierOf(id) ?: "Diğer model", summary = id))
+            add(Choice(value = id, label = tierOf(id) ?: id))
         }
         if (!known && current.isNotBlank()) {
             add(Choice(value = current, label = "Elle yazılan model", summary = current))
@@ -499,19 +482,17 @@ private fun Modifier.bleed(): Modifier = layout { measurable, constraints ->
 @Composable
 private fun BridgeCard(
     title: String,
-    account: String,
     purpose: String,
     bridge: BridgeState,
     tokenLabel: String,
     tokenOptional: Boolean,
-    tokenSupporting: String?,
     savedHint: String?,
     help: InfoSpec,
     onSave: (url: String, token: String) -> Unit,
     onRemove: () -> Unit,
     onCheck: () -> Unit,
 ) {
-    val fields = remember(bridge.url, tokenOptional, tokenSupporting) {
+    val fields = remember(bridge.url, tokenOptional) {
         listOf(
             CredentialField(
                 key = "url",
@@ -525,14 +506,12 @@ private fun BridgeCard(
                 key = "token",
                 label = tokenLabel,
                 optional = tokenOptional,
-                supporting = tokenSupporting,
             ),
         )
     }
     CredentialCard(
         title = title,
         purpose = purpose,
-        account = account,
         savedHint = savedHint,
         fields = fields,
         onSave = { values -> onSave(values["url"].orEmpty(), values["token"].orEmpty()) },

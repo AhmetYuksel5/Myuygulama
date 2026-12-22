@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,9 +37,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.AppPickerSheet
 import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.InfoSpec
@@ -51,15 +46,12 @@ import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.PickerApp
-import com.ahmety.uygulama.core.designsystem.ServiceBanner
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsMultiChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsNavRow
 import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
-import com.ahmety.uygulama.core.designsystem.StatusLine
-import com.ahmety.uygulama.core.designsystem.StatusTone
 import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.feature.gestures.GestureAction
 import com.ahmety.uygulama.feature.gestures.GestureFeedback
@@ -85,7 +77,7 @@ fun GestureSettingsScreen(
     val context = LocalContext.current
     val settings = remember { GestureSettings(context) }
 
-    var serviceEnabled by remember { mutableStateOf(GestureSettings.isServiceEnabled(context)) }
+    val edge by rememberEdgeServiceState()
     var enabled by remember { mutableStateOf(settings.enabled) }
     var showLeft by remember { mutableStateOf(settings.showLeft) }
     var showRight by remember { mutableStateOf(settings.showRight) }
@@ -111,19 +103,8 @@ fun GestureSettingsScreen(
     // değişince etiket yeniden okunuyor.
     var appRevision by remember { mutableIntStateOf(0) }
 
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                serviceEnabled = GestureSettings.isServiceEnabled(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     val screenHeightDp = LocalConfiguration.current.screenHeightDp
-    val openAccessibility = { context.startActivity(GestureSettings.accessibilitySettingsIntent()) }
+    val openAccessibility = { context.openAccessibilitySettings() }
 
     // Bir jestin satırda görünen değeri: "Uygulama aç" ise hangi uygulama olduğu da.
     fun actionValue(action: GestureAction, gestureKey: String): String? {
@@ -152,23 +133,7 @@ fun GestureSettingsScreen(
 
     MerkezScreen(title = "Kenar hareketleri", onBack = onBack, modifier = modifier) {
         item(key = "service") {
-            if (serviceEnabled) {
-                // Açıkken de sistem sayfasına giden yol kalsın (eski kartta 'Ayarlar' vardı).
-                StatusLine(
-                    text = "Kenar ve imleç açık",
-                    tone = StatusTone.Ok,
-                    actionLabel = "Ayarları aç",
-                    onAction = openAccessibility,
-                )
-            } else {
-                ServiceBanner(
-                    name = "Kenar ve imleç",
-                    enabled = false,
-                    onOpen = openAccessibility,
-                    consequence = "Kenar hareketleri çalışmaz",
-                    restrictedHint = true,
-                )
-            }
+            EdgeServiceStatus(state = edge, onOpen = openAccessibility, restrictedHint = true)
         }
 
         settingsGroup(
@@ -454,7 +419,7 @@ fun GestureSettingsScreen(
 
         settingsGroup(key = "related", title = "İlgili") {
             SettingsNavRow(
-                title = "Uygulama geçişi",
+                title = "Önceki uygulama",
                 onClick = onOpenAppSwitch,
                 icon = MerkezIcons.Swap,
             )
@@ -510,7 +475,7 @@ private fun gestureChoices(): List<Choice<GestureAction>> {
  * Güç menüsü simgesi. Kitte güç simgesi yok; kit dosyasına dokunulmadığı
  * için aynı çizgi diliyle (24 kutu, 1,8 çizgi, yuvarlak uç) burada çiziliyor.
  */
-private val PowerIcon: ImageVector by lazy {
+internal val PowerIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "KenarGuc",
         defaultWidth = 24.dp,

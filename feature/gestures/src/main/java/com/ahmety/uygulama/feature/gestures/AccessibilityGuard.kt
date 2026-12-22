@@ -119,10 +119,16 @@ object AccessibilityGuard {
         if (!canRestore(context)) return false
         return runCatching {
             Settings.Global.putInt(context.contentResolver, KEY_GLOBAL_ADB_WIFI, if (enabled) 1 else 0)
+            prefs(context).edit().putBoolean(KEY_KEEP_WIRELESS_ADB, enabled).apply()
             true
         }.getOrDefault(false)
     }
 
+    /** Kullanıcı "açık kalsın" dedi mi; dediyse uygulama işi bitince kapatmıyor. */
+    internal fun keepWirelessAdb(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_KEEP_WIRELESS_ADB, false)
+
+    private const val KEY_KEEP_WIRELESS_ADB = "keep_wireless_adb"
     private const val KEY_KEEP_ADB_TIMEOUT = "keep_adb_timeout_zero"
     private const val KEY_GLOBAL_ADB_TIMEOUT = "adb_allowed_connection_time"
     private const val KEY_GLOBAL_ADB_WIFI = "adb_wifi_enabled"

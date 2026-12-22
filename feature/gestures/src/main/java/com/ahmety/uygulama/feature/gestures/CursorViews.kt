@@ -33,10 +33,11 @@ internal class HandleView(context: Context, private val look: HandleStyles.Style
     private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         color = Color.argb(255, 255, 255, 255)
-        strokeWidth = 2f * resources.displayMetrics.density
     }
 
     override fun onDraw(canvas: Canvas) {
+        // İnce çubukta 2 dp'lik çerçeve rengin çoğunu yiyordu; kalınlıkla orantılı.
+        ring.strokeWidth = minOf(2f * resources.displayMetrics.density, height * 0.12f)
         val inset = ring.strokeWidth / 2f
         val h = height - ring.strokeWidth
         // Yarıçap kalınlığın yarısı: çubuk ne kadar inceyse o kadar hap

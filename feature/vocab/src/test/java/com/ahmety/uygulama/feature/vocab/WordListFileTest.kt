@@ -9,6 +9,28 @@ import org.junit.Test
 class WordListFileTest {
 
     @Test
+    fun `alintiyla baslayan cumle kesilmiyor`() {
+        val parsed = WordListFile.parse("Liste\n\"Hold on,\" he said.\n\"choker\",kolye\n\"plump\";dolgun")
+        assertEquals(listOf("\"Hold on,\" he said.", "choker", "plump"), parsed?.entries)
+    }
+
+    @Test
+    fun `turkce karakterler her kayit biciminden dogru geliyor`() {
+        val text = "Şiir\nığdır\nçöğüş"
+        assertEquals(text, decodeWordList(text.toByteArray(Charsets.UTF_8)))
+        assertEquals(text, decodeWordList(text.toByteArray(charset("windows-1254"))))
+        assertEquals(text, decodeWordList(byteArrayOf(-1, -2) + text.toByteArray(Charsets.UTF_16LE)))
+        assertEquals(text, decodeWordList(byteArrayOf(-2, -1) + text.toByteArray(Charsets.UTF_16BE)))
+    }
+
+    @Test
+    fun `metin olmayan dosya liste sayilmiyor`() {
+        assertNull(decodeWordList("%PDF-1.7 abc".toByteArray()))
+        assertNull(decodeWordList(byteArrayOf(0x50, 0x4B, 3, 4, 20)))
+        assertNull(decodeWordList(byteArrayOf(65, 0, 1, 66)))
+    }
+
+    @Test
     fun `ilk satir listenin adi`() {
         val parsed = WordListFile.parse("COSY\nchoker\nplump flesh")
         assertEquals("COSY", parsed?.name)

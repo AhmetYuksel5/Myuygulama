@@ -1,9 +1,5 @@
 package com.ahmety.uygulama.feature.vocab
 
-import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
-import com.ahmety.uygulama.core.designsystem.Choice
-import com.ahmety.uygulama.core.ai.LearnLanguage
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -25,7 +21,6 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -35,9 +30,9 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -48,28 +43,36 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ahmety.uygulama.core.ai.LearnLanguage
+import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.ExpandableSettingsGroup
+import com.ahmety.uygulama.core.designsystem.InfoButton
 import com.ahmety.uygulama.core.designsystem.InfoSheet
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.InlineProgress
+import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezReadingType
 import com.ahmety.uygulama.core.designsystem.MerkezSegmented
 import com.ahmety.uygulama.core.designsystem.MerkezSheet
-import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
+import com.ahmety.uygulama.core.designsystem.MerkezSnackbarHost
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.designsystem.SettingsActionRow
+import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsStepperRow
@@ -127,25 +130,25 @@ internal fun FilterSheet(
         }
     }
 
-    MerkezSheet(onDismiss = onDismiss, title = "Süzgeç", edgeToEdge = true) {
-        SectionHeader("Kaynak", Modifier.padding(start = MerkezSpacing.xxs))
-        groups.forEach { (label, count, target) ->
-            val selected = filter.sourceName.isBlank() &&
-                filter.source == target.source &&
-                filter.orphan == target.orphan
-            RadioRow(label, count, selected) { onPick(target) }
-        }
-        // Tek tek eserler: "şu kitaptan" ya da "şu filmden" çalışmak.
-        if (state.sources.isNotEmpty()) {
-            SectionHeader("Eserler", Modifier.padding(start = MerkezSpacing.xxs))
-            state.sources.forEach { (source, name) ->
-                RadioRow(name, state.sourceCounts[name], filter.sourceName == name) {
-                    onPick(VocabFilter(source = source, sourceName = name))
-                }
-            }
+    MerkezSheet(onDismiss = onDismiss, edgeToEdge = true) {
+        // Sıfırla başlıkta: eser listesi uzayınca en alttaki düğmeye kaydırmak gerekiyordu.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = MerkezSpacing.gutter, end = MerkezSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Süzgeç",
+                style = MaterialTheme.typography.headlineSmall,
+                modifier = Modifier
+                    .weight(1f)
+                    .semantics { heading() },
+            )
+            MerkezTextButton(onClick = onReset, enabled = !filter.isDefault) { Text("Sıfırla") }
         }
         SectionHeader("Tür", Modifier.padding(start = MerkezSpacing.xxs))
-        PenSegmented(
+        MerkezSegmented(
             options = listOf(VocabPen.BOTH, VocabPen.BLUE, VocabPen.RED),
             selected = filter.pen,
             onSelect = onPen,
@@ -159,13 +162,22 @@ internal fun FilterSheet(
             },
             modifier = Modifier.padding(horizontal = MerkezSpacing.gutter),
         )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = MerkezSpacing.sm, vertical = MerkezSpacing.xs),
-            horizontalArrangement = Arrangement.End,
-        ) {
-            TextButton(onClick = onReset, enabled = !filter.isDefault) { Text("Sıfırla") }
+        SectionHeader("Kaynak", Modifier.padding(start = MerkezSpacing.xxs))
+        groups.forEach { (label, count, target) ->
+            val selected = filter.sourceName.isBlank() &&
+                filter.source == target.source &&
+                filter.orphan == target.orphan
+            RadioRow(label, count, selected) { onPick(target) }
+        }
+        // Tek tek eserler: "şu kitaptan" ya da "şu filmden" çalışmak.
+        if (state.sources.isNotEmpty()) {
+            SectionHeader("Eserler", Modifier.padding(start = MerkezSpacing.xxs))
+            state.sources.forEach { (source, name) ->
+                val selected = filter.sourceName == name && filter.source == source
+                RadioRow(name, state.sourceCounts[source to name], selected) {
+                    onPick(VocabFilter(source = source, sourceName = name))
+                }
+            }
         }
     }
 }
@@ -203,46 +215,6 @@ private fun RadioRow(label: String, count: Int?, selected: Boolean, onClick: () 
             )
         }
         RadioButton(selected = selected, onClick = null)
-    }
-}
-
-/**
- * Renk noktalı bölmeli seçim. Kitin bölmeli düğmesi yalnız simge alıyor;
- * kalem rengini göstermek için nokta gerekiyor, ama renk tek başına
- * anlam taşımasın diye yanında her zaman tür adı yazıyor.
- */
-@Composable
-private fun <T> PenSegmented(
-    options: List<T>,
-    selected: T,
-    onSelect: (T) -> Unit,
-    label: (T) -> String,
-    dot: @Composable (T) -> Color?,
-    modifier: Modifier = Modifier,
-) {
-    SingleChoiceSegmentedButtonRow(modifier.fillMaxWidth()) {
-        options.forEachIndexed { index, option ->
-            val color = dot(option)
-            SegmentedButton(
-                selected = option == selected,
-                onClick = { onSelect(option) },
-                shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                colors = SegmentedButtonDefaults.colors(
-                    activeContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    activeContentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                ),
-                icon = {
-                    if (color != null) {
-                        Box(
-                            Modifier
-                                .size(MerkezSpacing.sm)
-                                .background(color, CircleShape),
-                        )
-                    }
-                },
-                label = { Text(label(option), maxLines = 1) },
-            )
-        }
     }
 }
 
@@ -296,7 +268,7 @@ internal fun AddWordSheet(
             onSelect = { override = it },
             label = ::penLabel,
         )
-        Button(
+        MerkezButton(
             onClick = add,
             enabled = text.isNotBlank(),
             modifier = Modifier
@@ -304,18 +276,22 @@ internal fun AddWordSheet(
                 .height(MerkezSizes.touch),
         ) { Text("Ekle") }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        SettingsActionRow(
-            title = "Dosyadan liste yükle",
-            summary = ".txt ya da .csv · her satıra bir kelime",
-            icon = MerkezIcons.Folder,
-            enabled = !importState.busy,
-            onClick = onPickFile,
-        )
-        Text(
-            text = "İlk satır listenin adı olur.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SettingsActionRow(
+                title = "Dosyadan liste yükle",
+                icon = MerkezIcons.Folder,
+                enabled = !importState.busy,
+                onClick = onPickFile,
+                modifier = Modifier.weight(1f),
+            )
+            InfoButton(
+                InfoSpec(
+                    title = "Dosya biçimi",
+                    text = "Dosya .txt ya da .csv olabilir. İlk satır listenin adı, " +
+                        "sonraki her satır bir kelime.",
+                ),
+            )
+        }
         if (importState.busy) {
             InlineProgress("Yükleniyor…")
         }
@@ -341,10 +317,11 @@ internal fun AddWordSheet(
 @Composable
 internal fun PurgeDialog(
     state: VocabUiState,
+    count: Int,
+    query: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val count = state.list.size
     var sure by remember { mutableStateOf(false) }
     val needsSure = count > 50
     MerkezConfirmDialog(
@@ -359,6 +336,7 @@ internal fun PurgeDialog(
         Text("Kaynak: ${scopeLabel(state.filter)}", style = body)
         Text("Tür: ${state.filter.pen.label}", style = body)
         Text("Durum: ${state.mode.label}", style = body)
+        if (query.isNotEmpty()) Text("Arama: “$query”", style = body)
         Text("Kitaptaki işaretler ve tekrar geçmişi de silinir. Geri alınamaz.", style = body)
         if (needsSure) {
             Row(
@@ -431,7 +409,6 @@ internal fun VocabSettingsSheet(
         SettingsGroup(title = "Kart") {
             SettingsSliderRow(
                 title = "Kaydırma mesafesi",
-                summary = "Kartın karar sayılması için ne kadar kaymalı",
                 value = liveThreshold,
                 onValueChange = { liveThreshold = it },
                 onValueChangeFinished = { onThresholdChange(liveThreshold.roundToInt()) },
@@ -468,7 +445,6 @@ internal fun VocabSettingsSheet(
         SettingsGroup(title = "Tekrar") {
             SettingsStepperRow(
                 title = "Günlük yeni kelime",
-                summary = "Tekrar'da tekrarlardan sonra gelir",
                 value = dailyNew,
                 onValueChange = onDailyNewChange,
                 range = 0..50,
@@ -554,7 +530,7 @@ internal fun QuestionSheet(
             }
             if (!state.busy && state.answer.isNotBlank()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = onSave) { Text("Karta kaydet") }
+                    MerkezTextButton(onClick = onSave) { Text("Karta kaydet") }
                 }
             }
         }
@@ -567,7 +543,6 @@ internal fun QuestionSheet(
                 value = text,
                 onValueChange = { text = it },
                 label = "Soru",
-                placeholder = "Bu kelimeyle ilgili ne sormak istersin?",
                 singleLine = false,
                 modifier = Modifier.weight(1f),
             )
@@ -708,6 +683,7 @@ private fun DialogTopBar(
 @Composable
 internal fun WordCardDialog(
     word: VocabWord,
+    snackbarHost: SnackbarHostState,
     fontScale: Int,
     image: androidx.compose.ui.graphics.ImageBitmap?,
     imaging: Boolean,
@@ -785,6 +761,7 @@ internal fun WordCardDialog(
                         levelLabel = levelLabel,
                         exampleHelp = exampleHelp,
                     )
+                    MerkezSnackbarHost(snackbarHost, Modifier.align(Alignment.BottomCenter))
                 }
             }
         }
@@ -804,46 +781,63 @@ internal fun WordEditDialog(
     onSave: (VocabWord) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    // Listelerin formdaki yazısı; alan değişti mi buna bakılarak anlaşılıyor.
+    val synonymText = word.synonyms.joinToString(", ")
+    val antonymText = word.antonyms.joinToString(", ")
+    val familyText = word.family.joinToString(", ")
+    val exampleText = word.examples.joinToString("\n")
+    val confusionText = word.confusions.joinToString("\n")
+    val collocationText = word.collocations.joinToString("\n") { "${it.pattern}: ${it.words.joinToString(", ")}" }
+
     // Kelimenin kendisi de düzenlenebiliyor: kitaptan gelen metin bazen
     // bozuk ("shittyjobs"), bazen yanlış yeri seçmiş oluyorsun.
     var text by rememberSaveable(word.word) { mutableStateOf(word.word) }
     var meaning by rememberSaveable(word.word) { mutableStateOf(word.meaning) }
     var definition by rememberSaveable(word.word) { mutableStateOf(word.definition) }
-    var examples by rememberSaveable(word.word) { mutableStateOf(word.examples.joinToString("\n")) }
-    var synonyms by rememberSaveable(word.word) { mutableStateOf(word.synonyms.joinToString(", ")) }
-    var antonyms by rememberSaveable(word.word) { mutableStateOf(word.antonyms.joinToString(", ")) }
+    var examples by rememberSaveable(word.word) { mutableStateOf(exampleText) }
+    var synonyms by rememberSaveable(word.word) { mutableStateOf(synonymText) }
+    var antonyms by rememberSaveable(word.word) { mutableStateOf(antonymText) }
     var root by rememberSaveable(word.word) { mutableStateOf(word.root) }
-    var family by rememberSaveable(word.word) { mutableStateOf(word.family.joinToString(", ")) }
-    var confusions by rememberSaveable(word.word) { mutableStateOf(word.confusions.joinToString("\n")) }
-    var collocations by rememberSaveable(word.word) {
-        mutableStateOf(
-            word.collocations.joinToString("\n") { "${it.pattern}: ${it.words.joinToString(", ")}" },
-        )
-    }
+    var family by rememberSaveable(word.word) { mutableStateOf(familyText) }
+    var confusions by rememberSaveable(word.word) { mutableStateOf(confusionText) }
+    var collocations by rememberSaveable(word.word) { mutableStateOf(collocationText) }
 
     fun commaList(value: String) = value.split(',').map { it.trim() }.filter { it.isNotBlank() }
     fun lineList(value: String) = value.lines().map { it.trim() }.filter { it.isNotBlank() }
 
+    val changed = text.trim() != word.word.trim() || meaning != word.meaning ||
+        definition != word.definition || examples != exampleText || synonyms != synonymText ||
+        antonyms != antonymText || root != word.root || family != familyText ||
+        confusions != confusionText || collocations != collocationText
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val requestClose = { if (changed) confirmDiscard = true else onDismiss() }
+
+    // Dokunulmayan alan olduğu gibi kalıyor: maddesinde virgül olan bir liste
+    // yazıya dökülüp yeniden bölününce başka maddelere ayrılıyordu.
     val save = {
         onSave(
             word.copy(
                 word = text.trim().ifBlank { word.word },
                 meaning = meaning.trim(),
                 definition = definition.trim(),
-                examples = lineList(examples),
-                synonyms = commaList(synonyms),
-                antonyms = commaList(antonyms),
+                examples = if (examples == exampleText) word.examples else lineList(examples),
+                synonyms = if (synonyms == synonymText) word.synonyms else commaList(synonyms),
+                antonyms = if (antonyms == antonymText) word.antonyms else commaList(antonyms),
                 root = root.trim(),
-                family = commaList(family),
-                confusions = lineList(confusions),
-                collocations = parseCollocations(collocations),
+                family = if (family == familyText) word.family else commaList(family),
+                confusions = if (confusions == confusionText) word.confusions else lineList(confusions),
+                collocations = if (collocations == collocationText) {
+                    word.collocations
+                } else {
+                    parseCollocations(collocations)
+                },
                 answers = word.answers,
             ),
         )
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = requestClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -855,7 +849,7 @@ internal fun WordEditDialog(
             ) {
                 DialogTopBar(
                     title = if (word.isPassage) "İfadeyi düzenle" else "Kelimeyi düzenle",
-                    onClose = onDismiss,
+                    onClose = requestClose,
                 ) {
                     MerkezIconButton(onClick = save, tip = "Kaydet") {
                         Icon(MerkezIcons.Check, contentDescription = "Kaydet")
@@ -897,12 +891,11 @@ internal fun WordEditDialog(
                         value = examples,
                         onValueChange = { examples = it },
                         label = "Örnekler",
-                        supporting = "Her satıra bir örnek",
                         singleLine = false,
                         minLines = 3,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    ExpandableSettingsGroup(title = "Ayrıntılar", summary = "Eş ve zıt anlamlılar, kök, kalıplar") {
+                    ExpandableSettingsGroup(title = "Ayrıntılar") {
                         Column(
                             modifier = Modifier
                                 .settingsRow()
@@ -914,14 +907,12 @@ internal fun WordEditDialog(
                                 value = synonyms,
                                 onValueChange = { synonyms = it },
                                 label = "Eş anlamlılar",
-                                supporting = "Virgülle ayır",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             MerkezTextField(
                                 value = antonyms,
                                 onValueChange = { antonyms = it },
                                 label = "Zıt anlamlılar",
-                                supporting = "Virgülle ayır",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             MerkezTextField(
@@ -934,14 +925,15 @@ internal fun WordEditDialog(
                                 value = family,
                                 onValueChange = { family = it },
                                 label = "Aynı kökten kelimeler",
-                                supporting = "Virgülle ayır",
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             MerkezTextField(
                                 value = confusions,
                                 onValueChange = { confusions = it },
                                 label = "Sık karıştırılanlar",
-                                supporting = "Her satır: kelime — fark",
+                                trailing = {
+                                    InfoButton(InfoSpec("Sık karıştırılanlar", "Her satır: kelime — fark"))
+                                },
                                 singleLine = false,
                                 minLines = 2,
                                 modifier = Modifier.fillMaxWidth(),
@@ -950,7 +942,9 @@ internal fun WordEditDialog(
                                 value = collocations,
                                 onValueChange = { collocations = it },
                                 label = "Birlikte kullanılanlar",
-                                supporting = "Her satır: kalıp: kelime, kelime",
+                                trailing = {
+                                    InfoButton(InfoSpec("Birlikte kullanılanlar", "Her satır: kalıp: kelime, kelime"))
+                                },
                                 singleLine = false,
                                 minLines = 2,
                                 modifier = Modifier.fillMaxWidth(),
@@ -959,6 +953,15 @@ internal fun WordEditDialog(
                     }
                 }
             }
+        }
+        if (confirmDiscard) {
+            MerkezConfirmDialog(
+                title = "Değişiklikler atılsın mı?",
+                confirmLabel = "At",
+                destructive = true,
+                onConfirm = onDismiss,
+                onDismiss = { confirmDiscard = false },
+            )
         }
     }
 }

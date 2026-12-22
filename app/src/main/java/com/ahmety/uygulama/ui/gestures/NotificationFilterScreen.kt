@@ -1,7 +1,6 @@
 package com.ahmety.uygulama.ui.gestures
 
 import android.content.Context
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.Intent
 import android.provider.Settings
 import androidx.compose.foundation.Image
@@ -10,11 +9,9 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -36,18 +33,20 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ahmety.uygulama.core.designsystem.ActionEmphasis
 import com.ahmety.uygulama.core.designsystem.AppPickerSheet
 import com.ahmety.uygulama.core.designsystem.IconCircle
-import com.ahmety.uygulama.core.designsystem.InlineEmpty
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezListRow
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSheet
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.PickerApp
 import com.ahmety.uygulama.core.designsystem.RowAction
 import com.ahmety.uygulama.core.designsystem.SectionHeader
+import com.ahmety.uygulama.core.designsystem.SettingsActionRow
 import com.ahmety.uygulama.core.designsystem.SettingsButtonRow
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsNavRow
@@ -157,20 +156,16 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
             footer = if (hidden > 0) "Şimdiye kadar ${MerkezFormat.count(hidden, "bildirim")} gizlendi" else null,
         ) {
             if (rules.isEmpty()) {
-                InlineEmpty("Henüz kural yok")
+                EmptyLine("Kural yok")
             }
             rules.forEachIndexed { index, rule ->
                 RuleRow(rule = rule, onEdit = { editing = index; draft = rule }, onDelete = { remove(index) })
             }
-            FilledTonalButton(
+            SettingsActionRow(
+                title = "Kural ekle",
+                icon = MerkezIcons.Add,
                 onClick = { editing = null; draft = NotificationRule("", "") },
-                modifier = Modifier
-                    .settingsRow()
-                    .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
-            ) {
-                Icon(MerkezIcons.Add, contentDescription = null, modifier = Modifier.size(MerkezSizes.iconSmall))
-                Text("Kural ekle", modifier = Modifier.padding(start = MerkezSpacing.xs))
-            }
+            )
         }
 
         item(key = "recent") {
@@ -182,13 +177,17 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
                     text = "Son bildirimler",
                     action = {
                         MerkezIconButton(onClick = { refresh() }, tip = "Yenile") {
-                            Icon(MerkezIcons.Refresh, contentDescription = "Yenile")
+                            Icon(
+                                MerkezIcons.Refresh,
+                                contentDescription = "Yenile",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     },
                 )
                 SettingsGroup {
                     if (recent.isEmpty()) {
-                        InlineEmpty("Henüz bildirim yok")
+                        EmptyLine("Bildirim yok")
                     }
                     recent.forEach { seen ->
                         SeenRow(
@@ -203,15 +202,17 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
     }
 
     draft?.let { current ->
+        // Pencere önce kapanıp sonra kaydediyor; kapanış 'editing'i boşalttığı
+        // için sıra burada tutuluyor, yoksa düzenlenen kural ikinci kez ekleniyordu.
+        val at = editing
         RuleSheet(
             initial = current,
             onSave = { rule ->
-                val at = editing
                 save(if (at != null && at in rules.indices) rules.toMutableList().apply { set(at, rule) } else rules + rule)
                 refresh()
             },
             onDismiss = { draft = null; editing = null },
-            editing = editing != null,
+            editing = at != null,
         )
     }
 
@@ -302,7 +303,7 @@ private fun SeenRow(seen: SeenNotification, onOpen: () -> Unit, onHide: () -> Un
         onClick = onOpen,
         modifier = Modifier.settingsRow(),
         contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = MerkezSpacing.sm, bottom = MerkezSpacing.sm),
-        trailing = { TextButton(onClick = onHide) { Text("Gizle") } },
+        trailing = { MerkezTextButton(onClick = onHide) { Text("Gizle") } },
     )
 }
 

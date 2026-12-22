@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.ui.ai
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -50,12 +51,26 @@ import javax.inject.Inject
 
 data class AgentNotesUiState(
     val text: String = "",
-    /** Diskteki son hâl; değişiklik var mı diye buna bakılır. */
+    /** Yazmaya başlanan hâl: değişiklik var mı, diske bu arada ne eklendi buna göre bulunur. */
     val saved: String = "",
+    /** O an kaydedilmekte olan metin; Drive'ı beklerken kaybolacak bir şey yok. */
+    val saving: String? = null,
     val bridgeConfigured: Boolean = false,
     val busy: Boolean = false,
 ) {
-    val dirty: Boolean get() = text != saved
+    val dirty: Boolean get() = text != saved && text != saving
+}
+
+/**
+ * [edited]'e, [base] okunduktan sonra diske eklenmiş satırları katar.
+ * Ajan görev sırasında not ekleyebiliyor; sayfa açıkken yazılan kayıt o
+ * notların üstüne yazıp siliyordu.
+ */
+internal fun mergeAddedNotes(base: String, edited: String, disk: String): String {
+    val known = (base.lines() + edited.lines()).mapTo(HashSet()) { it.trim() }
+    val added = disk.lines().filter { it.isNotBlank() && it.trim() !in known }
+    if (added.isEmpty()) return edited
+    return (listOf(edited.trimEnd()).filter { it.isNotEmpty() } + added).joinToString("\n") + "\n"
 }
 
 /** Kaydet ve yenile sonuçları; ekran bunları bildirim olarak gösterir. */
@@ -87,8 +102,8 @@ class AgentNotesViewModel @Inject constructor(
     fun refresh() {
         val local = ScreenAgentStorage.readLocalMemory(context)
         _state.update {
-            if (it.dirty) {
-                it.copy(saved = local, bridgeConfigured = ScreenAgentStorage.isBridgeConfigured(context))
+            if (it.dirty || it.busy) {
+                it.copy(bridgeConfigured = ScreenAgentStorage.isBridgeConfigured(context))
             } else {
                 it.copy(text = local, saved = local, bridgeConfigured = ScreenAgentStorage.isBridgeConfigured(context))
             }
@@ -100,13 +115,25 @@ class AgentNotesViewModel @Inject constructor(
     fun save() {
         if (_state.value.busy) return
         val text = _state.value.text
-        _state.update { it.copy(busy = true) }
+        val base = _state.value.saved
+        _state.update { it.copy(busy = true, saving = text) }
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) { ScreenAgentStorage.saveMemory(context, text) }
+            val result = withContext(Dispatchers.IO) {
+                val merged = mergeAddedNotes(base, text, ScreenAgentStorage.readLocalMemory(context))
+                ScreenAgentStorage.saveMemory(context, merged)
+            }
             // Telefona yazma her durumda yapılıyor; hata yalnız Drive'a
             // gönderimde olabilir. O yüzden ikisi ayrı söyleniyor.
             val local = ScreenAgentStorage.readLocalMemory(context)
-            _state.update { it.copy(busy = false, saved = local, text = if (it.text == text) local else it.text) }
+            // Bu sırada yazmaya devam edildiyse taban kaydedilen metin kalıyor:
+            // araya giren notlar kutuda görünmediği için sonraki kayıtta yine katılmalı.
+            _state.update {
+                if (it.text == text) {
+                    it.copy(busy = false, saving = null, saved = local, text = local)
+                } else {
+                    it.copy(busy = false, saving = null, saved = text)
+                }
+            }
             _events.send(
                 result.fold(
                     onSuccess = { NotesEvent.Saved },
@@ -150,6 +177,7 @@ fun AgentNotesScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.refresh() }
     var menuOpen by rememberSaveable { mutableStateOf(false) }
     var confirmPull by rememberSaveable { mutableStateOf(false) }
+    var confirmLeave by rememberSaveable { mutableStateOf(false) }
     var detail by rememberSaveable { mutableStateOf<Pair<String, String>?>(null) }
 
     LaunchedEffect(viewModel) {
@@ -171,9 +199,11 @@ fun AgentNotesScreen(
         }
     }
 
+    BackHandler(enabled = state.dirty) { confirmLeave = true }
+
     MerkezScreenColumn(
         title = "Ajan notları",
-        onBack = onBack,
+        onBack = { if (state.dirty) confirmLeave = true else onBack() },
         modifier = modifier,
         subtitle = if (state.bridgeConfigured) "Drive ile eşitlenir" else "Yalnız bu telefonda",
         actions = {
@@ -231,6 +261,18 @@ fun AgentNotesScreen(
                 viewModel.pullFromDrive()
             },
             onDismiss = { confirmPull = false },
+        )
+    }
+    if (confirmLeave) {
+        MerkezConfirmDialog(
+            title = "Kaydedilmeyen değişiklikler silinsin mi?",
+            confirmLabel = "Sil",
+            destructive = true,
+            onConfirm = {
+                confirmLeave = false
+                onBack()
+            },
+            onDismiss = { confirmLeave = false },
         )
     }
     detail?.let { (title, text) ->

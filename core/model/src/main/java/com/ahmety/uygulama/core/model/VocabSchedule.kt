@@ -67,12 +67,28 @@ private const val POSTPONE_LIMIT = 3
  * sırası. Eski merdivenden gelen kelime, aralığı en yakın basamağa oturuyor.
  */
 fun ladderStage(current: VocabSchedule): Int {
+    // "Öğrendim" denen kelime merdivenin sonunda. Eski satırlarda kademe işareti yazılmamış;
+    // kutusu eski merdivenden okununca kelime öğrenilmişken yeniden programa giriyordu.
+    if (current.status == VocabStatus.KNOWN) return VOCAB_LADDER.size
     if (current.difficulty == LADDER_MARK) return current.box.coerceIn(1, VOCAB_LADDER.size)
     if (current.box <= 0) return 1
     val oldDays = OLD_LADDER[(current.box - 1).coerceIn(0, OLD_LADDER.size - 1)]
     val index = VOCAB_LADDER.indexOfFirst { it >= oldDays }
     return if (index < 0) VOCAB_LADDER.size else index + 1
 }
+
+/**
+ * Kelimenin tekrarı bugüne düşüyor mu; [dayStart] çalışma gününün başı ([startOfDay]).
+ *
+ * Yarının vadesi tam yarının başlangıcına yazılıyor, o yüzden sınır bugüne dâhil değil:
+ * dâhilken az önce çalışılan kelime aynı gün yeniden geliyor, deste hiç bitmiyordu.
+ */
+fun VocabSchedule.isDueOn(dayStart: Long): Boolean =
+    status == VocabStatus.LEARNING &&
+        // Çalışılmamış kelimenin tekrarı olmaz.
+        lastReviewedAt != null &&
+        dueAt != null &&
+        dueAt < dayStart + DAY_MILLIS
 
 /**
  * Karara göre kelimenin bir sonraki tekrar tarihini hesaplar.
@@ -88,6 +104,7 @@ fun nextSchedule(
     revealed: Boolean = false,
     dayStart: Long = startOfDay(now),
 ): VocabSchedule {
+    if (decision == VocabDecision.POSTPONE && isOnlyBrowsing(current, dayStart)) return current
     val firstStudy = decision == VocabDecision.STUDIED && current.lastReviewedAt == null
     val next = when (decision) {
         VocabDecision.LEARNED -> current.copy(
@@ -96,6 +113,8 @@ fun nextSchedule(
             dueAt = null,
             reviewCount = current.reviewCount + 1,
             lastReviewedAt = now,
+            stability = null,
+            difficulty = LADDER_MARK,
         )
 
         VocabDecision.IGNORE -> current.copy(
@@ -174,6 +193,17 @@ fun nextSchedule(
 }
 
 /**
+ * "Sonra" burada bir karar değil, yalnız sıradaki karta geçmek mi: öğrenilen ya da önemsiz
+ * sayılan kelimelere bakarken ve tekrarı yarından da sonraki bir güne düşen kelimede.
+ * Eskiden bu geçiş öğrenilmiş kelimeyi programa geri sokuyor, iki ay sonraki tekrarı
+ * yarına çekiyordu.
+ */
+private fun isOnlyBrowsing(current: VocabSchedule, dayStart: Long): Boolean =
+    current.status == VocabStatus.KNOWN ||
+        current.status == VocabStatus.IGNORED ||
+        (current.lastReviewedAt != null && (current.dueAt ?: 0L) > dayStart + DAY_MILLIS)
+
+/**
  * Günün başlangıcı — gece yarısı değil, yerel saatle sabah 04:00. Gece
  * bir'de çalışmak "yeni gün" saymamalı.
  *
@@ -185,6 +215,7 @@ fun startOfDay(
     zoneOffsetMillis: Long = 0L,
     dayStartHour: Int = 4,
 ): Long {
-    val shift = zoneOffsetMillis + dayStartHour * 3_600_000L
+    // Yerel saat UTC'den ileride: Türkiye'de sabah 04:00, UTC 01:00. Fark toplanınca gün 10:00'da dönüyordu.
+    val shift = dayStartHour * 3_600_000L - zoneOffsetMillis
     return ((now - shift) / DAY_MILLIS) * DAY_MILLIS + shift
 }

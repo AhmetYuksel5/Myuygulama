@@ -76,13 +76,14 @@ internal object AppCarousel {
         val p = OverlayStyle.palette(service, hud = true)
         fun dp(v: Int) = OverlayStyle.dp(service, v)
         val cellWidth = dp(CELL_DP)
+        val cellHeight = dp(CELL_HEIGHT_DP) + extraTextHeight(service)
 
         // Dış kart: HUD yüzeyi, köşe 24. Ad satırı ve "Unutuldu" notu da içinde.
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(OverlayStyle.Radius.CARD).toFloat()
+                cornerRadius = dp(p.cardRadius).toFloat()
                 setColor(p.surface)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
@@ -92,19 +93,19 @@ internal object AppCarousel {
         }
         val frame = FrameLayout(service)
         val marker = View(service).apply {
-            // Köşe 12 = kart 24 − dolgu 12: iç içe köşeler paralel dursun.
+            // Köşe = kart köşesi − dolgu: iç içe köşeler paralel dursun.
             background = GradientDrawable().apply {
-                cornerRadius = dp(OverlayStyle.Radius.CARD - OverlayStyle.Space.SM).toFloat()
+                cornerRadius = dp((p.cardRadius - OverlayStyle.Space.SM).coerceAtLeast(0)).toFloat()
                 setColor(p.accentContainer)
             }
         }
         // Yükseklik sabit: "ebeveyn kadar" verilince kaydırılabilir pencere
         // tam ekran boyu açılıyor, şerit ekranı boydan boya kaplıyordu.
-        frame.addView(marker, FrameLayout.LayoutParams(cellWidth, dp(CELL_HEIGHT_DP)))
+        frame.addView(marker, FrameLayout.LayoutParams(cellWidth, cellHeight))
 
         val row = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
         val packages = service.packageManager
-        val cellRadius = dp(OverlayStyle.Radius.CARD - OverlayStyle.Space.SM).toFloat()
+        val cellRadius = dp((p.cardRadius - OverlayStyle.Space.SM).coerceAtLeast(0)).toFloat()
         order.forEach { name ->
             val label = runCatching {
                 packages.getApplicationLabel(packages.getApplicationInfo(name, 0)).toString()
@@ -159,7 +160,7 @@ internal object AppCarousel {
                     setPadding(0, dp(4), 0, 0)
                 },
             )
-            row.addView(cell, LinearLayout.LayoutParams(cellWidth, dp(CELL_HEIGHT_DP)))
+            row.addView(cell, LinearLayout.LayoutParams(cellWidth, cellHeight))
         }
         frame.addView(row)
         card.addView(frame)
@@ -210,6 +211,15 @@ internal object AppCarousel {
                 card.animate().alpha(1f).setDuration(120).withLayer().start()
             }
         }
+    }
+
+    /** Büyük yazı ayarında ad satırının fazladan boyu; hücre sabit kalınca adın altı kesiliyordu. */
+    private fun extraTextHeight(context: Context): Int {
+        val line = OverlayStyle.TextRole.MICRO.sp * OverlayStyle.TextRole.MICRO.lineMultiplier
+        val scaled = android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_SP, line, context.resources.displayMetrics,
+        ).toInt()
+        return (scaled - OverlayStyle.dp(context, line)).coerceAtLeast(0)
     }
 
     private fun moveHighlight(index: Int, animate: Boolean) {

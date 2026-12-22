@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -18,11 +19,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezScreenColumn
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.merkezColors
+import com.ahmety.uygulama.core.designsystem.rememberHostSnackbar
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.model.VocabSource
 import com.ahmety.uygulama.core.model.VocabWord
@@ -50,7 +53,7 @@ fun VocabRoute(
     ) { uri -> uri?.let(wordListViewModel::load) }
     val fontScale by viewModel.fontScale.collectAsStateWithLifecycle()
     val dailyNew by viewModel.dailyNew.collectAsStateWithLifecycle()
-    val enrichingWord by viewModel.enriching.collectAsStateWithLifecycle()
+    val enrichingWords by viewModel.enriching.collectAsStateWithLifecycle()
     val imagingWord by viewModel.imaging.collectAsStateWithLifecycle()
     val imageTurn by viewModel.imageTurn.collectAsStateWithLifecycle()
     val aiMessage by viewModel.aiMessage.collectAsStateWithLifecycle()
@@ -59,6 +62,8 @@ fun VocabRoute(
     // dönüldüğünde düğmenin hemen görünmesi gerekiyor.
     val aiReady = viewModel.aiConfigured
     val snackbar = rememberMerkezSnackbar()
+    val cardHost = remember { SnackbarHostState() }
+    val cardSnackbar = rememberHostSnackbar(cardHost)
     val openKeys by rememberUpdatedState(onOpenAiKeys)
 
     var showSettings by remember { mutableStateOf(false) }
@@ -66,6 +71,9 @@ fun VocabRoute(
     // Kart destesi mi, tam liste mi. Liste "hepsini bir arada gör" için;
     // kart çalışmak için.
     var listView by rememberSaveable { mutableStateOf(false) }
+    // Arama burada duruyor: toplu silme de yalnız ekranda görünenleri silmeli.
+    var query by rememberSaveable { mutableStateOf("") }
+    val listed = remember(state.list, query) { matching(state.list, query) }
     var menuWord by remember { mutableStateOf<VocabWord?>(null) }
     // Listeden açılan kart. Destedekinden farkı: karar verilmiyor, sadece
     // bakılıyor.
@@ -74,6 +82,10 @@ fun VocabRoute(
     var deleteWord by remember { mutableStateOf<VocabWord?>(null) }
     var confirmPurge by remember { mutableStateOf(false) }
     var showAdd by remember { mutableStateOf(false) }
+    val openAdd = {
+        wordListViewModel.clearMessage()
+        showAdd = true
+    }
 
     // Karar bildirimi geri alınabilir: yanlış yöne kaydırılan kart tek
     // dokunuşla geri geliyor. Toast geri alma düğmesi taşıyamıyordu.
@@ -81,6 +93,12 @@ fun VocabRoute(
         viewModel.notices.collect { notice ->
             snackbar.showUndo(notice.message, onUndo = viewModel::undoLastDecision)
         }
+    }
+    LaunchedEffect(viewModel) {
+        viewModel.messages.collect { snackbar.show(it) }
+    }
+    LifecycleStartEffect(viewModel) {
+        onStopOrDispose { viewModel.refreshWidget() }
     }
 
     // Yapay zekâ hataları eskiden kartın altında kırmızı bir satırdı ve
@@ -93,7 +111,9 @@ fun VocabRoute(
         val keyProblem = message == AI_KEY_MISSING ||
             message.contains("anahtarı girilmemiş") ||
             message.startsWith("Anahtar reddedildi")
-        snackbar.show(
+        // Kart penceresi ekranın üstünde; ileti altta kalınca hiç görünmüyordu.
+        val target = if (cardWord != null) cardSnackbar else snackbar
+        target.show(
             message = message,
             actionLabel = when {
                 message == AI_KEY_MISSING -> "Anahtar ekle"
@@ -123,10 +143,10 @@ fun VocabRoute(
             VocabActions(
                 filterActive = !state.filter.isDefault,
                 listView = listView,
-                canPurge = state.list.isNotEmpty(),
+                canPurge = listed.isNotEmpty(),
                 onFilter = { showFilter = true },
                 onToggleView = { listView = !listView },
-                onAdd = { showAdd = true },
+                onAdd = openAdd,
                 onSettings = { showSettings = true },
                 onPurge = { confirmPurge = true },
             )
@@ -136,7 +156,8 @@ fun VocabRoute(
             // Mavi/kırmızı seçimi süzgece girmeden (kullanıcı 2026-12-10):
             // kip çiplerinin solunda iki renkli nokta.
             androidx.compose.foundation.layout.Row(
-                modifier = Modifier.padding(start = MerkezSpacing.gutter),
+                // Dokunma alanı noktadan geniş; nokta başlığın hizasına yakın kalsın.
+                modifier = Modifier.padding(start = MerkezSpacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 PenDots(pen = state.filter.pen, onPen = viewModel::setPen)
@@ -161,6 +182,9 @@ fun VocabRoute(
                 !state.loaded -> LoadingState()
                 listView -> WordList(
                     state = state,
+                    rows = listed,
+                    query = query,
+                    onQueryChange = { query = it },
                     onSelect = { cardWord = it },
                     onMenu = { menuWord = it },
                     onResetFilter = viewModel::resetFilter,
@@ -171,12 +195,12 @@ fun VocabRoute(
                     thresholdDp = threshold,
                     fontScale = fontScale,
                     aiReady = aiReady,
-                    enrichingWord = enrichingWord,
+                    enrichingWords = enrichingWords,
                     imagingWord = imagingWord,
                     imageTurn = imageTurn,
                     viewModel = viewModel,
                     onMenu = { menuWord = it },
-                    onAdd = { showAdd = true },
+                    onAdd = openAdd,
                     onOpenAiKeys = onOpenAiKeys,
                     onRevealedChange = { cardOpen = it },
                 )
@@ -206,9 +230,11 @@ fun VocabRoute(
     if (confirmPurge) {
         PurgeDialog(
             state = state,
+            count = listed.size,
+            query = query.trim(),
             onConfirm = {
                 confirmPurge = false
-                viewModel.deleteListed()
+                viewModel.deleteListed(listed.map { it.word })
             },
             onDismiss = { confirmPurge = false },
         )
@@ -244,18 +270,12 @@ fun VocabRoute(
         val fresh = state.list.firstOrNull { it.word.word == word.word }?.word ?: word
         WordCardDialog(
             word = fresh,
+            snackbarHost = cardHost,
             fontScale = fontScale,
             image = wordImage(fresh.word, imageTurn, viewModel::imageOf),
             imaging = imagingWord == fresh.word,
-            onGenerateImage = if (viewModel.imageConfigured) {
-                {
-                    viewModel.forgetImage(fresh)
-                    viewModel.generateImage(fresh)
-                }
-            } else {
-                null
-            },
-            enriching = enrichingWord == fresh.word,
+            onGenerateImage = if (viewModel.imageConfigured) ({ viewModel.generateImage(fresh) }) else null,
+            enriching = fresh.word in enrichingWords,
             onEnrich = if (aiReady) ({ viewModel.enrich(fresh) }) else null,
             onAsk = if (aiReady) ({ viewModel.openQuestion(fresh) }) else null,
             onMoreExamples = if (aiReady) ({ viewModel.addMoreExamples(fresh) }) else null,
@@ -316,17 +336,17 @@ fun VocabRoute(
     }
 }
 
-/** '<kapsam> · Bugün N tekrar': başlığın altında nerede olduğun ve bugünkü iş. */
-private fun vocabSubtitle(state: VocabUiState): String {
-    val today = if (state.dueToday > 0) "Bugün ${state.dueToday} tekrar" else "Bugün tekrar yok"
-    return "${scopeLabel(state.filter)} · $today"
-}
+/** "4 tekrar · 10 yeni": yalnız bugünkü iş, yoksa satır da yok. Kapsam da yazılınca başlık kesiliyordu. */
+private fun vocabSubtitle(state: VocabUiState): String? = listOfNotNull(
+    "${state.dueReviews} tekrar".takeIf { state.dueReviews > 0 },
+    "${state.dueNew} yeni".takeIf { state.dueNew > 0 },
+).joinToString(" · ").ifEmpty { null }
 
 /** Süzgeç varsayılandaysa (her kaynak, iki tür) başlıktaki süzgeç simgesinde nokta yok. */
 internal val VocabFilter.isDefault: Boolean
     get() = source == null && sourceName.isBlank() && !orphan && pen == VocabPen.BOTH
 
-/** Seçili kaynağın adı; başlıkta, süzgeçte ve toplu silme penceresinde aynı. */
+/** Seçili kaynağın adı; toplu silme penceresinde yazıyor. */
 internal fun scopeLabel(filter: VocabFilter): String = when {
     filter.sourceName.isNotBlank() -> filter.sourceName
     filter.orphan -> "Kaynağı silinmiş"

@@ -22,10 +22,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -48,6 +50,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowInsetsControllerCompat
@@ -62,23 +65,27 @@ private val ReaderTheme.isDark: Boolean
  * Okuyucunun çubukları ve pencereleri uygulamanın temasıyla açılınca
  * gece sayfasının üstünde bembeyaz bir şerit beliriyordu. Burada her şey
  * sayfanın renginden türüyor: kapsayıcılar sayfanın bir iki ton koyusu
- * (açık temada) ya da açığı (koyu temada), vurgu rengi kontrastı
- * doğrulanmış çivit.
+ * (açık temada) ya da açığı (koyu temada). Vurgu rengi uygulamanınki: eskiden
+ * okuyucuda sabit bir çivit vardı ve her temada başka bir uygulamaya geçilmiş
+ * gibi duruyordu.
  *
  * @param base temanın aydınlığı tutuyorsa rollerin geri kalanı buradan
- *  alınır; tutmuyorsa (açık uygulama + Gece sayfası) uygulamanın uygun
- *  şeması kullanılır.
+ *  alınır; tutmuyorsa (açık uygulama + Gece sayfası) aynı görünümün öbür
+ *  aydınlığı kuruluyor.
  */
 fun readerColorScheme(theme: ReaderTheme, base: ColorScheme): ColorScheme {
     val dark = theme.isDark
     val baseIsDark = base.background.luminanceApprox() < 0.5f
-    val b = when {
-        dark == baseIsDark -> base
-        dark -> MerkezDarkColors
-        else -> MerkezLightColors
+    val b = if (dark == baseIsDark) {
+        base
+    } else {
+        val tone = if (dark) SurfaceTone.DARK else SurfaceTone.LIGHT
+        buildColorScheme(ThemeStore.config.value.copy(tone = tone), systemDark = dark)
     }
     val page = theme.background
     val text = theme.text
+    // Sayfa beyaz değil krem: orada da okunur kalsın.
+    val accent = if (dark) b.primary else readableAccent(b.primary, page)
     // Açık sayfada kapsayıcılar sayfanın koyusu, koyu sayfada açığı.
     val shade: (Float) -> Color = if (dark) {
         { f -> Color.White.copy(alpha = f).compositeOver(page) }
@@ -87,8 +94,7 @@ fun readerColorScheme(theme: ReaderTheme, base: ColorScheme): ColorScheme {
     }
     val levels = if (dark) listOf(0.02f, 0.04f, 0.07f, 0.10f, 0.13f) else listOf(0.0f, 0.03f, 0.05f, 0.07f, 0.09f)
     return b.copy(
-        primary = Color(if (dark) MerkezTokens.Dark.primary else MerkezTokens.Light.primary),
-        onPrimary = Color(if (dark) MerkezTokens.Dark.onPrimary else MerkezTokens.Light.onPrimary),
+        primary = accent,
         background = page,
         onBackground = text,
         surface = page,
@@ -204,7 +210,8 @@ fun ReaderTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        // Dolu zemin: saydamken sayfanın yazısı başlığın arkasından görünüyordu.
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -245,7 +252,7 @@ fun ReaderBottomBar(
     endActions: @Composable RowScope.() -> Unit = {},
 ) {
     Surface(
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -262,7 +269,7 @@ fun ReaderBottomBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(MerkezSizes.readerBar)
+                    .heightIn(min = MerkezSizes.readerBar)
                     .padding(horizontal = MerkezSpacing.xxs),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -272,7 +279,9 @@ fun ReaderBottomBar(
                         positionText,
                         style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        // Büyük yazıda sayfa numarası üç noktaya dönmesin.
+                        maxLines = 2,
+                        textAlign = TextAlign.Center,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .clip(MaterialTheme.shapes.small)
@@ -305,7 +314,9 @@ fun ReaderBarButton(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = modifier
-            .size(width = 64.dp, height = MerkezSizes.rowOneLine)
+            // En az bu kadar: büyük yazıda "İçindekiler" sabit kutuda kesiliyordu.
+            .widthIn(min = 64.dp)
+            .heightIn(min = MerkezSizes.rowOneLine)
             .clip(MaterialTheme.shapes.small)
             .let {
                 if (checked != null) {
@@ -316,7 +327,7 @@ fun ReaderBarButton(
                     it.clickable(role = Role.Button, onClick = onClick)
                 }
             }
-            .padding(top = MerkezSpacing.xxs),
+            .padding(start = 2.dp, end = 2.dp, top = MerkezSpacing.xxs),
     ) {
         Box(
             contentAlignment = Alignment.Center,

@@ -38,12 +38,12 @@ enum class AiProvider(
     OPENAI(
         id = "openai",
         label = "OpenAI",
-        defaultModel = "gpt-4o-mini",
+        defaultModel = "gpt-6-luna",
         baseUrl = "https://api.openai.com/v1",
+        // gpt-4o ailesi 14 Ocak 2027'de kapanıyor; seçilmiş olanı load() yenisine çeviriyor.
         models = listOf(
-            "gpt-4o-mini" to "GPT-4o Mini",
-            "gpt-4.1-mini" to "GPT-4.1 Mini",
-            "gpt-4o" to "GPT-4o"
+            "gpt-6-luna" to "GPT Luna",
+            "gpt-6.1-terra" to "GPT Terra"
         )
     ),
     GROQ(
@@ -98,9 +98,6 @@ data class AppSettings(
     val tone: ReplyTone = ReplyTone.WARM_PROFESSIONAL,
     val businessName: String = DEFAULT_BUSINESS_NAME,
     val businessContext: String = DEFAULT_BUSINESS_CONTEXT,
-    val websiteUrl: String = DEFAULT_WEBSITE_URL,
-    val websiteKnowledge: String = "",
-    val websiteUpdatedAt: Long = 0L,
     val instantClickTranslate: Boolean = true,
     val assistantActive: Boolean = false
 ) {
@@ -108,7 +105,6 @@ data class AppSettings(
         // Varsayılan işletme bilgisi yok: uygulamayı herkes kullanacak (kullanıcı 2026-12-16:
         // "Yeşil Temizlik bilgisi var, herkes kullanacak, kaldır"). Herkes kendi bilgisini yazıyor.
         const val DEFAULT_BUSINESS_NAME = ""
-        const val DEFAULT_WEBSITE_URL = ""
         const val DEFAULT_BUSINESS_CONTEXT = ""
 
         // Eski sürümlerin gömülü değerleri; kayıtta bunlar duruyorsa (elle yazılmamış) siliniyor.
@@ -121,20 +117,33 @@ data class AppSettings(
     }
 
     fun hasApiKey(): Boolean = apiKey.trim().length > 6
+}
 
-    fun needsWebsiteSync(nowMs: Long = System.currentTimeMillis()): Boolean {
-        if (websiteUrl.isBlank()) return false
-        if (websiteKnowledge.isBlank()) return true
-        val twentyFourHoursMs = 24L * 60L * 60L * 1000L
-        return (nowMs - websiteUpdatedAt) > twentyFourHoursMs
-    }
+/** Çevirmenin kullanacağı servis, model ve anahtar. */
+internal class ModelChoice(val provider: AiProvider, val model: String, val key: String)
 
-    fun activeBadgeLabel(): String {
-        return if (hasApiKey()) {
-            provider.label.substringBefore(' ')
-        } else {
-            "API Yok"
+/** Android'e bağlı olmayan seçim; bilgisayarda sınanıyor. */
+internal object ModelChooser {
+    /** Kapanan OpenAI modeli → yerine geçen; çekirdekteki listenin aynısı. */
+    private val RETIRED = mapOf(
+        "gpt-4o-mini" to "gpt-6-luna",
+        "gpt-4.1-mini" to "gpt-6-luna",
+        "gpt-4o" to "gpt-6.1-terra",
+    )
+
+    val SHARED = listOf(AiProvider.CLAUDE, AiProvider.GEMINI, AiProvider.OPENAI)
+
+    /**
+     * Seçili servisin anahtarı yoksa anahtarı girilmiş ilk servis. Yalnız Gemini anahtarı
+     * olan kullanıcıya "anahtar yok" deniyordu, çünkü varsayılan servis Claude.
+     */
+    fun choose(saved: AiProvider, savedModel: String?, ownKey: String, sharedKey: (AiProvider) -> String): ModelChoice {
+        val model = savedModel?.trim()?.takeIf { it.isNotEmpty() } ?: saved.defaultModel
+        val key = sharedKey(saved).ifBlank { ownKey }
+        if (key.isBlank()) {
+            SHARED.firstOrNull { sharedKey(it).isNotBlank() }?.let { return ModelChoice(it, it.defaultModel, sharedKey(it)) }
         }
+        return ModelChoice(saved, if (saved == AiProvider.OPENAI) RETIRED[model] ?: model else model, key)
     }
 }
 
@@ -161,28 +170,27 @@ class SettingsRepository(context: Context) {
     }
 
     fun load(): AppSettings {
-        val provider = AiProvider.fromId(prefs.getString("provider", AiProvider.CLAUDE.id))
         // Anahtar uygulamanın Anahtarlar sayfasından (kullanıcı 2026-12-18: "api key girme
         // kısmı olmasın, sadece model seçilsin"); eskiden girilmiş kendi anahtarı yedek.
-        val key = sharedKey(provider).ifBlank { ownKey() }
+        val choice = ModelChooser.choose(
+            saved = AiProvider.fromId(prefs.getString("provider", AiProvider.CLAUDE.id)),
+            savedModel = prefs.getString("model", null),
+            ownKey = ownKey(),
+            sharedKey = ::sharedKey,
+        )
         return AppSettings(
-            provider = provider,
-            apiKey = key,
-            model = prefs.getString("model", provider.defaultModel) ?: provider.defaultModel,
+            provider = choice.provider,
+            apiKey = choice.key,
+            model = choice.model,
             customBaseUrl = prefs.getString("customBaseUrl", "") ?: "",
             tone = ReplyTone.fromId(prefs.getString("tone", ReplyTone.WARM_PROFESSIONAL.id)),
             // İşletme adı ve web sitesi artık kullanılmıyor (kişisel kullanım); kayıtta kalsa da okunmuyor.
             businessName = "",
             businessContext = prefs.getString("businessContext", null)?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_BUSINESS_CONTEXT,
-            websiteUrl = "",
-            websiteKnowledge = "",
-            websiteUpdatedAt = prefs.getLong("websiteUpdatedAt", 0L),
             instantClickTranslate = prefs.getBoolean("instantClickTranslate", true),
             assistantActive = prefs.getBoolean("assistantActive", false),
         )
     }
-
-    private fun sharedClaude(): String = shared.getString("claude_key", null).orEmpty().trim()
 
     /** Anahtarlar sayfasındaki anahtar; o sayfada olmayan servisler için boş. */
     fun sharedKey(provider: AiProvider): String = when (provider) {
@@ -194,19 +202,18 @@ class SettingsRepository(context: Context) {
 
     /** Seçilebilecek modeller: yalnız anahtarı girilmiş servislerinkiler. */
     fun availableModels(): List<Pair<AiProvider, Pair<String, String>>> =
-        listOf(AiProvider.CLAUDE, AiProvider.GEMINI, AiProvider.OPENAI)
+        ModelChooser.SHARED
             .filter { sharedKey(it).isNotBlank() }
             .flatMap { p -> p.models.map { p to it } }
 
     fun isAssistantActive(): Boolean = prefs.getBoolean("assistantActive", false)
 
+    /** Çeviri yalnız buradan açılıp kapanıyor; ayar kaydı onu ezmesin diye [save] dokunmuyor. */
     fun saveAssistantActive(active: Boolean) {
         prefs.edit().putBoolean("assistantActive", active).apply()
     }
 
     fun save(settings: AppSettings) {
-        val oldSite = prefs.getString("websiteUrl", null) ?: AppSettings.DEFAULT_WEBSITE_URL
-        val siteChanged = oldSite.trim() != settings.websiteUrl.trim()
         prefs.edit()
             .putString("provider", settings.provider.id)
             // Ortak Claude anahtarı çevirmenin kendi kutusuna kopyalanmasın: orada değişince eskisi kalırdı.
@@ -216,12 +223,7 @@ class SettingsRepository(context: Context) {
             .putString("tone", settings.tone.id)
             .putString("businessName", settings.businessName.trim())
             .putString("businessContext", settings.businessContext.trim())
-            .putString("websiteUrl", settings.websiteUrl.trim())
-            // Site değişince eski sitenin bilgisi kullanılmasın; ilk çeviride yeniden okunur.
-            .putString("websiteKnowledge", if (siteChanged) "" else settings.websiteKnowledge.trim())
-            .putLong("websiteUpdatedAt", if (siteChanged) 0L else settings.websiteUpdatedAt)
             .putBoolean("instantClickTranslate", settings.instantClickTranslate)
-            .putBoolean("assistantActive", settings.assistantActive)
             .apply()
     }
 }

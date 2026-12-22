@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,17 +83,21 @@ fun ReaderScrollIndicator(
     val fraction by remember(listState) {
         derivedStateOf {
             val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            if (total <= 1) {
+            val firstIndex = listState.firstVisibleItemIndex
+            val first = info.visibleItemsInfo.firstOrNull { it.index == firstIndex }
+            // Alt boşluğa (çubuğun arkasına) giren satır daha okunmadı.
+            val bottom = info.viewportEndOffset - info.afterContentPadding
+            val last = info.visibleItemsInfo.lastOrNull { it.offset < bottom }
+            if (first == null || last == null) {
                 0f
             } else {
-                val first = info.visibleItemsInfo.firstOrNull()
-                val partial = if (first != null && first.size > 0) {
-                    ((-first.offset).toFloat() / first.size).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                ((listState.firstVisibleItemIndex + partial) / (total - 1)).coerceIn(0f, 1f)
+                scrollFraction(
+                    first = firstIndex,
+                    hiddenAbove = listState.firstVisibleItemScrollOffset.toFloat() / first.size.coerceAtLeast(1),
+                    last = last.index,
+                    hiddenBelow = (last.offset + last.size - bottom).toFloat() / last.size.coerceAtLeast(1),
+                    total = info.totalItemsCount,
+                )
             }
         }
     }
@@ -126,6 +131,8 @@ fun ReaderScrollIndicator(
                 .width(THUMB_TOUCH),
         ) {
             val trackPx = with(density) { (maxHeight - THUMB_HEIGHT).toPx() }.coerceAtLeast(1f)
+            // Algılayıcı bir kez kuruluyor; çubuklar açılınca kısalan yolu da bilsin.
+            val trackNow by rememberUpdatedState(trackPx)
             var dragFraction by remember { mutableFloatStateOf(0f) }
             val shown = if (dragging) dragFraction else fraction
             Box(
@@ -142,12 +149,15 @@ fun ReaderScrollIndicator(
                             onDragCancel = { dragging = false },
                         ) { change, dy ->
                             change.consume()
-                            dragFraction = (dragFraction + dy / trackPx).coerceIn(0f, 1f)
-                            val total = listState.layoutInfo.totalItemsCount
-                            if (total > 0) {
-                                scope.launch {
-                                    listState.scrollToItem((dragFraction * (total - 1)).roundToInt())
-                                }
+                            dragFraction = (dragFraction + dy / trackNow).coerceIn(0f, 1f)
+                            val info = listState.layoutInfo
+                            if (info.totalItemsCount > 0) {
+                                val target = scrollTarget(
+                                    dragFraction,
+                                    visible = info.visibleItemsInfo.size,
+                                    total = info.totalItemsCount,
+                                )
+                                scope.launch { listState.scrollToItem(target) }
                             }
                         }
                     },
@@ -164,6 +174,24 @@ fun ReaderScrollIndicator(
             }
         }
     }
+}
+
+/**
+ * Tutamağın yeri (0..1): yukarıda kalanın, görünmeyen her şeye oranı.
+ *
+ * Yalnız ilk görünen satıra bakılıyordu; son satır ekrandayken bile ilk satır
+ * sona varmadığı için tutamak kitabın sonunda yolun ortasında kalıyordu.
+ */
+fun scrollFraction(first: Int, hiddenAbove: Float, last: Int, hiddenBelow: Float, total: Int): Float {
+    val before = first + hiddenAbove.coerceIn(0f, 1f)
+    val after = (total - 1 - last).coerceAtLeast(0) + hiddenBelow.coerceIn(0f, 1f)
+    return if (before + after <= 0f) 0f else before / (before + after)
+}
+
+/** Tutamak [fraction]'a çekilince en üste gelecek satır; [scrollFraction]'ın tersi. */
+fun scrollTarget(fraction: Float, visible: Int, total: Int): Int {
+    if (fraction >= 1f) return (total - 1).coerceAtLeast(0)
+    return (fraction * (total - visible + 1).coerceAtLeast(1)).roundToInt().coerceIn(0, (total - 1).coerceAtLeast(0))
 }
 
 private const val HIDE_AFTER_MS = 2_000L

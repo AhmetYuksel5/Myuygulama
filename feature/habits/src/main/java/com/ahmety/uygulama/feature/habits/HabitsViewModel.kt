@@ -16,12 +16,17 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.datetime.Clock
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.todayIn
 import javax.inject.Inject
 
-/** Seri hesabı için geriye kaç güne bakıldığı. */
-private const val STREAK_LOOKBACK_DAYS = 400
+/**
+ * Seri hesabı için geriye kaç güne bakıldığı; [HabitStreaks]'in kendi sınırıyla aynı. 400'ken
+ * bir yılı aşan seri hiç büyümüyor, detaydaki en uzun seriden kısa kalıyordu.
+ */
+private const val STREAK_LOOKBACK_DAYS = 3650
 
 /** Satırdaki 7 günlük şeridin bir hücresi. */
 data class DayCell(
@@ -43,6 +48,8 @@ data class HabitUiItem(
     val canCheckToday: Boolean,
     /** Son 7 gün, eskiden bugüne. */
     val week: List<DayCell> = emptyList(),
+    /** Bu hafta (pazartesiden beri) tamamlanan gün sayısı. */
+    val doneThisWeek: Int = 0,
 ) {
     val isDoneToday: Boolean get() = todayCount >= habit.targetPerDay
 }
@@ -64,15 +71,14 @@ class HabitsViewModel @Inject constructor(
     private val todayFlow = MutableStateFlow(currentEpochDay())
 
     /**
-     * Pencere kurulurken bir kez hesaplanır ve gün dönse bile yeterince geniş kalır;
-     * böylece gün değişiminde akışı yeniden kurmak gerekmiyor.
+     * Bir kez hesaplanıyor, gün değişince akışı yeniden kurmak gerekmiyor. Üst sınır yok:
+     * uygulama günlerce bellekte kalınca sabit bitiş geride kalıyor, yeni işaretler görünmüyordu.
      */
     private val windowStart = currentEpochDay() - STREAK_LOOKBACK_DAYS
-    private val windowEnd = currentEpochDay() + 1
 
     val uiState: StateFlow<HabitsUiState> = combine(
         repository.observeHabits(),
-        repository.observeChecksBetween(windowStart, windowEnd),
+        repository.observeChecksBetween(windowStart, Int.MAX_VALUE),
         todayFlow,
     ) { habits, checks, today ->
         buildState(today, habits, checks)
@@ -222,6 +228,7 @@ private fun buildState(
             currentStreak = HabitStreaks.currentStreak(habit.schedule, completed, today),
             isDueToday = HabitStreaks.needsToday(habit.schedule, completed, today),
             canCheckToday = HabitStreaks.isDue(habit.schedule, today),
+            doneThisWeek = HabitStreaks.doneInWeekOf(completed, today),
             week = (6 downTo 0).map { offset ->
                 val date = today - offset
                 DayCell(
@@ -239,3 +246,10 @@ private fun buildState(
 
 internal fun currentEpochDay(): Int =
     Clock.System.todayIn(TimeZone.currentSystemDefault()).toEpochDays()
+
+/** Yerel gece yarısına kalan süre; saat tam dönerken eski güne düşmemek için yarım saniye payla. */
+internal fun millisToNextDay(): Long {
+    val zone = TimeZone.currentSystemDefault()
+    val midnight = LocalDate.fromEpochDays(currentEpochDay() + 1).atStartOfDayIn(zone)
+    return ((midnight - Clock.System.now()).inWholeMilliseconds + 500).coerceAtLeast(1_000)
+}

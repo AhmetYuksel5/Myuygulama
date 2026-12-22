@@ -15,7 +15,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.PopupMenu
-import android.widget.TextView
 import kotlin.math.max
 
 /**
@@ -147,7 +146,7 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 val pad = OverlayStyle.dp(context, 4)
-                setPadding(pad, OverlayStyle.dp(context, 2), pad, OverlayStyle.dp(context, 2))
+                setPadding(pad, 0, pad, 0)
             }
             b.removeAllViews()
             items.forEachIndexed { i, item ->
@@ -158,16 +157,16 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
                     )
                 }
                 b.addView(
-                    TextView(context).apply {
-                        text = item.title
-                        setTextColor(if (item.isEnabled) p.onSurface else p.muted)
+                    OverlayStyle.text(
+                        context, p, OverlayStyle.TextRole.LABEL, item.title ?: "",
+                        color = if (item.isEnabled) p.onSurface else p.muted, maxLines = 1,
+                    ).apply {
                         isEnabled = item.isEnabled
-                        textSize = 13f
-                        maxLines = 1
-                        background = OverlayStyle.ripple(p, OverlayStyle.dp(context, 8).toFloat())
-                        val h = OverlayStyle.dp(context, 10)
-                        val v = OverlayStyle.dp(context, 8)
-                        setPadding(h, v, h, v)
+                        gravity = Gravity.CENTER
+                        minHeight = OverlayStyle.dp(context, OverlayStyle.Size.CHIP_TOUCH)
+                        background = OverlayStyle.ripple(p, OverlayStyle.dp(context, OverlayStyle.Radius.PANEL).toFloat())
+                        val h = OverlayStyle.dp(context, OverlayStyle.Space.SM)
+                        setPadding(h, 0, h, 0)
                         setOnClickListener { click(item) }
                     },
                 )
@@ -185,7 +184,7 @@ class TextActionHost(context: Context, private val palette: OverlayStyle.Palette
                     isHorizontalScrollBarEnabled = false
                     overScrollMode = View.OVER_SCROLL_NEVER
                     background = GradientDrawable().apply {
-                        cornerRadius = OverlayStyle.dp(context, 12).toFloat()
+                        cornerRadius = OverlayStyle.dp(context, p.bubbleRadius).toFloat()
                         setColor(p.surface)
                         setStroke(max(1, OverlayStyle.dp(context, 1)), p.stroke)
                     }

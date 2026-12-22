@@ -7,28 +7,37 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -38,6 +47,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
@@ -45,8 +55,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 
 private const val FOLDER_COLUMNS = 4
+
+/** Yazı boyundan satır yüksekliğine kaba oran; yalnız sığar mı hesabında. */
+private const val LINE = 1.4f
 
 /**
  * Açık klasör kartı. Dışarı sürüklenen öğe için [onTakeOut] pencere
@@ -62,25 +77,43 @@ fun FolderCard(
     onTakeOut: (id: String, xPx: Float, yPx: Float) -> Unit,
 ) {
     val context = LocalContext.current
-    BackHandler { onClose() }
+    val snackbar = rememberMerkezSnackbar()
     var cardBounds by remember { mutableStateOf(Rect.Zero) }
     val itemBounds = remember { mutableStateMapOf<String, Rect>() }
-    var editingName by remember { mutableStateOf(false) }
+    var editingName by remember(folder.pkg) { mutableStateOf(false) }
     var name by remember(folder.pkg) { mutableStateOf(folder.name) }
     val saveName = {
         editingName = false
         LauncherStore.rename(folder.pkg, name)
     }
+    // Yazılan ad yalnız klavyenin Bitti tuşuyla kaydoluyordu; dışarı dokununca ve geri
+    // tuşunda kayboluyordu.
+    val closeCard by rememberUpdatedState {
+        if (editingName) saveName()
+        onClose()
+    }
+    BackHandler { closeCard() }
+    // Ana tuşu kartı buradan geçmeden kapatıyor.
+    DisposableEffect(folder.pkg) {
+        onDispose { if (editingName) LauncherStore.rename(folder.pkg, name) }
+    }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             // Perde burada değil, ekranda ayrı çiziliyor: kartla birlikte büyüyünce ikisi
             // aynı anda açılıyormuş gibi duruyordu; perde yalnız yavaşça beliriyor.
             // Dışarı dokunuş kartı kapatıyor; kartın kendisi dokunuşu yutuyor.
-            .pointerInput(Unit) { detectTapGestures { onClose() } },
+            .pointerInput(Unit) { detectTapGestures { closeCard() } },
         contentAlignment = Alignment.Center,
     ) {
+        // Kaydırma yalnız sığmayınca: kaydıran kutu kenarından kırpıyor, dışarı sürüklenen
+        // simge kartın kenarında kayboluyordu.
+        val tooTall = with(LocalDensity.current) {
+            val rowDp = iconDp + 16 + 12.sp.toDp().value * LINE
+            val rows = (folder.children.size + FOLDER_COLUMNS - 1) / FOLDER_COLUMNS
+            rows * rowDp + 18.sp.toDp().value * LINE + 12 + 2 * (24 + 16) > maxHeight.value
+        }
         Column(
             Modifier
                 .padding(24.dp)
@@ -93,6 +126,8 @@ fun FolderCard(
         ) {
             val titleStyle = TextStyle(color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center)
             if (editingName) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
                 BasicTextField(
                     value = name,
                     onValueChange = { name = it },
@@ -101,7 +136,15 @@ fun FolderCard(
                     cursorBrush = SolidColor(Color.White),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { saveName() }),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp).focusRequester(focus),
+                    decorationBox = { field ->
+                        Box(contentAlignment = Alignment.Center) {
+                            if (name.isEmpty()) {
+                                Text(HomeFolders.DEFAULT_NAME, style = titleStyle.copy(color = Color.White.copy(alpha = 0.5f)))
+                            }
+                            field()
+                        }
+                    },
                 )
             } else {
                 Text(
@@ -113,34 +156,47 @@ fun FolderCard(
                         .clickable { editingName = true },
                 )
             }
-            folder.children.chunked(FOLDER_COLUMNS).forEach { row ->
-                Row(Modifier.fillMaxWidth()) {
-                    row.forEach { child ->
-                        key(child.pkg) {
-                            FolderEntry(
-                                item = child,
-                                label = labelOf(child),
-                                iconDp = iconDp,
-                                modifier = Modifier.weight(1f),
-                                onBounds = { itemBounds[child.pkg] = it },
-                                onTap = { gesture ->
-                                    LauncherPlatform.run(context, child.actionFor(gesture), child.contact)
-                                },
-                                onDrop = { at ->
-                                    if (!cardBounds.contains(at)) {
-                                        onClose()
-                                        onTakeOut(child.pkg, at.x, at.y)
-                                    } else {
-                                        val other = itemBounds.entries.firstOrNull { it.key != child.pkg && it.value.contains(at) }?.key
-                                        if (other != null) LauncherStore.swapInFolder(folder.pkg, child.pkg, other)
-                                    }
-                                },
-                                // Klasör boşalsa da duruyor (elle kaldırılana dek); kart açık kalıyor.
-                                onRemove = { LauncherStore.remove(child.pkg) },
-                            )
+            Column(if (tooTall) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier) {
+                folder.children.chunked(FOLDER_COLUMNS).forEach { row ->
+                    Row(Modifier.fillMaxWidth()) {
+                        row.forEach { child ->
+                            key(child.pkg) {
+                                // Çıkan öğenin eski yeri kalırsa yerine gelen simgeyle yer değiştirme tutmuyordu.
+                                DisposableEffect(child.pkg) { onDispose { itemBounds.remove(child.pkg) } }
+                                val label = labelOf(child)
+                                FolderEntry(
+                                    item = child,
+                                    label = label,
+                                    iconDp = iconDp,
+                                    modifier = Modifier.weight(1f),
+                                    onBounds = { itemBounds[child.pkg] = it },
+                                    onTap = { gesture ->
+                                        LauncherPlatform.run(context, child.actionFor(gesture), child.contact)
+                                    },
+                                    onDrop = { at ->
+                                        if (!cardBounds.contains(at)) {
+                                            closeCard()
+                                            onTakeOut(child.pkg, at.x, at.y)
+                                        } else {
+                                            val other = itemBounds.entries.firstOrNull { it.key != child.pkg && it.value.contains(at) }?.key
+                                            if (other != null) LauncherStore.swapInFolder(folder.pkg, child.pkg, other)
+                                        }
+                                    },
+                                    onTakeOut = {
+                                        closeCard()
+                                        LauncherStore.edit { HomeFolders.takeOut(it, child.pkg, null) }
+                                    },
+                                    // Klasör boşalsa da duruyor (elle kaldırılana dek); kart açık kalıyor.
+                                    onRemove = {
+                                        LauncherStore.remove(child.pkg)?.let { removed ->
+                                            snackbar.showUndo("$label kaldırıldı", onUndo = { LauncherStore.restore(removed) })
+                                        }
+                                    },
+                                )
+                            }
                         }
+                        repeat(FOLDER_COLUMNS - row.size) { Box(Modifier.weight(1f)) }
                     }
-                    repeat(FOLDER_COLUMNS - row.size) { Box(Modifier.weight(1f)) }
                 }
             }
         }
@@ -156,6 +212,7 @@ private fun FolderEntry(
     onBounds: (Rect) -> Unit,
     onTap: (IconGesture) -> Unit,
     onDrop: (Offset) -> Unit,
+    onTakeOut: () -> Unit,
     onRemove: () -> Unit,
 ) {
     var origin by remember { mutableStateOf(Rect.Zero) }
@@ -202,8 +259,7 @@ private fun FolderEntry(
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            val contact = item.contact
-            if (contact != null) ContactAvatar(contact, iconDp) else AppIcon(item.pkg, iconDp)
+            ItemPicture(item, iconDp)
             // Üç nokta yok, sığdığı kadar; taşarsa baştan başlıyor (kullanıcı 2026-12-14).
             var tasti by remember(label) { mutableStateOf(false) }
             Text(
@@ -219,10 +275,22 @@ private fun FolderEntry(
             )
         }
         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Kaldır") }, onClick = {
-                menu = false
-                onRemove()
-            })
+            DropdownMenuItem(
+                text = { Text("Klasörden çıkar") },
+                leadingIcon = { Icon(MerkezIcons.OpenExternal, null) },
+                onClick = {
+                    menu = false
+                    onTakeOut()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Kaldır") },
+                leadingIcon = { Icon(MerkezIcons.Trash, null) },
+                onClick = {
+                    menu = false
+                    onRemove()
+                },
+            )
         }
     }
 }

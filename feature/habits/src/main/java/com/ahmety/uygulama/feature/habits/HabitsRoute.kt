@@ -13,11 +13,10 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,21 +25,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
 import com.ahmety.uygulama.core.designsystem.MerkezCard
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
 import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
 import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.core.designsystem.MerkezProgressBar
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SheetAction
 import com.ahmety.uygulama.core.designsystem.SheetSection
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.model.Habit
+import kotlinx.coroutines.delay
 
 /**
  * Alışkanlık: alt çubukta kendi sekmesi.
@@ -72,14 +73,16 @@ fun HabitsRoute(
     var menuUuid by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Habit?>(null) }
 
-    // Gün dönmüş olabilir: uygulamaya her dönüşte bugünü tazeliyoruz.
+    // Gün dönmüş olabilir: her dönüşte ve ekran açıkken gece yarısında bugünü
+    // tazeliyoruz. Yoksa gece yarısından sonraki işaret düne yazılıyordu.
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshToday()
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                viewModel.refreshToday()
+                delay(millisToNextDay())
+            }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     fun findItem(uuid: String?): HabitUiItem? =
@@ -115,18 +118,40 @@ fun HabitsRoute(
         )
     }
 
+    // Bugünün rozeti: günde birkaç kezde, biten güne bir dokunuş daha bütün sayacı
+    // sıfırlıyor; o dokunuş çoğu zaman kaza, geri alınabilsin.
+    val advance: (HabitUiItem) -> Unit = { item ->
+        viewModel.advance(item)
+        if (item.isDoneToday && item.habit.targetPerDay > 1) {
+            val today = state.today
+            snackbar.showUndo(
+                message = "Bugünün sayacı sıfırlandı",
+                onUndo = { viewModel.restoreDayCount(item.habit.uuid, today, item.todayCount) },
+            )
+        }
+    }
+
     val detailItem = findItem(detailUuid)
     when {
         detailItem != null -> {
             BackHandler { detailUuid = null }
             val history by remember(detailItem.habit.uuid) {
                 viewModel.historyOf(detailItem.habit.uuid)
-            }.collectAsStateWithLifecycle(initialValue = emptyList())
+            }.collectAsStateWithLifecycle(initialValue = null)
             HabitDetailScreen(
                 item = detailItem,
                 checks = history,
                 today = state.today,
-                onToggleDay = { date, done -> viewModel.setDay(detailItem, date, done) },
+                onToggleDay = { date, done, count ->
+                    viewModel.setDay(detailItem, date, done)
+                    if (!done && detailItem.habit.targetPerDay > 1) {
+                        snackbar.showUndo(
+                            message = "${dayFullName(date)} işareti kaldırıldı",
+                            onUndo = { viewModel.restoreDayCount(detailItem.habit.uuid, date, count) },
+                        )
+                    }
+                },
+                onSetCount = { date, count -> viewModel.restoreDayCount(detailItem.habit.uuid, date, count) },
                 onAdvanceDay = { date -> viewModel.advanceDay(detailItem, date) },
                 onDismiss = { detailUuid = null },
                 onMore = { menuUuid = detailItem.habit.uuid },
@@ -154,7 +179,7 @@ fun HabitsRoute(
             onAdd = { showAdd = true },
             onOpenArchive = { showArchive = true },
             onOpen = { detailUuid = it.habit.uuid },
-            onAdvance = viewModel::advance,
+            onAdvance = advance,
             onToggleDay = toggleDay,
             onMore = { menuUuid = it.habit.uuid },
             modifier = modifier,
@@ -199,6 +224,7 @@ fun HabitsRoute(
 
     if (showAdd) {
         AddHabitDialog(
+            suggestedColor = remember { leastUsedAccent(state.items.map { it.habit }) },
             onDismiss = { showAdd = false },
             onConfirm = { name, schedule, target, color ->
                 viewModel.createHabit(name, schedule, target, color)
@@ -325,10 +351,7 @@ private fun TodaySummary(done: Int, due: Int) {
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
             if (due > 0) {
-                LinearProgressIndicator(
-                    progress = { done.toFloat() / due },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                MerkezProgressBar(progress = done.toFloat() / due, modifier = Modifier.fillMaxWidth())
             }
         }
     }

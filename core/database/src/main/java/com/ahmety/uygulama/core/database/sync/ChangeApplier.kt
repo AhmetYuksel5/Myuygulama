@@ -15,6 +15,9 @@ import com.ahmety.uygulama.core.database.entity.TagEntity
 import com.ahmety.uygulama.core.database.entity.TaskEntity
 import com.ahmety.uygulama.core.database.entity.TaskListEntity
 import com.ahmety.uygulama.core.database.entity.VocabProgressEntity
+import com.ahmety.uygulama.core.model.EntryType
+import com.ahmety.uygulama.core.model.HighlightRef
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,19 +46,28 @@ class ChangeApplier @Inject constructor(
     private val json: Json,
 ) {
 
-    suspend fun apply(entityType: String, payload: String): Boolean = runCatching {
+    /** [sourceUuid]: işaretin kitabının kalıcı kimliği ([SyncRecord.sourceUuid]). */
+    suspend fun apply(
+        entityType: String,
+        payload: String,
+        sourceUuid: String? = null,
+    ): Boolean = try {
         when (entityType) {
             ChangeEntityType.HABIT -> applyHabit(payload)
             ChangeEntityType.HABIT_CHECK -> applyHabitCheck(payload)
             TASK_LIST -> applyTaskList(payload)
             TASK -> applyTask(payload)
-            ChangeEntityType.ENTRY -> applyEntry(payload)
+            ChangeEntityType.ENTRY -> applyEntry(payload, sourceUuid)
             ChangeEntityType.TAG -> applyTag(payload)
             ChangeEntityType.VOCAB -> applyVocab(payload)
             ChangeEntityType.READING -> applyReading(payload)
             else -> false
         }
-    }.getOrDefault(false)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
 
     private suspend fun applyHabit(payload: String): Boolean {
         val incoming = json.decodeFromString(HabitEntity.serializer(), payload)
@@ -90,11 +102,57 @@ class ChangeApplier @Inject constructor(
         return true
     }
 
-    private suspend fun applyEntry(payload: String): Boolean {
-        val incoming = json.decodeFromString(EntryEntity.serializer(), payload)
-        val local = entryDao.getByUuid(incoming.uuid)
-        if (local != null && !incoming.wins(local.updatedAt, payload, local.serialized())) return false
-        entryDao.upsert(incoming.copy(id = local?.id ?: 0L))
+    private suspend fun applyEntry(payload: String, sourceUuid: String?): Boolean {
+        val received = json.decodeFromString(EntryEntity.serializer(), payload)
+        val local = entryDao.getByUuid(received.uuid)
+        val linkedId = linkedSourceId(received, local, sourceUuid)
+        val incoming = received.copy(
+            id = local?.id ?: 0L,
+            source = received.source?.let { source ->
+                if (linkedId == null) source else HighlightRef.withSourceId(source, linkedId)
+            },
+        )
+        if (local != null &&
+            !incoming.wins(local.updatedAt, incoming.serialized(), local.serialized())
+        ) {
+            return repairLink(local, sourceUuid, linkedId)
+        }
+        entryDao.upsert(incoming)
+        return true
+    }
+
+    /**
+     * İşaretin bağlı olduğu kitabın **bu telefondaki** numarası; null ise
+     * gelen numara olduğu gibi kalıyor.
+     *
+     * İşaretin içindeki numara gönderen telefonun; olduğu gibi yazılınca
+     * işaret başka bir kitapta görünüyor, o kitap silinince o da siliniyordu.
+     * Kimlik gelmediyse burada bilinen numara korunuyor: bir işaretin kitabı
+     * sonradan değişmiyor.
+     */
+    private suspend fun linkedSourceId(
+        received: EntryEntity,
+        local: EntryEntity?,
+        sourceUuid: String?,
+    ): Long? {
+        if (received.type != EntryType.HIGHLIGHT) return null
+        val foreign = HighlightRef.sourceId(received.source) ?: return null
+        if (foreign <= 0L) return null
+        if (sourceUuid != null) {
+            entryDao.getByUuid(sourceUuid)?.let { return it.id }
+        }
+        val known = local?.let { HighlightRef.sourceId(it.source) }
+        // 0 hiçbir kitabın numarası değil; yanlış kitapta görünmektense kitapsız.
+        return known ?: if (sourceUuid != null) 0L else null
+    }
+
+    /** Eskiden yanlış numarayla gelmiş işareti kitabına bağlar; kaydın geri kalanı yerelde yeni. */
+    private suspend fun repairLink(local: EntryEntity, sourceUuid: String?, linkedId: Long?): Boolean {
+        if (sourceUuid == null || linkedId == null) return false
+        val source = local.source ?: return false
+        val fixed = HighlightRef.withSourceId(source, linkedId)
+        if (fixed == source) return false
+        entryDao.upsert(local.copy(source = fixed))
         return true
     }
 
@@ -107,15 +165,6 @@ class ChangeApplier @Inject constructor(
         return true
     }
 
-    /**
-     * Kelime ilerlemesi tekrar programını da taşıyor; "son yazan kazanır"
-     * tek başına yetmiyor.
-     *
-     * Kazananı yine [VocabProgressEntity.updatedAt] belirliyor, ama sayaçlar
-     * geri gitmemeli ve sıradaki tekrar tarihi ileri alınmalı: aynı kelime
-     * iki telefonda arka arkaya sorulursa çalışma boşa gider. En kötü ihtimalle
-     * bir kademe ilerleme kaybediyoruz, o zararsız.
-     */
     /**
      * Kaldığın yer: geç olan kazanıyor.
      *
@@ -135,37 +184,9 @@ class ChangeApplier @Inject constructor(
         val local = vocabDao.getIncludingDeleted(incoming.word)
         // word birincil anahtar; id sorunu yok, sadece zaman karşılaştırması.
         if (local != null && incoming.updatedAt < local.updatedAt) return false
-        val merged = if (local == null) {
-            incoming
-        } else {
-            incoming.copy(
-                reviewCount = maxOf(incoming.reviewCount, local.reviewCount),
-                lapseCount = maxOf(incoming.lapseCount, local.lapseCount),
-                revealCount = maxOf(incoming.revealCount, local.revealCount),
-                dueAt = maxOfNullable(incoming.dueAt, local.dueAt),
-                lastReviewedAt = maxOfNullable(incoming.lastReviewedAt, local.lastReviewedAt),
-                introducedAt = minOfNullable(incoming.introducedAt, local.introducedAt),
-                // FSRS sayıları yeni olanın; gelen kayıt eski sürümden
-                // geliyorsa (sayısız) buradakiler kaybolmasın.
-                stability = incoming.stability ?: local.stability,
-                difficulty = incoming.difficulty ?: local.difficulty,
-            )
-        }
+        val merged = mergeVocab(local, incoming)
         vocabDao.upsert(merged)
         return true
-    }
-
-    /** İkisi de doluysa büyüğü; biri boşsa dolu olan. */
-    private fun maxOfNullable(a: Long?, b: Long?): Long? = when {
-        a == null -> b
-        b == null -> a
-        else -> maxOf(a, b)
-    }
-
-    private fun minOfNullable(a: Long?, b: Long?): Long? = when {
-        a == null -> b
-        b == null -> a
-        else -> minOf(a, b)
     }
 
     private fun EntryEntity.serialized(): String = json.encodeToString(EntryEntity.serializer(), this)
@@ -179,6 +200,32 @@ class ChangeApplier @Inject constructor(
         const val TASK = "task"
         const val TASK_LIST = "task_list"
     }
+}
+
+/**
+ * Kelime ilerlemesi tekrar programını da taşıyor; "son yazan kazanır" tek
+ * başına yetmiyor: iki telefonda birden çalışılan kelimenin sayaçları geri
+ * gitmemeli.
+ *
+ * Sıradaki tekrar tarihi ise yeni kararın kendisi. Eskiden büyük olan
+ * alınıyordu ve "bilemedim" öteki telefonda hiç görünmüyor, kelime aylar
+ * sonraki eski tarihinde kalıyordu. Burada silinmiş kelime sıfırdan başlıyor.
+ */
+internal fun mergeVocab(
+    local: VocabProgressEntity?,
+    incoming: VocabProgressEntity,
+): VocabProgressEntity {
+    if (local == null || local.deletedAt != null) return incoming
+    return incoming.copy(
+        reviewCount = maxOf(incoming.reviewCount, local.reviewCount),
+        lapseCount = maxOf(incoming.lapseCount, local.lapseCount),
+        revealCount = maxOf(incoming.revealCount, local.revealCount),
+        introducedAt = listOfNotNull(incoming.introducedAt, local.introducedAt).minOrNull(),
+        // FSRS sayıları yeni olanın; gelen kayıt eski sürümden
+        // geliyorsa (sayısız) buradakiler kaybolmasın.
+        stability = incoming.stability ?: local.stability,
+        difficulty = incoming.difficulty ?: local.difficulty,
+    )
 }
 
 /**

@@ -344,7 +344,7 @@ private fun isInitial(text: String, beforeLetter: Int, nextStart: Int, letter: S
     // Tek "I" İngilizcede zamir ya da rakam ("So did I.", "World War I."); baş
     // harf olarak nadir, cümle sonu olarak sık.
     if (letter == "I") return false
-    if (foldText(wordAt(text, nextStart)) in SENTENCE_STARTERS) return false
+    if (isSentenceStarter(foldText(wordAt(text, nextStart)))) return false
     val raw = previousWord(text, beforeLetter) ?: return true
     val previous = foldText(raw)
     if (previous in LABEL_NOUNS || previous in ARTICLES) return false
@@ -381,6 +381,13 @@ private val SENTENCE_STARTERS = setOf(
     "çünkü", "ardından", "daha", "şimdi", "bitti", "hemen", "yine", "ertesi", "her", "hiç", "evet",
     "hayır", "peki", "oysa", "bunu", "bunun", "onu", "onun", "ne", "neden", "nasıl", "herkes", "kimse",
 )
+
+/**
+ * Katlanmış [word] sık bir cümle başı mı. Katlama baştaki "I"yı olduğu gibi
+ * bıraktığı için "It", "In", "If" listedeki yazımıyla eşleşmiyor, cümle
+ * öncekine yapışıyordu.
+ */
+private fun isSentenceStarter(word: String): Boolean = word.replace('I', 'i') in SENTENCE_STARTERS
 
 /**
  * Ardından numara ya da tek harf gelen etiket adları ("Plan B", "Bölüm 2",
@@ -438,7 +445,7 @@ private fun isOrdinalBefore(text: String, i: Int, letters: String): Boolean {
         start = i - letters.length - 1
         val before = text.getOrNull(start)
         if (before != null && before.isLetterOrDigit()) return false
-        if (next in SENTENCE_STARTERS) return false
+        if (isSentenceStarter(next)) return false
         val previous = previousWordStart(text, start)
         if (previous != null) {
             val word = text.substring(previous, wordAt(text, previous).length + previous)
@@ -820,6 +827,9 @@ fun <T> Map<String, T>.markFor(word: String): T? {
     return this[key] ?: entries.firstOrNull { sameFolded(it.key, key) }?.value
 }
 
+// Liste her kurulduğunda her kelime için yeniden derlenmesin.
+private val PARAGRAPH_GAP = Regex("\\n[ \\t\\u00A0]*\\n\\s*")
+
 /**
  * Kaydedilmiş bir işaretin arama anahtarı.
  *
@@ -828,7 +838,7 @@ fun <T> Map<String, T>.markFor(word: String): T? {
  */
 fun highlightKey(title: String): String =
     title.trim()
-        .split(Regex("\\n[ \\t\\u00A0]*\\n\\s*"))
+        .split(PARAGRAPH_GAP)
         .joinToString(PARAGRAPH_BREAK) { foldText(it.trim()) }
 
 /** Bir paragrafta boyanacak bir işaret parçası. */

@@ -244,7 +244,8 @@ class TextActionViewModel @Inject constructor(
             withContext(NonCancellable) {
                 val existing = entryRepository.observeByType(EntryType.HIGHLIGHT).first()
                 // Türkçe ı/i ayrı ("dış" varken "diş" de eklenir); kart listesiyle aynı anahtar.
-                val already = existing.any { sameCardKey(it.title, text) }
+                // Yalnız sarı ya da yeşille çizilmiş metin kelime listesinde değil, eklenebilir.
+                val already = existing.any { HighlightRef.color(it.source) in HighlightRef.STUDIED_COLORS && sameCardKey(it.title, text) }
                 if (!already) {
                     entryRepository.createEntry(
                         type = EntryType.HIGHLIGHT,

@@ -9,8 +9,10 @@ import android.content.Intent
 import android.provider.Settings
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import com.ahmety.uygulama.core.designsystem.R
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import java.util.concurrent.Executors
 
 /**
@@ -29,6 +31,7 @@ object AdbPairing {
 
     /** Bildirimi koyar ve kablosuz hata ayıklama ekranını açar. */
     fun start(context: Context) {
+        if (!canNotify(context)) return
         notify(context, "Eşleştirme kodunu yaz", withInput = true, text = "Kablosuz hata ayıklama › Eşleştirme koduyla cihaz eşle")
         openWirelessDebugging(context)
     }
@@ -38,6 +41,7 @@ object AdbPairing {
      * gösterir. Bağlanamazsa yeniden eşleşme yolu açılıyor.
      */
     fun check(context: Context) {
+        if (!canNotify(context)) return
         val app = context.applicationContext
         notify(app, "Bağlanılıyor…", withInput = false)
         checker.execute {
@@ -48,6 +52,25 @@ object AdbPairing {
                 openWirelessDebugging(app)
             }
         }
+    }
+
+    /**
+     * Kod yalnız bildirimden yazılabiliyor, sonuç da orada görünüyor. Bildirimler kapalıyken
+     * basınca hiçbir şey olmuyor gibi duruyordu; izin ekranı açılıyor.
+     */
+    private fun canNotify(context: Context): Boolean {
+        val manager = NotificationManagerCompat.from(context)
+        val blocked = manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+        if (manager.areNotificationsEnabled() && !blocked) return true
+        OverlayStyle.toast(context, "Önce bildirimlere izin ver")
+        runCatching {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+        return false
     }
 
     private val checker = java.util.concurrent.Executors.newSingleThreadExecutor()

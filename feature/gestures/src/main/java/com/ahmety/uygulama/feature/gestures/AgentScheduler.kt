@@ -269,6 +269,8 @@ class AgentAlarmReceiver : BroadcastReceiver() {
 class AgentRearmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         AgentScheduler.rearmAll(context)
+        // Uygulama güncellenince DNS hizmeti de kapanıyor, reklamlar sessizce geri geliyordu.
+        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) AdBlockDns.resumeAfterBoot(context)
     }
 }
 

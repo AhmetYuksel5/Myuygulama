@@ -68,7 +68,7 @@ fun MonogramTile(
         ) {
             // Hardal gibi açık tohumlarda beyaz harf 2:1'e düşüyordu
             // (okunmuyor); açık zeminde koyu mürekkep kullanılıyor.
-            val ink = if (base.luminance() > 0.5f) {
+            val ink = if (base.luminance() > 0.4f) {
                 Color(MerkezTokens.Light.onSurface).copy(alpha = 0.80f)
             } else {
                 Color.White.copy(alpha = 0.85f)

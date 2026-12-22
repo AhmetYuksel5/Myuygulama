@@ -18,26 +18,25 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,20 +52,24 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.designsystem.CappedFontScale
 import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
 import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTonalButton
 import com.ahmety.uygulama.core.designsystem.WordCard
 import com.ahmety.uygulama.core.designsystem.merkezColors
 import com.ahmety.uygulama.core.designsystem.rememberReducedMotion
 import com.ahmety.uygulama.core.model.VocabWord
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
 
 /** Dört kararın yönü; kaydırma ve alttaki düğmeler aynı yolu kullanıyor. */
 internal enum class SwipeDirection { Up, Down, Left, Right }
@@ -84,7 +87,7 @@ internal fun VocabDeck(
     thresholdDp: Int,
     fontScale: Int,
     aiReady: Boolean,
-    enrichingWord: String?,
+    enrichingWords: Set<String>,
     imagingWord: String?,
     imageTurn: Int,
     viewModel: VocabViewModel,
@@ -129,17 +132,10 @@ internal fun VocabDeck(
                 word = top,
                 image = wordImage(top.word, imageTurn, viewModel::imageOf),
                 imaging = imagingWord == top.word,
-                onGenerateImage = if (aiReady) {
-                    {
-                        viewModel.forgetImage(top)
-                        viewModel.generateImage(top)
-                    }
-                } else {
-                    null
-                },
+                onGenerateImage = if (viewModel.imageConfigured) ({ viewModel.generateImage(top) }) else null,
                 threshold = with(density) { thresholdDp.dp.toPx() },
                 fontScale = fontScale,
-                enriching = enrichingWord == top.word,
+                enriching = top.word in enrichingWords,
                 onEnrich = if (aiReady) ({ viewModel.enrich(top) }) else null,
                 onAsk = if (aiReady) ({ viewModel.openQuestion(top) }) else null,
                 onMoreExamples = if (aiReady) ({ viewModel.addMoreExamples(top) }) else null,
@@ -204,72 +200,81 @@ private fun BackSlab() {
 
 /**
  * Kartın altındaki dört karar düğmesi; soldan sağa kaydırma yönleriyle
- * aynı sırada. Tek dolu düğme 'Öğrendim': destenin asıl hedefi o.
+ * aynı sırada. Dördü tek biçimde, yalnız renkleri ayrı.
  *
  * İnce tek sıra (kullanıcı 2026-12-10: "çok yer kaplıyor"): simge adın
- * yanında, düğme 36 dp. Kart açıkken yalnız simge.
+ * yanında, düğme 36 dp. Kart açıkken ve telefonun yazısı büyütülmüşken yalnız
+ * simge: dört ad yan yana sığmayıp kesiliyordu.
  */
 @Composable
 private fun DecisionBar(enabled: Boolean, compact: Boolean, onDecide: (SwipeDirection) -> Unit) {
     val decision = MaterialTheme.merkezColors
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            // Altta boşluk yok: düğmeler ekranın dibine kadar (kullanıcı 2026-12-15).
-            .padding(start = MerkezSpacing.sm, end = MerkezSpacing.sm, top = MerkezSpacing.xxs),
-        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
-    ) {
-        val buttonModifier = Modifier
-            .weight(1f)
-            .height(BAR_HEIGHT)
-        FilledTonalButton(
-            onClick = { onDecide(SwipeDirection.Left) },
-            enabled = enabled,
-            modifier = buttonModifier,
-            contentPadding = DecisionPadding,
-            colors = ButtonDefaults.filledTonalButtonColors(
-                containerColor = decision.decisionStudied.copy(alpha = 0.14f),
-                contentColor = decision.decisionStudied,
-            ),
-        ) { DecisionLabel(MerkezIcons.ArrowLeft, "Çalıştım", compact) }
-        TextButton(
-            onClick = { onDecide(SwipeDirection.Down) },
-            enabled = enabled,
-            modifier = buttonModifier,
-            contentPadding = DecisionPadding,
-            colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionIgnored),
-        ) { DecisionLabel(MerkezIcons.ArrowDown, "Önemsiz", compact) }
-        Button(
-            onClick = { onDecide(SwipeDirection.Up) },
-            enabled = enabled,
-            modifier = buttonModifier,
-            contentPadding = DecisionPadding,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = decision.decisionLearned,
-                contentColor = decision.onFill,
-            ),
-        ) { DecisionLabel(MerkezIcons.ArrowUp, "Öğrendim", compact) }
-        TextButton(
-            onClick = { onDecide(SwipeDirection.Right) },
-            enabled = enabled,
-            modifier = buttonModifier,
-            contentPadding = DecisionPadding,
-            colors = ButtonDefaults.textButtonColors(contentColor = decision.decisionLater),
-        ) { DecisionLabel(MerkezIcons.ArrowRight, "Sonra", compact) }
+    val iconOnly = compact || LocalDensity.current.fontScale > LARGE_FONT
+    // Düğmenin kendi 48 dp'lik payı çubuğu yeniden kalınlaştırırdı.
+    CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                // Altta boşluk yok: düğmeler ekranın dibine kadar (kullanıcı 2026-12-15).
+                .padding(start = MerkezSpacing.sm, end = MerkezSpacing.sm, top = MerkezSpacing.xxs),
+            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
+        ) {
+            listOf(
+                Triple(SwipeDirection.Left, "Çalıştım", decision.decisionStudied),
+                Triple(SwipeDirection.Down, "Önemsiz", decision.decisionIgnored),
+                Triple(SwipeDirection.Up, "Öğrendim", decision.decisionLearned),
+                Triple(SwipeDirection.Right, "Sonra", decision.decisionLater),
+            ).forEach { (direction, label, color) ->
+                MerkezTonalButton(
+                    onClick = { onDecide(direction) },
+                    enabled = enabled,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = BAR_HEIGHT),
+                    contentPadding = DecisionPadding,
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = color.copy(alpha = 0.14f),
+                        contentColor = color,
+                    ),
+                ) { DecisionLabel(direction.icon, label, iconOnly) }
+            }
+        }
     }
 }
 
+private val SwipeDirection.icon: ImageVector
+    get() = when (this) {
+        SwipeDirection.Up -> MerkezIcons.ArrowUp
+        SwipeDirection.Down -> MerkezIcons.ArrowDown
+        SwipeDirection.Left -> MerkezIcons.ArrowLeft
+        SwipeDirection.Right -> MerkezIcons.ArrowRight
+    }
+
 private val DecisionPadding = PaddingValues(horizontal = MerkezSpacing.xxs)
 private val BAR_HEIGHT = 36.dp
+private const val LARGE_FONT = 1.3f
 
-/** Simge solda, ad yanında; kart açıkken yalnız simge. */
+/** Simge solda, ad yanında; yer yokken yalnız simge. */
 @Composable
 private fun DecisionLabel(icon: ImageVector, label: String, compact: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, contentDescription = if (compact) label else null, modifier = Modifier.size(MerkezSizes.iconSmall))
+        // Adın yanında simge küçük: "Öğrendim" olağan yazıda bile son harfini kaybediyordu.
+        Icon(
+            icon,
+            contentDescription = if (compact) label else null,
+            modifier = Modifier.size(if (compact) MerkezSizes.iconSmall else 16.dp),
+        )
         if (!compact) {
             Spacer(Modifier.width(MerkezSpacing.xxs))
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            CappedFontScale {
+                Text(
+                    label,
+                    // Harf aralığı kapalı: dört ad ancak böyle tam sığıyor.
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
 }
@@ -421,6 +426,8 @@ private fun SwipeableCard(
     LaunchedEffect(revealed) { latestReveal(revealed) }
     // Deste boşalıp kart ekrandan kalkınca üstteki seçiciler geri gelsin.
     DisposableEffect(Unit) { onDispose { latestReveal(false) } }
+    // Jest bloğu kartla birlikte kuruluyor; eşik ayardan değişince de geçerli olan okunmalı.
+    val latestThreshold by rememberUpdatedState(threshold)
     var offsetX by remember(key) { mutableFloatStateOf(0f) }
     val offsetY = 0f
     var dismissed by remember(key) { mutableStateOf(false) }
@@ -545,8 +552,8 @@ private fun SwipeableCard(
                     onDragEnd = {
                         dragging = false
                         when {
-                            offsetX < -threshold -> fly(SwipeDirection.Left)
-                            offsetX > threshold -> fly(SwipeDirection.Right)
+                            offsetX < -latestThreshold -> fly(SwipeDirection.Left)
+                            offsetX > latestThreshold -> fly(SwipeDirection.Right)
                             else -> offsetX = 0f
                         }
                     },
@@ -563,9 +570,6 @@ private fun SwipeableCard(
         WordCard(
             word = word,
             tint = tint,
-            // Etiketi kartın kendisi değil biz çiziyoruz: simgeli ve cümle
-            // düzeninde olsun diye.
-            decision = null,
             fontScale = fontScale,
             image = image,
             imaging = imaging,

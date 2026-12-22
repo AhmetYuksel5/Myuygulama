@@ -1,7 +1,6 @@
 package com.ahmety.uygulama.feature.habits
 
 import androidx.compose.animation.core.Spring
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -23,7 +22,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -47,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.MerkezCard
 import com.ahmety.uygulama.core.designsystem.MerkezCelebration
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezPalette
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
@@ -54,6 +54,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTokens
 import com.ahmety.uygulama.core.designsystem.merkezColors
 import com.ahmety.uygulama.core.model.Habit
+import com.ahmety.uygulama.core.model.HabitSchedule
 import com.ahmety.uygulama.core.model.HabitStreaks
 
 /** Rozetin görünen çapı; 48'lik dokunma alanının içinde durur. */
@@ -68,6 +69,26 @@ private val DayDot = 20.dp
 /** Alışkanlığın kendi rengi; seçilmemişse kimliğinden kalıcı bir renk. */
 internal fun Habit.accentColor(): Color =
     colorArgb?.let { Color(it) } ?: MerkezPalette.colorFor(uuid)
+
+/** Listede en az kullanılan renk; yeni alışkanlıklar hep aynı renkle başlamasın. */
+internal fun leastUsedAccent(habits: List<Habit>): Color {
+    val used = habits.map { it.accentColor() }
+    return MerkezPalette.accentColors.minBy { color -> used.count { it == color } }
+}
+
+/**
+ * Rengi, [background] üstünde seçilene kadar [toward]'a yaklaştırır. Hardal açık temada,
+ * arduvaz koyu temada zeminle neredeyse birdi; 3:1, yazı olmayan işaretler için alt sınır.
+ */
+internal fun Color.readableOn(background: Color, toward: Color): Color {
+    val back = background.luminance() + 0.05f
+    for (step in 0..10) {
+        val candidate = lerp(this, toward, step / 10f)
+        val own = candidate.luminance() + 0.05f
+        if (maxOf(own, back) / minOf(own, back) >= 3f) return candidate
+    }
+    return toward
+}
 
 /**
  * Vurgu renginin üstüne yazılacak işaret rengi.
@@ -206,8 +227,14 @@ internal fun HabitRow(
 @Composable
 private fun HabitSummaryLine(item: HabitUiItem) {
     Row(verticalAlignment = Alignment.CenterVertically) {
+        val schedule = item.habit.schedule
         Text(
-            text = scheduleLabel(item.habit.schedule),
+            // Haftalıkta payda zaten sıklık; "Haftada 3 gün" ayrıca yazılmıyor.
+            text = if (schedule is HabitSchedule.TimesPerWeek) {
+                weekProgressLabel(item.doneThisWeek, schedule)
+            } else {
+                scheduleLabel(schedule)
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -427,6 +454,10 @@ private fun ProgressBadge(
                     Text(
                         text = "$count/$target",
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        // "10/12" büyük yazıda halkanın içinde ikiye bölünüyordu.
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible,
                     )
                 }
             }
@@ -451,7 +482,7 @@ internal fun ArchivedHabitRow(
             start = MerkezSpacing.md,
             end = MerkezSpacing.xxs,
             top = MerkezSpacing.sm,
-            bottom = MerkezSpacing.xs,
+            bottom = MerkezSpacing.sm,
         ),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -477,6 +508,9 @@ internal fun ArchivedHabitRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            MerkezIconButton(onClick = onUnarchive, tip = "Arşivden çıkar") {
+                Icon(MerkezIcons.Undo, contentDescription = "${habit.name} arşivden çıkar")
+            }
             MerkezIconButton(onClick = onDelete, tip = "${habit.name} sil") {
                 Icon(
                     MerkezIcons.Trash,
@@ -484,12 +518,6 @@ internal fun ArchivedHabitRow(
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
-        }
-        TextButton(
-            onClick = onUnarchive,
-            modifier = Modifier.padding(start = MerkezSpacing.md),
-        ) {
-            Text("Arşivden çıkar")
         }
     }
 }

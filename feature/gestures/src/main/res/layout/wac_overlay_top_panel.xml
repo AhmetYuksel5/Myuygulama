@@ -1,249 +1,95 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Yalnız iskelet: renk, köşe, yazı tipi ve düğmeler OverlayController'da temadan geliyor. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/topPanelRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@drawable/wac_bg_overlay_card"
     android:elevation="12dp"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp">
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="2.5dp"
-        android:background="#69416F" />
-
-    <!-- Draggable Compact Header Row -->
+    <!-- Sürükleme alanı; küçült ve kapat düğmeleri koddan ekleniyor. -->
     <LinearLayout
         android:id="@+id/headerDragArea"
         android:layout_width="match_parent"
-        android:layout_height="38dp"
+        android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="10dp"
-        android:paddingEnd="8dp">
-
-        <FrameLayout
-            android:layout_width="24dp"
-            android:layout_height="24dp"
-            android:background="@drawable/wac_bg_btn_primary">
-
-            <ImageView
-                android:layout_width="13dp"
-                android:layout_height="13dp"
-                android:layout_gravity="center"
-                android:contentDescription="@null"
-                android:src="@drawable/wac_ic_spark" />
-        </FrameLayout>
+        android:minHeight="48dp"
+        android:orientation="horizontal">
 
         <TextView
+            android:id="@+id/txtTitle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="7dp"
-            android:text="WA Asistan"
-            android:textColor="#1A1A1A"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+            android:text="Çeviri" />
 
-        <LinearLayout
-            android:id="@+id/langBadge"
+        <TextView
+            android:id="@+id/txtLangBadge"
             android:layout_width="wrap_content"
-            android:layout_height="22dp"
-            android:layout_marginStart="7dp"
-            android:background="@drawable/wac_bg_lang_badge"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingStart="7dp"
-            android:paddingEnd="7dp">
-
-            <TextView
-                android:id="@+id/txtSourceLang"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="OTO"
-                android:textColor="#69416F"
-                android:textSize="10.5sp"
-                android:textStyle="bold" />
-
-            <ImageView
-                android:layout_width="11dp"
-                android:layout_height="11dp"
-                android:layout_marginStart="3dp"
-                android:layout_marginEnd="3dp"
-                android:contentDescription="@null"
-                android:src="@drawable/wac_ic_arrow_right" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="TR"
-                android:textColor="#69416F"
-                android:textSize="10.5sp"
-                android:textStyle="bold" />
-        </LinearLayout>
+            android:layout_height="wrap_content"
+            android:layout_marginStart="8dp"
+            android:maxLines="1"
+            android:paddingStart="8dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="8dp"
+            android:paddingBottom="3dp"
+            android:visibility="gone" />
 
         <View
             android:layout_width="0dp"
             android:layout_height="1dp"
             android:layout_weight="1" />
-
-        <ImageButton
-            android:id="@+id/btnMinimize"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:background="@drawable/wac_bg_btn_secondary"
-            android:contentDescription="Küçült veya Genişlet"
-            android:tooltipText="Küçült veya Genişlet"
-            android:padding="5dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/wac_ic_chevron_up" />
-
-        <ImageButton
-            android:id="@+id/btnClose"
-            android:layout_width="28dp"
-            android:layout_height="28dp"
-            android:layout_marginStart="5dp"
-            android:background="@drawable/wac_bg_btn_secondary"
-            android:contentDescription="Kapat"
-            android:tooltipText="Kapat"
-            android:padding="5dp"
-            android:scaleType="centerInside"
-            android:src="@drawable/wac_ic_close" />
     </LinearLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:background="#141A1A1A" />
-
-    <!-- Collapsible Content -->
     <LinearLayout
         android:id="@+id/panelBody"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingStart="9dp"
-        android:paddingTop="6dp"
-        android:paddingEnd="9dp">
+        android:orientation="vertical">
 
-        <!-- Üst sıra: Cevap yaz ve çeviriyi kapat. "Uygulamaya geç" kalktı (kullanıcı 2026-12-18). -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="28dp"
-            android:layout_marginBottom="6dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/btnWriteReply"
-                android:layout_width="0dp"
-                android:layout_height="28dp"
-                android:layout_weight="1"
-                android:background="@drawable/wac_bg_subcard_accent"
-                android:clickable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
-
-                <ImageView
-                    android:layout_width="12dp"
-                    android:layout_height="12dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/wac_ic_spark"
-                    android:tint="#69416F" />
-
-                <TextView
-                    android:id="@+id/txtWriteReplyLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Cevap yaz"
-                    android:textColor="#69416F"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/btnStopAssistant"
-                android:layout_width="0dp"
-                android:layout_height="28dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/wac_bg_btn_secondary"
-                android:clickable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
-
-                <ImageView
-                    android:layout_width="12dp"
-                    android:layout_height="12dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/wac_ic_power_stop" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Çeviriyi Sonlandır"
-                    android:textColor="#B42318"
-                    android:textSize="10.5sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Side-by-Side Resizable Scrollable Boxes -->
         <LinearLayout
             android:id="@+id/cardsContainer"
             android:layout_width="match_parent"
-            android:layout_height="202dp"
+            android:layout_height="wrap_content"
             android:baselineAligned="false"
             android:orientation="horizontal">
 
-            <!-- Left Box: Customer Message(s) Translated to Turkish -->
-            <ScrollView
+            <!-- Gelen mesajın Türkçesi -->
+            <com.ahmety.uygulama.feature.gestures.wacevirmen.MaxHeightScrollView
                 android:id="@+id/scrollTranslation"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@drawable/wac_bg_subcard"
                 android:fadeScrollbars="false"
                 android:nestedScrollingEnabled="true"
-                android:padding="10dp"
+                android:padding="12dp"
                 android:scrollbarSize="3dp"
                 android:scrollbarStyle="insideOverlay"
-                android:scrollbars="vertical">
+                android:scrollbars="vertical"
+                android:visibility="gone">
 
                 <TextView
                     android:id="@+id/txtTurkishTranslation"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:lineSpacingExtra="2.5dp"
-                    android:text="Çevirmek için mesaja dokunun..."
-                    android:textColor="#1A1A1A"
-                    android:textIsSelectable="true"
-                    android:textSize="13sp" />
-            </ScrollView>
+                    android:textIsSelectable="true" />
+            </com.ahmety.uygulama.feature.gestures.wacevirmen.MaxHeightScrollView>
 
-            <!-- Right Box: Drafted Foreign Reply + Turkish Back-Translation -->
-            <ScrollView
+            <!-- Cevap taslağı ve Türkçesi -->
+            <com.ahmety.uygulama.feature.gestures.wacevirmen.MaxHeightScrollView
                 android:id="@+id/scrollReply"
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="8dp"
                 android:layout_weight="1"
-                android:background="@drawable/wac_bg_subcard_accent"
                 android:fadeScrollbars="false"
                 android:nestedScrollingEnabled="true"
-                android:padding="10dp"
+                android:padding="12dp"
                 android:scrollbarSize="3dp"
                 android:scrollbarStyle="insideOverlay"
-                android:scrollbars="vertical">
+                android:scrollbars="vertical"
+                android:visibility="gone">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -254,162 +100,82 @@
                         android:id="@+id/txtForeignReply"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:lineSpacingExtra="2.5dp"
-                        android:text="Onayınız için yanıt burada hazırlanacak..."
-                        android:textColor="#1A1A1A"
-                        android:textIsSelectable="true"
-                        android:textSize="13sp" />
+                        android:textIsSelectable="true" />
 
                     <View
                         android:id="@+id/replyDivider"
                         android:layout_width="match_parent"
                         android:layout_height="1dp"
-                        android:layout_marginTop="7dp"
-                        android:layout_marginBottom="6dp"
-                        android:background="#2669416F"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="8dp"
                         android:visibility="gone" />
 
                     <TextView
                         android:id="@+id/txtReplyTrMeaning"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:lineSpacingExtra="2dp"
-                        android:textColor="#69416F"
                         android:textIsSelectable="true"
-                        android:textSize="12sp"
                         android:visibility="gone" />
                 </LinearLayout>
-            </ScrollView>
+            </com.ahmety.uygulama.feature.gestures.wacevirmen.MaxHeightScrollView>
         </LinearLayout>
 
-        <!-- Single Input Box + Dual Action Buttons & Down-Arrow -->
-        <EditText
-            android:id="@+id/edtInstruction"
-            android:layout_width="match_parent"
-            android:layout_height="40dp"
-            android:layout_marginTop="7dp"
-            android:background="@drawable/wac_bg_input_field"
-            android:hint="Güncelleme yazın veya sadece çevrilecek metni girin..."
-            android:imeOptions="actionDone"
-            android:inputType="textCapSentences"
-            android:maxLines="1"
-            android:paddingStart="10dp"
-            android:paddingEnd="10dp"
-            android:singleLine="true"
-            android:textColor="#1A1A1A"
-            android:textColorHint="#731A1A1A"
-            android:textSize="12sp" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="38dp"
-            android:layout_marginTop="6dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <LinearLayout
-                android:id="@+id/btnApplyInstruction"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_weight="1"
-                android:background="@drawable/wac_bg_btn_primary"
-                android:clickable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
-
-                <ImageView
-                    android:layout_width="13dp"
-                    android:layout_height="13dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/wac_ic_spark" />
-
-                <TextView
-                    android:id="@+id/txtApplyLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Güncellemeyi Uygula"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <LinearLayout
-                android:id="@+id/btnTranslateOnly"
-                android:layout_width="0dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/wac_bg_btn_purple"
-                android:clickable="true"
-                android:gravity="center"
-                android:orientation="horizontal"
-                android:paddingStart="6dp"
-                android:paddingEnd="6dp">
-
-                <ImageView
-                    android:layout_width="13dp"
-                    android:layout_height="13dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/wac_ic_translate"
-                    android:tint="#FFFFFF" />
-
-                <TextView
-                    android:id="@+id/txtTranslateOnlyLabel"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
-                    android:ellipsize="end"
-                    android:maxLines="1"
-                    android:text="Sadece Bunu Çevir"
-                    android:textColor="#FFFFFF"
-                    android:textSize="11sp"
-                    android:textStyle="bold" />
-            </LinearLayout>
-
-            <ImageButton
-                android:id="@+id/btnWriteToBox"
-                android:layout_width="38dp"
-                android:layout_height="38dp"
-                android:layout_marginStart="6dp"
-                android:background="@drawable/wac_bg_btn_secondary"
-                android:contentDescription="Onayla ve WhatsApp kutusuna indir"
-            android:tooltipText="Onayla ve WhatsApp kutusuna indir"
-                android:padding="8dp"
-                android:scaleType="centerInside"
-                android:src="@drawable/wac_ic_insert_box"
-                android:tint="#69416F" />
-        </LinearLayout>
-
-        <!-- Compact Status Line -->
         <TextView
             android:id="@+id/txtStatusLine"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:ellipsize="end"
-            android:maxLines="2"
-            android:textColor="#69416F"
-            android:textSize="11sp"
+            android:accessibilityLiveRegion="polite"
+            android:paddingTop="8dp"
+            android:paddingBottom="4dp"
             android:visibility="gone" />
 
-        <!-- Bottom Vertical Resize Handle -->
+        <!-- Düğmeler koddan: önce "Cevap yaz", taslak gelince "Kutuya yaz". -->
+        <LinearLayout
+            android:id="@+id/mainActionRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="vertical" />
+
+        <!-- Taslak olmadan düzeltilecek bir şey yok; o gelene kadar gizli. -->
+        <LinearLayout
+            android:id="@+id/draftArea"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/edtInstruction"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:hint="Düzeltme ya da yeni cümle"
+                android:imeOptions="actionDone"
+                android:inputType="textCapSentences"
+                android:minHeight="48dp" />
+
+            <LinearLayout
+                android:id="@+id/draftActionRow"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal" />
+        </LinearLayout>
+
+        <!-- Metin alanının boyunu ayarlayan tutamak -->
         <FrameLayout
             android:id="@+id/resizeHandle"
             android:layout_width="match_parent"
-            android:layout_height="22dp"
+            android:layout_height="24dp"
             android:clickable="true"
-            android:contentDescription="Pencere yüksekliğini sürükleyerek ayarlayın">
+            android:contentDescription="Boyutu ayarla">
 
             <View
+                android:id="@+id/resizeGrip"
                 android:layout_width="44dp"
                 android:layout_height="4dp"
-                android:layout_gravity="center"
-                android:background="@drawable/wac_bg_resize_grip" />
+                android:layout_gravity="center" />
         </FrameLayout>
     </LinearLayout>
 

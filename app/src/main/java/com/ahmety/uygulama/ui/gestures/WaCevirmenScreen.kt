@@ -1,22 +1,19 @@
 package com.ahmety.uygulama.ui.gestures
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.Choice
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
@@ -34,22 +31,32 @@ import com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar
  * ayarı her çeviride yeniden okuyor, ayrı bir "Kaydet" düğmesi gerekmiyor.
  */
 @Composable
-fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun WaCevirmenScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Anahtarlar sayfası; verilmezse eksik anahtar satırı düğmesiz görünür. */
+    onOpenKeys: (() -> Unit)? = null,
+) {
     val context = LocalContext.current
     val repo = remember { SettingsRepository(context) }
     var s by remember { mutableStateOf(repo.load()) }
+    // Çeviri WhatsApp'taki çubuktan da kapatılabiliyor; buradaki eski kopya
+    // kaydedilirse kapatılan çeviri kendiliğinden açılıyordu.
     fun update(next: AppSettings) {
-        s = next
-        repo.save(next)
+        s = next.copy(assistantActive = repo.isAssistantActive())
+        repo.save(s)
     }
-    // Ekrandan çıkarken yazı kutularındaki son hal de kaydedilsin.
-    DisposableEffect(Unit) { onDispose { repo.save(s) } }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { s = s.copy(assistantActive = repo.isAssistantActive()) }
+    val edge by rememberEdgeServiceState()
 
     // Kopyala, Düzenle ve Çevirmen ayrı ayrı (kullanıcı 2026-12-18: "WhatsApp özellikleri").
     var copyOn by remember { mutableStateOf(WhatsAppMessageBar.copyEnabled(context)) }
     var editOn by remember { mutableStateOf(WhatsAppMessageBar.editEnabled(context)) }
 
     MerkezScreen(title = "WhatsApp özellikleri", onBack = onBack, modifier = modifier) {
+        if (edge != EdgeServiceState.WORKING) {
+            settingsGroup(key = "hizmet") { EdgeServiceLine(edge) }
+        }
         settingsGroup(key = "mesaj", title = "Mesaja dokununca") {
             SettingsSwitchRow(
                 title = "Kopyala",
@@ -71,7 +78,8 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                 title = "Çevir",
                 checked = s.assistantActive,
                 onCheckedChange = {
-                    update(s.copy(assistantActive = it))
+                    repo.saveAssistantActive(it)
+                    s = s.copy(assistantActive = it)
                     WaCevirmen.syncActiveState(it)
                 },
             )
@@ -79,7 +87,7 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
         settingsGroup(key = "genel", title = "Çeviri") {
             SettingsChoiceRow(
                 title = "Cevap üslubu",
-                choices = ReplyTone.entries.map { Choice(it, it.label) },
+                choices = ReplyTone.entries.map { Choice(it, it.shortName()) },
                 selected = s.tone,
                 onSelect = { update(s.copy(tone = it)) },
             )
@@ -89,11 +97,16 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             // burada yalnız model; liste anahtarı girilmiş servislerin modelleri.
             val models = remember { repo.availableModels() }
             if (models.isEmpty()) {
-                StatusLine(text = "Anahtarlar sayfasında yapay zekâ anahtarı yok", tone = StatusTone.Warning)
+                StatusLine(
+                    text = "Yapay zekâ anahtarı yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = if (onOpenKeys != null) "Anahtar ekle" else null,
+                    onAction = onOpenKeys,
+                )
             } else {
                 SettingsChoiceRow(
                     title = "Model",
-                    choices = models.map { (p, m) -> Choice("${p.id}|${m.first}", m.second) },
+                    choices = models.map { (p, m) -> Choice("${p.id}|${m.first}", m.second.substringBefore(" (")) },
                     selected = "${s.provider.id}|${s.model}",
                     onSelect = { id ->
                         val (p, m) = models.first { (p, m) -> "${p.id}|${m.first}" == id }
@@ -103,28 +116,25 @@ fun WaCevirmenScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
             }
         }
         // İşletme bilgisi yok, kişisel kullanım: cevap yazılırken bilinmesi istenen şeyler.
-        settingsGroup(key = "bilgiler", title = "Cevap bilgilerim") {
-            Field("Cevap bilgilerim", s.businessContext, lines = 4) { update(s.copy(businessContext = it)) }
+        settingsGroup(key = "bilgiler") {
+            MerkezTextField(
+                value = s.businessContext,
+                onValueChange = { update(s.copy(businessContext = it)) },
+                label = "Cevap bilgilerim",
+                singleLine = false,
+                minLines = 4,
+                modifier = Modifier
+                    .settingsRow()
+                    .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+            )
         }
     }
 }
 
-@Composable
-private fun Field(title: String, value: String, secret: Boolean = false, lines: Int = 1, onChange: (String) -> Unit) {
-    Column(
-        Modifier
-            .settingsRow()
-            .fillMaxWidth()
-            .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onChange,
-            label = { Text(title) },
-            singleLine = lines == 1,
-            minLines = lines,
-            visualTransformation = if (secret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+/** Satırda sığan kısa ad; saklanan kimlik değişmiyor. */
+private fun ReplyTone.shortName(): String = when (this) {
+    ReplyTone.WARM_PROFESSIONAL -> "Sıcak"
+    ReplyTone.FORMAL -> "Resmî"
+    ReplyTone.FRIENDLY -> "Samimi"
+    ReplyTone.CONCISE -> "Kısa"
 }

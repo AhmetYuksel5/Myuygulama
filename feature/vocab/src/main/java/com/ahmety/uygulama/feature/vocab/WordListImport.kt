@@ -10,6 +10,7 @@ import com.ahmety.uygulama.core.model.penFor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -80,10 +81,36 @@ object WordListFile {
                 index += 2
                 continue
             }
-            // Tek tırnak: alan burada bitiyor.
+            // Tek tırnak: alan burada bitiyor. Arkasından ayırıcı değil de yazı geliyorsa
+            // satır bir CSV alanı değil, alıntıyla başlayan düz cümle: bütünü madde.
+            val next = trimmed.substring(index + 1).trimStart(' ').firstOrNull()
+            if (next != null && next !in ",;\t") return trimmed
             break
         }
         return out.toString().trim()
+    }
+}
+
+/**
+ * Dosyanın yazısı; metin değilse (PDF, EPUB, ZIP…) null.
+ *
+ * Türkçe Excel ve Not Defteri listeyi çoğu zaman Windows-1254 ya da UTF-16 ile
+ * kaydediyor; hepsi UTF-8 sayılınca ş, ğ ve ı bozuk geliyordu.
+ */
+internal fun decodeWordList(bytes: ByteArray): String? {
+    fun startsWith(vararg head: Int) =
+        bytes.size >= head.size && head.indices.all { bytes[it].toInt() and 0xFF == head[it] }
+    return when {
+        startsWith(0xFF, 0xFE) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        startsWith(0xFE, 0xFF) -> String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+        startsWith('%'.code, 'P'.code, 'D'.code, 'F'.code) -> null
+        startsWith('P'.code, 'K'.code, 3, 4) -> null
+        // Düz yazıda sıfır baytı olmaz: resim, veritabanı ya da başka bir ikili dosya.
+        bytes.any { it.toInt() == 0 } -> null
+        else -> runCatching {
+            // Yeni çözücü geçersiz baytta hata veriyor; String(…) sessizce soru işareti koyuyordu.
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        }.getOrElse { String(bytes, charset("windows-1254")) }
     }
 }
 
@@ -103,7 +130,7 @@ class WordListRepository @Inject constructor(
     suspend fun read(uri: Uri): String? = withContext(Dispatchers.IO) {
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { stream ->
-                stream.bufferedReader().readText()
+                decodeWordList(stream.readBytes())
             }
         }.getOrNull()
     }
@@ -120,6 +147,8 @@ class WordListRepository @Inject constructor(
         // aynı yazımı tek satır gösteriyor, ikinci kayıt görünmeyen bir
         // artık olarak kalırdı.
         val existing = entryRepository.listByType(EntryType.HIGHLIGHT)
+            // Sarı ve yeşil işaretler kelime listesinde değil; onlar maddeyi engellemesin.
+            .filter { HighlightRef.color(it.source) in HighlightRef.STUDIED_COLORS }
             // Kart listesiyle aynı anahtar: lowercase "DIŞ"ı "diş" sayıyordu.
             .map { highlightKey(it.title) }
             .toSet()

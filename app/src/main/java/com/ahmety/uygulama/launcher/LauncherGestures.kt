@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
@@ -46,13 +47,13 @@ fun Modifier.homeIconGestures(
         val settled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull UP
-                // Önce kalkışa bak: tüketilmiş kalkışı changedToUp() kalkış saymıyor.
-                val up = change.changedToUp()
+                // Önce kalkışa bak: tüketince kalkış mı iptal mi olduğu ayırt edilemiyor.
+                val end = releaseOf(change)
                 total = change.position - down.position
                 // Sahipsiz yana kayış tüketilmiyor: sayfanın kaydırma algılayıcısı eşiği
                 // kendisi görsün, tüketilmiş olay onu iptal ediyordu.
-                if (up || owned(total)) change.consume()
-                if (up) return@withTimeoutOrNull UP
+                if (end != null || owned(total)) change.consume()
+                if (end != null) return@withTimeoutOrNull end
                 if (total.getDistance() > slop) return@withTimeoutOrNull MOVE
             }
             @Suppress("UNREACHABLE_CODE")
@@ -74,11 +75,14 @@ fun Modifier.homeIconGestures(
                 var net = total
                 val moveSlop = slop * MOVE_SLOP_FACTOR
                 var dropped = false
+                var cancelled = false
                 try {
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.changedToUp()) {
+                        val end = releaseOf(change)
+                        if (end != null) {
                             change.consume()
+                            cancelled = end == CANCELLED
                             break
                         }
                         val delta = change.positionChange()
@@ -86,8 +90,10 @@ fun Modifier.homeIconGestures(
                         change.consume()
                         onDrag(delta)
                     }
-                    dropped = true
-                    onDrop(net.getDistance() > moveSlop)
+                    if (!cancelled) {
+                        dropped = true
+                        onDrop(net.getDistance() > moveSlop)
+                    }
                 } finally {
                     // İptal (döndürme, sistem hareketi) simgeyi havada bırakmasın; bırakma
                     // sayılmasın diye ayrı haber veriliyor (Kaldır alanında simge gitmesin).
@@ -96,15 +102,16 @@ fun Modifier.homeIconGestures(
             }
             MOVE -> {
                 if (!owned(total)) return@awaitEachGesture
-                while (true) {
+                var end: Int? = null
+                while (end == null) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
-                    val up = change.changedToUp()
+                    end = releaseOf(change)
                     change.consume()
                     total = change.position - down.position
-                    if (up) break
                 }
-                SwipeClassifier.classify(total.x, total.y, swipe)?.let(onGesture)
+                if (end != CANCELLED) SwipeClassifier.classify(total.x, total.y, swipe)?.let(onGesture)
             }
+            CANCELLED -> Unit
             else -> {
                 if (!hasDoubleTap) {
                     onGesture(IconGesture.TAP)
@@ -139,7 +146,7 @@ fun Modifier.emptyAreaGestures(
         val settled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
             while (true) {
                 val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: return@withTimeoutOrNull UP
-                if (change.changedToUp()) return@withTimeoutOrNull UP
+                releaseOf(change)?.let { return@withTimeoutOrNull it }
                 if ((change.position - down.position).getDistance() > slop) return@withTimeoutOrNull MOVE
             }
             @Suppress("UNREACHABLE_CODE")
@@ -161,8 +168,15 @@ fun Modifier.emptyAreaGestures(
                         lifted = true
                         break
                     }
+                    val end = releaseOf(change)
+                    if (end == CANCELLED) {
+                        // Dokunuşu başkası (sayfa, sistem) aldı: buraya kadarki yol bizim çekişimiz sayılmasın.
+                        total = Offset.Zero
+                        lifted = true
+                        break
+                    }
                     total = change.position - down.position
-                    val up = change.changedToUp()
+                    val up = end == UP
                     // Yatay kayış sayfa değiştirsin diye çevreleyen sayfalayıcıya bırakılıyor.
                     if (abs(total.x) > abs(total.y)) {
                         horizontal = true
@@ -186,6 +200,7 @@ fun Modifier.emptyAreaGestures(
                 }
                 if (!lifted && !horizontal) consumeUntilUp(down.id)
             }
+            CANCELLED -> Unit
             else -> {
                 val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
                     awaitFirstDown(requireUnconsumed = false)
@@ -196,7 +211,9 @@ fun Modifier.emptyAreaGestures(
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == second.id } ?: break
                         if ((change.position - second.position).getDistance() > slop) still = false
-                        if (change.changedToUp()) break
+                        val end = releaseOf(change) ?: continue
+                        if (end == CANCELLED) still = false
+                        break
                     }
                     if (still) onDoubleTap()
                 }
@@ -268,14 +285,27 @@ fun Modifier.widgetHoldGestures(
 private suspend fun AwaitPointerEventScope.consumeUntilUp(id: PointerId) {
     while (true) {
         val change = awaitPointerEvent().changes.firstOrNull { it.id == id } ?: return
-        val up = change.changedToUp()
         change.consume()
-        if (up) return
+        if (!change.pressed) return
     }
 }
 
-private const val UP = 1
+/**
+ * Parmak hâlâ basılıysa null, kalktıysa [UP], kalkışı başkası tükettiyse
+ * [CANCELLED]. Çekmece/sayfa çekişi dokunuşu üstlenince ve sistem dokunuşu
+ * iptal edince kalkış tüketilmiş geliyor; yalnız changedToUp() aranınca o
+ * kalkış hiç görülmüyor, parmak kalktıktan sonra menü açılıp simge havada
+ * kalıyordu. Tüketmeden önce sorulmalı.
+ */
+internal fun releaseOf(change: PointerInputChange): Int? = when {
+    change.pressed -> null
+    change.changedToUp() -> UP
+    else -> CANCELLED
+}
+
+internal const val UP = 1
 private const val MOVE = 2
+internal const val CANCELLED = 3
 private const val SWIPE_DP = 40
 
 /** Kalkan simge bu kadar (dokunma eşiğinin katı) uzaklaşmadıkça taşınmış sayılmıyor. */

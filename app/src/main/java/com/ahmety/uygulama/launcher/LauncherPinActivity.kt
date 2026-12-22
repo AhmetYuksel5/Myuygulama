@@ -41,8 +41,8 @@ class LauncherPinActivity : ComponentActivity() {
         }.getOrNull()
         bitmap?.let { LauncherIconFiles.saveBitmap(this, id, it) }?.let { LauncherStore.setCustomIcon(id, it) }
         if (runCatching { request.accept() }.getOrDefault(false)) {
-            LauncherStore.addShortcut(id, label)
-            Toast.makeText(this, "Ana ekrana eklendi", Toast.LENGTH_SHORT).show()
+            val added = LauncherStore.addShortcut(id, label)
+            Toast.makeText(this, if (added) "Ana ekrana eklendi" else "Zaten ana ekranda", Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -31,6 +31,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
+        // Üç düğmeli gezinmede sistem, düğmelerin arkasına kendi beyaz perdesini çekiyor;
+        // alt çubuk iki ayrı renkte bitiyordu. Çubuğun kendi rengi oraya kadar uzanıyor.
+        window.isNavigationBarContrastEnforced = false
         super.onCreate(savedInstanceState)
         // Döndürme gibi yeniden kurulumlarda aynı bağlantı ikinci kez işlenmesin.
         if (savedInstanceState == null) readRoute(intent)

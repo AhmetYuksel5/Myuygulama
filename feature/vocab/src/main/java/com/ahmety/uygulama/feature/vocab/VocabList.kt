@@ -17,11 +17,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.Alignment
@@ -51,22 +47,18 @@ import java.text.Collator
 @Composable
 internal fun WordList(
     state: VocabUiState,
+    rows: List<VocabListItem>,
+    query: String,
+    onQueryChange: (String) -> Unit,
     onSelect: (VocabWord) -> Unit,
     onMenu: (VocabWord) -> Unit,
     onResetFilter: () -> Unit,
     onShowBothPens: () -> Unit,
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
     // Türkçe sıralama: 'ç', 'ş', 'ı' alfabenin sonuna düşmesin.
     val collator = remember { Collator.getInstance(MerkezFormat.TR) }
-    val sections = remember(state.list, query) {
-        val needle = query.trim().lowercase(MerkezFormat.TR)
-        state.list
-            .filter { item ->
-                needle.isEmpty() ||
-                    item.word.word.lowercase(MerkezFormat.TR).contains(needle) ||
-                    item.word.meaning.lowercase(MerkezFormat.TR).contains(needle)
-            }
+    val sections = remember(rows) {
+        rows
             .sortedWith { a, b -> collator.compare(a.word.word, b.word.word) }
             .groupBy { initialOf(it.word.word) }
     }
@@ -75,7 +67,7 @@ internal fun WordList(
         if (state.list.isNotEmpty()) {
             MerkezSearchField(
                 query = query,
-                onQueryChange = { query = it },
+                onQueryChange = onQueryChange,
                 placeholder = "Kelime ara",
                 modifier = Modifier.padding(
                     horizontal = MerkezSpacing.gutter,
@@ -90,7 +82,7 @@ internal fun WordList(
                 description = "“${query.trim()}” ile eşleşen kelime bulunamadı.",
                 glyph = { MerkezGlyphs.NoResults() },
                 actionLabel = "Aramayı temizle",
-                onAction = { query = "" },
+                onAction = { onQueryChange("") },
                 modifier = Modifier.padding(horizontal = MerkezSpacing.gutter),
             )
             else -> LazyColumn(
@@ -126,6 +118,18 @@ internal fun WordList(
                 }
             }
         }
+    }
+}
+
+/**
+ * Aramaya uyanlar. Türkçe harf farkı yok sayılıyor: yalnız Türkçe küçültünce "in" yazan
+ * "In"i, "sirin" yazan "şirin"i bulamıyordu.
+ */
+internal fun matching(items: List<VocabListItem>, query: String): List<VocabListItem> {
+    val needle = MerkezFormat.fold(query.trim())
+    if (needle.isEmpty()) return items
+    return items.filter {
+        needle in MerkezFormat.fold(it.word.word) || needle in MerkezFormat.fold(it.word.meaning)
     }
 }
 

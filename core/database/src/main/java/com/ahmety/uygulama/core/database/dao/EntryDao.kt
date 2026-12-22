@@ -36,6 +36,10 @@ interface EntryDao {
     @Query("SELECT * FROM entry WHERE uuid = :uuid")
     suspend fun getByUuid(uuid: String): EntryEntity?
 
+    /** Silinmemiş kayıtların kaynakları (arşivdekiler dâhil). */
+    @Query("SELECT source FROM entry WHERE type = :type AND deletedAt IS NULL AND source IS NOT NULL")
+    suspend fun liveSources(type: EntryType): List<String>
+
     /** Gerçek silme yerine mezar taşı bırakır. */
     @Query("UPDATE entry SET deletedAt = :now, updatedAt = :now WHERE id = :id")
     suspend fun softDelete(id: Long, now: Long)

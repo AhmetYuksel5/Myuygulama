@@ -138,6 +138,14 @@ object HighlightRef {
     fun sourceId(source: String?): Long? =
         source?.substringAfter(':', "")?.substringBefore(';')?.toLongOrNull()
 
+    /** Yalnız kaydın numarasını değiştirir; renk ve yerler aynen kalıyor. */
+    fun withSourceId(source: String, id: Long): String {
+        if (sourceId(source) == null) return source
+        val rest = source.substringAfter(':')
+        val tail = rest.indexOf(';').let { if (it < 0) "" else rest.substring(it) }
+        return source.substringBefore(':') + ":" + id + tail
+    }
+
     fun color(source: String?): HighlightColor? {
         // Renkten sonra başka alanlar gelebiliyor (PDF'te sayfa ve
         // dikdörtgen); noktalı virgülde kesmezsek renk okunmuyor.

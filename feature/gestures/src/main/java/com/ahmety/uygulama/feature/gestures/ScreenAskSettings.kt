@@ -14,12 +14,6 @@ object ScreenAskSettings {
     const val PREFS = "merkez_ekrana_sor"
     private const val KEY_INSTRUCTIONS = "talimat"
     private const val KEY_SHOW_AGENT = "ajan_goster"
-    private const val KEY_BACK = "geri_tusu"
-
-    /** Kart açıkken geri tuşu: kartı kapatır ya da arkadaki uygulamada geri gider. */
-    const val BACK_CLOSE = "kapat"
-    const val BACK_PASS = "uygulama"
-    val BACK_OPTIONS = listOf(BACK_CLOSE, BACK_PASS)
     private const val KEY_ACTION_PREFIX = "buton_"
 
     const val DEFAULT_INSTRUCTIONS =
@@ -77,6 +71,22 @@ object ScreenAskSettings {
     internal const val CALENDAR_MARKER = "takvim"
     internal const val LEARN_MARKER = "ogret"
 
+    /** Öğret isteğinin başı; ekranda uzun yönerge yerine düğmenin adını yazmak için. */
+    internal const val LEARN_TAG = "[Öğret] "
+
+    internal const val DETAIL_LABEL = "Detaylandır"
+    internal const val DETAIL_PROMPT =
+        "Son cevabını detaylandır: aynı konuyu daha ayrıntılı ve açıklayıcı anlat."
+
+    /** İsteğin ekranda görünen adı: hazır düğmelerde düğmenin adı, kendi sorusunda sorunun kendisi. */
+    internal fun titleOf(prompt: String): String = when {
+        prompt.startsWith(LEARN_TAG) -> Action.LEARN.label
+        prompt == DETAIL_PROMPT -> DETAIL_LABEL
+        // Bu ikisinin isteği tek kelimelik iç işaret; kullanıcı aynı kelimeyi kendisi yazabilir.
+        prompt == LEARN_MARKER || prompt == CALENDAR_MARKER -> prompt
+        else -> Action.entries.firstOrNull { it.prompt == prompt }?.label ?: prompt
+    }
+
     private const val KEY_LEARN_LEVEL = "ogretme_seviyesi"
     const val LEVEL_MID = "orta"
     const val LEVEL_HIGH = "ileri"
@@ -131,13 +141,6 @@ object ScreenAskSettings {
     fun enabledActions(context: Context): List<Action> =
         Action.entries.filter { isActionEnabled(context, it) }
 
-    fun backAction(context: Context): String =
-        prefs(context).getString(KEY_BACK, BACK_CLOSE)?.takeIf { it in BACK_OPTIONS } ?: BACK_CLOSE
-
-    fun setBackAction(context: Context, value: String) {
-        prefs(context).edit().putString(KEY_BACK, value).apply()
-    }
-
     fun showAgent(context: Context): Boolean =
         prefs(context).getBoolean(KEY_SHOW_AGENT, true)
 
@@ -185,7 +188,8 @@ object ScreenAskSettings {
                 val o = arr.optJSONObject(i) ?: return@mapNotNull null
                 HistoryEntry(
                     id = o.optString("id"),
-                    question = o.optString("q"),
+                    // Eski kayıtlarda düğmenin adı yerine modele giden yönerge yazılı.
+                    question = titleOf(o.optString("q")),
                     answer = o.optString("a"),
                     timestamp = o.optLong("t"),
                 )

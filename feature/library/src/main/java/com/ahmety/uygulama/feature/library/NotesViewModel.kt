@@ -31,7 +31,6 @@ data class NotesUiState(
 @HiltViewModel
 class NotesViewModel @Inject constructor(
     private val repository: EntryRepository,
-    private val samples: NoteSampleSeeder,
     private val reader: ReaderRepository,
 ) : ViewModel() {
 
@@ -44,14 +43,16 @@ class NotesViewModel @Inject constructor(
 
     /**
      * Öneriyi kaydeder. Pocket'ın kendi keşif akışı kapandı; buradaki
-     * liste elle seçilmiş ve uygulamanın içinde duruyor.
+     * liste elle seçilmiş ve uygulamanın içinde duruyor. Kaydedilemezse
+     * nedeni [onFailed]'a gidiyor; halka sönüp hiçbir şey olmuyordu.
      */
-    fun saveSuggestion(url: String) {
+    fun saveSuggestion(url: String, onFailed: (String) -> Unit) {
         if (_savingSuggestion.value != null) return
         _savingSuggestion.value = url
         viewModelScope.launch {
-            reader.saveFromUrl(url)
+            val result = reader.saveFromUrl(url)
             _savingSuggestion.value = null
+            if (result is com.ahmety.uygulama.feature.reader.SaveArticleResult.Failed) onFailed(result.reason)
         }
     }
 
@@ -76,12 +77,6 @@ class NotesViewModel @Inject constructor(
                 is com.ahmety.uygulama.feature.reader.SaveArticleResult.Failed -> onFailed(result.reason)
             }
         }
-    }
-
-    init {
-        // İlk açılışta not defteri bomboş açılmasın: nasıl kullanıldığını
-        // gösteren iki örnek not (biri işaretlenebilir liste) bir kez eklenir.
-        viewModelScope.launch { samples.seedIfNeeded() }
     }
 
     val uiState: StateFlow<NotesUiState> = combine(

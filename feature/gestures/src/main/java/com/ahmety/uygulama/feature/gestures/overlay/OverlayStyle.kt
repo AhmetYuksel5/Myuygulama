@@ -97,7 +97,16 @@ object OverlayStyle {
         val cardRadius: Int = Radius.CARD,
         /** Kart başlığı serif mi; temanın başlıklarıyla aynı. */
         val serifTitle: Boolean = false,
-    )
+        /** Düğme, çip ve kutu köşesi (dp); null ise hap. */
+        val controlRadius: Int? = null,
+    ) {
+        /** İç kutunun (önizleme, balon) köşesi, dp: karttan yuvarlak olmasın. */
+        val bubbleRadius: Int get() = min(Radius.BUBBLE, cardRadius)
+        val panelRadius: Int get() = min(Radius.PANEL, cardRadius)
+
+        /** [heightDp] boyundaki denetimin köşesi, dp. */
+        fun corner(heightDp: Int): Float = controlRadius?.coerceAtMost(heightDp / 2)?.toFloat() ?: (heightDp / 2f)
+    }
 
     private val DARK by lazy {
         with(MerkezTokens.OverlayDark) {
@@ -153,6 +162,7 @@ object OverlayStyle {
                 ripple = (t.onSurface and 0x00FFFFFF) or 0x1F000000,
                 cardRadius = t.cardRadiusDp,
                 serifTitle = t.serifTitles,
+                controlRadius = t.controlRadiusDp,
             )
         }.getOrElse { if (hud || systemDark) DARK else LIGHT }
         cachedPalette = key to built
@@ -243,6 +253,9 @@ object OverlayStyle {
     // ---- Ölçü, yazı tipi, hareket ----
 
     private const val KEYBOARD_POLL_MS = 250L
+    private const val HIDDEN_POLL_MS = 1_000L
+    private const val HIDDEN_FAST_POLLS = 10
+    private const val CLOSED_POLLS = 3
 
     fun dp(context: Context, value: Number): Int =
         (value.toFloat() * context.resources.displayMetrics.density).roundToInt()
@@ -327,7 +340,8 @@ object OverlayStyle {
             elevation = dp(context, Size.ELEVATION_CARD).toFloat()
             outlineProvider = ViewOutlineProvider.BACKGROUND
             clipToOutline = false
-            setPadding(dp(context, Space.MD), dp(context, Space.MD), dp(context, Space.MD), dp(context, Space.SM))
+            // Üstte az dolgu: 48 birimlik başlık satırının kendi boşluğu zaten var.
+            setPadding(dp(context, Space.MD), dp(context, Space.XS), dp(context, Space.MD), dp(context, Space.SM))
             // Cevap gelince ya da durum satırı çıkınca kart zıplamasın, uzasın.
             layoutTransition = LayoutTransition().apply {
                 enableTransitionType(LayoutTransition.CHANGING)
@@ -339,7 +353,7 @@ object OverlayStyle {
     fun panel(context: Context, p: Palette): LinearLayout =
         LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            background = shape(context, p.surfaceInner, dp(context, Radius.PANEL).toFloat(), null)
+            background = shape(context, p.surfaceInner, dp(context, p.panelRadius).toFloat(), null)
             val pad = dp(context, Space.SM)
             setPadding(pad, pad, pad, pad)
         }
@@ -495,7 +509,7 @@ object OverlayStyle {
         val line = if (selected) p.accent else p.stroke
         val color = if (selected) p.onAccentContainer else p.onSurface
         val inset = dp(context, (Size.CHIP_TOUCH - Size.CHIP) / 2)
-        val pill = shape(context, fill, dp(context, Size.CHIP / 2).toFloat(), line)
+        val pill = shape(context, fill, dp(context, p.corner(Size.CHIP)).toFloat(), line)
         // Arka plan değişince Android dolguyu çizimin dolgusuyla değiştiriyor
         // (InsetDrawable yanlarda 0): yazı hapın kenarına yapışıyordu
         // (kullanıcı 2026-12-05). Dolgu korunuyor.
@@ -509,7 +523,7 @@ object OverlayStyle {
     }
 
     /**
-     * Yazılı düğme. Köşe her zaman yüksekliğin yarısı (hap). 64 birimlik
+     * Yazılı düğme. Köşe temanın düğme köşesi (çoğunda hap). 64 birimlik
      * büyük düğmede (gelen arama) yazı da büyür ki uzaktan okunsun.
      */
     fun button(
@@ -538,7 +552,7 @@ object OverlayStyle {
         minWidth = dp(context, heightDp)
         val side = dp(context, if (tone == Tone.TEXT) Space.SM else if (big) Space.LG else Space.MD)
         setPadding(side, 0, side, 0)
-        val radius = dp(context, heightDp / 2f).toFloat()
+        val radius = dp(context, p.corner(heightDp)).toFloat()
         background = rippleBackground(context, p, fill, radius, line)
         if (icon != null) {
             compoundDrawablePadding = dp(context, Space.XS)
@@ -572,7 +586,7 @@ object OverlayStyle {
         sendDescription: String,
         onSubmit: (String) -> Unit,
     ): InputRow {
-        val radius = dp(context, Size.CHIP_TOUCH / 2).toFloat()
+        val radius = dp(context, p.corner(Size.CHIP_TOUCH)).toFloat()
         val field = EditText(context).apply {
             style(this, TextRole.BODY_LARGE, p.onSurface)
             this.hint = hint
@@ -827,11 +841,15 @@ object OverlayStyle {
      * pencere artık klavyeyle örtüşmediği için bildirilen pay sıfıra iner;
      * bu yüzden kaldırma miktarı klavye görünür kaldıkça tutulur, yalnız
      * klavye kapanınca sıfırlanır. [root] pencereye eklenmiş kök olmalı.
+     *
+     * [onKeyboardClosed]: kart odaktayken açılan klavye kapandı. Odağı uygulamaya
+     * geri vermek isteyen kart için.
      */
     fun liftAboveKeyboard(
         root: View,
         owner: android.accessibilityservice.AccessibilityService? = null,
         onlyWhenFocused: Boolean = false,
+        onKeyboardClosed: (() -> Unit)? = null,
     ) {
         // Klavyenin yeri pencere boşluklarından (inset) değil, erişilebilirliğin
         // pencere listesinden okunuyor. Boşluklar kayan klavyenin ara
@@ -843,6 +861,9 @@ object OverlayStyle {
         var baseY = 0
         var lastApplied = Int.MIN_VALUE
         var dragged = false
+        var ownKeyboard = false
+        var closedPolls = 0
+        var hiddenPolls = 0
         lateinit var check: Runnable
         fun applyTop(found: Int?) {
             if (!root.isAttachedToWindow) return
@@ -854,6 +875,18 @@ object OverlayStyle {
             if (top != null) knownKeyboardTop[root] = top else knownKeyboardTop.remove(root)
             // Klavye açılıp kapanınca kartın içi (cevap alanı) yeniden ölçülsün.
             if (before != (top != null)) root.requestLayout()
+            if (onKeyboardClosed != null) {
+                if (top != null) {
+                    closedPolls = 0
+                    if (root.hasWindowFocus()) ownKeyboard = true
+                } else if (ownKeyboard && ++closedPolls >= CLOSED_POLLS) {
+                    // Klavye uygulamadan karta geçerken bir an kapalı görünebiliyor; tek
+                    // yoklamaya bakıp odağı bırakmak yeni açılan klavyeyi kapatırdı.
+                    ownKeyboard = false
+                    closedPolls = 0
+                    onKeyboardClosed()
+                }
+            }
             val lp = root.layoutParams as? WindowManager.LayoutParams
             if (lp != null && (lp.gravity and Gravity.VERTICAL_GRAVITY_MASK) == Gravity.BOTTOM) {
                 val context = root.context
@@ -899,6 +932,14 @@ object OverlayStyle {
         }
         check = Runnable {
             if (!root.isAttachedToWindow) return@Runnable
+            // Küçültülmüş ya da kilitte gizli kart saatlerce durabiliyor: klavye sorulmuyor.
+            // İlk birkaç turda sıklık aynı; ekran görüntüsü için gizlenme bir an sürüyor.
+            if (!root.isShown) {
+                hiddenPolls++
+                handler.postDelayed(check, if (hiddenPolls < HIDDEN_FAST_POLLS) KEYBOARD_POLL_MS else HIDDEN_POLL_MS)
+                return@Runnable
+            }
+            hiddenPolls = 0
             val screenH = screenSize(root.context).second
             // Klavye penceresini sormak klavye uygulamasına giden, onu bekleyen
             // bir çağrı. Ana iş parçacığında yapılınca klavye tuşlarla meşgulken
@@ -1105,9 +1146,11 @@ object OverlayStyle {
                     val slop = ViewConfiguration.get(context).scaledTouchSlop
                     if (!moved && abs(dx) < slop && abs(dy) < slop) return@OnTouchListener true
                     moved = true
-                    val keep = dp(context, 72)
-                    val left = (fromLeft + dx.roundToInt()).coerceIn(keep - root.width, screenW - keep)
-                    val top = (fromTop + dy.roundToInt()).coerceIn(statusBarHeight(context), max(statusBarHeight(context), screenH - keep))
+                    // 72 birimden küçük pencere (küçültülmüş kartın düğmesi) kenara tam yanaşabilsin.
+                    val keepX = min(dp(context, 72), root.width)
+                    val keepY = min(dp(context, 72), root.height)
+                    val left = (fromLeft + dx.roundToInt()).coerceIn(keepX - root.width, screenW - keepX)
+                    val top = (fromTop + dy.roundToInt()).coerceIn(statusBarHeight(context), max(statusBarHeight(context), screenH - keepY))
                     setLeft(lp, left, root.width, screenW)
                     setTop(lp, top, root.height, screenH)
                     runCatching { wm.updateViewLayout(root, lp) }
@@ -1155,7 +1198,7 @@ object OverlayStyle {
     }
 
     /** Ekranın tamamı (çubuklar dahil), piksel; overlay'ler ekran koordinatıyla çalışıyor. */
-    private fun screenSize(context: Context): Pair<Int, Int> {
+    internal fun screenSize(context: Context): Pair<Int, Int> {
         val wm = context.getSystemService(WindowManager::class.java)
         if (wm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             runCatching { wm.maximumWindowMetrics.bounds }.getOrNull()?.let { return it.width() to it.height() }
@@ -1297,12 +1340,11 @@ object OverlayStyle {
     private class ChipView(context: Context, @DrawableRes val icon: Int?) :
         RoleTextView(context, "android.widget.Button")
 
-    /** Gönder: vurgu renginde daire içinde ok; boşken soluk ve kapalı. */
     /**
      * Gönder: boşken sessiz (kutu renginde, ince çizgili, soluk ok), yazı
      * girilince vurgu renginde dolu daire. Eskiden boşken vurgu rengi %38
      * saydamdı; koyu temada büyük soluk lila bir daire gibi duruyordu.
-     * Görünen daire 40, dokunma alanı 48: çiplerle aynı boy.
+     * Köşesi yanındaki kutuyla aynı.
      */
     private class SendButton(context: Context, private val p: Palette) : ImageButton(context) {
         // Tek satırlık kutuyla aynı boy (40): yan yana eşit dursunlar.
@@ -1316,7 +1358,7 @@ object OverlayStyle {
 
         private fun paint(enabled: Boolean) {
             val oval = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
+                cornerRadius = dp(context, p.corner(Size.CHIP_TOUCH)).toFloat()
                 setColor(if (enabled) p.accent else p.field)
                 if (!enabled) setStroke(maxOf(1, dp(context, 1)), p.stroke)
             }
@@ -1340,6 +1382,33 @@ object OverlayStyle {
         private val closeOnOutside: Boolean,
         private val onBack: (() -> Unit)? = null,
     ) : FrameLayout(context) {
+
+        /** Pencere kart genişliğinde mi açıldı; başka genişlik verilmişse dönüşte dokunulmuyor. */
+        private var cardWide = false
+
+        private fun windowWidth() = cardWidth(context) + 2 * dp(context, Size.WINDOW_PAD)
+
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            cardWide = (layoutParams as? WindowManager.LayoutParams)?.width == windowWidth()
+        }
+
+        /**
+         * Yatayda açılan kart dikeye dönünce ekrandan genişti, ✕ dışarıda kalıyordu.
+         * Bir tur sonra: bu haber geldiğinde ekran ölçüsü henüz eski olabiliyor.
+         */
+        override fun onConfigurationChanged(newConfig: Configuration?) {
+            super.onConfigurationChanged(newConfig)
+            if (!cardWide) return
+            post {
+                val lp = layoutParams as? WindowManager.LayoutParams ?: return@post
+                val wanted = windowWidth()
+                if (!isAttachedToWindow || lp.width == wanted) return@post
+                lp.width = wanted
+                lp.x = 0
+                runCatching { context.getSystemService(WindowManager::class.java)?.updateViewLayout(this, lp) }
+            }
+        }
 
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {

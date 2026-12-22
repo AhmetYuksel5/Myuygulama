@@ -59,9 +59,21 @@ object BankAccess {
     // kaçırılan bir onay düğmesi geri alınamaz.
     private val MONEY_PHRASES = listOf(
         "onay", "gönder", "satın al", "tamamla", "transfer et", "havale yap", "eft yap",
-        "fast yap", "virman", "işlemi bitir", "ödemeyi", "ödeme yap", "öde ", "kabul et", "bağışla",
-    )
-    private val MONEY_WORDS = setOf("öde", "ödeyin", "onayla", "gönder", "tamam", "evet", "devam et")
+        "fast yap", "virman", "işlemi bitir", "ödemeyi", "ödeme yap", "öde ", "kabul et", "bağış",
+        "para yatır", "para çek", "hemen al", "confirm", "approve", "submit",
+    ).map(::fold)
+
+    // Yalnız tek başına kelime olarak: "aktar" ya da "al" kelimenin içinde aransa menüler de kilitlenirdi.
+    private val MONEY_WORDS = listOf(
+        "öde", "ödeyin", "onayla", "gönder", "tamam", "evet", "devam et", "aktar", "yatır", "al", "sat",
+        "send", "pay", "buy", "sell", "ok", "yes", "continue",
+    ).map(::fold).toSet()
+
+    // Yalnız düğmenin tüm yazısı buysa: "Para Transferi" ve "Transferler" menüdür, ajan oraya girebilmeli.
+    private val MONEY_LABELS = setOf("transfer")
+
+    /** Küçük harf ve noktasız ı yerine i: "CONFIRM" Türkçe kuralla "confırm" oluyor ve tanınmıyordu. */
+    private fun fold(text: String): String = text.lowercase(TR).replace('ı', 'i')
 
     /**
      * Bu yazıyı taşıyan düğmeye ajan basmamalı mı. Yazısız düğme de kilitli:
@@ -69,10 +81,11 @@ object BankAccess {
      * kullanabiliyor.
      */
     fun isMoneyButton(label: String?): Boolean {
-        val text = label?.trim()?.lowercase(TR).orEmpty()
+        val text = fold(label?.trim().orEmpty())
         if (text.isEmpty()) return true
         val padded = "$text "
         if (MONEY_PHRASES.any { padded.contains(it) }) return true
-        return text.split(Regex("[^\\p{L}]+")).any { it in MONEY_WORDS } || text in MONEY_WORDS
+        return text.split(Regex("[^\\p{L}]+")).any { it in MONEY_WORDS } ||
+            text in MONEY_WORDS || text in MONEY_LABELS
     }
 }

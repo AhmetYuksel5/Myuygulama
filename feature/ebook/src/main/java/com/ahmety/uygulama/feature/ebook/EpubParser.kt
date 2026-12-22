@@ -1,7 +1,11 @@
 package com.ahmety.uygulama.feature.ebook
 
+import com.ahmety.uygulama.core.designsystem.isMostlyRightToLeft
 import com.ahmety.uygulama.core.lookup.TextLanguage
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
+import org.jsoup.nodes.TextNode
 import org.jsoup.parser.Parser
 import java.io.File
 import java.net.URLDecoder
@@ -130,6 +134,12 @@ object EpubParser {
     }
 
     /**
+     * Kitap sağdan sola mı okunuyor. Tek bir Arapça harfe değil çoğunluğa
+     * bakılıyor: içinde bir ayet geçen Türkçe kitap baştan sona ters diziliyordu.
+     */
+    fun isRightToLeft(chapters: List<EpubChapter>): Boolean = isMostlyRightToLeft(textSample(chapters))
+
+    /**
      * Kitabın kapak görseli.
      *
      * Standart tek bir yol söylemiyor, bu yüzden sırayla deneniyor:
@@ -148,27 +158,26 @@ object EpubParser {
             val opfDoc = zip.readXml(opfPath) ?: return@use null
             val basePath = opfPath.substringBeforeLast('/', "")
 
-            val items = opfDoc.select("manifest > item")
-            val isImage = { href: String, type: String ->
-                type.startsWith("image/", ignoreCase = true) ||
-                    IMAGE_SUFFIXES.any { href.endsWith(it, ignoreCase = true) }
+            // SVG çözülemiyor; "cover" işareti de bazen resmi değil kapak sayfasını
+            // gösteriyor. Öyle bir aday öne geçince arşivdeki asıl kapağa hiç
+            // bakılmıyordu, bu yüzden dört adımda da yalnız gerçek resimler var.
+            val images = opfDoc.select("manifest > item").filter {
+                isRasterImage(it.attr("href"), it.attr("media-type"))
             }
 
             val metaId = opfDoc.selectFirst("metadata > meta[name=cover]")?.attr("content")
             val candidates = buildList {
                 if (!metaId.isNullOrBlank()) {
-                    items.firstOrNull { it.attr("id") == metaId }?.let { add(it.attr("href")) }
+                    images.firstOrNull { it.attr("id") == metaId }?.let { add(it.attr("href")) }
                 }
-                items.firstOrNull { it.attr("properties").contains("cover-image") }
+                images.firstOrNull { it.attr("properties").contains("cover-image") }
                     ?.let { add(it.attr("href")) }
-                items.filter { isImage(it.attr("href"), it.attr("media-type")) }
-                    .firstOrNull {
-                        it.attr("id").contains("cover", ignoreCase = true) ||
-                            it.attr("href").contains("cover", ignoreCase = true)
-                    }
+                images.firstOrNull {
+                    it.attr("id").contains("cover", ignoreCase = true) ||
+                        it.attr("href").contains("cover", ignoreCase = true)
+                }
                     ?.let { add(it.attr("href")) }
-                items.firstOrNull { isImage(it.attr("href"), it.attr("media-type")) }
-                    ?.let { add(it.attr("href")) }
+                images.firstOrNull()?.let { add(it.attr("href")) }
             }
 
             candidates.firstNotNullOfOrNull { href ->
@@ -178,6 +187,12 @@ object EpubParser {
             }
         }
     }.getOrNull()
+
+    private fun isRasterImage(href: String, type: String): Boolean =
+        !type.contains("svg", ignoreCase = true) &&
+            !href.endsWith(".svg", ignoreCase = true) &&
+            (type.startsWith("image/", ignoreCase = true) ||
+                IMAGE_SUFFIXES.any { href.endsWith(it, ignoreCase = true) })
 
     private val IMAGE_SUFFIXES = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif")
 
@@ -295,40 +310,83 @@ object EpubParser {
             .takeUnless { it.equals(bookTitle, ignoreCase = true) }
             .orEmpty()
         val title = tocTitle?.takeIf { it.isNotEmpty() } ?: heading.ifEmpty { headTitle }
-        // Seçici, belgedeki sırayla dönüyor; resimler de metnin arasına
-        // girdiği yerde çıkıyor. Resim, yolunu taşıyan bir "paragraf" olarak
-        // akışa katılıyor — kitap zaten paragraf dizisi olarak saklandığı
-        // için veri biçimi değişmiyor.
-        val chapterDir = path.substringBeforeLast('/', "")
-        var paragraphs = doc.select("p, h1, h2, h3, h4, li, blockquote, img")
-            .mapNotNull { element ->
-                if (element.tagName() == "img") {
-                    val src = element.attr("src").takeIf { it.isNotBlank() }
-                        ?: element.attr("xlink:href").takeIf { it.isNotBlank() }
-                        ?: return@mapNotNull null
-                    IMAGE_MARKER + resolve(chapterDir, src)
-                } else {
-                    repairMojibake(element.text().trim()).takeIf { it.length > 1 }
-                }
-            }
-        // Bazı kitaplar paragrafları <div> ile kuruyor; hiç metin yoksa yedek.
-        if (paragraphs.none { !it.startsWith(IMAGE_MARKER) }) {
-            val fromDivs = doc.select("div")
-                .map { repairMojibake(it.ownText().trim()) }
-                .filter { it.length > 1 }
-            if (fromDivs.isNotEmpty()) paragraphs = paragraphs + fromDivs
-        }
-
+        val paragraphs = paragraphsOf(doc.body(), path.substringBeforeLast('/', ""))
         return if (paragraphs.isEmpty()) null else EpubChapter(title, paragraphs)
     }
+
+    /**
+     * Bölümün paragrafları, belgedeki sırayla.
+     *
+     * Belge bir kez baştan sona geziliyor ve her blok etiketinin başında ve
+     * sonunda birikmiş yazı bir paragraf oluyor. Böylece metnin hangi etiketle
+     * kurulduğu önemli değil: eskiden yalnız p/h/li/blockquote toplanıyor,
+     * paragraflarını <div> ile kuran kitapta bölümden geriye yalnız başlık
+     * kalıyordu; içinde <p> olan alıntı ve liste maddesi de iki kez yazılıyordu.
+     *
+     * Resim, yolunu taşıyan bir "paragraf" olarak akışa katılıyor — kitap zaten
+     * paragraf dizisi olarak saklandığı için veri biçimi değişmiyor. Cümlenin
+     * ortasındaki resim yazıyı bölmüyor, paragrafının ardından geliyor.
+     */
+    private fun paragraphsOf(body: Element, chapterDir: String): List<String> {
+        val out = mutableListOf<String>()
+        val run = StringBuilder()
+        val images = mutableListOf<String>()
+
+        fun flush() {
+            // TextNode.text() boşlukları jsoup'un text()'iyle aynı kurala indiriyor.
+            val text = repairMojibake(TextNode(run.toString()).text().trim())
+            if (text.length > 1) out += text
+            out += images
+            run.setLength(0)
+            images.clear()
+        }
+
+        fun visit(node: Node) {
+            if (node is TextNode) {
+                run.append(node.wholeText)
+                return
+            }
+            if (node !is Element) return
+            // Basılı kitabın sayfa numarası metnin parçası değil.
+            val pageBreak = node.attr("epub:type").contains("pagebreak") || node.attr("role") == "doc-pagebreak"
+            if (pageBreak && node.text().length < 10) return
+            when (val tag = node.normalName()) {
+                "br" -> run.append(' ')
+                "img" -> {
+                    val src = node.attr("src").ifBlank { node.attr("xlink:href") }
+                    if (src.isNotBlank()) {
+                        images += IMAGE_MARKER + resolve(chapterDir, src)
+                        if (run.isBlank()) flush()
+                    }
+                }
+                else -> {
+                    val block = tag in BLOCK_TAGS
+                    if (block) flush()
+                    node.childNodes().forEach(::visit)
+                    if (block) flush()
+                }
+            }
+        }
+
+        visit(body)
+        flush()
+        return out
+    }
+
+    /** Başında ve sonunda yeni paragraf açılan etiketler. */
+    private val BLOCK_TAGS = setOf(
+        "body", "p", "h1", "h2", "h3", "h4", "h5", "h6", "div", "section", "article", "main", "aside", "nav",
+        "header", "footer", "blockquote", "pre", "address", "center", "figure", "figcaption", "hr",
+        "ul", "ol", "li", "dl", "dt", "dd", "table", "caption", "thead", "tbody", "tfoot", "tr", "td", "th",
+    )
 
     /** OPF'deki göreli yolu ZIP içindeki gerçek yola çevirir. */
     private fun resolve(basePath: String, href: String): String {
         // "My%20Chapter.xhtml" gibi yollar ZIP içinde çözülmüş adla duruyor.
+        // "+" yolda gerçek bir artı; form çözümü onu boşluğa çeviriyordu.
         val clean = runCatching {
-            URLDecoder.decode(href.substringBefore('#'), "UTF-8")
+            URLDecoder.decode(href.substringBefore('#').replace("+", "%2B"), "UTF-8")
         }.getOrDefault(href.substringBefore('#'))
-        if (basePath.isBlank()) return clean
         return "$basePath/$clean"
             // "a/b/../c" gibi yolları düzleştir.
             .split('/')

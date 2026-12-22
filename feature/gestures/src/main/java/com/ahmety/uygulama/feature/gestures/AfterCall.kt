@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +17,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import com.ahmety.uygulama.core.designsystem.R
 import com.ahmety.uygulama.feature.gestures.overlay.CountdownBar
@@ -38,6 +40,8 @@ object AfterCall {
     private const val KEY_BOTTOM = "altta"
     private const val KEY_LAST_STATE = "son_durum"
     private const val KEY_LIVE_NUMBER = "gorusme_numarasi"
+    private const val KEY_HELD_NUMBER = "bekletilen_numara"
+    private const val KEY_LOG_BEFORE = "onceki_son_arama"
 
     /** Seçilebilen süreler, saniye; 0 = kapanmasın. */
     // 0 = elle kapanır (kullanıcı 2026-12-15: "3 5 saniye ve elle kapat").
@@ -46,6 +50,13 @@ object AfterCall {
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
     private var rootCard: View? = null
+
+    /** Arama kaydı arka planda okunuyor; ana iş parçacığı imleci ve şeritleri çiziyor. */
+    private val worker by lazy { java.util.concurrent.Executors.newSingleThreadExecutor() }
+
+    /** Yeni arama başlayınca artıyor; önceki aramanın bekleyen kartı böyle iptal oluyor. */
+    @Volatile
+    private var round = 0
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -69,17 +80,83 @@ object AfterCall {
 
     /** Telefon durumu değişti; konuşma (OFFHOOK) bitip boşta kalınınca kart. */
     internal fun onState(context: Context, state: String, number: String? = null) {
-        val previous = prefs(context).getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
-        prefs(context).edit().putString(KEY_LAST_STATE, state).apply()
-        rememberLiveNumber(context, state, number)
-        if (state != TelephonyManager.EXTRA_STATE_IDLE || previous != TelephonyManager.EXTRA_STATE_OFFHOOK) return
-        if (!isEnabled(context) || !hasPermissions(context)) return
         val app = context.applicationContext
-        // Arama kaydına satırın yazılması biraz sürüyor.
+        val previous = prefs(app).getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
+        // Görüşme bitince numara siliniyor; kart hangi aramanın bittiğini bundan biliyor.
+        val live = liveNumber(app)
+        if (previous == TelephonyManager.EXTRA_STATE_OFFHOOK && state == TelephonyManager.EXTRA_STATE_RINGING) {
+            // Konuşurken ikinci kişi arıyor: açılmazsa görüşme ilk kişiyle sürüyor.
+            prefs(app).edit().putString(KEY_HELD_NUMBER, prefs(app).getString(KEY_LIVE_NUMBER, null)).apply()
+        }
+        prefs(app).edit().putString(KEY_LAST_STATE, state).apply()
+        rememberLiveNumber(app, state, number)
+        if (state != TelephonyManager.EXTRA_STATE_IDLE) {
+            // Aynı durum numaralı ve numarasız iki kez haber veriliyor; ikincisi yeni sayılmıyor.
+            if (state != previous) round++
+            // Önceki aramanın kartı yeni aramanın ekranının üstünde kalmasın.
+            handler.post { close() }
+            if (previous == TelephonyManager.EXTRA_STATE_IDLE) rememberLogBefore(app)
+            if (previous == TelephonyManager.EXTRA_STATE_RINGING && state == TelephonyManager.EXTRA_STATE_OFFHOOK) {
+                restoreHeldNumber(app)
+            }
+            return
+        }
+        if (previous != TelephonyManager.EXTRA_STATE_OFFHOOK) return
+        if (!isEnabled(app) || !hasPermissions(app)) return
+        waitForRow(app, live)
+    }
+
+    /** Arama başlarken kayıttaki son satırın zamanı: bitince ondan yeni satır aranıyor. */
+    private fun rememberLogBefore(app: Context) {
+        prefs(app).edit().remove(KEY_LOG_BEFORE).apply()
+        if (!hasPermissions(app)) return
+        worker.execute {
+            val rows = recentCalls(app) ?: return@execute
+            prefs(app).edit().putLong(KEY_LOG_BEFORE, rows.firstOrNull()?.date ?: 0L).apply()
+        }
+    }
+
+    /**
+     * Biten aramanın satırı çıkınca kartı açar. Bazı telefonlar satırı geç yazıyor; tek
+     * seferde en üstteki satır alınınca kartta bir önceki aramanın kişisi çıkıyordu.
+     * Başlangıç bilinmiyorsa (uygulama arama sırasında başlamış) tek deneme yapılıyor.
+     */
+    private fun waitForRow(app: Context, live: String?) {
+        val mine = round
+        val before = prefs(app).getLong(KEY_LOG_BEFORE, -1L)
+        worker.execute {
+            runCatching {
+                val tries = if (before < 0) 1 else WAIT_TRIES
+                val since = if (before < 0) System.currentTimeMillis() - 2 * 60 * 60_000L else before
+                for (i in 1..tries) {
+                    Thread.sleep(if (before < 0) 1_200L else if (i == 1) 700L else 500L)
+                    if (round != mine) return@runCatching
+                    val row = CallRows.ended(recentCalls(app).orEmpty(), since, live, last = i == tries) ?: continue
+                    handler.post { if (round == mine) show(app, row.number, row.name) }
+                    return@runCatching
+                }
+            }
+        }
+    }
+
+    /**
+     * Konuşurken arayan ikinci kişi açılmadıysa görüşülen numara yine ilk kişininki; yoksa
+     * görüşme butonundaki WhatsApp yanlış kişiyi açıyordu. Açıldıysa kayıtta henüz satır
+     * olmadığı için numara onunki kalıyor.
+     */
+    private fun restoreHeldNumber(app: Context) {
+        val held = prefs(app).getString(KEY_HELD_NUMBER, null) ?: return
+        val mine = round
         handler.postDelayed({
-            val last = lastCall(app) ?: return@postDelayed
-            show(app, last.first, last.second)
-        }, 1_200L)
+            if (round != mine) return@postDelayed
+            worker.execute {
+                val row = recentCalls(app)?.firstOrNull() ?: return@execute
+                val second = liveNumber(app) ?: return@execute
+                if (round == mine && row.type in CallRows.NOT_TALKED && CallRows.clean(row.number) == second) {
+                    prefs(app).edit().putString(KEY_LIVE_NUMBER, held).apply()
+                }
+            }
+        }, 1_500L)
     }
 
     /**
@@ -91,7 +168,7 @@ object AfterCall {
     private fun rememberLiveNumber(context: Context, state: String, number: String?) {
         val edit = prefs(context).edit()
         when {
-            state == TelephonyManager.EXTRA_STATE_IDLE -> edit.remove(KEY_LIVE_NUMBER)
+            state == TelephonyManager.EXTRA_STATE_IDLE -> edit.remove(KEY_LIVE_NUMBER).remove(KEY_HELD_NUMBER)
             !number.isNullOrBlank() -> edit.putString(KEY_LIVE_NUMBER, number)
         }
         edit.apply()
@@ -101,24 +178,25 @@ object AfterCall {
     internal fun liveNumber(context: Context): String? {
         val state = prefs(context).getString(KEY_LAST_STATE, TelephonyManager.EXTRA_STATE_IDLE)
         if (state == TelephonyManager.EXTRA_STATE_IDLE) return null
-        return prefs(context).getString(KEY_LIVE_NUMBER, null)?.let { ScreenNumbers.normalize(it) }
+        return prefs(context).getString(KEY_LIVE_NUMBER, null)?.let { CallRows.clean(it) }
     }
 
-    /** Son aramanın (numara, ad); iki dakikadan eskiyse ya da gizli numaraysa null. */
-    private fun lastCall(context: Context): Pair<String, String>? = runCatching {
+    private const val WAIT_TRIES = 16
+
+    /** Kaydın en yeni satırları, yeniden eskiye; okunamadıysa null. */
+    private fun recentCalls(context: Context): List<CallRow>? = runCatching {
         context.contentResolver.query(
             CallLog.Calls.CONTENT_URI,
-            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE),
+            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.CACHED_NAME, CallLog.Calls.DATE, CallLog.Calls.TYPE),
             null,
             null,
             "${CallLog.Calls.DATE} DESC",
         )?.use { c ->
-            if (!c.moveToFirst()) return@use null
-            val number = c.getString(0).orEmpty()
-            val name = c.getString(1).orEmpty()
-            val date = c.getLong(2)
-            if (number.isBlank() || System.currentTimeMillis() - date > 2 * 60 * 60_000L) return@use null
-            number to name
+            val rows = ArrayList<CallRow>()
+            while (rows.size < 10 && c.moveToNext()) {
+                rows += CallRow(c.getString(0).orEmpty(), c.getString(1).orEmpty(), c.getLong(2), c.getInt(3))
+            }
+            rows
         }
     }.getOrNull()
 
@@ -128,9 +206,13 @@ object AfterCall {
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         // Etkileşimli kart: telefonun açık/koyu temasını izler (DESIGN §5).
         val p = OverlayStyle.palette(service)
-        val number = ScreenNumbers.normalize(rawNumber) ?: rawNumber.filter { it.isDigit() || it == '+' }
+        val full = CallRows.clean(rawNumber)
+        val number = full ?: rawNumber.filter { it.isDigit() || it == '+' }
 
-        val card = OverlayStyle.card(service, p)
+        val card = OverlayStyle.card(service, p).apply {
+            // Başlık satırı ✕ yüzünden zaten 48; üstüne kartın kendi payı boşluk yapıyordu.
+            setPadding(paddingLeft, OverlayStyle.dp(service, OverlayStyle.Space.XXS), paddingRight, paddingBottom)
+        }
         var bar: CountdownBar? = null
         // Pencerenin kökü kartın her dokunuşunu (düğmeler dahil) görüyor:
         // herhangi bir dokunuş sayacı durdurur, kullanıcı okuyor ya da karar veriyor.
@@ -176,12 +258,52 @@ object AfterCall {
         )
         card.addView(top)
 
-        val actions = OverlayStyle.wrapRow(service)
-        fun action(label: String, tone: OverlayStyle.Tone, icon: Int, onClick: () -> Unit) =
-            OverlayStyle.button(service, p, label, tone, icon = icon) {
-                close()
-                onClick()
+        val actions = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
+        // Üçü tek satırda. WhatsApp'ın yazısı uzun, payı da büyük. Yazı boyu büyütülmüşse
+        // simgeler kalkıyor: yazı kırılmasın, yarım da kalmasın.
+        val gap = OverlayStyle.dp(service, OverlayStyle.Space.XS)
+        val iconSize = OverlayStyle.dp(service, OverlayStyle.Size.ICON)
+        val inner = OverlayStyle.cardWidth(service) - 2 * OverlayStyle.dp(service, OverlayStyle.Space.MD)
+        val widest = OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL).paint.measureText("WhatsApp")
+        val withIcons = widest + iconSize + 3 * gap <= (inner - 2 * gap) * WHATSAPP_SHARE / (WHATSAPP_SHARE + 2f)
+        fun action(label: String, fill: Int, line: Int?, color: Int, icon: Int, share: Float, onClick: () -> Unit) {
+            val button = object : LinearLayout(service) {
+                override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
+            }.apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                contentDescription = label
+                background = OverlayStyle.rippleBackground(
+                    service, p, fill,
+                    OverlayStyle.dp(service, p.corner(OverlayStyle.Size.BUTTON)).toFloat(), line,
+                )
+                isFocusable = true
+                setOnClickListener {
+                    close()
+                    onClick()
+                }
+                if (withIcons) {
+                    addView(
+                        ImageView(service).apply {
+                            setImageResource(icon)
+                            imageTintList = ColorStateList.valueOf(color)
+                        },
+                        LinearLayout.LayoutParams(iconSize, iconSize).apply { marginEnd = gap },
+                    )
+                }
+                addView(
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, label, color = color, maxLines = 1).apply {
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    },
+                )
             }
+            actions.addView(
+                button,
+                LinearLayout.LayoutParams(0, OverlayStyle.dp(service, OverlayStyle.Size.BUTTON), share).apply {
+                    if (actions.childCount > 0) marginStart = gap
+                },
+            )
+        }
         val business = runCatching { service.packageManager.getLaunchIntentForPackage(BUSINESS) != null }
             .getOrDefault(false)
         val whatsapp = runCatching { service.packageManager.getLaunchIntentForPackage(WHATSAPP) != null }
@@ -189,28 +311,28 @@ object AfterCall {
         val wa = "https://wa.me/${ScreenNumbers.forWhatsApp(number)}"
         // Tam üç düğme (kullanıcı 2026-12-11): WhatsApp, SMS, Ara. Business
         // ayrı düğme değil; yalnız o kuruluysa WhatsApp düğmesi onu açıyor.
-        actions.addView(
-            action("WhatsApp", OverlayStyle.Tone.WHATSAPP, R.drawable.mz_ic_chat) {
+        // 444'lü gibi kısa numarada WhatsApp yok: yanlış bir adres açılıyordu.
+        if (full != null) {
+            action(
+                "WhatsApp", OverlayStyle.Fixed.WHATSAPP, null, OverlayStyle.Fixed.ON_FILL,
+                R.drawable.mz_ic_chat, WHATSAPP_SHARE,
+            ) {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(wa))
                 when {
                     whatsapp -> intent.setPackage(WHATSAPP)
                     business -> intent.setPackage(BUSINESS)
                 }
                 open(service, intent)
-            },
-        )
-        actions.addView(
-            action("SMS", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_sms) {
-                open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
-            },
-        )
+            }
+        }
+        action("SMS", p.field, p.stroke, p.onSurface, R.drawable.mz_ic_sms, 1f) {
+            open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
+        }
         // Doğrudan arıyor (kullanıcı 2026-12-11); arama izni yoksa numara
         // yazılı arama ekranı açılıyor.
-        actions.addView(
-            action("Ara", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_phone) {
-                open(service, ScreenNumbers.callIntent(service, number))
-            },
-        )
+        action("Ara", p.field, p.stroke, p.onSurface, R.drawable.mz_ic_phone, 1f) {
+            open(service, ScreenNumbers.callIntent(service, number))
+        }
         card.addView(
             actions,
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -264,8 +386,41 @@ object AfterCall {
         if (card == null) remove() else OverlayStyle.animateOut(card, shownAt, remove)
     }
 
+    /** WhatsApp düğmesinin satırdaki payı; SMS ve Ara birer pay. */
+    private const val WHATSAPP_SHARE = 1.5f
     private const val WHATSAPP = "com.whatsapp"
     private const val BUSINESS = "com.whatsapp.w4b"
+}
+
+/** Arama kaydından bir satır. */
+internal class CallRow(val number: String, val name: String, val date: Long, val type: Int)
+
+/** Biten aramanın kaydını seçen saf hesap; Android'siz sınanabilsin diye ayrı. */
+internal object CallRows {
+    /** Konuşulmamış aramalar: görüşme sürerken arayan ikinci kişinin satırı da böyle düşüyor. */
+    val NOT_TALKED = setOf(
+        CallLog.Calls.MISSED_TYPE,
+        CallLog.Calls.REJECTED_TYPE,
+        CallLog.Calls.BLOCKED_TYPE,
+        CallLog.Calls.VOICEMAIL_TYPE,
+    )
+
+    /** Kayıttaki numara; "00" ile yazılan yabancı numara "+" ile yazılmış sayılıyor. */
+    fun clean(raw: String): String? {
+        val t = raw.trim()
+        return ScreenNumbers.normalize(if (t.startsWith("00")) "+" + t.drop(2) else t)
+    }
+
+    /**
+     * Biten görüşmenin satırı ([rows] yeniden eskiye): [since]'ten sonra başlamış, konuşulmuş
+     * ve numarası tutan. Numara tutmuyorsa satır henüz yazılmamış olabilir; en yenisi ancak
+     * [last] denemede alınıyor.
+     */
+    fun ended(rows: List<CallRow>, since: Long, live: String?, last: Boolean): CallRow? {
+        val talked = rows.filter { it.date > since && it.number.isNotBlank() && it.type !in NOT_TALKED }
+        if (live == null) return talked.firstOrNull()
+        return talked.firstOrNull { clean(it.number) == live } ?: talked.firstOrNull()?.takeIf { last }
+    }
 }
 
 /** Telefon durumu: çalıyor, konuşuluyor, boşta. */

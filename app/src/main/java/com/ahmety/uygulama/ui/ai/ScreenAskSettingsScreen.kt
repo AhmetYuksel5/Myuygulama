@@ -1,9 +1,9 @@
 package com.ahmety.uygulama.ui.ai
 
 import android.content.ClipData
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,26 +11,31 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
+import com.ahmety.uygulama.core.designsystem.MerkezTonalButton
 import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
@@ -63,11 +68,22 @@ fun ScreenAskSettingsScreen(
     var instructions by remember { mutableStateOf(ScreenAskSettings.instructions(context)) }
     var history by remember { mutableStateOf(ScreenAskSettings.history(context)) }
     var expandedId by remember { mutableStateOf<String?>(null) }
+    var confirmClear by rememberSaveable { mutableStateOf(false) }
+
+    // Kaydet'e basmadan çıkınca yazılan talimat kayboluyordu.
+    DisposableEffect(Unit) {
+        onDispose {
+            if (instructions != ScreenAskSettings.instructions(context)) {
+                ScreenAskSettings.setInstructions(context, instructions)
+            }
+        }
+    }
 
     fun copyAnswer(text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         cm?.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
-        snackbar.show("Kopyalandı")
+        // Android 13 ve üstünde sistem kendi kopyalama balonunu gösteriyor.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) snackbar.show("Kopyalandı")
     }
 
     MerkezScreen(title = "Ekrana sor", onBack = onBack, modifier = modifier) {
@@ -117,7 +133,7 @@ fun ScreenAskSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                 ) {
-                    TextButton(
+                    MerkezTextButton(
                         onClick = {
                             ScreenAskSettings.resetInstructions(context)
                             instructions = ScreenAskSettings.DEFAULT_INSTRUCTIONS
@@ -126,7 +142,7 @@ fun ScreenAskSettingsScreen(
                     ) {
                         Text("Varsayılan")
                     }
-                    FilledTonalButton(
+                    MerkezTonalButton(
                         onClick = {
                             ScreenAskSettings.setInstructions(context, instructions)
                             instructions = ScreenAskSettings.instructions(context)
@@ -144,12 +160,7 @@ fun ScreenAskSettingsScreen(
                 SectionHeader(
                     text = "Geçmiş",
                     action = {
-                        TextButton(
-                            onClick = {
-                                ScreenAskSettings.clearHistory(context)
-                                history = emptyList()
-                            },
-                        ) { Text("Temizle") }
+                        MerkezTextButton(onClick = { confirmClear = true }) { Text("Temizle") }
                     },
                 )
             }
@@ -212,6 +223,20 @@ fun ScreenAskSettingsScreen(
                 }
             }
         }
+    }
+
+    if (confirmClear) {
+        MerkezConfirmDialog(
+            title = "${MerkezFormat.count(history.size, "soru")} silinsin mi?",
+            confirmLabel = "Sil",
+            destructive = true,
+            onConfirm = {
+                confirmClear = false
+                ScreenAskSettings.clearHistory(context)
+                history = emptyList()
+            },
+            onDismiss = { confirmClear = false },
+        )
     }
 }
 

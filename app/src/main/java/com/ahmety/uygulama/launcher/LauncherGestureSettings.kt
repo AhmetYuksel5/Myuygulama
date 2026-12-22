@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -28,9 +27,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmety.uygulama.core.designsystem.CappedFontScale
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 
 /**
@@ -63,7 +66,7 @@ private val CardH = 112.dp
 @Composable
 private fun HomeCard() {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.primaryContainer,
         modifier = Modifier.size(CardW, CardH),
     ) {
@@ -77,25 +80,30 @@ private fun GestureCard(action: HomeAction, gesture: HomeGesture, onPick: (HomeA
     Box {
         val empty = action == HomeAction.NONE
         Surface(
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.medium,
             color = if (empty) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .size(CardW, CardH)
                 .then(
                     if (empty) {
-                        Modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(16.dp))
+                        Modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), MaterialTheme.shapes.medium)
                     } else {
                         Modifier
                     },
                 )
-                .clickable { open = true },
+                .clickable(role = Role.Button) { open = true }
+                // "Sağa kaydırınca: Uygulama çekmecesi"; yön yalnız kartın yerinden anlaşılıyordu.
+                .semantics { contentDescription = gesture.label + (if (gesture == HomeGesture.DOUBLE) "unca: " else "ınca: ") + action.label },
         ) {
             if (empty) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Icon(MerkezIcons.Add, gesture.label, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                    Icon(MerkezIcons.Add, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
                 }
             } else {
                 CardFace(action.icon(), action.label, MaterialTheme.colorScheme.onSurface)
+            }
+            Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.TopEnd) {
+                Icon(gesture.arrow(), null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             }
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -124,9 +132,19 @@ private fun CardFace(icon: ImageVector, label: String, tint: androidx.compose.ui
         Spacer(Modifier.weight(1f))
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
         Spacer(Modifier.size(8.dp))
-        Text(label, color = tint, fontSize = 13.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, maxLines = 2)
+        // Kartın boyu sabit; büyük yazıda "çekmecesi" sığmayıp kesiliyordu.
+        CappedFontScale { Text(label, color = tint, fontSize = 13.sp, lineHeight = 16.sp, textAlign = TextAlign.Center, maxLines = 2) }
         Spacer(Modifier.weight(1f))
     }
+}
+
+/** Parmağın gittiği yön. */
+private fun HomeGesture.arrow(): ImageVector = when (this) {
+    HomeGesture.UP -> MerkezIcons.ArrowUp
+    HomeGesture.DOWN -> MerkezIcons.ArrowDown
+    HomeGesture.LEFT -> MerkezIcons.ArrowLeft
+    HomeGesture.RIGHT -> MerkezIcons.ArrowRight
+    HomeGesture.DOUBLE -> MerkezIcons.Gestures
 }
 
 private fun HomeAction.icon(): ImageVector = when (this) {

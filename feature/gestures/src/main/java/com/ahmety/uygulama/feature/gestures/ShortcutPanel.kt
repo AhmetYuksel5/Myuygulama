@@ -91,7 +91,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
 
         val card = OverlayStyle.card(service, p).apply {
             // Alt pencere: yalnız üst köşeler yuvarlak, alt kenar ekranın dibine oturuyor.
-            val r = dp(OverlayStyle.Radius.CARD).toFloat()
+            val r = dp(p.cardRadius).toFloat()
             background = GradientDrawable().apply {
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
                 setColor(p.surface)
@@ -293,7 +293,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(minOf(12, p.cardRadius)).toFloat()
                 setColor(p.surface)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
@@ -374,7 +374,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         }.apply { addView(box) }
         fun framed(v: View) = FrameLayout(service).apply {
             background = GradientDrawable().apply {
-                cornerRadius = dp(OverlayStyle.Radius.BUBBLE).toFloat()
+                cornerRadius = dp(p.bubbleRadius).toFloat()
                 setColor(p.surfaceInner)
             }
             clipToOutline = true
@@ -437,7 +437,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             gravity = Gravity.CENTER_HORIZONTAL
             isClickable = true
             isFocusable = true
-            background = OverlayStyle.ripple(p, dp(OverlayStyle.Radius.BUBBLE).toFloat())
+            background = OverlayStyle.ripple(p, dp(p.bubbleRadius).toFloat())
             contentDescription = item.label
             setPadding(0, dp(8), 0, dp(4))
         }

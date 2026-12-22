@@ -35,7 +35,7 @@ object LlmJsonParser {
             if (start >= 0 && end > start) {
                 JSONObject(trimmed.substring(start, end + 1))
             } else {
-                throw IllegalStateException("AI yanıtı JSON formatında çözümlenemedi.")
+                throw IllegalStateException("Çeviri okunamadı, yeniden dene.")
             }
         }
     }
@@ -56,7 +56,7 @@ class LlmApiEngine {
         translateOnly: Boolean = false
     ): TranslationOutcome {
         val key = settings.apiKey.trim()
-        require(key.isNotEmpty()) { "API anahtarı bulunamadı." }
+        require(key.isNotEmpty()) { "Yapay zekâ anahtarı girilmemiş" }
 
         val systemInstruction = buildSystemPrompt(
             settings,
@@ -181,11 +181,6 @@ class LlmApiEngine {
         }
     }
 
-    private class HttpStatusException(
-        val statusCode: Int,
-        message: String
-    ) : IllegalStateException(message)
-
     private fun callGemini(
         settings: AppSettings,
         apiKey: String,
@@ -220,7 +215,7 @@ class LlmApiEngine {
                 throw e
             }
         }
-        throw (lastError ?: IllegalStateException("Gemini API yanıt vermedi."))
+        throw (lastError ?: IllegalStateException("Çeviri gelmedi, yeniden dene."))
     }
 
     private fun callGeminiSingleModel(
@@ -252,8 +247,8 @@ class LlmApiEngine {
                     put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
                 }
             ))
+            // Sıcaklık gönderilmiyor: yeni Gemini Flash modelleri bu ayarı kabul etmiyor.
             put("generationConfig", JSONObject().apply {
-                put("temperature", 0.35)
                 put("responseMimeType", "application/json")
                 put("responseSchema", schema)
             })
@@ -265,7 +260,7 @@ class LlmApiEngine {
             ?.optJSONObject(0)
             ?.optJSONObject("content")
             ?.optJSONArray("parts")
-            ?: throw IllegalStateException("Gemini API boş yanıt döndürdü.")
+            ?: throw IllegalStateException("Çeviri gelmedi, yeniden dene.")
 
         val rawText = buildString {
             for (i in 0 until parts.length()) {
@@ -293,9 +288,10 @@ class LlmApiEngine {
         val url = URL("$base/chat/completions")
         val sysWithKeys = "$systemInstruction\nDöndüreceğin JSON anahtarları: detectedLang, languageNameTr, turkishTranslation, replyInCustomerLanguage, replyTurkishMeaning."
 
-        val payload = JSONObject().apply {
-            put("model", model)
-            put("temperature", 0.35)
+        fun payload(name: String) = JSONObject().apply {
+            put("model", name)
+            // Yeni aile düşünen model: sıcaklığı tanımıyor, düşünmesi de çeviriyi yavaşlatıyor.
+            if (name.startsWith("gpt-6")) put("reasoning_effort", "none") else put("temperature", 0.35)
             put("response_format", JSONObject().put("type", "json_object"))
             put("messages", JSONArray().apply {
                 put(JSONObject().put("role", "system").put("content", sysWithKeys))
@@ -303,7 +299,15 @@ class LlmApiEngine {
             })
         }
 
-        val rawResponse = httpPost(url, payload.toString(), mapOf("Authorization" to "Bearer $apiKey"))
+        val headers = mapOf("Authorization" to "Bearer $apiKey")
+        val rawResponse = try {
+            httpPost(url, payload(model).toString(), headers)
+        } catch (e: HttpStatusException) {
+            // Yeni model reddederse kapanana kadar eskisiyle bir kez daha.
+            val older = OLDER_OPENAI[model].takeIf { settings.provider == AiProvider.OPENAI && e.statusCode in listOf(400, 404, 422) }
+                ?: throw e
+            runCatching { httpPost(url, payload(older).toString(), headers) }.getOrElse { throw e }
+        }
         val root = JSONObject(rawResponse)
         val rawText = root.optJSONArray("choices")
             ?.optJSONObject(0)
@@ -311,7 +315,7 @@ class LlmApiEngine {
             ?.optString("content")
             .orEmpty()
             .trim()
-        if (rawText.isEmpty()) throw IllegalStateException("API boş yanıt döndürdü.")
+        if (rawText.isEmpty()) throw IllegalStateException("Çeviri gelmedi, yeniden dene.")
 
         return LlmJsonParser.parseOutcome(rawText, "${settings.provider.label} ($model)")
     }
@@ -327,7 +331,11 @@ class LlmApiEngine {
         val sys = "$systemInstruction\nYalnız tek bir JSON nesnesi döndür; anahtarlar: detectedLang, languageNameTr, turkishTranslation, replyInCustomerLanguage, replyTurkishMeaning."
         val payload = JSONObject().apply {
             put("model", model)
-            put("max_tokens", 2000)
+            // Modelin düşünmesi de bu sınırdan yiyor; küçük sınırda uzun mesajın çevirisi yarıda kesiliyordu.
+            put("max_tokens", 8000)
+            if (com.ahmety.uygulama.feature.gestures.AgentUsage.supportsEffort(model)) {
+                put("output_config", JSONObject().put("effort", "low"))
+            }
             put("system", sys)
             put("messages", JSONArray().put(JSONObject().put("role", "user").put("content", userPrompt)))
         }
@@ -335,16 +343,18 @@ class LlmApiEngine {
             URL("${AiProvider.CLAUDE.baseUrl}/messages"),
             payload.toString(),
             mapOf("x-api-key" to apiKey, "anthropic-version" to "2023-06-01"),
-            readTimeoutMs = 60_000,
+            readTimeoutMs = 90_000,
         )
-        val blocks = JSONObject(raw).optJSONArray("content") ?: JSONArray()
+        val root = JSONObject(raw)
+        if (root.optString("stop_reason") == "max_tokens") throw IllegalStateException("Mesaj çok uzun, parça parça çevir.")
+        val blocks = root.optJSONArray("content") ?: JSONArray()
         val text = buildString {
             for (i in 0 until blocks.length()) {
                 val b = blocks.optJSONObject(i) ?: continue
                 if (b.optString("type") == "text") append(b.optString("text"))
             }
         }.trim()
-        if (text.isEmpty()) throw IllegalStateException("API boş yanıt döndürdü.")
+        if (text.isEmpty()) throw IllegalStateException("Çeviri gelmedi, yeniden dene.")
         return LlmJsonParser.parseOutcome(text, "Claude ($model)")
     }
 
@@ -375,4 +385,33 @@ class LlmApiEngine {
             conn.disconnect()
         }
     }
+
+    private companion object {
+        val OLDER_OPENAI = mapOf("gpt-6-luna" to "gpt-4o-mini", "gpt-6.1-terra" to "gpt-4.1")
+    }
+}
+
+/** Servisin hata kodu ve kendi (İngilizce) açıklaması; ekranda [translateError] gösteriliyor. */
+internal class HttpStatusException(
+    val statusCode: Int,
+    message: String
+) : IllegalStateException(message)
+
+/** Ham hata yerine ne olduğunu söyleyen kısa Türkçe cümle. */
+internal fun translateError(e: Throwable): String = when (e) {
+    is HttpStatusException -> {
+        val text = e.message.orEmpty().lowercase(java.util.Locale.ROOT)
+        when {
+            e.statusCode == 402 || "credit balance" in text -> "Yapay zekâ hesabında bakiye yok"
+            e.statusCode == 401 || e.statusCode == 403 || "api key" in text -> "Yapay zekâ anahtarı geçersiz"
+            e.statusCode == 429 || e.statusCode >= 500 -> "Yapay zekâ şu an yoğun, biraz sonra yeniden dene"
+            else -> "Çevrilemedi, yeniden dene"
+        }
+    }
+    is java.net.SocketTimeoutException -> "Bağlantı yavaş, cevap gelmedi"
+    is java.net.UnknownHostException, is java.net.ConnectException -> "İnternet bağlantısı yok"
+    is java.io.IOException -> "Bağlantı koptu, yeniden dene"
+    // Kendi yazdığımız Türkçe açıklamalar.
+    is IllegalStateException, is IllegalArgumentException -> e.message ?: "Çevrilemedi, yeniden dene"
+    else -> "Çevrilemedi, yeniden dene"
 }

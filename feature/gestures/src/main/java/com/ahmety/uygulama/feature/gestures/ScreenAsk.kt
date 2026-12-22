@@ -116,6 +116,13 @@ internal object ScreenAsk {
         copyRow?.visibility = View.GONE
         detailChip?.visibility = View.GONE
         newChatButton?.visibility = View.GONE
+        // Yoldaki cevap boş sohbete düşmesin; model değişince de eski soru yeniden sorulmasın.
+        cancelRequest()
+        endLoading()
+        lastPrompt = null
+        selectChip(-1)
+        errorRow?.visibility = View.GONE
+        openSection(Section.ANSWER)
     }
 
     /**
@@ -125,34 +132,102 @@ internal object ScreenAsk {
      */
     fun takeScreenshot(service: AccessibilityService): Boolean {
         val shot = { runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT) }.getOrDefault(false) }
-        val shown = listOfNotNull(root, bubble).filter { it.visibility == View.VISIBLE }
-        if (shown.isEmpty()) return shot()
-        shown.forEach { it.visibility = View.INVISIBLE }
+        if (listOfNotNull(root, bubble).none { it.visibility == View.VISIBLE }) return shot()
+        val hide = hideCard()
         // Gizlenmenin ekrana yansıması bir kare sürüyor; sonra çekim, sonra geri.
         handler.postDelayed({
             shot()
-            handler.postDelayed({ shown.forEach { if (it.isAttachedToWindow) it.visibility = View.VISIBLE } }, 1_500L)
+            handler.postDelayed({ showCard(hide) }, 1_500L)
         }, 150L)
         return true
     }
 
+    // ---- Görünürlük ve kilit ----
+
+    /** Ekran görüntüsü için süren gizlemeler; hepsi bitmeden kart geri gelmiyor. */
+    private val hides = HashSet<Any>()
+
+    /** Telefon kilitli: katman kilit ekranının da üstünde çiziliyor, kart orada okunmasın. */
+    private var locked = false
+    private var lockWatcher: LockWatcher? = null
+
+    private fun hideCard(): Any = Any().also {
+        hides += it
+        applyVisibility()
+    }
+
+    private fun showCard(hide: Any) {
+        hides -= hide
+        applyVisibility()
+    }
+
+    private fun applyVisibility() {
+        val hidden = locked || hides.isNotEmpty()
+        bubble?.visibility = if (hidden) View.INVISIBLE else View.VISIBLE
+        root?.visibility = when {
+            bubble != null -> View.GONE
+            hidden -> View.INVISIBLE
+            else -> View.VISIBLE
+        }
+    }
+
+    private fun onLockChanged(service: AccessibilityService) {
+        val watcher = lockWatcher ?: return
+        // Ekran kapanınca kilit birkaç saniye gecikebiliyor; kart ekran kapalıyken de gizli
+        // ki açılışta kilit ekranının üstünde bir an görünmesin.
+        val screenOn = service.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
+        val now = watcher.locked || !screenOn
+        if (now == locked) return
+        locked = now
+        if (now) root?.let { releaseFocus(it) }
+        applyVisibility()
+    }
+
+    /** Kartı açan hizmet; kapanınca penceresi de gidiyor. */
+    private var owner: AccessibilityService? = null
+
+    /**
+     * Hizmet kapanırken kartı bırakır. Sistem pencereyi kendisi kaldırıyor ama burada
+     * açık sayılmaya devam ediyordu; "Ekrana sor" süreç yenilenene kadar açılmıyordu.
+     */
+    fun release(service: AccessibilityService) {
+        if (owner !== service) return
+        val views = listOfNotNull(root, bubble)
+        val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        bubble = null
+        clearParts()
+        handler.removeCallbacksAndMessages(null)
+        views.forEach { v -> runCatching { manager?.removeViewImmediate(v) } }
+    }
+
+    /** Kartın hizmeti hâlâ bağlı mı; bağlantısı kopan hizmet bilgisini veremiyor. */
+    private fun ownerAlive(): Boolean = runCatching { owner?.serviceInfo != null }.getOrDefault(false)
+
+    /** Açılış sürüyor: ekran okunurken yinelenen hareket ikinci kart açmasın. */
+    private var openingAt = 0L
+
     fun open(service: AccessibilityService): Boolean {
         UpdatePing.kick(service)
+        if (root != null && !ownerAlive()) owner?.let { release(it) }
         if (root != null) {
+            // Hareket yapılabildiğine göre telefon kilitli değil; kilit yanlış okunduysa kart geri gelsin.
+            locked = false
             // Açıkken hareket yinelenince kart kapanmıyor (yalnız ×); küçültülmüşse geri geliyor.
-            if (bubble != null) restore(service)
+            if (bubble != null) restore(service) else applyVisibility()
             return true
         }
+        val now = android.os.SystemClock.uptimeMillis()
+        if (openingAt != 0L && now - openingAt < OPENING_MS) return true
         if (apiKey(service).isBlank() && claudeKey(service).isBlank()) {
             // Yol tarifi yerine kart: ne eksik, ve doğrudan oraya götüren düğme.
             showMissingKey(service)
             return false
         }
-        val pkg = foregroundPackage(service)
-        if (pkg != null && isSensitive(pkg)) {
+        if (sensitiveInFront(service)) {
             OverlayStyle.toast(service, "Banka ve ödeme uygulamalarında ekrana sor kapalı.")
             return false
         }
+        openingAt = now
         val direct = extractSelectedText(service)
         // Seçim çoğu uygulamada (Chrome, sayfa yazıları) erişilebilirliğe
         // bildirilmiyor; o zaman seçim araç çubuğundaki "Kopyala"ya basıp
@@ -166,6 +241,7 @@ internal object ScreenAsk {
     /** Seçili metin (boş olabilir) belli olduktan sonra kartı açar. */
     private fun begin(service: AccessibilityService, selection: String) {
         selectedText = mask(selection)
+        selectionFresh = selectedText.isNotBlank()
         currentPkg = foregroundPackage(service)
         screen = mask(screenText(service))
         image = null
@@ -179,11 +255,11 @@ internal object ScreenAsk {
         // Seçili metin varsa yalnız o kısım gönderiliyor; ekran görüntüsü
         // eklenirse model ekranın geri kalanından da bahsedebiliyordu.
         if (selectedText.isNotBlank() || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            show(service, if (selectedText.isNotBlank()) "seçili metin" else "ekrandaki yazı")
+            show(service)
         } else {
             capture(service) { encoded ->
                 image = encoded
-                show(service, if (encoded != null) "ekrandaki yazı ve görüntü" else "ekrandaki yazı")
+                show(service)
             }
         }
     }
@@ -194,7 +270,9 @@ internal object ScreenAsk {
      *
      * Araç çubuğunu "Kopyala" ile birlikte "Tümünü seç" ya da "Paylaş"
      * bulunan pencere olarak tanıyoruz: yalnız "Kopyala" yazan bir düğmeye
-     * (ör. bir uygulamanın kendi menüsü) basılmasın.
+     * (ör. bir uygulamanın kendi menüsü) basılmasın. Seçim çubuğu küçük, ayrı bir
+     * pencere: ekranı kaplayan pencerede "Paylaş" yetmiyor, çünkü cevabının altında
+     * Kopyala ve Paylaş duran sohbet uygulamaları seçim çubuğu sanılıyordu.
      */
     private fun copySelection(service: AccessibilityService, then: (String) -> Unit): Boolean {
         val copy = selectionToolbarCopy(service) ?: return false
@@ -210,15 +288,21 @@ internal object ScreenAsk {
 
     private fun selectionToolbarCopy(service: AccessibilityService): AccessibilityNodeInfo? {
         val copyWords = setOf("kopyala", "copy")
-        val toolbarWords = setOf("tümünü seç", "select all", "paylaş", "share")
-        val roots = runCatching { service.windows }.getOrNull().orEmpty()
-            .mapNotNull { runCatching { it.root }.getOrNull() }
-            .filter { it.packageName?.toString() != service.packageName }
-        for (root in roots) {
+        val selectAll = setOf("tümünü seç", "select all")
+        val share = setOf("paylaş", "share")
+        val screenH = OverlayStyle.screenSize(service).second
+        val deadline = android.os.SystemClock.uptimeMillis() + WALK_MS
+        for (window in runCatching { service.windows }.getOrNull().orEmpty()) {
+            val root = runCatching { window.root }.getOrNull() ?: continue
+            if (root.packageName?.toString() == service.packageName) continue
+            val bounds = android.graphics.Rect()
+            window.getBoundsInScreen(bounds)
+            val toolbarWords = if (bounds.height() > screenH / 3) selectAll else selectAll + share
             var copy: AccessibilityNodeInfo? = null
             var toolbar = false
             fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-                if (node == null || depth > 25) return
+                // Uzun sayfada her düğüm ayrı bir çağrı; süre dolunca eldekiyle yetiniliyor.
+                if (node == null || depth > 25 || android.os.SystemClock.uptimeMillis() > deadline) return
                 val label = (node.text ?: node.contentDescription)?.toString()?.trim()?.lowercase(Locale("tr"))
                 if (label != null && node.isVisibleToUser) {
                     if (label in copyWords && copy == null) copy = clickable(node)
@@ -261,7 +345,7 @@ internal object ScreenAsk {
             then(text)
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
-            if (focused) handler.postDelayed({ finish() }, 40L)
+            if (focused) clipHandler.postDelayed({ finish() }, 40L)
         }
         val params = WindowManager.LayoutParams(
             1, 1,
@@ -279,13 +363,15 @@ internal object ScreenAsk {
             finish()
             return
         }
-        handler.postDelayed({ finish() }, 700L)
+        clipHandler.postDelayed({ finish() }, 700L)
     }
 
+    /** Ayrı: kart kapanınca [handler] boşaltılıyor; odaklı pencere o sırada ortada kalmasın. */
+    private val clipHandler = Handler(Looper.getMainLooper())
+
     /**
-     * Ekrana sor açıkken geri: ne olacağı ayardan seçiliyor (kullanıcı
-     * 2026-12-07). Kenar hareketinin geri eylemi buradan geçiyor; sistemin
-     * geri tuşu ise kart odaktayken [onCardBack]'e geliyor. true: iş görüldü.
+     * Ekrana sor açıkken geri. Kenar hareketinin geri eylemi buradan geçiyor;
+     * sistemin geri tuşu ise kart odaktayken [onCardBack]'e geliyor. true: iş görüldü.
      */
     fun handleBack(service: AccessibilityService): Boolean {
         val view = root ?: return false
@@ -312,33 +398,25 @@ internal object ScreenAsk {
 
     private val backHandler = Handler(Looper.getMainLooper())
 
-    /**
-     * Kart dokunulana kadar odak almıyordu (açılınca WhatsApp'ın klavyesi
-     * kapanmasın diye); bu yüzden sistemin geri tuşu karta hiç gelmiyordu.
-     * "Kartı kapat" seçiliyken, ekranda klavye yoksa kart odak alıyor: geri
-     * tuşu karta geliyor. Klavye açıksa geri önce onu kapatıyor, ardından
-     * kart odak alıyor.
-     */
-    private fun watchFocus(service: AccessibilityService) {
-        val view = root ?: return
-        val lp = view.layoutParams as? WindowManager.LayoutParams
-        if (lp != null && (lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0 &&
-            ScreenAskSettings.backAction(service) == ScreenAskSettings.BACK_CLOSE &&
-            !OverlayStyle.keyboardVisible(view, service)
-        ) {
-            lp.flags = lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE.inv()
-            runCatching { (service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.updateViewLayout(view, lp) }
-        }
-        handler.postDelayed({ watchFocus(service) }, FOCUS_WATCH_MS)
-    }
-
     /** Kartın odağını bırakır: klavye kapanır, odak arkadaki uygulamaya döner. */
     private fun releaseFocus(view: View) {
         (view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
             ?.hideSoftInputFromWindow(view.windowToken, 0)
+        view.findFocus()?.clearFocus()
         val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
         lp.flags = lp.flags or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
         runCatching { (view.context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.updateViewLayout(view, lp) }
+    }
+
+    /**
+     * Kartın yazı kutusuyla iş bitince (klavye kapandı ya da başka yere dokunuldu) odak
+     * uygulamaya dönüyor: kart odağı tuttukça arkadaki kutuya yazılamıyor, seçim çubuğu
+     * çıkmıyordu.
+     */
+    private fun giveFocusBack() {
+        val view = root ?: return
+        val lp = view.layoutParams as? WindowManager.LayoutParams ?: return
+        if ((lp.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0) releaseFocus(view)
     }
 
     /** Kartın en çok boyu: elle ayarlanmışsa o, yoksa ekranın beşte ikisi. */
@@ -362,15 +440,26 @@ internal object ScreenAsk {
         var startRawY = 0f
         var startCap = 0
         var startY = 0
-        return View.OnTouchListener { _, e ->
+        var moved = false
+        val slop = android.view.ViewConfiguration.get(service).scaledTouchSlop
+        return View.OnTouchListener { v, e ->
             when (e.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
                     startRawY = e.rawY
                     startCap = cardView?.height?.takeIf { it > 0 } ?: cardCap(service)
                     startY = params.y
+                    moved = false
                     true
                 }
                 android.view.MotionEvent.ACTION_MOVE -> {
+                    // Cevap yokken uzayacak yer de yok: kart yerinden kayıyor, küçücük bir boy saklanıyordu.
+                    if (answerPanel?.visibility != View.VISIBLE) return@OnTouchListener true
+                    if (!moved) {
+                        if (kotlin.math.abs(e.rawY - startRawY) < slop) return@OnTouchListener true
+                        moved = true
+                        startRawY = e.rawY
+                        v.isActivated = true
+                    }
                     val dy = (e.rawY - startRawY).toInt()
                     val screenH = service.resources.displayMetrics.heightPixels
                     val cap = (startCap + dy).coerceIn(OverlayStyle.dp(service, 200), (screenH * 0.9f).toInt())
@@ -382,21 +471,38 @@ internal object ScreenAsk {
                     chatScroll?.requestLayout()
                     true
                 }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    v.isActivated = false
+                    true
+                }
                 else -> true
             }
         }
     }
 
     /**
-     * Ekranı yeniden okur. Yazı bulunduysa eski seçim, ekran görüntüsü ve konuşma bırakılıyor:
-     * cevap şu anki ekrana dair olsun. Yazı yoksa (yalnız resim) eskisi kalıyor.
+     * Ekranı yeniden okur. Eski seçim, ekran görüntüsü ve konuşma bırakılıyor: cevap şu anki
+     * ekrana dair olsun. Ne yazı ne görüntü alınabildiyse eskisi kalıyor. [keepTurns]: kendi
+     * yazdığı soru konuşmanın devamı. Önde banka varsa hiçbir şey okunmuyor, [again]
+     * "Yeniden dene"ye bağlanıyor.
      */
-    private fun rereadScreen(service: AccessibilityService, then: () -> Unit, keepLearn: Boolean = false) {
+    private fun rereadScreen(
+        service: AccessibilityService,
+        again: () -> Unit,
+        keepLearn: Boolean = false,
+        keepTurns: Boolean = false,
+        hideMs: Long = 150L,
+        then: () -> Unit,
+    ) {
+        if (blockedByBank(service, again)) return
+        val token = requestId
         val fresh = mask(screenText(service))
         if (fresh.isNotBlank()) screen = fresh
         selectedText = ""
-        turns.clear()
-        if (!keepLearn) learnActive = false
+        if (!keepTurns) {
+            turns.clear()
+            if (!keepLearn) learnActive = false
+        }
         // Öğret: süren sohbet geri geliyor; yeni anlatım öncekilerin devamı olsun, aynı
         // şeyler baştan anlatılmasın. Kart yeniden açıldıysa eski balonlar da görünüyor.
         if (keepLearn) {
@@ -405,7 +511,7 @@ internal object ScreenAsk {
                 learnActive = true
                 if ((chatList?.childCount ?: 0) == 0) {
                     session.turns.forEach { (question, reply) ->
-                        addBubble(if (question.startsWith(LEARN_TAG)) "Öğret" else question, mine = true)
+                        addBubble(ScreenAskSettings.titleOf(question), mine = true)
                         addBubble(reply, mine = false)
                     }
                 }
@@ -419,18 +525,123 @@ internal object ScreenAsk {
         // Ekran görüntüsü de yeniden: soru çoğu zaman resim (Kunduz'daki test sorusu gibi).
         // Önceden yalnız yazı tazeleniyor, görüntü siliniyordu; model soruyu hiç görmeyip
         // alakasız cevap veriyordu (kullanıcı 2026-12-18). Kart görüntüye girmesin diye bir an gizli.
-        val view = root
-        val icon = bubble
-        view?.visibility = View.INVISIBLE
-        icon?.visibility = View.INVISIBLE
+        val hide = hideCard()
         handler.postDelayed({
             capture(service) { encoded ->
-                if (encoded != null) image = encoded
-                if (bubble == null) view?.visibility = View.VISIBLE
-                icon?.takeIf { it.isAttachedToWindow }?.visibility = View.VISIBLE
+                showCard(hide)
+                if (answer == null || token != requestId) return@capture
+                // Görüntü alınırken bankaya geçilmiş olabilir: okunanlar gönderilmeden atılıyor.
+                if (blockedByBank(service, again)) {
+                    screen = ""
+                    image = null
+                    return@capture
+                }
+                // Yeni yazının yanında eski sayfanın görüntüsü (ya da tersi) gitmesin.
+                if (encoded != null) screen = fresh
+                if (encoded != null || fresh.isNotBlank()) image = encoded
                 then()
             }
-        }, 150L)
+        }, hideMs)
+    }
+
+    /** Hazır düğme: önce bankaya bakılıyor, sonra ekran (varsa yalnız seçili yer) yeniden okunuyor. */
+    private fun runAction(service: AccessibilityService, index: Int, action: ScreenAskSettings.Action) {
+        if (answer == null) return
+        selectChip(index)
+        val again = { runAction(service, index, action) }
+        if (blockedByBank(service, again)) return
+        if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) {
+            addToCalendar(service)
+            return
+        }
+        cancelRequest()
+        val token = requestId
+        lastPrompt = null
+        // Ekran okunurken de bekleme görünüyor ve düğmeler kapalı: ikinci dokunuş aynı
+        // soruyu bir kez daha gönderiyordu.
+        showLoading("Ekrana bakıyorum…")
+        val run = {
+            if (action.prompt == ScreenAskSettings.LEARN_MARKER) {
+                ask(
+                    service,
+                    ScreenAskSettings.LEARN_TAG + ScreenAskSettings.learnPrompt(service) +
+                        if (turns.isNotEmpty()) LEARN_CONTINUE else "",
+                    label = action.label,
+                    learn = true,
+                )
+            } else {
+                ask(service, action.prompt, label = action.label)
+            }
+        }
+        // Çevir, Öğret, Açıkla her basışta ekranı yeniden okuyor: kart açıkken arkada kaydırılan
+        // yeni yazı çevrilsin, açılıştaki eski ekran değil (kullanıcı 2026-12-18). Görüntü
+        // alınırken kart bir an gizleniyor, kendisi görüntüye girmesin (kullanıcı 2026-12-19).
+        val keepLearn = action == ScreenAskSettings.Action.LEARN
+        val fromScreen = { rereadScreen(service, again, keepLearn = keepLearn) { run() } }
+        // Sayfada şu an seçili (vurgulu) yazı varsa yalnız o (kullanıcı 2026-12-20: "sadece
+        // imleçle seçilmiş yeri çevirsin"). Önceden ekran yeniden okunurken seçim de
+        // siliniyor, bütün sayfa çevriliyordu. Görüntü gönderilmiyor: model ekranın geri
+        // kalanından söz etmesin.
+        val withSelection = { text: String ->
+            rereadScreen(service, again, keepLearn = keepLearn) {
+                selectedText = mask(text)
+                image = null
+                run()
+            }
+        }
+        // Chrome seçimi erişilebilirliğe bildirmiyor: seçim çubuğundaki "Kopyala"ya
+        // basılıp yazı panodan alınıyor. Çubuk, odak bizim kartta olunca gizleniyordu
+        // (kullanıcı 2026-12-20: "imleçle seçili alanı çeviremedi"); önce odak bırakılıyor,
+        // Chrome çubuğu yeniden gösterene kadar birkaç kez bakılıyor.
+        root?.let { releaseFocus(it) }
+        fun trySelection(attempt: Int) {
+            if (token != requestId) return
+            // Bütün sayfayı taramak pahalı; sonraki denemelerde yalnız çubuk bekleniyor.
+            val direct = if (attempt == 0) extractSelectedText(service) else ""
+            when {
+                direct.isNotBlank() -> withSelection(direct)
+                copySelection(service) { copied ->
+                    when {
+                        token != requestId -> Unit
+                        copied.isNotBlank() -> withSelection(copied)
+                        else -> fromScreen()
+                    }
+                } -> Unit
+                attempt < 2 -> handler.postDelayed({ trySelection(attempt + 1) }, 200L)
+                else -> fromScreen()
+            }
+        }
+        handler.postDelayed({ trySelection(0) }, 150L)
+    }
+
+    /**
+     * Kutuya yazılan soru. Kart açıkken sayfa kaydırılmış ya da değişmiş olabiliyor; cevap
+     * eski ekrana dair geliyordu. Ekran değiştiyse yeniden okunuyor, konuşma sürüyor.
+     */
+    private fun askTyped(service: AccessibilityService, question: String) {
+        if (answer == null) return
+        selectChip(-1)
+        val again = { askTyped(service, question) }
+        if (blockedByBank(service, again)) return
+        // Kendi sorun internette de aranabiliyor; hazır düğmeler yalnız ekrana bakıyor.
+        val send = { ask(service, question, search = true, label = question) }
+        // Kart seçili bir yazıyla açıldıysa ilk soru onun hakkında; seçim bırakılmıyor.
+        if (selectionFresh) {
+            send()
+            return
+        }
+        val fresh = mask(screenText(service))
+        // Yazısız ekranın (resim, video) değişip değişmediği bilinmiyor; görüntüsü yeniden alınıyor.
+        val same = if (fresh.isBlank()) Build.VERSION.SDK_INT < Build.VERSION_CODES.R else fresh == screen
+        if (same) {
+            send()
+            return
+        }
+        cancelRequest()
+        lastPrompt = null
+        showLoading("Ekrana bakıyorum…")
+        // Biraz uzun: kapanan klavye görüntüye girmesin.
+        rereadScreen(service, again, keepTurns = true, hideMs = 350L) { send() }
     }
 
     private fun close(service: AccessibilityService) {
@@ -451,6 +662,29 @@ internal object ScreenAsk {
 
     // ---- Ekrandan okuma ----
 
+    /**
+     * Görünen uygulamalardan biri banka ya da ödeme uygulaması mı. Bölünmüş ekranda öteki
+     * yarıda da olabilir; o yüzden yalnız öndekine bakılmıyor.
+     */
+    private fun sensitiveInFront(service: AccessibilityService): Boolean {
+        if (foregroundPackage(service)?.let { isSensitive(it) } == true) return true
+        return runCatching { service.windows }.getOrNull().orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .any { w -> runCatching { w.root?.packageName?.toString() }.getOrNull()?.let { isSensitive(it) } == true }
+    }
+
+    /**
+     * Kart ×'e kadar açık kalıyor, arkasında banka uygulaması açılmış olabilir: ekranı
+     * okuyan ya da gönderen her iş önce buradan geçiyor. true: iş yapılmadı, kartta söylendi.
+     */
+    private fun blockedByBank(service: AccessibilityService, again: () -> Unit): Boolean {
+        if (!sensitiveInFront(service)) return false
+        cancelRequest()
+        showError("Banka ve ödeme uygulamalarında kapalı.", again = again)
+        openSection(Section.ANSWER)
+        return true
+    }
+
     private fun foregroundPackage(service: AccessibilityService): String? =
         runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
 
@@ -467,19 +701,22 @@ internal object ScreenAsk {
         val roots = windows.mapNotNull { runCatching { it.root }.getOrNull() }
             .filter { it.packageName?.toString() != service.packageName }
             .ifEmpty { listOfNotNull(runCatching { service.rootInActiveWindow }.getOrNull()) }
-        roots.forEach { collect(it, out, 0) }
+        // Cevap vermeyen ya da çok uzun sayfada ana iş parçacığı (imleç, kenarlar) kilitlenmesin.
+        val deadline = android.os.SystemClock.uptimeMillis() + READ_MS
+        roots.forEach { collect(it, out, 0, deadline) }
         return out.toString().trim()
     }
 
-    private fun collect(node: AccessibilityNodeInfo?, out: StringBuilder, depth: Int) {
+    private fun collect(node: AccessibilityNodeInfo?, out: StringBuilder, depth: Int, deadline: Long) {
         if (node == null || out.length > MAX_CHARS || depth > MAX_DEPTH) return
+        if (android.os.SystemClock.uptimeMillis() > deadline) return
         if (node.isVisibleToUser && !node.isPassword) {
             val text = node.text?.toString()?.trim().orEmpty()
                 .ifEmpty { node.contentDescription?.toString()?.trim().orEmpty() }
             // Aynı yazı hem kapsayıcıda hem çocuğunda geçebiliyor.
             if (text.isNotEmpty() && !out.endsWith(text + "\n")) out.append(text).append('\n')
         }
-        for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1)
+        for (i in 0 until node.childCount) collect(node.getChild(i), out, depth + 1, deadline)
     }
 
     /**
@@ -494,27 +731,43 @@ internal object ScreenAsk {
             done(null)
             return
         }
-        val callback = object : AccessibilityService.TakeScreenshotCallback {
-            override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
-                val buffer = result.hardwareBuffer
-                val bitmap = runCatching {
-                    Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
-                        ?.copy(Bitmap.Config.ARGB_8888, false)
-                }.getOrNull()
-                buffer.close()
-                Thread {
-                    val encoded = bitmap?.let { encode(it) }
-                    handler.post { done(encoded) }
-                }.start()
-            }
-
-            override fun onFailure(errorCode: Int) {
-                done(null)
-            }
+        var finished = false
+        fun finish(encoded: String?) {
+            if (finished) return
+            finished = true
+            done(encoded)
         }
-        runCatching {
-            service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, callback)
-        }.onFailure { done(null) }
+        fun shoot(retry: Boolean) {
+            val callback = object : AccessibilityService.TakeScreenshotCallback {
+                override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
+                    val buffer = result.hardwareBuffer
+                    val bitmap = runCatching {
+                        Bitmap.wrapHardwareBuffer(buffer, result.colorSpace)
+                            ?.copy(Bitmap.Config.ARGB_8888, false)
+                    }.getOrNull()
+                    buffer.close()
+                    Thread {
+                        val encoded = bitmap?.let { encode(it) }
+                        handler.post { finish(encoded) }
+                    }.start()
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    // Android iki görüntü arasında süre istiyor; az önce biri alındıysa bir kez bekleniyor.
+                    if (retry && errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        handler.postDelayed({ shoot(retry = false) }, 400L)
+                    } else {
+                        finish(null)
+                    }
+                }
+            }
+            runCatching {
+                service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor, callback)
+            }.onFailure { finish(null) }
+        }
+        shoot(retry = true)
+        // Görüntü alınırken kart gizli: cevap hiç gelmezse gizli kalmasın.
+        handler.postDelayed({ finish(null) }, CAPTURE_LIMIT_MS)
     }
 
     private fun encode(source: Bitmap): String {
@@ -569,6 +822,30 @@ internal object ScreenAsk {
     private val chipViews = mutableListOf<TextView>()
     private var retry: (() -> Unit)? = null
 
+    /** Kartın gövdesinde aynı anda tek bölüm açık; üst üste açılınca cevaba yer kalmıyordu. */
+    private enum class Section { ANSWER, HISTORY, SETTINGS, MEMORY }
+
+    private var section = Section.ANSWER
+    private var applySection: (() -> Unit)? = null
+
+    /** Başka bölüm açıkken gelen cevap; cevaba dönünce başından gösteriliyor. */
+    private var unseen: View? = null
+
+    private fun openSection(next: Section) {
+        section = next
+        applySection?.invoke()
+        if (next == Section.ANSWER) unseen?.let { scrollToTop(it) }
+    }
+
+    private fun scrollToTop(answer: View) {
+        unseen = null
+        chatScroll?.let { sc -> sc.post { sc.scrollTo(0, answer.top) } }
+    }
+
+    private fun hasAnswer(): Boolean =
+        (chatList?.childCount ?: 0) > 0 ||
+            loadingRow?.visibility == View.VISIBLE || errorRow?.visibility == View.VISIBLE
+
     /** Son isteğin numarası; geç gelen eski cevap yenisinin üstüne yazılmasın. */
     private var requestId = 0
 
@@ -586,6 +863,7 @@ internal object ScreenAsk {
     /** Son sorulan; model değişince aynı soru yeniden soruluyor. */
     private var lastPrompt: String? = null
     private var lastSearch = false
+    private var lastLearn = false
 
     private enum class Provider { CLAUDE, OPENAI }
 
@@ -654,7 +932,13 @@ internal object ScreenAsk {
         root = frame
         cardView = card
         palette = p
-        OverlayStyle.liftAboveKeyboard(frame, service)
+        owner = service
+        locked = false
+        hides.clear()
+        lockWatcher = LockWatcher(service) { onLockChanged(service) }.also { it.start() }
+        OverlayStyle.liftAboveKeyboard(
+            frame, service, onKeyboardClosed = if (field != null) ({ giveFocusBack() }) else null,
+        )
         field?.let { OverlayStyle.focusOnTouch(frame, it) }
         // Başlık aynı zamanda tutamak: kart altındaki yazıyı (çeviride aslını)
         // kapatabiliyor; başlıktan tutup her yöne, ekran dışına doğru da çekiliyor.
@@ -687,11 +971,19 @@ internal object ScreenAsk {
                 OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
             },
         )
-        card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
-        attach(service, p, frame, card, header)
+        // Düğmenin kendi dolgusu düşülüyor: yazısı üstteki cümleyle aynı hizada başlasın.
+        val indent = OverlayStyle.Size.ICON + OverlayStyle.Space.XS - OverlayStyle.Space.SM
+        card.addView(
+            actions,
+            matchWidth(service, OverlayStyle.Space.XXS).apply { marginStart = OverlayStyle.dp(service, indent) },
+        )
+        if (!attach(service, p, frame, card, header)) clearParts()
     }
 
-    private fun show(service: AccessibilityService, source: String) {
+    private fun show(service: AccessibilityService) {
+        openingAt = 0L
+        // İki açılış üst üste geldiyse ikinci kart alttakini × ile kapatılamaz bırakıyordu.
+        if (root != null) return
         if (screen.isBlank() && image == null) {
             OverlayStyle.toast(service, "Ekranda okunacak bir şey bulunamadı.")
             return
@@ -703,7 +995,7 @@ internal object ScreenAsk {
         // Pencere yalnız kart kadar: dışarıya dokunuş altındaki uygulamaya
         // geçiyor, imlecin tutamacı da kart açıkken çalışıyor.
         // Dışarı dokunmak kartı kapatmıyor; arkada kaydırıp okumaya devam ediliyor.
-        val frame = OverlayStyle.dismissibleWindow(service, { }, onBack = { onCardBack(service) })
+        val frame = OverlayStyle.dismissibleWindow(service, { giveFocusBack() }, onBack = { onCardBack(service) })
         // Sıkı yerleşim (kullanıcı 2026-12-12: "kullanılabilir alan az, gereksiz
         // boşlukları sıkıştır ama sıkışık da görünmesin"). Pencere aynı boyda;
         // kenar, çip, kutu ve tutamak boşluklarından kazanılan yer cevaba gidiyor.
@@ -751,15 +1043,23 @@ internal object ScreenAsk {
                     background = OverlayStyle.ripple(p, OverlayStyle.dp(service, 8).toFloat())
                     val pad = OverlayStyle.dp(service, 6)
                     setPadding(pad, pad, pad, pad)
-                    setOnClickListener {
-                        historyPanel.visibility = View.GONE
-                        answerPanel?.visibility = View.VISIBLE
-                        showAnswer(entry.answer)
-                    }
+                    setOnClickListener { openHistoryEntry(entry) }
                 }
-                row.addView(
+                val top = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                top.addView(
                     OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, entry.question, maxLines = 1),
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
                 )
+                top.addView(
+                    OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, historyTime(entry.timestamp), color = p.muted),
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginStart = OverlayStyle.dp(service, OverlayStyle.Space.XS)
+                    },
+                )
+                row.addView(top)
                 row.addView(
                     OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, entry.answer, color = p.muted, maxLines = 2),
                 )
@@ -880,11 +1180,11 @@ internal object ScreenAsk {
         val historyBtn = OverlayStyle.iconButton(
             service, p, DsR.drawable.mz_ic_clock, "Geçmiş",
             onClick = {
-                if (historyPanel.visibility == View.VISIBLE) {
-                    historyPanel.visibility = View.GONE
+                if (section == Section.HISTORY) {
+                    openSection(Section.ANSWER)
                 } else {
                     rebuildHistory()
-                    historyPanel.visibility = View.VISIBLE
+                    openSection(Section.HISTORY)
                 }
             },
         )
@@ -903,7 +1203,7 @@ internal object ScreenAsk {
                     OverlayStyle.chip(service, p, choice.label, selected = choice.id == current.id) {
                         modelOverride = choice
                         saveModel(service, choice)
-                        modelRow.visibility = View.GONE
+                        openSection(Section.ANSWER)
                         // Cevap varsa aynı soru seçilen modelle yeniden soruluyor.
                         if (lastPrompt != null) redo(service)
                     },
@@ -915,15 +1215,12 @@ internal object ScreenAsk {
         val settingsBtn = OverlayStyle.iconButton(
             service, p, DsR.drawable.mz_ic_settings, "Model ve hafıza",
             onClick = {
-                if (memoryPanel.visibility == View.VISIBLE) {
-                    memoryPanel.visibility = View.GONE
-                    modelRow.visibility = View.GONE
+                if (section == Section.SETTINGS) {
+                    openSection(Section.ANSWER)
                 } else {
                     if (hasModels) rebuildModels()
                     rebuildMemory()
-                    historyPanel.visibility = View.GONE
-                    modelRow.visibility = if (hasModels) View.VISIBLE else View.GONE
-                    memoryPanel.visibility = View.VISIBLE
+                    openSection(Section.SETTINGS)
                 }
             },
         )
@@ -971,58 +1268,7 @@ internal object ScreenAsk {
             val chip = OverlayStyle.chip(
                 service, p, if (isTranslate) "" else action.label,
                 icon = if (isTranslate) DsR.drawable.mz_ic_translate else null,
-            ) {
-                historyPanel.visibility = View.GONE
-                selectChip(index)
-                // Çevir ve Öğret her basışta ekranı yeniden okuyor: kart açıkken arkada kaydırılan
-                // yeni yazı çevrilsin, açılıştaki eski ekran değil (kullanıcı 2026-12-18).
-                val run = {
-                    when (action.prompt) {
-                        ScreenAskSettings.CALENDAR_MARKER -> addToCalendar(service)
-                        ScreenAskSettings.LEARN_MARKER -> ask(
-                            service,
-                            LEARN_TAG + ScreenAskSettings.learnPrompt(service) + if (turns.isNotEmpty()) LEARN_CONTINUE else "",
-                            label = action.label,
-                            learn = true,
-                        )
-                        else -> ask(service, action.prompt, label = action.label)
-                    }
-                }
-                // Takvim dışındaki her hazır düğme (Açıkla da) ekranı yeniden okuyor; görüntü
-                // alınırken kart bir an gizleniyor, kendisi görüntüye girmesin (kullanıcı 2026-12-19).
-                val keepLearn = action == ScreenAskSettings.Action.LEARN
-                val fromScreen = { rereadScreen(service, { run() }, keepLearn = keepLearn) }
-                // Sayfada şu an seçili (vurgulu) yazı varsa yalnız o (kullanıcı 2026-12-20: "sadece
-                // imleçle seçilmiş yeri çevirsin"). Önceden ekran yeniden okunurken seçim de
-                // siliniyor, bütün sayfa çevriliyordu. Görüntü gönderilmiyor: model ekranın geri
-                // kalanından söz etmesin.
-                val withSelection = { text: String ->
-                    rereadScreen(service, {
-                        selectedText = mask(text)
-                        image = null
-                        run()
-                    }, keepLearn = keepLearn)
-                }
-                if (action.prompt == ScreenAskSettings.CALENDAR_MARKER) {
-                    run()
-                } else {
-                    // Chrome seçimi erişilebilirliğe bildirmiyor: seçim çubuğundaki "Kopyala"ya
-                    // basılıp yazı panodan alınıyor. Çubuk, odak bizim kartta olunca gizleniyordu
-                    // (kullanıcı 2026-12-20: "imleçle seçili alanı çeviremedi"); önce odak bırakılıyor,
-                    // Chrome çubuğu yeniden gösterene kadar birkaç kez bakılıyor.
-                    root?.let { releaseFocus(it) }
-                    fun trySelection(attempt: Int) {
-                        val direct = extractSelectedText(service)
-                        when {
-                            direct.isNotBlank() -> withSelection(direct)
-                            copySelection(service) { copied -> if (copied.isNotBlank()) withSelection(copied) else fromScreen() } -> Unit
-                            attempt < 2 -> handler.postDelayed({ trySelection(attempt + 1) }, 200L)
-                            else -> fromScreen()
-                        }
-                    }
-                    handler.postDelayed({ trySelection(0) }, 150L)
-                }
-            }
+            ) { runAction(service, index, action) }
             tighten(service, chip)
             // Çevir yazısız, yalnız simge (kullanıcı 2026-12-13); ad ekran
             // okuyucu için duruyor.
@@ -1036,10 +1282,9 @@ internal object ScreenAsk {
             actions.addView(chip)
         }
         // Cevap kısa geliyor; ayrıntı istenirse bir dokunuş (kullanıcı 2026-12-07).
-        val detail = OverlayStyle.chip(service, p, "Detaylandır") {
-            historyPanel.visibility = View.GONE
+        val detail = OverlayStyle.chip(service, p, ScreenAskSettings.DETAIL_LABEL) {
             selectChip(-1)
-            ask(service, DETAIL_PROMPT, search = true, label = "Detaylandır")
+            ask(service, ScreenAskSettings.DETAIL_PROMPT, search = true, label = ScreenAskSettings.DETAIL_LABEL)
         }.apply {
             visibility = View.GONE
             tighten(service, this)
@@ -1075,6 +1320,11 @@ internal object ScreenAsk {
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = OverlayStyle.dp(service, OverlayStyle.Space.XS)
             },
+        )
+        loading.addView(
+            OverlayStyle.compactIcon(
+                OverlayStyle.iconButton(service, p, DsR.drawable.mz_ic_stop, "Durdur", { stopRequest() }),
+            ),
         )
         val chat = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
         content.addView(chat)
@@ -1158,10 +1408,8 @@ internal object ScreenAsk {
         // Soru kutusu ve gönder düğmesi
         lateinit var input: OverlayStyle.InputRow
         input = OverlayStyle.inputRow(service, p, "Ekrana dair bir şey sor…", "Gönder") { question ->
-            // Kendi sorun internette de aranabiliyor; hazır düğmeler yalnız ekrana bakıyor.
-            selectChip(-1)
-            ask(service, question, search = true, label = question)
             input.hideKeyboard()
+            askTyped(service, question)
         }
         // Klavye açıkken cevap alanı kısalıyor: uzun bir cevap soru kutusunu
         // klavyenin altına itiyordu.
@@ -1172,24 +1420,31 @@ internal object ScreenAsk {
         }
         card.addView(input.root, matchWidth(service, OverlayStyle.Space.XS))
 
-        // Hafıza sayfası açıkken kartın öteki parçaları gizli; geri dönünce eski hâlleri
-        // ve ayar paneli (model + notlar) yerine geliyor.
-        val pageHides = listOf(actions, panel, input.root, modelRow, historyPanel, memoryPanel)
-        val before = HashMap<View, Int>()
+        // Hafıza sayfası açıkken kartın öteki parçaları gizli; geri ayarlara döndürüyor.
+        applySection = {
+            fun show(view: View, on: Boolean) {
+                view.visibility = if (on) View.VISIBLE else View.GONE
+            }
+            show(actions, section != Section.MEMORY)
+            show(input.root, section != Section.MEMORY)
+            val answers = section == Section.ANSWER && hasAnswer()
+            // Cevap alanının boyu kartın kalanına göre; bölüm değişince o ölçü bir tur eski kalıyor.
+            if (answers && panel.visibility != View.VISIBLE) scroll.post { scroll.requestLayout() }
+            show(panel, answers)
+            show(historyPanel, section == Section.HISTORY)
+            show(modelRow, section == Section.SETTINGS && hasModels)
+            show(memoryPanel, section == Section.SETTINGS)
+            show(memoryPage, section == Section.MEMORY)
+        }
         openMemoryPage = {
-            pageHides.forEach { before[it] = it.visibility; it.visibility = View.GONE }
             noteAdded = false
             rebuildMemory()
-            memoryPage.visibility = View.VISIBLE
+            openSection(Section.MEMORY)
         }
         closeMemoryPage = {
             memoryKeyboardOff?.invoke()
-            memoryPage.visibility = View.GONE
-            pageHides.forEach { v -> before[v]?.let { v.visibility = it } }
-            historyPanel.visibility = View.GONE
-            memoryPanel.visibility = View.VISIBLE
-            modelRow.visibility = if (hasModels) View.VISIBLE else View.GONE
             rebuildMemory()
+            openSection(Section.SETTINGS)
             if (noteAdded && lastPrompt != null) redo(service)
         }
 
@@ -1200,9 +1455,13 @@ internal object ScreenAsk {
             tooltipText = "Kartın boyu"
             addView(
                 View(service).apply {
-                    background = android.graphics.drawable.GradientDrawable().apply {
+                    fun line(color: Int) = android.graphics.drawable.GradientDrawable().apply {
                         cornerRadius = OverlayStyle.dp(service, 2).toFloat()
-                        setColor(p.stroke)
+                        setColor(color)
+                    }
+                    background = android.graphics.drawable.StateListDrawable().apply {
+                        addState(intArrayOf(android.R.attr.state_activated), line(p.accent))
+                        addState(intArrayOf(), line(p.stroke))
                     }
                 },
                 FrameLayout.LayoutParams(OverlayStyle.dp(service, 36), OverlayStyle.dp(service, 4), Gravity.CENTER),
@@ -1210,7 +1469,7 @@ internal object ScreenAsk {
         }
         card.addView(
             grabber,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, OverlayStyle.dp(service, 14)),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, OverlayStyle.dp(service, 24)),
         )
 
         answerText = answerView
@@ -1225,18 +1484,36 @@ internal object ScreenAsk {
         copiedLine = null
         detailChip = detail
         answer = answerView
+        openSection(Section.ANSWER)
 
         memoryField?.let { OverlayStyle.focusOnTouch(frame, it) }
         if (!attach(service, p, frame, card, header, input.field, grabber)) {
             clearParts()
             return
         }
-        watchFocus(service)
         // Yarım saat içinde yeniden açıldı: son cevap yerinde.
-        if (lastAnswer.isNotBlank()) {
-            panel.visibility = View.VISIBLE
-            showAnswer(lastAnswer)
-        }
+        if (lastAnswer.isNotBlank()) showAnswer(lastAnswer)
+    }
+
+    /** Geçmişten açılan soru konuşmaya katılıyor: "Detaylandır" hangi cevabı açacağını bilsin. */
+    private fun openHistoryEntry(entry: ScreenAskSettings.HistoryEntry) {
+        cancelRequest()
+        lastPrompt = null
+        errorRow?.visibility = View.GONE
+        selectChip(-1)
+        turns += entry.question to entry.answer
+        while (turns.size > MAX_TURNS) turns.removeAt(0)
+        addBubble(entry.question, mine = true)
+        showAnswer(entry.answer)
+        openSection(Section.ANSWER)
+    }
+
+    /** Geçmiş satırının zamanı: bugünse saat, değilse gün. */
+    private fun historyTime(at: Long): String {
+        if (at <= 0L) return ""
+        val time = java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
+        val today = time.toLocalDate() == java.time.LocalDate.now()
+        return time.format(DateTimeFormatter.ofPattern(if (today) "HH:mm" else "d MMM", Locale.forLanguageTag("tr")))
     }
 
     /**
@@ -1279,9 +1556,20 @@ internal object ScreenAsk {
         detailChip?.visibility = View.GONE
         answerText?.visibility = View.GONE
         loadingLabel?.text = label
-        answerPanel?.visibility = View.VISIBLE
         // Noktalar görünür olunca kendiliğinden yanıp sönmeye başlıyor.
         loadingRow?.visibility = View.VISIBLE
+        openSection(Section.ANSWER)
+        chatScroll?.let { sc -> sc.post { sc.fullScroll(View.FOCUS_DOWN) } }
+    }
+
+    /** "Durdur": istek gerçekten kesiliyor, kart önceki cevabıyla kalıyor. */
+    private fun stopRequest() {
+        cancelRequest()
+        endLoading()
+        selectChip(-1)
+        copyRow?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
+        detailChip?.visibility = if (turns.isNotEmpty()) View.VISIBLE else View.GONE
+        applySection?.invoke()
     }
 
     private fun endLoading() {
@@ -1294,10 +1582,15 @@ internal object ScreenAsk {
         lastAnswer = text.trim()
         // Cevap konuşmaya balon olarak ekleniyor; eski tek cevap alanı kullanılmıyor.
         answerText?.visibility = View.GONE
-        if (lastAnswer.isNotEmpty()) addBubble(lastAnswer, mine = false)
+        if (lastAnswer.isNotEmpty()) {
+            addBubble(lastAnswer, mine = false)
+            // Canlı bölge artık gizli duran eski alanda kaldı; ekran okuyucuya buradan söyleniyor.
+            chatList?.announceForAccessibility(lastAnswer)
+        }
         resetCopy()
         copyRow?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
         detailChip?.visibility = if (lastAnswer.isNotEmpty()) View.VISIBLE else View.GONE
+        applySection?.invoke()
     }
 
     /**
@@ -1336,10 +1629,13 @@ internal object ScreenAsk {
             this.text = if (mine) text else linked(ctx, text)
             if (!mine) movementMethod = android.text.method.LinkMovementMethod.getInstance()
             setTextColor(if (mine) p.onAccentContainer else p.onSurface)
-            setPadding(dp(10), dp(7), dp(10), dp(7))
+            setPadding(
+                dp(OverlayStyle.Space.SM), dp(OverlayStyle.Space.XS),
+                dp(OverlayStyle.Space.SM), dp(OverlayStyle.Space.XS),
+            )
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(if (mine) p.accentContainer else p.surface)
-                cornerRadius = dp(14).toFloat()
+                cornerRadius = dp(p.bubbleRadius).toFloat()
             }
             tag = if (mine) TAG_QUESTION else TAG_ANSWER
             // Soru uzunsa kısaltılıyor; asıl yer cevabın.
@@ -1350,11 +1646,16 @@ internal object ScreenAsk {
         }
         val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             gravity = if (mine) Gravity.END else Gravity.START
-            topMargin = if (list.childCount == 0) 0 else dp(6)
+            topMargin = if (list.childCount == 0) 0 else dp(OverlayStyle.Space.XS)
             if (mine) marginStart = dp(40) else marginEnd = dp(24)
         }
         list.addView(view, lp)
-        chatScroll?.let { sc -> sc.post { sc.fullScroll(View.FOCUS_DOWN) } }
+        when {
+            mine -> chatScroll?.let { sc -> sc.post { sc.fullScroll(View.FOCUS_DOWN) } }
+            // Uzun cevap son satırından değil başından okunuyor.
+            section == Section.ANSWER -> scrollToTop(view)
+            else -> unseen = view
+        }
     }
 
     /** Kartı kenarda küçük bir düğmeye indirir (kullanıcı 2026-12-18: "simge durumuna küçültme"). */
@@ -1392,7 +1693,7 @@ internal object ScreenAsk {
         bubble = icon
         releaseFocus(view)
         QuickCursorService.raise()
-        view.visibility = View.GONE
+        applyVisibility()
     }
 
     private fun restore(service: AccessibilityService) {
@@ -1400,7 +1701,7 @@ internal object ScreenAsk {
         bubble = null
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
         runCatching { manager?.removeView(b) }
-        root?.visibility = View.VISIBLE
+        applyVisibility()
         cardView?.let { OverlayStyle.animateIn(it, OverlayStyle.Position.BOTTOM) }
     }
 
@@ -1413,6 +1714,9 @@ internal object ScreenAsk {
         if (p != null && line != null) OverlayStyle.updateStatusLine(line, p, OverlayStyle.Status.ERROR, message)
         errorSettings?.visibility = if (keyProblem) View.VISIBLE else View.GONE
         errorRow?.visibility = View.VISIBLE
+        applySection?.invoke()
+        // Uzun konuşmada hata ve düğmesi görünen yerin altında kalıyordu.
+        chatScroll?.let { sc -> sc.post { sc.fullScroll(View.FOCUS_DOWN) } }
     }
 
     /** Ham hata yerine ne olduğunu ve ne yapılacağını söyleyen Türkçe cümle. */
@@ -1465,6 +1769,24 @@ internal object ScreenAsk {
     private val uncopy = Runnable { resetCopy() }
 
     private fun clearParts() {
+        // Kapanan kartın yoldaki cevabı, sonra başka ekranda açılan karta düşmesin.
+        cancelRequest()
+        lockWatcher?.stop()
+        lockWatcher = null
+        owner = null
+        locked = false
+        hides.clear()
+        applySection = null
+        section = Section.ANSWER
+        unseen = null
+        newChatButton = null
+        memoryField = null
+        memoryKeyboardOff = null
+        // Kart kapalıyken son ekranın görüntüsü ve yazısı bellekte durmasın.
+        image = null
+        screen = ""
+        selectedText = ""
+        selectionFresh = false
         chatList = null
         chatScroll = null
         root = null
@@ -1488,16 +1810,48 @@ internal object ScreenAsk {
 
     // ---- Yapay zekâ ----
 
+    /** Süren istek; durdurulunca, kart kapanınca ya da yenisi sorulunca bağlantısı kesiliyor. */
+    private class Job {
+        @Volatile
+        private var cancelled = false
+
+        @Volatile
+        private var call: okhttp3.Call? = null
+
+        fun execute(request: Request): okhttp3.Response {
+            val next = http.newCall(request)
+            call = next
+            // Bir soru birkaç istek sürebiliyor; aradayken durdurulduysa sonraki hiç gitmesin.
+            if (cancelled) throw java.io.IOException("durduruldu")
+            return next.execute()
+        }
+
+        fun cancel() {
+            cancelled = true
+            call?.cancel()
+        }
+    }
+
+    private var job: Job? = null
+
+    /** Yoldaki isteği keser; numara arttığı için geç kalan cevabı da kimse almıyor. */
+    private fun cancelRequest() {
+        requestId++
+        job?.cancel()
+        job = null
+    }
+
     /**
      * Son soruyu başka modelle yeniden sorar. Beğenilmeyen cevap konuşmadan
      * çıkarılıyor: yeni model ona bakıp aynısını tekrarlamasın.
      */
     private fun redo(service: AccessibilityService) {
         val prompt = lastPrompt ?: return
+        if (blockedByBank(service) { redo(service) }) return
         if (turns.isNotEmpty() && turns.last().first == prompt) turns.removeAt(turns.size - 1)
         // Beğenilmeyen cevabın balonu da gidiyor; soru balonu yerinde kalıyor.
         chatList?.let { list -> if (list.childCount > 0 && list.getChildAt(list.childCount - 1).tag == TAG_ANSWER) list.removeViewAt(list.childCount - 1) }
-        ask(service, prompt, lastSearch)
+        ask(service, prompt, lastSearch, learn = lastLearn)
     }
 
     private fun ask(
@@ -1508,12 +1862,17 @@ internal object ScreenAsk {
         learn: Boolean = false,
     ) {
         if (answer == null) return
+        if (blockedByBank(service) { ask(service, prompt, search, label, learn) }) return
         // Sorulan şey sağda balon olarak; cevap gelince altına solda.
         if (label != null) addBubble(label, mine = true)
-        val id = ++requestId
+        cancelRequest()
+        val id = requestId
+        val work = Job().also { job = it }
         showLoading("Ekrana bakıyorum…")
         lastPrompt = prompt
         lastSearch = search
+        lastLearn = learn
+        selectionFresh = false
         val key = apiKey(service)
         val claude = claudeKey(service)
         val chosen = currentModel(service)
@@ -1522,14 +1881,14 @@ internal object ScreenAsk {
                 if (chosen.provider == Provider.CLAUDE && claude.isNotBlank()) {
                     // Claude varsa o cevaplıyor (kullanıcı 2026-12-05: "bu model akıllı
                     // değil, Opus veya Sonnet olsun"). Serbest soruda web araması açık.
-                    claudeAnswer(claude, chosen.id, prompt, search, json = false)
+                    claudeAnswer(work, claude, chosen.id, prompt, search, json = false)
                 } else if (modelOverride != null) {
                     // Elle seçilen OpenAI modeli: arama yolu sabit modelli, atlanıyor.
-                    call(key, chosen.id, system(), userContent(prompt), json = false)
+                    call(work, key, chosen.id, system(), userContent(prompt), json = false)
                 } else {
                     // Arama yolu yeni arayüzden; o reddederse arama olmadan cevap.
-                    val searched = if (search) runCatching { searchAnswer(key, prompt) }.getOrNull() else null
-                    searched ?: complete(key, system(), userContent(prompt), json = false)
+                    val searched = if (search) runCatching { searchAnswer(work, key, prompt) }.getOrNull() else null
+                    searched ?: complete(work, key, system(), userContent(prompt), json = false)
                 }
             }
             handler.post {
@@ -1537,7 +1896,7 @@ internal object ScreenAsk {
                 result.onSuccess {
                     val reply = it.trim()
                     turns += prompt to reply
-                    ScreenAskSettings.addHistory(service, prompt, reply)
+                    ScreenAskSettings.addHistory(service, ScreenAskSettings.titleOf(prompt), reply)
                     // Uzayan konuşmada en eski turlar düşüyor; istek şişmesin.
                     while (turns.size > MAX_TURNS) turns.removeAt(0)
                     // Öğret'le başlayan sohbetin ardından sorulanlar da oturuma yazılıyor.
@@ -1548,7 +1907,7 @@ internal object ScreenAsk {
                     }
                     showAnswer(it)
                 }
-                    .onFailure { showError(friendly(it), isKeyError(it)) { ask(service, prompt, search) } }
+                    .onFailure { showError(friendly(it), isKeyError(it)) { ask(service, prompt, search, learn = learn) } }
             }
         }.start()
     }
@@ -1561,7 +1920,10 @@ internal object ScreenAsk {
      */
     private fun addToCalendar(service: AccessibilityService) {
         if (answer == null) return
-        val id = ++requestId
+        if (blockedByBank(service) { addToCalendar(service) }) return
+        cancelRequest()
+        val id = requestId
+        val work = Job().also { job = it }
         showLoading("Kayıt hazırlanıyor…")
         val key = apiKey(service)
         val claude = claudeKey(service)
@@ -1569,9 +1931,9 @@ internal object ScreenAsk {
         Thread {
             val result = runCatching {
                 if (claude.isNotBlank()) {
-                    JSONObject(jsonPart(claudeAnswer(claude, model, CALENDAR_RULES, search = false, json = true)))
+                    JSONObject(jsonPart(claudeAnswer(work, claude, model, CALENDAR_RULES, search = false, json = true)))
                 } else {
-                    JSONObject(complete(key, system(), userContent(CALENDAR_RULES), json = true))
+                    JSONObject(complete(work, key, system(), userContent(CALENDAR_RULES), json = true))
                 }
             }
             handler.post {
@@ -1635,6 +1997,8 @@ internal object ScreenAsk {
                             }
                         },
                     )
+                    // Kayıt konuşmanın parçası değil; "Son cevabını detaylandır" başka bir şeyi anlatırdı.
+                    detailChip?.visibility = View.GONE
                     return@post
                 }
                 // İzin yoksa ya da iş takvimi telefonda bulunamadıysa kayıt
@@ -1733,7 +2097,7 @@ internal object ScreenAsk {
      * İnternette arayarak cevap: OpenAI'nin yeni arayüzü ve web araması.
      * Ekranın yazısı ve varsa görüntüsü de gidiyor; soru ekrana dair olabilir.
      */
-    private fun searchAnswer(key: String, prompt: String): String {
+    private fun searchAnswer(work: Job, key: String, prompt: String): String {
         val text = intro(prompt)
         val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", text))
         image?.let {
@@ -1752,7 +2116,7 @@ internal object ScreenAsk {
             .header("Authorization", "Bearer $key")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        http.newCall(request).execute().use { response ->
+        work.execute(request).use { response ->
             val body = response.body?.string().orEmpty()
             check(response.isSuccessful) { "HTTP ${response.code}" }
             val output = JSONObject(body).getJSONArray("output")
@@ -1796,10 +2160,14 @@ internal object ScreenAsk {
 
     private var selectedText = ""
 
+    /** Kart bu seçimle açıldı ve seçim daha sorulmadı. */
+    private var selectionFresh = false
+
     /** Ekranda kullanıcının seçtiği bir metin parçası varsa onu çıkarır. */
     private fun extractSelectedText(service: AccessibilityService): String {
+        val deadline = android.os.SystemClock.uptimeMillis() + WALK_MS
         fun fromNode(node: AccessibilityNodeInfo?, depth: Int): String? {
-            if (node == null || depth > 40) return null
+            if (node == null || depth > 40 || android.os.SystemClock.uptimeMillis() > deadline) return null
             val text = node.text?.toString().orEmpty()
             val s = node.textSelectionStart
             val e = node.textSelectionEnd
@@ -1857,16 +2225,16 @@ internal object ScreenAsk {
     }
 
     /** Yeni model reddederse eski modelle bir kez daha dener. */
-    private fun complete(key: String, system: String, user: Any, json: Boolean): String {
-        val first = runCatching { call(key, MODEL, system, user, json) }
+    private fun complete(work: Job, key: String, system: String, user: Any, json: Boolean): String {
+        val first = runCatching { call(work, key, MODEL, system, user, json) }
         return first.getOrElse { error ->
-            if (error is Rejected) call(key, OLD_MODEL, system, user, json) else throw error
+            if (error is Rejected) call(work, key, OLD_MODEL, system, user, json) else throw error
         }
     }
 
     private class Rejected(message: String) : IllegalStateException(message)
 
-    private fun call(key: String, model: String, system: String, user: Any, json: Boolean): String {
+    private fun call(work: Job, key: String, model: String, system: String, user: Any, json: Boolean): String {
         val payload = JSONObject().apply {
             put("model", model)
             // Düşünen modelde düşünme kapalı: cevap birkaç saniyede gelsin.
@@ -1884,7 +2252,7 @@ internal object ScreenAsk {
             .header("Authorization", "Bearer $key")
             .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
-        http.newCall(request).execute().use { response ->
+        work.execute(request).use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val reason = runCatching {
@@ -1921,7 +2289,14 @@ internal object ScreenAsk {
      * turu 'pause_turn' ile bölüyor, o zaman aynı içerikle devam ediliyor.
      * Düşünme uyarlanır: basit soruda kısa, zor soruda uzun düşünüyor.
      */
-    private fun claudeAnswer(key: String, model: String, prompt: String, search: Boolean, json: Boolean): String {
+    private fun claudeAnswer(
+        work: Job,
+        key: String,
+        model: String,
+        prompt: String,
+        search: Boolean,
+        json: Boolean,
+    ): String {
         val content = JSONArray()
         image?.let {
             content.put(
@@ -1962,7 +2337,7 @@ internal object ScreenAsk {
                 .header("anthropic-beta", "server-side-fallback-2026-07-01")
                 .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
-            http.newCall(request).execute().use { response ->
+            work.execute(request).use { response ->
                 val body = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
                     val reason = runCatching {
@@ -2003,13 +2378,17 @@ internal object ScreenAsk {
     private const val SIZE_PREFS = "merkez_ekrana_sor_boy"
     private const val KEY_CARD_CAP = "kart_boyu"
 
-    /** Öğret isteğinin başı; balonda uzun yönerge yerine "Öğret" yazmak için. */
-    private const val LEARN_TAG = "[Öğret] "
-
     /** Öğret aynı sayfada yeniden basılınca isteğe eklenen satır. */
     private const val LEARN_CONTINUE = "\n\nBu sayfada sana daha önce öğrettiklerin yukarıda. Onları tekrar etme; " +
         "ekrandaki yeni kısmı öncekilerin devamı olarak, önceki anlattıklarına bağlayarak öğret."
-    private const val FOCUS_WATCH_MS = 400L
+
+    /** Açılış en çok bu kadar sürüyor sayılıyor; sonra hareket yeniden deneyebiliyor. */
+    private const val OPENING_MS = 3_000L
+
+    /** Seçim ararken pencere ağacında gezme süresi; imleç ve kenarlar bu sırada duruyor. */
+    private const val WALK_MS = 300L
+    private const val READ_MS = 2_000L
+    private const val CAPTURE_LIMIT_MS = 4_000L
 
     private const val BRIEF =
         "Cevabın kısa olsun: ekranda gördüğünü ya da sorulanı en çok 2-3 sade cümleyle açıkla; " +
@@ -2018,9 +2397,6 @@ internal object ScreenAsk {
 
     private const val TAG_QUESTION = "soru"
     private const val TAG_ANSWER = "cevap"
-
-    private const val DETAIL_PROMPT =
-        "Son cevabını detaylandır: aynı konuyu daha ayrıntılı ve açıklayıcı anlat."
 
     private val ACTIONS = listOf(
         "Çevir" to "Ekrandaki yabancı dildeki yazıyı Türkçeye çevir. Yalnız çeviriyi yaz.",

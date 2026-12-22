@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.Button
 import androidx.glance.ButtonDefaults
@@ -20,6 +21,7 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
@@ -42,6 +44,8 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.state.PreferencesGlanceStateDefinition
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
@@ -49,8 +53,9 @@ import androidx.glance.text.TextStyle
 import com.ahmety.uygulama.core.designsystem.MerkezDarkColors
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
 import com.ahmety.uygulama.core.designsystem.MerkezLightColors
+import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.model.VocabDecision
-import com.ahmety.uygulama.core.model.VocabStatus
+import com.ahmety.uygulama.core.model.isDueOn
 import com.ahmety.uygulama.core.model.startOfDay
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -58,6 +63,7 @@ import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Ana ekrandaki tekrar kartı.
@@ -76,12 +82,17 @@ class VocabWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         refresh(context, id)
+        val fresh = getAppWidgetState(context, PreferencesGlanceStateDefinition, id)
         provideContent {
+            // Oturum durumu yenilemeden önce okumuş olabiliyor; o zaman kart bir önceki
+            // kelimeyi gösteriyor, düğmeler görünmeyen kelimeye karar yazıyordu.
+            val stored = currentState<Preferences>()
+            val state = if ((stored[REFRESHED_AT] ?: 0L) < (fresh[REFRESHED_AT] ?: 0L)) fresh else stored
             // Sistemin dinamik renkleri yerine uygulamanın kendi renkleri:
             // widget uygulamanın bir parçası gibi görünsün, duvar kâğıdına
             // göre başka bir uygulamaya benzemesin.
             GlanceTheme(colors = WidgetColors) {
-                Content(context, currentState())
+                Content(context, state)
             }
         }
     }
@@ -91,6 +102,7 @@ class VocabWidget : GlanceAppWidget() {
         val word = state[WORD].orEmpty()
         val meaning = state[MEANING].orEmpty()
         val count = state[COUNT] ?: 0
+        val shownMeaning = meaning.ifBlank { "Anlamı yok" }
         val revealed = state[REVEALED] == true
         val busy = state[BUSY] == true
         val openVocab = actionStartActivity(MerkezDeepLink.intent(context, MerkezDeepLink.Route.VOCAB))
@@ -128,6 +140,7 @@ class VocabWidget : GlanceAppWidget() {
                     .fillMaxWidth()
                     .defaultWeight()
                     .clickable(if (revealed) openVocab else actionRunCallback<RevealAction>())
+                    .semantics { contentDescription = if (revealed) "$word. $shownMeaning" else "$word, anlamını göster" }
                     .padding(top = 8.dp, bottom = 8.dp),
             ) {
                 Text(
@@ -139,22 +152,12 @@ class VocabWidget : GlanceAppWidget() {
                     ),
                     maxLines = 2,
                 )
-                Spacer(GlanceModifier.height(4.dp))
                 if (revealed) {
+                    Spacer(GlanceModifier.height(4.dp))
                     Text(
-                        text = meaning.ifBlank { "Anlamı henüz yok. Uygulamada kartını aç." },
+                        text = shownMeaning,
                         style = TextStyle(color = colors.primary, fontSize = 15.sp),
                         maxLines = 3,
-                    )
-                } else {
-                    Text(
-                        text = "Anlamı için dokun",
-                        style = TextStyle(
-                            color = colors.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                        ),
-                        maxLines = 1,
                     )
                 }
             }
@@ -245,6 +248,12 @@ class VocabWidget : GlanceAppWidget() {
         internal val COUNT = intPreferencesKey("count")
         internal val REVEALED = booleanPreferencesKey("revealed")
 
+        /** Anlamın açıldığı an; [refresh] taze açılmış anlamı kapatmasın diye. */
+        internal val REVEALED_AT = longPreferencesKey("revealed_at")
+
+        /** Durumun yazıldığı an; oturumun okuduğu kopyanın eskiyip eskimediği bundan belli. */
+        private val REFRESHED_AT = longPreferencesKey("refreshed_at")
+
         /** Karar yazılırken doğru; düğmeleri kilitliyor. */
         internal val BUSY = booleanPreferencesKey("busy")
 
@@ -262,19 +271,38 @@ class VocabWidget : GlanceAppWidget() {
          */
         internal val writeLock = Mutex()
 
+        /** Okuma ile yazma arasına başka yenileme girmesin; geride kalanı eski kelimeyi geri yazıyordu. */
+        private val refreshLock = Mutex()
+
+        /** Ana ekrandaki bütün tekrar kartlarını yeniler. */
+        internal suspend fun refreshAll(context: Context) {
+            GlanceAppWidgetManager(context).getGlanceIds(VocabWidget::class.java).forEach { id ->
+                refresh(context, id)
+                VocabWidget().update(context, id)
+            }
+        }
+
         /** Sıradaki kelimeyi bulup kartın durumuna yazar. */
-        internal suspend fun refresh(context: Context, id: GlanceId) {
+        internal suspend fun refresh(context: Context, id: GlanceId) = refreshLock.withLock {
             val repository = EntryPointAccessors
                 .fromApplication(context.applicationContext, VocabWidgetEntryPoint::class.java)
                 .repository()
             val schedule = schedule(repository)
             val next = schedule.today.firstOrNull()
+            val now = repository.nowMillis()
             updateAppWidgetState(context, id) { prefs ->
+                // Her dokunuş kartı baştan kuruyor. Anlam az önce bu kelime için açıldıysa açık
+                // kalsın; yoksa dokununca hiçbir şey olmuyormuş gibi görünüyordu.
+                val justRevealed = prefs[REVEALED] == true &&
+                    prefs[WORD] == next?.first &&
+                    now - (prefs[REVEALED_AT] ?: 0L) in 0 until REVEAL_KEEP_MILLIS
                 prefs[WORD] = next?.first.orEmpty()
                 prefs[MEANING] = next?.second.orEmpty()
                 prefs[COUNT] = schedule.today.size
-                prefs[REVEALED] = false
-                prefs[BUSY] = false
+                prefs[REVEALED] = justRevealed
+                // Karar yazılırken kurulan oturum düğmeleri açmasın.
+                prefs[BUSY] = writeLock.isLocked
+                prefs[REFRESHED_AT] = now
                 prefs[HAS_WORDS] = schedule.hasWords
                 prefs[TOMORROW] = schedule.tomorrow
             }
@@ -293,28 +321,22 @@ class VocabWidget : GlanceAppWidget() {
          */
         private suspend fun schedule(repository: VocabRepository): Schedule {
             val now = repository.nowMillis()
-            val endOfToday = startOfDay(now, repository.zoneOffsetMillis(now)) + DAY_MILLIS
-            val endOfTomorrow = endOfToday + DAY_MILLIS
-            val meanings = repository.observeBookWords().first().associate { it.word to it.meaning }
-            val studied = repository.observeProgress().first()
-                .filter { entry ->
-                    // Eski kayıtlarda "emin değilim" de var; o da öğreniliyor demek.
-                    (entry.status == VocabStatus.LEARNING.name || entry.status == "UNSURE") &&
-                        entry.lastReviewedAt != null &&
-                        entry.word in meanings
-                }
-            val today = studied
-                .filter { (it.dueAt ?: Long.MAX_VALUE) <= endOfToday }
-                .sortedBy { it.dueAt }
-                .map { it.word to meanings[it.word].orEmpty() }
-            val tomorrow = studied.count {
-                val due = it.dueAt ?: Long.MAX_VALUE
-                due in (endOfToday + 1)..endOfTomorrow
+            val dayStart = startOfDay(now, repository.zoneOffsetMillis(now))
+            val words = repository.observeBookWords().first()
+            val byCard = schedulesByCard(repository.observeProgress().first())
+            val planned = words.mapNotNull { word -> byCard[highlightKey(word.word)]?.let { word to it } }
+            val today = planned
+                .filter { (_, plan) -> plan.isDueOn(dayStart) }
+                .sortedBy { (_, plan) -> plan.dueAt }
+                .map { (word, _) -> word.word to word.meaning }
+            val tomorrow = planned.count { (_, plan) ->
+                !plan.isDueOn(dayStart) && plan.isDueOn(dayStart + DAY_MILLIS)
             }
-            return Schedule(today = today, tomorrow = tomorrow, hasWords = meanings.isNotEmpty())
+            return Schedule(today = today, tomorrow = tomorrow, hasWords = words.isNotEmpty())
         }
 
         private const val DAY_MILLIS = 86_400_000L
+        private const val REVEAL_KEEP_MILLIS = 5 * 60_000L
     }
 }
 
@@ -377,7 +399,10 @@ class VocabWidgetReceiver : GlanceAppWidgetReceiver() {
 
 class RevealAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        updateAppWidgetState(context, glanceId) { it[VocabWidget.REVEALED] = true }
+        updateAppWidgetState(context, glanceId) {
+            it[VocabWidget.REVEALED] = true
+            it[VocabWidget.REVEALED_AT] = System.currentTimeMillis()
+        }
         VocabWidget().update(context, glanceId)
     }
 }
@@ -404,6 +429,8 @@ class AnswerAction : ActionCallback {
                         .repository()
                         .applyDecision(word, VocabDecision.STUDIED, revealed = !knew)
                 }
+                // Sıradaki kart kapalı gelsin.
+                updateAppWidgetState(context, glanceId) { it[VocabWidget.REVEALED] = false }
                 VocabWidget.refresh(context, glanceId)
             } finally {
                 // Yazma yarıda kalsa da düğmeler kilitli kalmasın.

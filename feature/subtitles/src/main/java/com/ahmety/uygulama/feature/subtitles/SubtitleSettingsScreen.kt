@@ -113,7 +113,8 @@ fun SubtitleSettingsScreen(
             text = "opensubtitles.com'da hesabını aç, API consumers bölümünden ücretsiz anahtar al. " +
                 "Kullanıcı adı ve parola günlük indirme sınırını artırır.",
         ),
-        removeConfirmText = "Anahtar, kullanıcı adı ve parola silinsin mi?",
+        removeConfirmText = "Anahtar, kullanıcı adı ve parola bu telefondan silinir.",
+        initiallyOpen = true,
         modifier = modifier,
     )
 }

@@ -204,7 +204,13 @@ class SyncViewModel @Inject constructor(
                     message = "Eşitlendi · $summary",
                 )
             } else {
-                val text = if (error == SyncError.NO_FOLDER) notReady() else problem(error)
+                val text = when {
+                    error == SyncError.NO_FOLDER -> notReady()
+                    // Yazmak değil okumak başarısız olduysa "Yazılamadı" demek yanlış yere baktırıyordu.
+                    outcome.readFailed && error == SyncError.WRITE_FAILED ->
+                        "Diğer telefonun verisi alınamadı. İnternet bağlantısını ve erişim jetonunu kontrol et."
+                    else -> problem(error)
+                }
                 _uiState.value.copy(
                     running = false,
                     lastError = SyncProblem(text, "SyncError.${error.name}"),

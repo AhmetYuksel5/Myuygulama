@@ -70,7 +70,7 @@ object OtpOverlay {
         fun dp(v: Float) = (v * d).toInt()
 
         val p = OverlayStyle.palette(service, hud = true)
-        val radius = dp(OverlayStyle.Radius.CARD.toFloat()).toFloat()
+        val radius = dp(p.cardRadius.toFloat()).toFloat()
 
         val card = FrameLayout(service).apply {
             background = OverlayStyle.rippleBackground(service, p, p.surface, radius, p.stroke)

@@ -98,24 +98,27 @@ internal fun RowScope.VocabActions(
                     onSettings()
                 },
             )
-            // Silme her zaman hata renginde ve en sonda. Liste boşken
-            // silinecek bir şey yok; satır soluk kalıyor.
-            DropdownMenuItem(
-                text = { Text("Listedekileri sil…", color = MaterialTheme.colorScheme.error) },
-                leadingIcon = {
-                    Icon(
-                        MerkezIcons.Trash,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(MerkezSizes.iconSmall),
-                    )
-                },
-                enabled = canPurge,
-                onClick = {
-                    menuOpen = false
-                    onPurge()
-                },
-            )
+            // Silme her zaman hata renginde ve en sonda. Yalnız listede:
+            // kart destesinde neyin silineceği ekranda görünmüyor. Liste
+            // boşken silinecek bir şey yok; satır soluk kalıyor.
+            if (listView) {
+                DropdownMenuItem(
+                    text = { Text("Listedekileri sil…", color = MaterialTheme.colorScheme.error) },
+                    leadingIcon = {
+                        Icon(
+                            MerkezIcons.Trash,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(MerkezSizes.iconSmall),
+                        )
+                    },
+                    enabled = canPurge,
+                    onClick = {
+                        menuOpen = false
+                        onPurge()
+                    },
+                )
+            }
         }
     }
 }
@@ -158,8 +161,8 @@ private val MODE_ORDER = listOf(
 
 /**
  * Mavi (kelime) ve kırmızı (ifade) kalem seçimi. Dolu nokta destede var
- * demek; ikisi de dolu "hepsi". Tek dolu kalan boşaltılamaz: deste boş
- * kalırdı.
+ * demek; ikisi de dolu "hepsi". Tek dolu kalana dokununca ikisi birden
+ * açılıyor: boşaltılsa deste boş kalırdı, hiçbir şey olmasa düğme bozuk sanılıyordu.
  */
 @Composable
 internal fun PenDots(pen: VocabPen, onPen: (VocabPen) -> Unit) {
@@ -171,14 +174,14 @@ internal fun PenDots(pen: VocabPen, onPen: (VocabPen) -> Unit) {
             when (pen) {
                 VocabPen.BOTH -> onPen(VocabPen.RED)
                 VocabPen.RED -> onPen(VocabPen.BOTH)
-                VocabPen.BLUE -> Unit
+                VocabPen.BLUE -> onPen(VocabPen.BOTH)
             }
         }
         PenDot(color = colors.penPhrase, on = redOn, label = "İfadeler") {
             when (pen) {
                 VocabPen.BOTH -> onPen(VocabPen.BLUE)
                 VocabPen.BLUE -> onPen(VocabPen.BOTH)
-                VocabPen.RED -> Unit
+                VocabPen.RED -> onPen(VocabPen.BOTH)
             }
         }
     }
@@ -188,7 +191,7 @@ internal fun PenDots(pen: VocabPen, onPen: (VocabPen) -> Unit) {
 private fun PenDot(color: Color, on: Boolean, label: String, onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(PEN_TOUCH)
+            .size(MerkezSizes.touch)
             .clip(CircleShape)
             .toggleable(value = on, role = Role.Checkbox, onValueChange = { onClick() })
             .semantics { contentDescription = label },
@@ -208,5 +211,4 @@ private fun PenDot(color: Color, on: Boolean, label: String, onClick: () -> Unit
     }
 }
 
-private val PEN_TOUCH = 36.dp
 private val PEN_DOT = 16.dp

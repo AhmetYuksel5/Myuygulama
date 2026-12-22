@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import com.ahmety.uygulama.core.database.entity.ReadingProgressEntity
 import com.ahmety.uygulama.core.database.repository.ReadingProgressRepository
 import com.ahmety.uygulama.core.database.repository.EntryRepository
@@ -12,6 +13,7 @@ import com.ahmety.uygulama.core.database.repository.VocabProgressRepository
 import com.ahmety.uygulama.core.model.Entry
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.designsystem.findHighlight
+import com.ahmety.uygulama.core.designsystem.highlightKey
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.core.lookup.TextLanguage
@@ -23,6 +25,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.util.zip.ZipFile
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -65,8 +68,23 @@ class BookRepository @Inject constructor(
     private val booksDir: File
         get() = File(context.filesDir, "kitaplar").apply { mkdirs() }
 
-    /** Son okunan bölüm resimleri; anahtar arşiv içindeki yol. */
-    private val cachedImages = LinkedHashMap<String, Bitmap>()
+    /**
+     * Son okunan bölüm resimleri. Anahtarda kitap da var: arşiv içindeki yol
+     * ("images/00001.jpg") kitaplarda ortak, bir kitapta ötekinin resmi
+     * çıkıyordu. Sınır adet değil bayt: altı büyük sayfa taraması çok yer tutuyor.
+     */
+    private val cachedImages = object : LruCache<String, Bitmap>(IMAGE_CACHE_BYTES) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
+
+    /** Okuyucu kapandı; resimler bellekte beklemesin. */
+    fun clearImages() = cachedImages.evictAll()
+
+    private fun imageKey(bookId: Long, entryPath: String, maxWidth: Int) = "$bookId|$entryPath|$maxWidth"
+
+    /** Bellekte duran bölüm resmi; ekran geri dönünce yer tutucu göstermesin. */
+    fun cachedImage(bookId: Long, entryPath: String, maxWidth: Int): Bitmap? =
+        cachedImages.get(imageKey(bookId, entryPath, maxWidth))
 
     /**
      * Kitaplık. Filmler de burada: altyazı da okunacak bir metin, kitaptan
@@ -91,7 +109,11 @@ class BookRepository @Inject constructor(
             } ?: return@runCatching false
             true
         }.getOrDefault(false)
-        if (!copied) return@withContext ImportResult.Failed("Dosya okunamadı.")
+        if (!copied) {
+            // Yarım kalan kopya kimsenin göremediği bir yerde duruyordu.
+            epubFile.delete()
+            return@withContext ImportResult.Failed("Dosya okunamadı.")
+        }
 
         // Uzantıya değil içeriğe bakıyoruz: seçicide gelen ad her zaman
         // doğru olmuyor, hele paylaşımdan gelen dosyalarda.
@@ -113,7 +135,10 @@ class BookRepository @Inject constructor(
         }
 
         val textFile = File(booksDir, "kitap_$stamp.json")
-        runCatching { textFile.writeText(encodeBook(book)) }
+        if (!writeBook(textFile, book)) {
+            epubFile.delete()
+            return@withContext ImportResult.Failed("Kitap kaydedilemedi, telefonda yer kalmamış olabilir.")
+        }
 
         val id = entryRepository.createEntry(
             type = EntryType.DOCUMENT,
@@ -219,12 +244,12 @@ class BookRepository @Inject constructor(
         val stamp = System.currentTimeMillis()
         val chapters = sentences
             .chunked(FILM_CHAPTER_SENTENCES)
-            .mapIndexed { index, block ->
-                EpubChapter(title = "${index + 1}. bölüm", paragraphs = block)
-            }
+            // Adsız: ekran "Kısım 3" diyor, "3. bölüm" yazınca iki ad karışıyordu.
+            .map { block -> EpubChapter(title = "", paragraphs = block) }
         val book = EpubBook(title = title, author = release, chapters = chapters)
         val textFile = File(booksDir, "film_$stamp.json")
-        runCatching { textFile.writeText(encodeBook(book)) }
+        // Metni olmayan film rafta duruyor ama açılmıyordu; hata çağırana gidiyor.
+        if (!writeBook(textFile, book)) throw IOException("Film metni yazılamadı")
 
         entryRepository.createEntry(
             type = EntryType.DOCUMENT,
@@ -248,16 +273,36 @@ class BookRepository @Inject constructor(
             val entry = entryRepository.listByType(EntryType.DOCUMENT)
                 .firstOrNull { it.title.trim().equals(title.trim(), ignoreCase = true) }
                 ?: return@withContext ""
+            if (isPdf(entry)) return@withContext pdfSample(entry.id, maxChars)
             val book = loadBook(entry.id) ?: return@withContext ""
             val out = StringBuilder()
             book.chapters.forEach { chapter ->
                 chapter.paragraphs.forEach { paragraph ->
+                    if (EpubParser.imagePath(paragraph) != null) return@forEach
                     if (out.length >= maxChars) return@withContext out.toString()
                     out.append(paragraph).append('\n')
                 }
             }
             out.toString()
         }
+
+    /**
+     * PDF'in ilk sayfalarından örnek. Sayfa sayısı sınırlı: metin katmanı
+     * olmayan sayfa görüntüden okunuyor ve her biri saniye sürebiliyor.
+     */
+    private suspend fun pdfSample(entryId: Long, maxChars: Int): String {
+        val pages = openPdf(entryId) ?: return ""
+        try {
+            val out = StringBuilder()
+            for (index in 0 until minOf(pages.pageCount, PDF_SAMPLE_PAGES)) {
+                if (out.length >= maxChars) break
+                pages.pageText(index).paragraphs.forEach { out.append(it).append('\n') }
+            }
+            return out.toString().take(maxChars)
+        } finally {
+            pages.close()
+        }
+    }
 
     /** Kayıt bir film altyazısı mı, gerçek bir kitap mı. */
     fun isFilm(entry: Entry): Boolean = HighlightRef.isFilmDocument(entry.source)
@@ -284,9 +329,35 @@ class BookRepository @Inject constructor(
             fixed = fixed.copy(
                 language = TextLanguage.decide(declared, EpubParser.textSample(fixed.chapters)),
             )
-            runCatching { file.writeText(encodeBook(fixed)) }
+            writeBook(file, fixed)
         }
-        fixed
+        // Eski filmlerde bölüm adı "3. bölüm" diye saklı; yalnız filmde
+        // boşaltılıyor, kitapta gerçek ad olabilir.
+        if (isFilm(entry)) {
+            fixed = fixed.copy(
+                chapters = fixed.chapters.map {
+                    if (FILM_CHAPTER_TITLE.matches(it.title)) it.copy(title = "") else it
+                },
+            )
+        }
+        // Ad kayıttan: yeniden adlandırma dosyayı değiştirmiyor, okuyucu eski
+        // adı gösterip eser bilgisini de o adla arıyordu.
+        fixed.copy(title = entry.title.ifBlank { fixed.title })
+    }
+
+    /**
+     * Metni dosyaya yazar; olmadıysa false ve eski dosya yerinde. Doğrudan
+     * üstüne yazmak yer bittiğinde kitabın tek kopyasını yarım bırakıyordu.
+     */
+    private fun writeBook(file: File, book: EpubBook): Boolean {
+        // Kitap klasöründe değil: oradaki her dosya senkrona gidiyor.
+        val tmp = File(context.cacheDir, file.name + ".tmp")
+        val written = runCatching {
+            tmp.writeText(encodeBook(book))
+            tmp.renameTo(file)
+        }.getOrDefault(false)
+        if (!written) tmp.delete()
+        return written
     }
 
     /**
@@ -312,7 +383,7 @@ class BookRepository @Inject constructor(
             chapter.copy(title = EpubParser.cleanTitle(fromToc.ifEmpty { chapter.title }))
         }
         val fixed = book.copy(chapters = chapters)
-        runCatching { jsonFile.writeText(encodeBook(fixed)) }
+        writeBook(jsonFile, fixed)
         return fixed
     }
 
@@ -333,10 +404,9 @@ class BookRepository @Inject constructor(
         if (!epub.exists()) return@withContext false
 
         val book = EpubParser.parse(epub) ?: return@withContext false
-        runCatching { File(jsonPath).writeText(encodeBook(book)) }
-            .getOrElse { return@withContext false }
+        if (!writeBook(File(jsonPath), book)) return@withContext false
         EpubParser.coverBytes(epub)?.let { covers.save(entry.id, it) }
-        cachedImages.clear()
+        clearImages()
         true
     }
 
@@ -361,7 +431,7 @@ class BookRepository @Inject constructor(
      */
     suspend fun chapterImage(bookId: Long, entryPath: String, maxWidth: Int): Bitmap? =
         withContext(Dispatchers.IO) {
-            cachedImages[entryPath]?.let { return@withContext it }
+            cachedImage(bookId, entryPath, maxWidth)?.let { return@withContext it }
 
             val entry = entryRepository.getById(bookId) ?: return@withContext null
             val jsonPath = entry.source
@@ -378,14 +448,9 @@ class BookRepository @Inject constructor(
                 }
             }.getOrNull()
 
-            if (bitmap != null) {
-                // Küçük bir tampon: aynı resmin önünden birkaç kez geçiliyor
-                // (aşağı in, yukarı dön) ve her seferinde çözmek gereksiz.
-                if (cachedImages.size >= IMAGE_CACHE_SIZE) {
-                    cachedImages.keys.firstOrNull()?.let { cachedImages.remove(it) }
-                }
-                cachedImages[entryPath] = bitmap
-            }
+            // Küçük bir tampon: aynı resmin önünden birkaç kez geçiliyor
+            // (aşağı in, yukarı dön) ve her seferinde çözmek gereksiz.
+            if (bitmap != null) cachedImages.put(imageKey(bookId, entryPath, maxWidth), bitmap)
             bitmap
         }
 
@@ -397,7 +462,12 @@ class BookRepository @Inject constructor(
         var sample = 1
         while (width > 0 && maxWidth > 0 && width / sample > maxWidth * 2) sample *= 2
         val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        // Örnekleme ikinin katlarıyla gidiyor; ekranın iki katı genişlikte
+        // kalan resim dört kat bellek tutuyordu.
+        if (maxWidth <= 0 || decoded.width <= maxWidth) return decoded
+        val height = (decoded.height.toLong() * maxWidth / decoded.width).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(decoded, maxWidth, height, true)
     }
 
     /**
@@ -511,6 +581,7 @@ class BookRepository @Inject constructor(
     /**
      * İşareti kaldırır. Kayıt birden çok yerde işaretliyse ve [place]
      * verilmişse yalnız o yer gidiyor; kelime kartı öteki yerler için kalıyor.
+     * Kayıt bütünüyle gidince tekrar satırı da gidiyor ([forgetUnmarked]).
      */
     suspend fun removeHighlight(bookId: Long, word: String, place: String? = null) {
         val trimmed = word.trim()
@@ -518,7 +589,10 @@ class BookRepository @Inject constructor(
         // Kayıtlı yerlerde olmayan bir yer (aynı kelimenin işaretsiz geçişi)
         // hiçbir şeyi silmiyor; kural HighlightRef.sourceAfterRemoving'de.
         when (val next = HighlightRef.sourceAfterRemoving(existing.source, place)) {
-            null -> entryRepository.deleteEntry(existing.id)
+            null -> {
+                entryRepository.deleteEntry(existing.id)
+                forgetUnmarked(listOf(existing))
+            }
             existing.source -> Unit
             else -> entryRepository.updateSource(existing.id, next)
         }
@@ -534,10 +608,23 @@ class BookRepository @Inject constructor(
         val existing = highlightsFor(bookId).findHighlight(trimmed) { it.title } ?: return
         // Yalnız dokunulan sayfa işareti; kelimenin başka sayfalardaki işaretleri kalıyor.
         when (val next = HighlightRef.sourceAfterRemovingSpot(existing.source, page, lines)) {
-            null -> entryRepository.deleteEntry(existing.id)
+            null -> {
+                entryRepository.deleteEntry(existing.id)
+                forgetUnmarked(listOf(existing))
+            }
             existing.source -> Unit
             else -> entryRepository.updateSource(existing.id, next)
         }
+    }
+
+    /**
+     * Silinen [removed] işaretlerin tekrar satırlarını da siler; kalırsa kelime
+     * yeniden işaretlendiğinde eski "öğrendim" damgasıyla geri geliyor ve
+     * destede görünmüyor. Aynı kelime başka yerde işaretliyse kart duruyor,
+     * ilerlemesi de kalıyor.
+     */
+    private suspend fun forgetUnmarked(removed: List<Entry>) {
+        progressStore.forgetAll(wordsToForget(removed, entryRepository.listByType(EntryType.HIGHLIGHT)))
     }
 
     /** Kitabın kapak dosyası; yoksa null. */
@@ -583,8 +670,12 @@ class BookRepository @Inject constructor(
     /** Kitapta en son okunan bölüm — kaldığın yerden devam edebilmek için. */
     suspend fun lastChapter(bookId: Long): Int = current(bookId)?.chapter ?: 0
 
-    suspend fun saveLastChapter(bookId: Long, index: Int) {
-        progress.save(uuidOf(bookId), chapter = index)
+    /**
+     * Okunan yer tek kayıtta. Bölüm ile paragraf ayrı yazılınca ikisinin
+     * arasında okuyan, yeni bölümü eski bölümün paragrafında açıyordu.
+     */
+    suspend fun saveSpot(bookId: Long, chapter: Int, paragraph: Int, offset: Int) {
+        progress.save(uuidOf(bookId), chapter = chapter, paragraph = paragraph, scrollOffset = offset)
     }
 
     /**
@@ -608,10 +699,6 @@ class BookRepository @Inject constructor(
     suspend fun lastSpot(bookId: Long): Pair<Int, Int> {
         val kayit = current(bookId) ?: return 0 to 0
         return kayit.paragraph to kayit.scrollOffset
-    }
-
-    suspend fun saveLastParagraph(bookId: Long, index: Int, offset: Int = 0) {
-        progress.save(uuidOf(bookId), paragraph = index, scrollOffset = offset)
     }
 
     /**
@@ -683,7 +770,7 @@ class BookRepository @Inject constructor(
             val marks = entryRepository.listByType(EntryType.HIGHLIGHT)
                 .filter { HighlightRef.sourceId(it.source) == entry.id }
             marks.forEach { entryRepository.deleteEntry(it.id) }
-            progressStore.forgetAll(marks.map { it.title })
+            forgetUnmarked(marks)
         }
         withContext(Dispatchers.IO) {
             entry.source?.let { raw ->
@@ -693,7 +780,9 @@ class BookRepository @Inject constructor(
                     }
                     return@let
                 }
-                val path = raw
+                // Film kaydının yolu önekli; önek atılmayınca altyazı dosyası hiç
+                // silinmiyordu.
+                val path = raw.removePrefix("${HighlightRef.SUBTITLE_SOURCE_MARKER}:")
                 val json = File(path)
                 runCatching { json.delete() }
                 // Yanındaki .epub dosyasını da temizle.
@@ -717,8 +806,14 @@ class BookRepository @Inject constructor(
     }
 
     private companion object {
-        /** Bellekte tutulan resim sayısı; fazlası belleği şişiriyor. */
-        const val IMAGE_CACHE_SIZE = 6
+        /** Bölüm resimlerinin bellekte tuttuğu en fazla yer. */
+        const val IMAGE_CACHE_BYTES = 24 * 1024 * 1024
+
+        /** PDF'ten künye örneği için bakılan sayfa. */
+        const val PDF_SAMPLE_PAGES = 8
+
+        /** Eski film kayıtlarında saklanmış bölüm adı. */
+        val FILM_CHAPTER_TITLE = Regex("""\d+\. bölüm""")
 
         /** PDF kapağı için ilk sayfanın çizileceği genişlik. */
         const val COVER_WIDTH = 640
@@ -770,4 +865,15 @@ class BookRepository @Inject constructor(
             language = root.optString("lang"),
         )
     }
+}
+
+/**
+ * [removed] işaretlerden tekrar satırı da silinecek kelimeler. Yalnız kelime
+ * çalışmasına giden renkler (sarı işaretin tekrar satırı yok) ve yalnız
+ * [remaining] içinde aynı kartı ayakta tutan bir işaret kalmayanlar.
+ */
+internal fun wordsToForget(removed: List<Entry>, remaining: List<Entry>): List<String> {
+    fun studied(entry: Entry) = HighlightRef.color(entry.source) in HighlightRef.STUDIED_COLORS
+    val alive = remaining.filter(::studied).mapTo(mutableSetOf()) { highlightKey(it.title) }
+    return removed.filter { studied(it) && highlightKey(it.title) !in alive }.map { it.title }
 }

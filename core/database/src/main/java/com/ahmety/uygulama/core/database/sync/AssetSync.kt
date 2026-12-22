@@ -1,6 +1,8 @@
 package com.ahmety.uygulama.core.database.sync
 
 import android.content.Context
+import com.ahmety.uygulama.core.database.dao.EntryDao
+import com.ahmety.uygulama.core.model.EntryType
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -15,6 +17,10 @@ private data class Part(
     val total: Int,
     val name: String,
 )
+
+/** Dosya yolunun ya da kayıt kaynağının (`pdf:/…/kitap_1.pdf`) uzantısız adı. */
+internal fun assetBase(path: String): String =
+    path.substringAfterLast('/').substringBeforeLast('.')
 
 /**
  * Kitapların, PDF'lerin ve altyazı metinlerinin taşınması.
@@ -40,9 +46,18 @@ class AssetSync @Inject constructor(
     private val crypto: SyncCrypto,
     private val transport: ActiveTransport,
     @DeviceId private val deviceId: String,
+    private val entryDao: EntryDao,
+    private val exportState: SyncExportState,
 ) {
 
-    private val myFolder = deviceId + ASSET_SUFFIX
+    private val myFolder: String get() = SyncFolders.files(deviceId, exportState.filesStamp)
+
+    /**
+     * Kitaplıkta duran belgelerin dosya adları, uzantısız: aynı kitabın
+     * metni ve arşivi yan yana iki dosya, kayıtta yalnız biri yazıyor.
+     */
+    private suspend fun wanted(): Set<String> =
+        entryDao.liveSources(EntryType.DOCUMENT).map(::assetBase).toSet()
 
     /** @return gönderilen parça sayısı */
     suspend fun push(): Int = withContext(Dispatchers.IO) {
@@ -56,20 +71,21 @@ class AssetSync @Inject constructor(
         // sanılıyordu: ikinci telefon aldığı bütün PDF'leri kendi adına
         // geri yüklüyordu. Hem her senkron dakikalar sürüyordu hem de
         // deponun içinde her kitabın iki kopyası birikiyordu.
-        val already = runCatching { transport.deviceFolders() }
-            .getOrDefault(emptyList())
-            .filter { it.endsWith(ASSET_SUFFIX) }
+        //
+        // Liste alınamazsa hata yukarı gidiyor: boş sayılsaydı bütün
+        // kitaplar yeniden gönderilirdi. Terk edilen klasörler sayılmıyor,
+        // içindekiler eski anahtarla şifreli.
+        val already = SyncFolders.latest(transport.deviceFolders())
+            .filter { SyncFolders.isFiles(it) && SyncFolders.owner(it) != deviceId }
             .plus(myFolder)
-            .distinct()
-            .flatMap { folder ->
-                runCatching { transport.fileNames(folder) }.getOrDefault(emptyList())
-            }
+            .flatMap { transport.fileNames(it) }
             .toSet()
+        val wanted = wanted()
 
         FOLDERS.forEach { folder ->
             val directory = File(context.filesDir, folder)
             directory.listFiles()?.filter { it.isFile }?.forEach { file ->
-                if (!safe(file.name)) return@forEach
+                if (!safe(file.name) || assetBase(file.name) !in wanted) return@forEach
                 val total = ((file.length() + CHUNK - 1) / CHUNK).toInt().coerceAtLeast(1)
                 val names = (0 until total).map { partName(folder, file.name, it, total) }
                 // Bütün parçaları zaten göndermişsek dosyayı hiç açmıyoruz.
@@ -101,11 +117,12 @@ class AssetSync @Inject constructor(
     /** @return alınan dosya sayısı */
     suspend fun pull(): Int = withContext(Dispatchers.IO) {
         var received = 0
-        val remotes = runCatching { transport.deviceFolders() }.getOrDefault(emptyList())
-            .filter { it.endsWith(ASSET_SUFFIX) && it != myFolder }
+        val remotes = SyncFolders.latest(transport.deviceFolders())
+            .filter { SyncFolders.isFiles(it) && SyncFolders.owner(it) != deviceId }
+        val wanted = wanted()
 
         remotes.forEach { remote ->
-            val parts = runCatching { transport.fileNames(remote) }.getOrDefault(emptyList())
+            val parts = transport.fileNames(remote)
                 .mapNotNull { parsePart(it) }
                 .groupBy { it.base }
 
@@ -118,6 +135,8 @@ class AssetSync @Inject constructor(
                 val folder = base.substringBefore(PATH_SEPARATOR, "")
                 val fileName = base.substringAfter(PATH_SEPARATOR, "")
                 if (folder !in FOLDERS || !safe(fileName)) return@forEach
+                // Kitaplıktan silinen kitabın dosyası geri inmesin.
+                if (assetBase(fileName) !in wanted) return@forEach
 
                 val directory = File(context.filesDir, folder)
                 if (!directory.isDirectory && !directory.mkdirs()) return@forEach

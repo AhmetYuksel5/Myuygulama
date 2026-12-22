@@ -1,31 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Renk, köşe ve yazı tipi OverlayController'da temadan geliyor. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/floatTranslateBtn"
     android:layout_width="wrap_content"
-    android:layout_height="34dp"
-    android:background="@drawable/wac_bg_pill_dark"
+    android:layout_height="wrap_content"
     android:clickable="true"
     android:elevation="10dp"
     android:focusable="false"
     android:gravity="center_vertical"
+    android:minHeight="40dp"
     android:orientation="horizontal"
-    android:paddingStart="7dp"
-    android:paddingEnd="12dp">
+    android:paddingStart="12dp"
+    android:paddingEnd="16dp">
 
     <ImageView
+        android:id="@+id/imgFloatBtnIcon"
         android:layout_width="20dp"
         android:layout_height="20dp"
         android:contentDescription="@null"
         android:scaleType="fitCenter"
-        android:src="@drawable/wac_ic_translate" />
+        android:src="@drawable/mz_ic_translate" />
 
     <TextView
         android:id="@+id/txtFloatBtnLabel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginStart="6dp"
-        android:text="Çeviri"
-        android:textColor="#FFFFFF"
-        android:textSize="12.5sp"
-        android:textStyle="bold" />
+        android:layout_marginStart="8dp"
+        android:maxLines="1"
+        android:text="Çevir" />
 </LinearLayout>

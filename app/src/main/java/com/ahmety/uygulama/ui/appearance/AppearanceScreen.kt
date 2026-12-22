@@ -10,9 +10,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -27,6 +27,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.AccentPreset
 import com.ahmety.uygulama.core.designsystem.ColorSwatchRow
@@ -34,7 +38,7 @@ import com.ahmety.uygulama.core.designsystem.ColorWeight
 import com.ahmety.uygulama.core.designsystem.DesignMovement
 import com.ahmety.uygulama.core.designsystem.IconCircle
 import com.ahmety.uygulama.core.designsystem.IconTone
-import com.ahmety.uygulama.core.designsystem.LocalDesignStyle
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSegmented
@@ -43,6 +47,7 @@ import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.designsystem.SurfaceTone
 import com.ahmety.uygulama.core.designsystem.Swatch
 import com.ahmety.uygulama.core.designsystem.ThemeStore
+import com.ahmety.uygulama.core.designsystem.groupBorder
 import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.core.designsystem.settingsRow
 
@@ -59,7 +64,6 @@ fun AppearanceScreen(
     val context = LocalContext.current
     val config by ThemeStore.config.collectAsState()
     val colors = MaterialTheme.colorScheme
-    val style = LocalDesignStyle.current
 
     MerkezScreen(title = "Görünüm", onBack = onBack, modifier = modifier) {
         // Canlı önizleme: seçilen akımın şekil, kenarlık, simge ve renk karakteri.
@@ -67,7 +71,7 @@ fun AppearanceScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = colors.surfaceContainer,
-                border = if (style.borderWidth > 0.dp) BorderStroke(style.borderWidth, colors.outline) else null,
+                border = groupBorder(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
@@ -86,17 +90,8 @@ fun AppearanceScreen(
                             color = colors.onSurfaceVariant,
                         )
                     }
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ) {
-                        Text(
-                            "Örnek",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        )
-                    }
+                    // Yalnız görünüş örneği; ekran okuyucu basılacak bir düğme sanmasın.
+                    MerkezButton(onClick = {}, modifier = Modifier.clearAndSetSemantics {}) { Text("Örnek") }
                 }
             }
         }
@@ -124,7 +119,10 @@ fun AppearanceScreen(
         }
         item(key = "movements_grid") {
             val pairs = DesignMovement.entries.chunked(2)
-            Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs)) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
+                modifier = Modifier.selectableGroup(),
+            ) {
                 pairs.forEach { row ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -194,6 +192,7 @@ private fun MovementCard(
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
+        selected = selected,
         onClick = onClick,
         shape = MaterialTheme.shapes.medium,
         color = if (selected) colors.primaryContainer else colors.surfaceContainer,
@@ -201,7 +200,7 @@ private fun MovementCard(
             width = if (selected) 2.dp else 1.dp,
             color = if (selected) colors.primary else colors.outlineVariant,
         ),
-        modifier = modifier,
+        modifier = modifier.semantics { role = Role.RadioButton },
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

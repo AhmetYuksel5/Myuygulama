@@ -5,7 +5,6 @@ import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,12 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,30 +24,23 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
-import androidx.core.graphics.drawable.toBitmap
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewModelScope
 import com.ahmety.uygulama.core.ai.AgentProvider
 import com.ahmety.uygulama.core.ai.AgentUsageRow
 import com.ahmety.uygulama.core.ai.AiSettings
 import com.ahmety.uygulama.core.designsystem.ActionEmphasis
 import com.ahmety.uygulama.core.designsystem.ExpandableSettingsGroup
 import com.ahmety.uygulama.core.designsystem.InfoSpec
-import com.ahmety.uygulama.core.designsystem.InlineEmpty
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
@@ -72,21 +61,15 @@ import com.ahmety.uygulama.core.designsystem.settingsGroup
 import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.AgentJob
 import com.ahmety.uygulama.feature.gestures.AgentScheduler
-import com.ahmety.uygulama.feature.gestures.BankAccess
+import com.ahmety.uygulama.ui.gestures.EmptyLine
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.util.Calendar
 import javax.inject.Inject
-
-/** Telefondaki bir banka uygulaması; simgesi arka planda yüklenir. */
-data class BankItem(val pkg: String, val label: String, val icon: ImageBitmap?)
 
 data class AgentUiState(
     val provider: AgentProvider = AgentProvider.GEMINI,
@@ -98,9 +81,6 @@ data class AgentUiState(
     // Silinip 'Geri al' süresi dolmamış görevler; listede gizli durur.
     val hiddenJobs: Set<Long> = emptySet(),
     val exactAllowed: Boolean = true,
-    /** null: liste daha yüklenmedi (boş durum yanlışlıkla görünmesin). */
-    val banks: List<BankItem>? = null,
-    val allowedBanks: Set<String> = emptySet(),
     val usage: List<AgentUsageRow> = emptyList(),
     val usageSince: Long = 0,
 )
@@ -132,26 +112,9 @@ class AgentSettingsViewModel @Inject constructor(
                 escalate = settings.claudeEscalate,
                 jobs = AgentScheduler.list(context),
                 exactAllowed = AgentScheduler.exactAllowed(context),
-                allowedBanks = BankAccess.allowed(context),
                 usage = settings.agentUsage(),
                 usageSince = settings.agentUsageSince(),
             )
-        }
-        // Paket sorgusu ve simgeler ana iş parçacığını tutmasın.
-        viewModelScope.launch {
-            val banks = withContext(Dispatchers.IO) { loadBanks() }
-            _state.update { it.copy(banks = banks) }
-        }
-    }
-
-    private fun loadBanks(): List<BankItem> {
-        val pm = context.packageManager
-        // Simge satırda iconCircle boyunda çiziliyor; daha küçük yüklenirse
-        // büyütülürken bulanıklaşıyor.
-        val size = (MerkezSizes.iconCircle.value * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-        return BankAccess.installedBanks(context).map { (pkg, label) ->
-            val icon = runCatching { pm.getApplicationIcon(pkg).toBitmap(size, size).asImageBitmap() }.getOrNull()
-            BankItem(pkg, label, icon)
         }
     }
 
@@ -168,11 +131,6 @@ class AgentSettingsViewModel @Inject constructor(
     fun setEscalate(value: Boolean) {
         settings.claudeEscalate = value
         _state.update { it.copy(escalate = value) }
-    }
-
-    fun setBank(pkg: String, on: Boolean) {
-        BankAccess.setAllowed(context, pkg, on)
-        _state.update { it.copy(allowedBanks = BankAccess.allowed(context)) }
     }
 
     /** Silme kalıbı: önce gizle, 'Geri al' gelmezse kesin sil. */
@@ -195,7 +153,7 @@ class AgentSettingsViewModel @Inject constructor(
  * Ekran ajanı: aç/kapa, hangi yapay zekâ, zamanlanmış görevler, harcama.
  * Bankalar bölümü kaldırıldı (kullanıcı 2026-12-10): banka uygulamaları ajana hep kapalı.
  *
- * Eski Yapay zekâ sayfasından ayrıldı; anahtarlar 'Anahtarlar ve modeller'
+ * Eski Yapay zekâ sayfasından ayrıldı; anahtarlar 'Anahtarlar'
  * sayfasında. Ajan günlüğü ve token ayrıntısı Sorun giderme'de: günlük
  * kullanımda kimse onlara bakmıyor, sayfayı kalabalıklaştırıyordu.
  */
@@ -235,6 +193,12 @@ fun AgentSettingsScreen(
                 onCheckedChange = {
                     agentOn = it
                     com.ahmety.uygulama.feature.gestures.AgentSwitch.set(context, it)
+                    if (it) {
+                        // Ajan kapalıyken saati geçen görevin alarmı bir daha
+                        // kurulmuyordu; açınca hepsi yeniden kuruluyor.
+                        AgentScheduler.rearmAll(context)
+                        viewModel.refresh()
+                    }
                 },
             )
             SettingsSegmentedRow(
@@ -263,10 +227,7 @@ fun AgentSettingsScreen(
             ),
         ) {
             if (visibleJobs.isEmpty()) {
-                InlineEmpty(
-                    "Zamanlanmış görev yok · Ajana ‘her sabah 9'da …’ diyerek ekleyebilirsin",
-                    modifier = Modifier.settingsRow(),
-                )
+                EmptyLine("Zamanlanmış görev yok")
             }
             visibleJobs.forEach { job ->
                 MerkezListRow(
@@ -311,7 +272,7 @@ fun AgentSettingsScreen(
                 title = "Harcama",
                 onClick = { usageOpen = true },
                 value = MerkezFormat.money(total),
-                summary = sinceLabel(state.usageSince, state.usage.isEmpty()),
+                summary = sinceLabel(state.usageSince).takeIf { state.usage.isNotEmpty() },
             )
         }
 
@@ -366,9 +327,8 @@ private val MONTHS_FROM = listOf(
     "Temmuz'dan", "Ağustos'tan", "Eylül'den", "Ekim'den", "Kasım'dan", "Aralık'tan",
 )
 
-private fun sinceLabel(since: Long, empty: Boolean): String {
-    if (empty) return "Henüz harcama yok"
-    if (since <= 0) return "Liste fiyatıyla yaklaşık"
+private fun sinceLabel(since: Long): String? {
+    if (since <= 0) return null
     val at = Calendar.getInstance(MerkezFormat.TR).apply { timeInMillis = since }
     val now = Calendar.getInstance(MerkezFormat.TR)
     val day = at.get(Calendar.DAY_OF_MONTH)
@@ -396,10 +356,10 @@ private fun usageName(label: String): String = when (label) {
 private fun UsageSheet(rows: List<AgentUsageRow>, onReset: () -> Unit, onDismiss: () -> Unit) {
     var confirm by rememberSaveable { mutableStateOf(false) }
     val tnum = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
-    MerkezSheet(onDismiss = onDismiss, title = "Harcama", subtitle = "Ekran ajanının yapay zekâ harcaması") {
+    MerkezSheet(onDismiss = onDismiss, title = "Harcama") {
         if (rows.isEmpty()) {
             Text(
-                "Henüz harcama yok",
+                "Harcama yok",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -436,11 +396,6 @@ private fun UsageSheet(rows: List<AgentUsageRow>, onReset: () -> Unit, onDismiss
                 }
             }
         }
-        Text(
-            "Liste fiyatıyla yaklaşık",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         if (rows.isNotEmpty()) {
             SettingsButtonRow(
                 listOf(RowAction("Sayacı sıfırla", onClick = { confirm = true }, emphasis = ActionEmphasis.Destructive)),
@@ -474,44 +429,3 @@ private fun UsageCell(text: String, style: TextStyle, color: Color) {
         modifier = Modifier.widthIn(min = MerkezSizes.rowTwoLine + MerkezSpacing.lg),
     )
 }
-
-/**
- * Banka anahtarı satırı, uygulamanın kendi simgesiyle. Kitteki satır
- * yalnız vektör simge alıyor; bankayı adından çok simgesinden tanıyoruz.
- * Satırın tamamı anahtar (Role.Switch), kit satırlarıyla aynı davranış.
- */
-@Composable
-private fun BankSwitchRow(bank: BankItem, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .settingsRow(hasIcon = true)
-            .fillMaxWidth()
-            .heightIn(min = MerkezSizes.rowOneLine)
-            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
-            .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
-    ) {
-        if (bank.icon != null) {
-            Image(bank.icon, contentDescription = null, modifier = Modifier.size(MerkezSizes.iconCircle))
-        } else {
-            Icon(
-                MerkezIcons.Bank,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(MerkezSizes.iconCircle).padding(MerkezSpacing.xs),
-            )
-        }
-        Text(bank.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-        Switch(
-            checked = checked,
-            onCheckedChange = null,
-            thumbContent = if (checked) {
-                { Icon(MerkezIcons.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
-            } else {
-                null
-            },
-        )
-    }
-}
-

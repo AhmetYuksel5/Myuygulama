@@ -21,8 +21,10 @@ import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,7 +32,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -136,8 +141,10 @@ class BookShelfViewModel @Inject constructor(
         viewModelScope.launch {
             if (!repository.rename(book.id, trimmed)) return@launch
             briefs.get(book.title)?.let { brief ->
-                briefs.put(trimmed, brief)
+                // Önce eski ad siliniyor: yalnız harf büyüklüğü değişince ikisi
+                // aynı anahtar, sonra silmek yeni kaydı da götürüyordu.
                 briefs.forget(book.title)
+                briefs.put(trimmed, brief)
             }
         }
     }
@@ -158,23 +165,29 @@ class BookShelfViewModel @Inject constructor(
      * Kapağı internetten getirir.
      *
      * Open Library'nin kapsamı dar; bulunamaması olağan bir sonuç, hata
-     * değil. O yüzden bulunamayınca elle koyma yolu hatırlatılıyor.
+     * değil. Sürerken halka o eserin kartında dönüyor.
      */
     fun fetchCover(book: Entry) {
-        say("Kapak aranıyor…")
+        if (book.id in _coverSearch.value) return
+        _coverSearch.update { it + book.id }
         viewModelScope.launch {
-            val found = runCatching { repository.fetchCover(book.id, book.title) }
-                .getOrDefault(false)
+            val found = try {
+                repository.fetchCover(book.id, book.title)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            } finally {
+                _coverSearch.update { it - book.id }
+            }
             if (found) bumpCover()
-            say(
-                if (found) {
-                    "Kapak bulundu"
-                } else {
-                    "Kapak bulunamadı; tarayıcıda arayıp galeriden seçebilirsin"
-                },
-            )
+            say(if (found) "Kapak bulundu" else "Kapak bulunamadı")
         }
     }
+
+    /** Kapağı internette aranan eserler. */
+    private val _coverSearch = MutableStateFlow<Set<Long>>(emptySet())
+    val coverSearch: StateFlow<Set<Long>> = _coverSearch.asStateFlow()
 
     fun clearCover(bookId: Long) {
         repository.clearCover(bookId)
@@ -209,22 +222,30 @@ class BookShelfViewModel @Inject constructor(
         val current = _brief.value ?: return
         if (current.busy) return
         _brief.value = current.copy(busy = true, error = null)
+        // Cevap geldiğinde pencere kapanmış ya da başka esere geçilmiş
+        // olabilir: o zaman yalnız kaydediliyor, ekrana yazılmıyor.
+        fun show(next: BriefUiState) {
+            _brief.update { shown -> if (shown?.work == current.work) next else shown }
+        }
         viewModelScope.launch {
-            val sample = runCatching { repository.sampleFor(current.work) }.getOrDefault("")
+            val sample = try {
+                repository.sampleFor(current.work)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                ""
+            }
             if (sample.isBlank()) {
-                _brief.value = current.copy(busy = false, error = "Eserin metni bulunamadı.")
+                show(current.copy(busy = false, error = "Eserin metni bulunamadı."))
                 return@launch
             }
             when (val result = openAi.describeWork(current.work, sample)) {
                 is AiResult.Ok -> {
                     briefs.put(current.work, result.value)
-                    _brief.value = current.copy(text = result.value, busy = false)
+                    show(current.copy(text = result.value, busy = false, error = null))
                 }
 
-                is AiResult.Failed -> _brief.value = current.copy(
-                    busy = false,
-                    error = result.reason,
-                )
+                is AiResult.Failed -> show(current.copy(busy = false, error = result.reason))
             }
         }
     }
@@ -355,7 +376,7 @@ class BookShelfViewModel @Inject constructor(
             if (ok) bumpCover()
             say(
                 if (ok) {
-                    "Dosya yeniden okundu; resimler ve kapak geldi"
+                    "Dosya yeniden okundu"
                 } else {
                     "Yeniden okunamadı: eserin dosyası bulunamadı"
                 },
@@ -430,6 +451,8 @@ class BookReaderViewModel @Inject constructor(
 
             val chapter = repository.lastChapter(id)
                 .coerceIn(0, (chapters.lastIndex).coerceAtLeast(0))
+            // Ekran kitabı görür görmez bu yere kayıyor; önce hazır olmalı.
+            spot = repository.lastSpot(id)
             _state.value = ReaderUiState(
                 book = book,
                 chapterIndex = chapter,
@@ -444,15 +467,29 @@ class BookReaderViewModel @Inject constructor(
     }
 
     /**
-     * Kaldığın paragraf. "Bir kez tüketilen" bir değer değil, her seferinde
-     * depodan okunuyor: telefonu çevirince ya da tema değişince ekran
-     * yeniden kuruluyor ama görünüm modeli yaşamaya devam ettiği için
-     * tüketilmiş bir değerle bölümün başına dönülüyordu.
+     * Kaldığın paragraf ve kayması. "Bir kez tüketilen" bir değer değil:
+     * telefonu çevirince ya da tema değişince ekran yeniden kuruluyor ama
+     * görünüm modeli yaşamaya devam ettiği için tüketilmiş bir değerle
+     * bölümün başına dönülüyordu.
      *
-     * Bölüm değiştirmek zaten 0 yazdığı için ileri geçişte metnin başından
-     * başlanıyor.
+     * Bölüm değişince o anda 0 oluyor. Depodan okunurken yazma bitmeden
+     * soruluyor, yeni bölüm eski bölümün paragrafından açılıyordu.
      */
-    suspend fun lastSpot(): Pair<Int, Int> = repository.lastSpot(bookId)
+    fun lastSpot(): Pair<Int, Int> = spot
+
+    private var spot: Pair<Int, Int> = 0 to 0
+
+    private val saveLock = Mutex()
+
+    /**
+     * Kayıtlar sırayla: yüzde ve konum ayrı ayrı yazılıyor, geç biten eski
+     * yazma yenisini ezmesin. Okuyucudan çıkarken bekleyen kayıt da yazılsın.
+     */
+    private fun save(write: suspend () -> Unit) {
+        viewModelScope.launch {
+            withContext(NonCancellable) { saveLock.withLock { write() } }
+        }
+    }
 
     fun selectChapter(index: Int) {
         val chapters = _state.value.book?.chapters.orEmpty()
@@ -463,25 +500,39 @@ class BookReaderViewModel @Inject constructor(
             chapterChars = (chapterOffsets.getOrElse(safe + 1) { 0 } -
                 chapterOffsets.getOrElse(safe) { 0 }).coerceAtLeast(1),
         )
-        viewModelScope.launch {
-            repository.saveLastChapter(bookId, safe)
-            repository.saveLastParagraph(bookId, 0)
-        }
+        spot = 0 to 0
+        val id = bookId
+        save { repository.saveSpot(id, safe, 0, 0) }
     }
 
-    /** Okurken kaldığın paragrafı kaydeder. */
-    fun savePosition(paragraphIndex: Int, offset: Int) {
-        viewModelScope.launch { repository.saveLastParagraph(bookId, paragraphIndex, offset) }
+    /**
+     * Okurken kaldığın paragrafı kaydeder. Bölüm bu arada değiştiyse konum
+     * eski bölümün, yazılmıyor.
+     */
+    fun savePosition(chapterIndex: Int, paragraphIndex: Int, offset: Int) {
+        if (chapterIndex != _state.value.chapterIndex) return
+        spot = paragraphIndex to offset
+        val id = bookId
+        save { repository.saveSpot(id, chapterIndex, paragraphIndex, offset) }
     }
 
     /** Bölüm içindeki bir resim; okuyucu çizerken istiyor. */
     suspend fun chapterImage(entryPath: String, maxWidth: Int): Bitmap? =
         repository.chapterImage(bookId, entryPath, maxWidth)
 
+    /** Bellekte duran resim; geri kaydırınca satır bir an boş kalmasın. */
+    fun cachedImage(entryPath: String, maxWidth: Int): Bitmap? =
+        repository.cachedImage(bookId, entryPath, maxWidth)
+
+    override fun onCleared() {
+        repository.clearImages()
+    }
+
     /** Okurken hesaplanan yüzdeyi kitaplığın kullanması için saklar. */
     fun saveProgress(percent: Int) {
         if (bookId == 0L) return
-        viewModelScope.launch { repository.saveReadingPercent(bookId, percent) }
+        val id = bookId
+        save { repository.saveReadingPercent(id, percent) }
     }
 
     /** [place]: seçimin bölümdeki yeri ([encodePlace]); işaret yalnız orada boyanıyor. */

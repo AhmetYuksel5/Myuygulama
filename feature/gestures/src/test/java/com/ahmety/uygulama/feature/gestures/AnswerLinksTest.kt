@@ -23,4 +23,22 @@ class AnswerLinksTest {
         assertEquals("Hiç adres yok.", r.text)
         assertEquals(0, r.links.size)
     }
+
+    // Vikipedi adreslerinde parantez adresin parçası.
+    @Test fun parantezliAdresKesilmez() {
+        val url = "https://tr.wikipedia.org/wiki/Merkür_(gezegen)"
+        val ciplak = AnswerLinks.parse("Kaynak: $url.")
+        assertEquals("Kaynak: $url.", ciplak.text)
+        assertEquals(listOf(url), ciplak.links.map { it.url })
+        val adli = AnswerLinks.parse("Bak: [Merkür]($url) sayfası")
+        assertEquals("Bak: Merkür sayfası", adli.text)
+        assertEquals(listOf(url), adli.links.map { it.url })
+    }
+
+    // Cümlenin parantezi adrese katılmasın.
+    @Test fun cumleParanteziDisarida() {
+        val r = AnswerLinks.parse("Ayrıntı (bkz. https://x.com/a) burada")
+        assertEquals(listOf("https://x.com/a"), r.links.map { it.url })
+        assertEquals("Ayrıntı (bkz. https://x.com/a) burada", r.text)
+    }
 }

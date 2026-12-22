@@ -1,10 +1,10 @@
 package com.ahmety.uygulama.feature.ebook
 
 import android.content.Intent
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,23 +39,23 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -92,29 +93,28 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
-import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
-import com.ahmety.uygulama.core.designsystem.placesInChapter
-import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
-import com.ahmety.uygulama.core.designsystem.selectionHandles
-import com.ahmety.uygulama.core.model.HighlightRef
-import com.ahmety.uygulama.core.designsystem.encodePlace
-import com.ahmety.uygulama.core.designsystem.markForPlace
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.LoadingState
 import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
+import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezCard
 import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
 import com.ahmety.uygulama.core.designsystem.MerkezEmptyState
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezGlyphs
+import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezReadingType
+import com.ahmety.uygulama.core.designsystem.MerkezProgressBar
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSegmented
 import com.ahmety.uygulama.core.designsystem.MerkezSheet
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import com.ahmety.uygulama.core.designsystem.MerkezTonalButton
 import com.ahmety.uygulama.core.designsystem.MonogramTile
 import com.ahmety.uygulama.core.designsystem.PendingHighlight
 import com.ahmety.uygulama.core.designsystem.ReaderBarButton
@@ -130,16 +130,23 @@ import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsStepperRow
 import com.ahmety.uygulama.core.designsystem.SheetAction
 import com.ahmety.uygulama.core.designsystem.SheetSection
+import com.ahmety.uygulama.core.designsystem.encodePlace
+import com.ahmety.uygulama.core.designsystem.markForPlace
 import com.ahmety.uygulama.core.designsystem.merkezColors
-import com.ahmety.uygulama.core.designsystem.settingsRow
+import com.ahmety.uygulama.core.designsystem.placeColorsInChapter
+import com.ahmety.uygulama.core.designsystem.placesInChapter
 import com.ahmety.uygulama.core.designsystem.rememberCloseSheet
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
+import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
+import com.ahmety.uygulama.core.designsystem.selectionHandles
+import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.core.lookup.SelectionDialogs
+import com.ahmety.uygulama.core.model.HighlightRef
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
-import java.io.File
 
 /** Kitaplık: raf, devam kartı, ekleme. */
 @Composable
@@ -153,6 +160,7 @@ fun BookShelfRoute(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var shelf by rememberSaveable { mutableStateOf(Shelf.ALL) }
     val brief by viewModel.brief.collectAsStateWithLifecycle()
+    val coverSearch by viewModel.coverSearch.collectAsStateWithLifecycle()
     val snackbar = rememberMerkezSnackbar()
     var addSheet by remember { mutableStateOf(false) }
 
@@ -218,6 +226,55 @@ fun BookShelfRoute(
         }
     }
 
+    // Üç eserden azında rafın kendisi zaten bir bakışlık; süzgeç seçiliyken
+    // de listenin başında başka türden bir eser durmasın.
+    val resume = shelfUi.resume.takeIf { active == Shelf.ALL && items.size >= RESUME_MIN_ITEMS }
+
+    // Rafın iki kartı da aynı menüyü taşıyor: devam kartındaki eser aşağıda
+    // yinelenmediği için silme ve kapak seçenekleri orada da olmalı.
+    val card: @Composable (ShelfItem, Boolean, Modifier) -> Unit = { item, featured, cardModifier ->
+        BookCard(
+            modifier = cardModifier,
+            item = item,
+            featured = featured,
+            searchingCover = item.entry.id in coverSearch,
+            cover = viewModel::coverOf,
+            coverVersion = viewModel.coverVersion,
+            onOpen = { open(item) },
+            onBrief = { viewModel.openBrief(item.entry) },
+            onRefresh = if (item.canRefresh) {
+                { viewModel.refresh(item.entry) }
+            } else {
+                null
+            },
+            onDelete = { withWords -> viewModel.delete(item.entry, withWords) },
+            countWords = { viewModel.highlightCount(item.entry) },
+            onRename = { title -> viewModel.rename(item.entry, title) },
+            onPickCover = {
+                coverFor = item.entry.id
+                coverPicker.launch(arrayOf("image/*"))
+            },
+            // Kapağı olmayan kitap rafta tanınmıyor. Uygulamanın
+            // içinden görsel indirmek yerine tarayıcıda arama
+            // açılıyor: bulunan resmi telefona kaydedip "Galeriden
+            // kapak seç" ile koyuyorsun.
+            onSearchCover = {
+                val what = if (item.kind == ShelfKind.FILM) "film afişi" else "kitap kapağı"
+                val query = Uri.encode("${item.entry.title} $what")
+                runCatching {
+                    shelfContext.startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://www.google.com/search?tbm=isch&q=$query"),
+                        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
+            },
+            onClearCover = { viewModel.clearCover(item.entry.id) },
+            onFetchCover = { viewModel.fetchCover(item.entry) },
+        )
+    }
+
     MerkezScreen(
         title = "Kitaplık",
         modifier = modifier,
@@ -245,11 +302,15 @@ fun BookShelfRoute(
             }
         }
 
+        // Raf hesaplanırken boş sayfa "kitap yok" gibi okunuyordu.
+        if (!shelfUi.loaded) {
+            item(key = "loading") { LoadingState() }
+        }
+
         if (empty) {
             item(key = "empty") {
                 MerkezEmptyState(
                     title = "Raf boş",
-                    description = "Bir kitap dosyası ekle ya da film altyazısı ara.",
                     glyph = { MerkezGlyphs.Shelf() },
                     actionLabel = "Kitap ekle",
                     onAction = pickBook,
@@ -259,17 +320,9 @@ fun BookShelfRoute(
             }
         }
 
-        shelfUi.resume?.let { resume ->
+        resume?.let {
             item(key = "resume") {
-                ResumeCard(
-                    item = resume,
-                    coverVersion = viewModel.coverVersion,
-                    cover = viewModel::coverOf,
-                    onOpen = { open(resume) },
-                    modifier = Modifier
-                        .animateItem()
-                        .padding(bottom = MerkezSpacing.sm),
-                )
+                card(it, true, Modifier.animateItem().padding(bottom = MerkezSpacing.sm))
             }
         }
 
@@ -285,47 +338,8 @@ fun BookShelfRoute(
             }
         }
 
-        items(shown, key = { it.entry.id }) { item ->
-            BookCard(
-                modifier = Modifier
-                    .animateItem()
-                    .padding(bottom = MerkezSpacing.xs),
-                item = item,
-                cover = viewModel::coverOf,
-                coverVersion = viewModel.coverVersion,
-                onOpen = { open(item) },
-                onBrief = { viewModel.openBrief(item.entry) },
-                onRefresh = if (item.canRefresh) {
-                    { viewModel.refresh(item.entry) }
-                } else {
-                    null
-                },
-                onDelete = { withWords -> viewModel.delete(item.entry, withWords) },
-                countWords = { viewModel.highlightCount(item.entry) },
-                onRename = { title -> viewModel.rename(item.entry, title) },
-                onPickCover = {
-                    coverFor = item.entry.id
-                    coverPicker.launch(arrayOf("image/*"))
-                },
-                // Kapağı olmayan kitap rafta tanınmıyor. Uygulamanın
-                // içinden görsel indirmek yerine tarayıcıda arama
-                // açılıyor: bulunan resmi telefona kaydedip "Galeriden
-                // kapak seç" ile koyuyorsun.
-                onSearchCover = {
-                    val what = if (item.kind == ShelfKind.FILM) "film afişi" else "kitap kapağı"
-                    val query = Uri.encode("${item.entry.title} $what")
-                    runCatching {
-                        shelfContext.startActivity(
-                            Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse("https://www.google.com/search?tbm=isch&q=$query"),
-                            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                },
-                onClearCover = { viewModel.clearCover(item.entry.id) },
-                onFetchCover = { viewModel.fetchCover(item.entry) },
-            )
+        items(shown.filter { it.entry.id != resume?.entry?.id }, key = { it.entry.id }) { item ->
+            card(item, false, Modifier.animateItem().padding(bottom = MerkezSpacing.xs))
         }
     }
 
@@ -340,7 +354,7 @@ fun BookShelfRoute(
                             label = "Dosyadan kitap",
                             icon = MerkezIcons.Book,
                             onClick = pickBook,
-                            supporting = if (state.importing) "Önceki dosya ekleniyor" else "EPUB ya da PDF",
+                            supporting = if (state.importing) "Önceki dosya ekleniyor" else null,
                             enabled = !state.importing,
                         ),
                         SheetAction(
@@ -362,6 +376,9 @@ fun BookShelfRoute(
         )
     }
 }
+
+/** Bundan az eserde 'Okumaya devam et' kartı çıkmıyor. */
+private const val RESUME_MIN_ITEMS = 3
 
 /** Kitaplık süzgeci. */
 private enum class Shelf(val label: String) { ALL("Tümü"), BOOKS("Kitaplar"), FILMS("Filmler") }
@@ -391,20 +408,30 @@ private fun ResumeCard(
     item: ShelfItem,
     coverVersion: Int,
     cover: (Long) -> File?,
+    searchingCover: Boolean,
     onOpen: () -> Unit,
+    onMenu: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    MerkezCard(modifier = modifier.fillMaxWidth(), onClick = onOpen) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
-        ) {
-            MonogramTile(
-                seed = item.entry.title,
-                label = item.entry.title.ifBlank { "?" },
-                image = bookCover(item.entry.id, coverVersion, item.hasCover, cover),
-                shape = MaterialTheme.shapes.extraSmall,
-                modifier = Modifier.size(width = ResumeCoverWidth, height = ResumeCoverHeight),
+    MerkezCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onOpen,
+        contentPadding = PaddingValues(
+            start = MerkezSpacing.md,
+            top = MerkezSpacing.md,
+            bottom = MerkezSpacing.md,
+            end = MerkezSpacing.xxs,
+        ),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ShelfCover(
+                item = item,
+                coverVersion = coverVersion,
+                cover = cover,
+                searching = searchingCover,
+                modifier = Modifier
+                    .padding(end = MerkezSpacing.md)
+                    .size(width = ResumeCoverWidth, height = ResumeCoverHeight),
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -423,11 +450,54 @@ private fun ResumeCard(
                 )
                 // Rafın birincil eylemi 'Ekle' düğmesi; kartın tamamı zaten
                 // tıklanıyor, bu düğme dolu olursa ekranda iki birincil olurdu.
-                FilledTonalButton(onClick = onOpen, modifier = Modifier.padding(top = MerkezSpacing.xxs)) {
+                MerkezTonalButton(onClick = onOpen, modifier = Modifier.padding(top = MerkezSpacing.xxs)) {
                     Text("Devam et")
                 }
             }
+            CardMenuButton(onMenu)
         }
+    }
+}
+
+/** Kapak; internette aranırken üstünde küçük bir halka dönüyor. */
+@Composable
+private fun ShelfCover(
+    item: ShelfItem,
+    coverVersion: Int,
+    cover: (Long) -> File?,
+    searching: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier, contentAlignment = Alignment.Center) {
+        // Kitabın kendi kapağı; yoksa adından türeyen renkli bir sırt.
+        // Renk kitabın adından geldiği için her açılışta aynı: kapağı
+        // olmayan kitaplar da rafta tanınıyor.
+        MonogramTile(
+            seed = item.entry.title,
+            label = item.entry.title.ifBlank { "?" },
+            image = bookCover(item.entry.id, coverVersion, item.hasCover, cover),
+            shape = MaterialTheme.shapes.extraSmall,
+            modifier = Modifier.fillMaxSize(),
+        )
+        if (searching) {
+            // Kendi zemini var: halka koyu ya da renkli kapağın üstünde kaybolmasın.
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface) {
+                CircularProgressIndicator(
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .padding(MerkezSpacing.xxs)
+                        .size(MerkezSizes.progressInline)
+                        .semantics { contentDescription = "Kapak aranıyor" },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CardMenuButton(onClick: () -> Unit) {
+    MerkezIconButton(onClick = onClick, tip = "Seçenekler") {
+        Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
     }
 }
 
@@ -466,14 +536,7 @@ private fun BriefSheet(
         title = "Eser bilgisi",
         subtitle = state.work.ifBlank { "Adsız" },
     ) {
-        if (state.text.isBlank()) {
-            Text(
-                "Bu eserin bilgisi yok. Oluşturursan bu kitaptan ya da " +
-                    "filmden gelen her kelime sorgusuna eklenir.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
+        if (state.text.isNotBlank()) {
             Text(state.text, style = MaterialTheme.typography.bodyMedium)
         }
         // Yer hep ayrılı: gösterge gelip gidince düğme zıplamasın.
@@ -481,7 +544,7 @@ private fun BriefSheet(
             if (state.busy) InlineProgress("Oluşturuluyor…")
         }
         state.error?.let { ErrorState(message = it, inline = true) }
-        FilledTonalButton(enabled = !state.busy, onClick = onGenerate) {
+        MerkezTonalButton(enabled = !state.busy, onClick = onGenerate) {
             Text(if (state.text.isBlank()) "Oluştur" else "Yenile")
         }
     }
@@ -509,6 +572,10 @@ private fun BookCard(
     onSearchCover: () -> Unit,
     onClearCover: () -> Unit,
     onFetchCover: () -> Unit,
+    /** Kapağı internette aranıyor. */
+    searchingCover: Boolean = false,
+    /** Listenin başındaki 'Okumaya devam et' kartı; menüsü aynı. */
+    featured: Boolean = false,
 ) {
     val book = item.entry
     val film = item.kind == ShelfKind.FILM
@@ -517,48 +584,55 @@ private fun BookCard(
     var renaming by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
 
-    MerkezCard(
-        modifier = modifier.fillMaxWidth(),
-        onClick = onOpen,
-        contentPadding = PaddingValues(
-            start = MerkezSpacing.sm,
-            top = MerkezSpacing.sm,
-            bottom = MerkezSpacing.sm,
-            end = MerkezSpacing.xxs,
-        ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
-            verticalAlignment = Alignment.CenterVertically,
+    if (featured) {
+        ResumeCard(
+            item = item,
+            coverVersion = coverVersion,
+            cover = cover,
+            searchingCover = searchingCover,
+            onOpen = onOpen,
+            onMenu = { menuOpen = true },
+            modifier = modifier,
+        )
+    } else {
+        MerkezCard(
+            modifier = modifier.fillMaxWidth(),
+            onClick = onOpen,
+            contentPadding = PaddingValues(
+                start = MerkezSpacing.sm,
+                top = MerkezSpacing.sm,
+                bottom = MerkezSpacing.sm,
+                end = MerkezSpacing.xxs,
+            ),
         ) {
-            // Kitabın kendi kapağı; yoksa adından türeyen renkli bir sırt.
-            // Renk kitabın adından geldiği için her açılışta aynı: kapağı
-            // olmayan kitaplar da rafta tanınıyor.
-            MonogramTile(
-                seed = book.title,
-                label = book.title.ifBlank { "?" },
-                image = bookCover(book.id, coverVersion, item.hasCover, cover),
-                shape = MaterialTheme.shapes.extraSmall,
-                modifier = Modifier
-                    .padding(end = MerkezSpacing.sm)
-                    .size(width = CardCoverWidth, height = CardCoverHeight),
-            )
-            Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                Text(
-                    text = item.kind.label(),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+            Row(
+                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ShelfCover(
+                    item = item,
+                    coverVersion = coverVersion,
+                    cover = cover,
+                    searching = searchingCover,
+                    modifier = Modifier
+                        .padding(end = MerkezSpacing.sm)
+                        .size(width = CardCoverWidth, height = CardCoverHeight),
                 )
-                // İki satırlık yer hep ayrılı: kısa adlı kitapların kartı
-                // kısa, uzun adlılarınki uzun kalınca raf dalgalı duruyordu.
-                EntryTitle(book.title, minLines = 2)
-                Spacer(Modifier.weight(1f))
-                ShelfMeta(item)
-            }
-            // Menüde yıkıcı bir eylem (Sil) ve dokuz eylem var; menü kuralı
-            // gereği gruplu alt pencere.
-            MerkezIconButton(onClick = { menuOpen = true }, tip = "Seçenekler") {
-                Icon(MerkezIcons.MoreVert, contentDescription = "Seçenekler")
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Text(
+                        text = item.kind.label(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    // İki satırlık yer hep ayrılı: kısa adlı kitapların kartı
+                    // kısa, uzun adlılarınki uzun kalınca raf dalgalı duruyordu.
+                    EntryTitle(book.title, minLines = 2)
+                    Spacer(Modifier.weight(1f))
+                    ShelfMeta(item)
+                }
+                // Menüde yıkıcı bir eylem (Sil) ve dokuz eylem var; menü kuralı
+                // gereği gruplu alt pencere.
+                CardMenuButton { menuOpen = true }
             }
         }
     }
@@ -585,7 +659,6 @@ private fun BookCard(
                         "Dosyayı yeniden oku",
                         MerkezIcons.Refresh,
                         onRefresh,
-                        supporting = "Resimleri ve kapağı yeniden çıkarır",
                     ),
                 )
             }
@@ -644,15 +717,7 @@ private fun ShelfMeta(item: ShelfItem) {
             horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
             modifier = Modifier.heightIn(min = MerkezSizes.progressInline),
         ) {
-            LinearProgressIndicator(
-                progress = { item.percent / 100f },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(MerkezSpacing.xxs)
-                    .clip(MaterialTheme.shapes.extraSmall),
-                gapSize = 0.dp,
-                drawStopIndicator = {},
-            )
+            MerkezProgressBar(progress = item.percent / 100f, modifier = Modifier.weight(1f))
             Text(
                 MerkezFormat.percent(item.percent),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
@@ -686,10 +751,8 @@ private fun RenameDialog(
     // Pencere ad değiştirmek için açıldı; ayrıca alana dokunmak gerekmesin.
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val save = { if (draft.isNotBlank()) onSave(draft) }
-    AlertDialog(
+    MerkezAlertDialog(
         onDismissRequest = onDismiss,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         title = { Text("Yeniden adlandır") },
         text = {
             MerkezTextField(
@@ -708,9 +771,9 @@ private fun RenameDialog(
             )
         },
         confirmButton = {
-            TextButton(enabled = draft.isNotBlank(), onClick = save) { Text("Kaydet") }
+            MerkezTextButton(enabled = draft.isNotBlank(), onClick = save) { Text("Kaydet") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+        dismissButton = { MerkezTextButton(onClick = onDismiss) { Text("Vazgeç") } },
     )
 }
 
@@ -743,7 +806,7 @@ private fun DeleteDialog(
         Column(Modifier.selectableGroup()) {
             DeleteOption(
                 label = if (film) "Yalnız filmi sil" else "Yalnız kitabı sil",
-                supporting = if (wordCount > 0) "İşaretli kelimeler Kelimeler'de kalır" else null,
+                supporting = null,
                 selected = !withWords,
                 enabled = !counting,
                 onSelect = { withWords = false },
@@ -879,15 +942,28 @@ fun BookReaderRoute(
 
                 // Nerede kaldığını sürekli değil, durulunca kaydediyoruz.
                 LaunchedEffect(listState, state.chapterIndex) {
+                    // Bekleyen kayıt hangi bölümde başladıysa onun: yazılırken
+                    // okunan durum yeni bölüm olabilir.
+                    val chapterIndex = state.chapterIndex
                     snapshotFlow {
                         listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
                     }
                         .collectLatest { (index, offset) ->
                             delay(400)
-                            viewModel.savePosition(index, offset)
+                            viewModel.savePosition(chapterIndex, index, offset)
                         }
                 }
 
+                // Çubukta ve çubuklar gizliyken beliren hapta aynı yazı. Kitapta
+                // sayfa yok; basılı kitap gibi her 1500 harf bir sayfa sayılıyor,
+                // yazı boyutu değişince numara oynamasın diye.
+                val unit = if (state.film) "Kısım" else "Bölüm"
+                val positionText by remember(state, listState) {
+                    derivedStateOf {
+                        val (page, pages) = readingPage(state, listState)
+                        "$unit ${state.chapterIndex + 1}/${book.chapters.size} · Sayfa $page/$pages"
+                    }
+                }
                 val percent by remember(state, listState) {
                     derivedStateOf { readingPercent(state, listState) }
                 }
@@ -895,7 +971,6 @@ fun BookReaderRoute(
                 // yeniden hesaplamak bütün bölümleri ayrıştırmak demek.
                 LaunchedEffect(percent) { viewModel.saveProgress(percent) }
 
-                val unit = if (state.film) "Kısım" else "Bölüm"
                 val toggleChrome = { chromeVisible = !chromeVisible }
                 // Bölümün tek seçimi: iki paragrafa yayılan seçim de buradan.
                 // Resimler metin değil, seçimde atlanıyor.
@@ -910,6 +985,14 @@ fun BookReaderRoute(
                     placeColorsInChapter(state.highlightPlaces, state.chapterIndex)
                 }
                 LaunchedEffect(selection) { preview = null }
+                // Geri önce seçimi bırakıyor, kitap elinden kaçmasın.
+                val selecting by remember(selection) { derivedStateOf { selection.active } }
+                BackHandler(enabled = selecting) {
+                    selection.clear()
+                    preview = null
+                }
+                // Resimlerin en-boy oranı; geri kaydırınca satırın yeri belli olsun.
+                val imageRatios = remember(book) { mutableStateMapOf<String, Float>() }
 
                 ReaderChrome(
                     visible = chromeVisible,
@@ -918,8 +1001,7 @@ fun BookReaderRoute(
                     bottom = {
                         ReaderBottomBar(
                             progress = percent / 100f,
-                            positionText = "$unit ${state.chapterIndex + 1}/${book.chapters.size} · " +
-                                MerkezFormat.percent(percent),
+                            positionText = positionText,
                             onPositionClick = { showIndex = true },
                             startActions = {
                                 ReaderBarButton(MerkezIcons.ListLines, "İçindekiler", { showIndex = true })
@@ -946,10 +1028,7 @@ fun BookReaderRoute(
                         // da, paragrafların başlangıcı da o yöne göre. Yalnız
                         // okuma alanını çeviriyoruz — çubuklar arayüzün
                         // parçası, onlar yerinde kalıyor.
-                        val rtl = remember(book) {
-                            book.chapters.firstOrNull()?.paragraphs.orEmpty()
-                                .any { paragraph -> paragraph.any { it in '؀'..'ۿ' } }
-                        }
+                        val rtl = remember(book) { EpubParser.isRightToLeft(book.chapters) }
                         // Çubuklar metnin üstüne biniyor; ilk ve son satır
                         // onların altında kalmasın diye o kadar boşluk.
                         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -973,11 +1052,14 @@ fun BookReaderRoute(
                                     // çiziliyorlar.
                                     val imagePath = EpubParser.imagePath(paragraph)
                                     if (imagePath != null) {
-                                        ChapterImage(
-                                            path = imagePath,
-                                            load = viewModel::chapterImage,
-                                            onTap = toggleChrome,
-                                        )
+                                        key(imagePath) {
+                                            ChapterImage(
+                                                path = imagePath,
+                                                cached = viewModel::cachedImage,
+                                                load = viewModel::chapterImage,
+                                                ratios = imageRatios,
+                                            )
+                                        }
                                     } else {
                                         HighlightableParagraph(
                                             index = index,
@@ -1019,18 +1101,14 @@ fun BookReaderRoute(
                         }
 
                         // Çubuklar gizliyken de kaçıncı sayfada olunduğu görünsün
-                        // (kullanıcı 2026-12-09). Kitapta sayfa yok; basılı kitap
-                        // gibi her 1500 harf bir sayfa sayılıyor, yazı boyutu
-                        // değişince numara oynamasın diye.
-                        val pageInfo by remember(state, listState) {
-                            derivedStateOf { readingPage(state, listState) }
-                        }
+                        // (kullanıcı 2026-12-09).
                         ReaderScrollIndicator(
                             listState = listState,
-                            pageLabel = "Sayfa ${pageInfo.first} / ${pageInfo.second}",
+                            pageLabel = positionText,
                             showLabel = !chromeVisible,
                             topPadding = MerkezSizes.rowOneLine,
-                            bottomPadding = navBottom,
+                            // Alt çubuk açıkken tutamak onun arkasına girmesin.
+                            bottomPadding = navBottom + if (chromeVisible) MerkezSizes.readerBar else 0.dp,
                         )
 
                         preview?.let { text ->
@@ -1038,7 +1116,9 @@ fun BookReaderRoute(
                                 text = text,
                                 modifier = Modifier
                                     .align(Alignment.TopCenter)
-                                    .padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.sm),
+                                    .padding(horizontal = MerkezSpacing.gutter)
+                                    // Üst çubuk açıkken seçilen metin onun arkasında kalıyordu.
+                                    .padding(top = MerkezSpacing.sm + if (chromeVisible) MerkezSizes.rowOneLine else 0.dp),
                             )
                         }
                     }
@@ -1098,36 +1178,45 @@ fun BookReaderRoute(
 }
 
 /**
- * Bölüm içindeki bir resim.
+ * Bölüm içindeki bir resim, kendi en-boy oranıyla sayfanın genişliğinde.
  *
- * Boyu önceden bilinmiyor; yüklenene kadar yer tutulmuyor ki metin
- * gereksiz yere aşağı itilmesin. Geldiğinde kendi en-boy oranıyla,
- * sayfanın genişliğine oturuyor.
+ * Boyu ilk seferde bilinmiyor ve o zaman yer tutulmuyor ki metin gereksiz
+ * yere aşağı itilmesin. Bir kez görülen resmin oranı [ratios]'ta kalıyor:
+ * yukarı kaydırınca satır önce boş, sonra resim boyunda açılıyor ve metin
+ * altından kayıyordu.
+ *
+ * Dokunuşu yok: arkadaki okuma alanı alıyor, metindeki gibi önce seçimi
+ * bırakıyor, sonra çubukları açıp kapatıyor.
  */
 @Composable
 private fun ChapterImage(
     path: String,
+    cached: (String, Int) -> Bitmap?,
     load: suspend (String, Int) -> Bitmap?,
-    onTap: () -> Unit,
+    ratios: MutableMap<String, Float>,
 ) {
     val widthPx = with(LocalDensity.current) {
         LocalConfiguration.current.screenWidthDp.dp.roundToPx()
     }
-    val bitmap by produceState<ImageBitmap?>(null, path, widthPx) {
-        value = load(path, widthPx)?.asImageBitmap()
+    val first = remember(path, widthPx) { cached(path, widthPx)?.asImageBitmap() }
+    val bitmap by produceState(first, path, widthPx) {
+        val image = value ?: load(path, widthPx)?.asImageBitmap()
+        value = image
+        // Arşivde yoksa yeri de kalkıyor, sayfada boşluk kalmasın.
+        if (image == null) ratios.remove(path) else ratios[path] = image.width.toFloat() / image.height
     }
 
-    bitmap?.let { image ->
+    val image = bitmap
+    if (image == null) {
+        ratios[path]?.let { Spacer(Modifier.fillMaxWidth().aspectRatio(it)) }
+    } else {
         Image(
             bitmap = image,
             contentDescription = null,
             contentScale = ContentScale.FillWidth,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(MaterialTheme.shapes.extraSmall)
-                // Resme dokunmak da arayüzü açıp kapatsın: metinde olduğu
-                // gibi. Yoksa resmin üstünde dokunuş hiçbir şey yapmıyor.
-                .clickable(onClick = onTap),
+                .clip(MaterialTheme.shapes.extraSmall),
         )
     }
 }
@@ -1154,48 +1243,48 @@ private fun bookCover(bookId: Long, version: Int, hasCover: Boolean, cover: (Lon
 }
 
 /**
- * Kitabın tamamına göre ilerleme; bölüm sayısı değil karakter sayısı esas.
+ * Kitabın başından okunan yere kadarki karakter; bölüm sayısı değil karakter
+ * sayısı esas.
  *
- * Sade bir fonksiyon: `@Composable` olsaydı `Int` döndürdüğü için kendi
- * yeniden başlatma kapsamı olmaz, `layoutInfo` okuması çağıranın kapsamına
- * yazılır ve her kaydırma karesinde bütün okuma ekranı yeniden bestelenirdi.
+ * Sade bir fonksiyon: `@Composable` olsaydı kendi yeniden başlatma kapsamı
+ * olmaz, `layoutInfo` okuması çağıranın kapsamına yazılır ve her kaydırma
+ * karesinde bütün okuma ekranı yeniden bestelenirdi.
  *
  * Paragraf indeksine ek olarak ilk görünen paragrafın piksel kayması da
  * hesaba katılıyor: uzun paragraflı bölümlerde yüzde sayfa çevirdikçe
  * yerinde sayıp sonra sıçrıyordu.
+ *
+ * Son bölümün sonuna gelindiyse kitabın tamamı: tepedeki paragrafa göre
+ * hesap hiçbir zaman sona varmıyor, bitmiş kitap rafta %97'de kalıyordu.
  */
+private fun readChars(state: ReaderUiState, listState: LazyListState): Float {
+    val info = listState.layoutInfo
+    val chapters = state.book?.chapters.orEmpty()
+    // Satır sayısı bölümünkiyle tutmuyorsa (yeni bölüm daha yerleşmedi)
+    // liste hâlâ öncekinin sonunda; ona bakıp "bitti" demeyelim.
+    val laidOut = info.totalItemsCount == chapters.getOrNull(state.chapterIndex)?.paragraphs.orEmpty().size + 1
+    if (state.chapterIndex == chapters.lastIndex && laidOut && !listState.canScrollForward) {
+        return state.totalChars.toFloat()
+    }
+    val total = info.totalItemsCount.coerceAtLeast(1)
+    val index = listState.firstVisibleItemIndex
+    val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
+    val partial = if (size > 0) (listState.firstVisibleItemScrollOffset.toFloat() / size).coerceIn(0f, 1f) else 0f
+    val within = ((index + partial) / total).coerceIn(0f, 1f)
+    return state.charsBefore + state.chapterChars * within
+}
+
 /** Tahmini sayfa: kaçıncı sayfa ve toplam; her [CHARS_PER_PAGE] harf bir sayfa. */
 private fun readingPage(state: ReaderUiState, listState: LazyListState): Pair<Int, Int> {
-    val info = listState.layoutInfo
-    val total = info.totalItemsCount.coerceAtLeast(1)
-    val first = info.visibleItemsInfo.firstOrNull()
-    val partial = if (first != null && first.size > 0) {
-        ((-first.offset).toFloat() / first.size).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val within = ((listState.firstVisibleItemIndex + partial) / total).coerceIn(0f, 1f)
-    val chars = state.charsBefore + state.chapterChars * within
     val pages = ((state.totalChars + CHARS_PER_PAGE - 1) / CHARS_PER_PAGE).coerceAtLeast(1)
-    val page = (chars / CHARS_PER_PAGE).toInt() + 1
+    val page = (readChars(state, listState) / CHARS_PER_PAGE).toInt() + 1
     return page.coerceIn(1, pages) to pages
 }
 
 private const val CHARS_PER_PAGE = 1500
 
-private fun readingPercent(state: ReaderUiState, listState: LazyListState): Int {
-    val info = listState.layoutInfo
-    val total = info.totalItemsCount.coerceAtLeast(1)
-    val first = info.visibleItemsInfo.firstOrNull()
-    val partial = if (first != null && first.size > 0) {
-        ((-first.offset).toFloat() / first.size).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-    val within = ((listState.firstVisibleItemIndex + partial) / total).coerceIn(0f, 1f)
-    val chars = state.charsBefore + state.chapterChars * within
-    return ((chars / state.totalChars.toFloat()) * 100f).toInt().coerceIn(0, 100)
-}
+private fun readingPercent(state: ReaderUiState, listState: LazyListState): Int =
+    ((readChars(state, listState) / state.totalChars.toFloat()) * 100f).toInt().coerceIn(0, 100)
 
 /**
  * Bölümün sonu. Düğme okuma şemasının birincil rengini alıyor
@@ -1227,7 +1316,7 @@ private fun ChapterEndCard(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (hasNext) {
-            Button(onClick = onNext) {
+            MerkezButton(onClick = onNext) {
                 Text(
                     text = if (nextTitle.isBlank()) "Sonraki ${unit.lowercase(MerkezFormat.TR)}" else "Sonraki: $nextTitle",
                     maxLines = 1,

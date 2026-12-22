@@ -20,9 +20,12 @@ import com.ahmety.uygulama.core.model.VocabStatus
 import com.ahmety.uygulama.core.model.nextSchedule
 import com.ahmety.uygulama.core.model.startOfDay
 import com.ahmety.uygulama.core.model.VocabWord
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,6 +44,7 @@ class VocabRepository @Inject constructor(
     private val vocabDao: VocabDao,
     private val entryRepository: EntryRepository,
     private val enrichment: WordEnrichmentStore,
+    private val images: WordImageStore,
     private val changeRecorder: ChangeRecorder,
     private val progressStore: VocabProgressRepository,
     private val json: Json,
@@ -127,6 +131,8 @@ class VocabRepository @Inject constructor(
             // Türkçe ı/i ayrı: "dış" ile "diş" iki kart (lowercase ikisini birleştiriyordu).
             .distinctBy { highlightKey(it.word) }
     }
+        // Kart bilgisi JSON'dan çözülüyor; uzun listede bu iş ana iş parçacığını durduruyordu.
+        .flowOn(Dispatchers.Default)
 
     /**
      * Kelimeyi kökünden siler: kitaptaki/filmdeki işaret de kalkıyor.
@@ -153,7 +159,9 @@ class VocabRepository @Inject constructor(
         // Kartın bilgisi de gidiyor: kalsaydı «diş» silinince bilgisi «DIŞ»
         // kartının eski anahtarıyla çakışıp ona taşınabiliyordu.
         enrichment.forget(target)
-        forgetProgress(target)
+        // Görsel de: kalsaydı kelime yeniden işaretlenince eski resmiyle geliyordu.
+        withContext(Dispatchers.IO) { images.delete(target) }
+        forgetProgress(listOf(target))
     }
 
     /**
@@ -162,6 +170,7 @@ class VocabRepository @Inject constructor(
      * Kaynağı yok: bir kitaptan ya da filmden gelmiyor, aklına geldiği için
      * ekleniyor. Zaten listendeyse ikinci kayıt açılmıyor — kelime listesi
      * aynı yazımı tek satır gösterdiği için görünmeyen bir artık kalırdı.
+     * Yalnız sarı ya da yeşil işaretli metin listede değil; engel sayılmıyor.
      *
      * Geriye eklenip eklenmediği dönüyor.
      */
@@ -170,7 +179,7 @@ class VocabRepository @Inject constructor(
         if (target.isBlank()) return false
 
         val already = entryRepository.listByType(EntryType.HIGHLIGHT)
-            .any { sameCardKey(it.title, target) }
+            .any { isStudied(it.source) && sameCardKey(it.title, target) }
         if (already) return false
 
         entryRepository.createEntry(
@@ -208,7 +217,8 @@ class VocabRepository @Inject constructor(
             .forEach { removeStudied(it.id, it.source) }
 
         words.forEach { enrichment.forget(it.word.trim()) }
-        progressStore.forgetAll(words.map { it.word.trim() })
+        withContext(Dispatchers.IO) { words.forEach { images.delete(it.word.trim()) } }
+        forgetProgress(words.map { it.word })
         return targets.size
     }
 
@@ -245,8 +255,23 @@ class VocabRepository @Inject constructor(
             }
 
         enrichment.forget(previous)
-        forgetProgress(previous)
+        withContext(Dispatchers.IO) { images.delete(previous) }
+        forgetProgress(listOf(previous))
         return true
+    }
+
+    /**
+     * Yalnız büyük/küçük harfi düzeltir ("paris" → "Paris"). Aynı kart: bilgisi, görseli ve
+     * tekrar geçmişi yerinde kalıyor. Kaydın sarı/yeşil yerleri ayrılmıyor; ayrılsaydı
+     * kitapta aynı anahtarlı iki kayıt olur, işaret kutusu hangisine bakacağını bilemezdi.
+     */
+    suspend fun recaseWord(old: VocabWord, newText: String) {
+        val target = newText.trim()
+        val previous = old.word.trim()
+        if (target == previous || !sameCardKey(target, previous)) return
+        entryRepository.listByType(EntryType.HIGHLIGHT)
+            .filter { isStudied(it.source) && sameCardKey(it.title, previous) }
+            .forEach { entryRepository.updateEntry(it.id, target, it.body) }
     }
 
     /**
@@ -273,7 +298,10 @@ class VocabRepository @Inject constructor(
                 val next = HighlightRef.withPen(source, color)
                 if (next != source) entryRepository.updateSource(entry.id, next)
             }
+        // Karta kaydettiğin yanıtlar senin notların; yalnız modelin yazdığı bilgi gidiyor.
+        val notes = enrichment.get(target)?.answers.orEmpty()
         enrichment.forget(target)
+        if (notes.isNotEmpty()) saveEdit(VocabWord(word = target, meaning = "", answers = notes))
     }
 
     /**
@@ -288,8 +316,32 @@ class VocabRepository @Inject constructor(
         }
     }
 
-    /** Tekrar programındaki satırı siler; senkronda karşı tarafa da geçiyor. */
-    private suspend fun forgetProgress(word: String) = progressStore.forget(word)
+    /** İşaretin rengi kelime listesine düşen renklerden mi. */
+    private fun isStudied(source: String?): Boolean = HighlightRef.color(source) in STUDIED_COLORS
+
+    /**
+     * Kartların tekrar satırlarını siler; senkronda karşı tarafa da geçiyor. Kartın başka
+     * yazımla kalmış satırı da gidiyor, yoksa kelime yeniden eklenince o satır geri geliyordu.
+     */
+    private suspend fun forgetProgress(words: Collection<String>) {
+        val keys = words.map { highlightKey(it) }.toSet()
+        val rows = vocabDao.observeAll().first()
+        val same = withContext(Dispatchers.Default) { rows.map { it.word }.filter { highlightKey(it) in keys } }
+        progressStore.forgetAll(same)
+    }
+
+    /**
+     * Kartın tekrar satırı. Satır kelimenin yazımıyla kayıtlı, kart ise [highlightKey] ile
+     * birleşiyor: başka kitapta "However" diye işaretlenince "however" satırı bulunmuyor,
+     * öğrenilmiş kelime sıfırdan başlıyordu.
+     */
+    private suspend fun progressRow(word: String): VocabProgressEntity? {
+        val key = highlightKey(word)
+        val rows = vocabDao.observeAll().first()
+        return withContext(Dispatchers.Default) {
+            rows.filter { highlightKey(it.word) == key }.maxWithOrNull(PROGRESS_ORDER)
+        }
+    }
 
     /** Kullanıcının elle düzenlediği ya da çoğalttığı kelime bilgisi. */
     fun saveEdit(word: VocabWord) {
@@ -321,7 +373,21 @@ class VocabRepository @Inject constructor(
      */
     fun saveEnrichment(info: com.ahmety.uygulama.core.ai.WordInfo) {
         val kept = enrichment.get(info.word)?.answers.orEmpty()
-        enrichment.put(if (kept.isEmpty()) info else info.copy(answers = kept))
+        // Gelen bilgide de yeni bir yanıt olabiliyor (başka uygulamada sorulan ikinci soru).
+        enrichment.put(info.copy(answers = (kept + info.answers).distinct()))
+    }
+
+    /**
+     * Kartın bilgisi istek sürerken elle yazıldıysa yalnız boş alanları doldurur; yazdığın
+     * anlam, geç gelen yanıtla silinmesin.
+     */
+    fun saveMissing(info: com.ahmety.uygulama.core.ai.WordInfo) {
+        val current = enrichment.get(info.word)
+        if (current == null || (current.meaning.isBlank() && current.definition.isBlank())) {
+            saveEnrichment(info)
+        } else {
+            saveEdit(fillBlanks(current, info))
+        }
     }
 
     /** Kart üstünde sorulan soruyu ve yanıtını kelimeye ekler. */
@@ -356,10 +422,10 @@ class VocabRepository @Inject constructor(
         )
     }
 
-    fun observeProgress(): Flow<List<VocabProgressEntity>> = vocabDao.observeAll()
+    /** Kartın kayıtlı bilgisi şu anki hâliyle; ekrandaki kopya istek sürerken eskimiş olabilir. */
+    fun stored(word: VocabWord): VocabWord = applyEnrichment(listOf(word)).single()
 
-    fun observeCount(status: VocabStatus): Flow<Int> =
-        vocabDao.observeCountByStatus(status.name)
+    fun observeProgress(): Flow<List<VocabProgressEntity>> = vocabDao.observeAll()
 
     /**
      * Karara göre kelimeyi programda ilerletir.
@@ -370,16 +436,21 @@ class VocabRepository @Inject constructor(
      */
     suspend fun applyDecision(word: String, decision: VocabDecision, revealed: Boolean): VocabSchedule {
         val timestamp = now.millis()
-        val existing = vocabDao.get(word)
+        val existing = progressRow(word)
+        // Satırın kendi yazımı korunuyor: senkronda kimlik o, iki telefon ayrı satır açmasın.
+        val rowWord = existing?.word ?: word
+        val current = existing?.toSchedule() ?: VocabSchedule(word = word)
         val next = nextSchedule(
-            current = existing?.toSchedule() ?: VocabSchedule(word = word),
+            current = current,
             decision = decision,
             now = timestamp,
             revealed = revealed,
             dayStart = startOfDay(timestamp, zoneOffsetMillis(timestamp)),
         )
+        // Yalnız sıradaki karta geçildi; yazacak bir şey yok.
+        if (existing != null && next == current) return next
         val entity = VocabProgressEntity(
-            word = word,
+            word = rowWord,
             status = next.status.name,
             updatedAt = timestamp,
             box = next.box,
@@ -396,7 +467,7 @@ class VocabRepository @Inject constructor(
         vocabDao.upsert(entity)
         changeRecorder.record(
             entityType = ChangeEntityType.VOCAB,
-            entityUuid = word,
+            entityUuid = rowWord,
             operation = ChangeOperation.UPSERT,
             payload = json.encodeToString(VocabProgressEntity.serializer(), entity),
         )
@@ -408,8 +479,7 @@ class VocabRepository @Inject constructor(
      * okunuyor. Silinmiş (damgalı) satır "satır yok" sayılıyor: yoksa geri
      * almak, kelimenin çoktan silinmiş eski kademesini diriltiyordu.
      */
-    suspend fun progressOf(word: String): VocabProgressEntity? =
-        vocabDao.get(word)?.takeIf { it.deletedAt == null }
+    suspend fun progressOf(word: String): VocabProgressEntity? = progressRow(word)
 
     /**
      * Bir kararı geri alır: tekrar satırını karardan önceki hâline döndürür.
@@ -421,14 +491,14 @@ class VocabRepository @Inject constructor(
      */
     suspend fun restoreProgress(word: String, previous: VocabProgressEntity?) {
         if (previous == null) {
-            forgetProgress(word)
+            forgetProgress(listOf(word))
             return
         }
         val restored = previous.copy(updatedAt = now.millis(), deletedAt = null)
         vocabDao.upsert(restored)
         changeRecorder.record(
             entityType = ChangeEntityType.VOCAB,
-            entityUuid = word,
+            entityUuid = restored.word,
             operation = ChangeOperation.UPSERT,
             payload = json.encodeToString(VocabProgressEntity.serializer(), restored),
         )
@@ -460,6 +530,58 @@ internal fun splitStudied(source: String?): StudiedSplit? {
     val studied = HighlightRef.sourceWithoutColors(source, others) ?: return null
     if (rest == source || studied == source) return null
     return StudiedSplit(studied, rest)
+}
+
+/**
+ * Aynı kartın iki satırı varsa hangisi geçerli: önce karar taşıyan, sonra en son yazılan.
+ * Yalnız "sonra" denmiş boş satır, öğrenilmiş satırın önüne geçmesin.
+ */
+internal val PROGRESS_ORDER: Comparator<VocabProgressEntity> = compareBy(
+    { it.lastReviewedAt != null || it.status == VocabStatus.KNOWN.name || it.status == VocabStatus.IGNORED.name },
+    { it.updatedAt },
+)
+
+/** Tekrar satırları kart anahtarıyla; aynı kartın satırlarından [PROGRESS_ORDER]'a göre biri. */
+internal fun schedulesByCard(rows: List<VocabProgressEntity>): Map<String, VocabSchedule> =
+    rows.groupBy { highlightKey(it.word) }
+        .mapValues { (_, same) -> same.maxWith(PROGRESS_ORDER).toSchedule() }
+
+/** [card]'ın dolu alanlarına dokunmadan boşlarını [info]'dan tamamlar. */
+internal fun fillBlanks(card: VocabWord, info: com.ahmety.uygulama.core.ai.WordInfo): VocabWord = card.copy(
+    meaning = card.meaning.ifBlank { info.meaning },
+    definition = card.definition.ifBlank { info.definition },
+    reading = card.reading.ifBlank { info.reading },
+    examples = card.examples.ifEmpty { info.examples },
+    related = card.related.ifEmpty { info.related },
+    synonyms = card.synonyms.ifEmpty { info.synonyms },
+    antonyms = card.antonyms.ifEmpty { info.antonyms },
+    root = card.root.ifBlank { info.root },
+    family = card.family.ifEmpty { info.family },
+    confusions = card.confusions.ifEmpty { info.confusions },
+    collocations = card.collocations.ifEmpty { info.collocations },
+    language = card.language.ifBlank { info.language },
+)
+
+/**
+ * Düzenleme penceresinin sonucunu kartın şu anki hâline uygular: yalnız pencerede
+ * değişen alanlar geçiyor. Pencere açıkken gelen anlam ve örnekler, açılıştaki boş
+ * alanlarla ezilmesin. Bilerek boşaltılan alan da değişiklik sayılıyor.
+ */
+internal fun mergeEdit(current: VocabWord, original: VocabWord, edited: VocabWord): VocabWord {
+    fun <T> pick(field: (VocabWord) -> T): T =
+        if (field(edited) != field(original)) field(edited) else field(current)
+    return current.copy(
+        word = edited.word,
+        meaning = pick { it.meaning },
+        definition = pick { it.definition },
+        examples = pick { it.examples },
+        synonyms = pick { it.synonyms },
+        antonyms = pick { it.antonyms },
+        root = pick { it.root },
+        family = pick { it.family },
+        confusions = pick { it.confusions },
+        collocations = pick { it.collocations },
+    )
 }
 
 /** Veritabanı satırını zamanlama mantığının anladığı saf hâle çevirir. */
