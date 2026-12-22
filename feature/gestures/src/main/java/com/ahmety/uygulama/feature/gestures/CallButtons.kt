@@ -188,30 +188,45 @@ object CallButtons {
             clipToPadding = false
             clipChildren = false
         }
-        fun pill(label: String, description: String, tone: OverlayStyle.Tone, icon: Int, onClick: () -> Unit) =
-            OverlayStyle.button(service, p, label, tone, icon = icon, heightDp = OverlayStyle.Size.BIG_BUTTON) {
-                onClick()
-                hide()
-            }.apply {
-                // Uzaktan okunsun diye büyük; üç düğme yan yana sığsın diye 16.
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        // Yazısız, yuvarlak, telefonun kendi arama düğmeleri gibi (kullanıcı 2026-12-22: üç hap
+        // yan yana sığmıyor, yazılar "Redd et", "Ceva pla" diye kırılıyordu). Ad ekran okuyucu
+        // ve basılı tutunca çıkan yazı için duruyor.
+        fun round(description: String, fill: Int, icon: Int, onClick: () -> Unit) =
+            android.widget.ImageView(service).apply {
+                setImageResource(icon)
+                imageTintList = android.content.res.ColorStateList.valueOf(com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.ON_FILL)
+                scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                val pad = dp(20f)
+                setPadding(pad, pad, pad, pad)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(fill)
+                }
                 contentDescription = description
+                tooltipText = description
                 elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
+                isClickable = true
+                setOnClickListener {
+                    onClick()
+                    hide()
+                }
                 setOnTouchListener(PressScale)
             }
+        val size = dp(68f)
+        val gap = dp(36f)
         row.addView(
-            pill("Reddet", "Aramayı reddet", OverlayStyle.Tone.DANGER, R.drawable.mz_ic_call_end) { decline(service) },
-            LinearLayout.LayoutParams(0, dp(64f), 1f).apply { marginEnd = dp(12f) },
+            round("Aramayı reddet", com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.DANGER, R.drawable.mz_ic_call_end) { decline(service) },
+            LinearLayout.LayoutParams(size, size).apply { marginEnd = gap },
         )
-        // Üçüncü, gri: ne cevap ne ret (kullanıcı 2026-12-22: "bir işle ilgileniyorum, reddetmek
-        // de istemiyorum; arkada çalmaya devam etsin ama ses ve görüntü olmasın").
+        // Ortada gri: ne cevap ne ret (kullanıcı 2026-12-22: "arkada çalmaya devam etsin ama
+        // ses ve görüntü olmasın").
         row.addView(
-            pill("Sessiz", "Aramayı sessize al", OverlayStyle.Tone.NEUTRAL, R.drawable.mz_ic_bell_off) { silence(service) },
-            LinearLayout.LayoutParams(0, dp(64f), 0.8f).apply { marginEnd = dp(12f) },
+            round("Aramayı sessize al", SILENCE_GRAY, R.drawable.mz_ic_bell_off) { silence(service) },
+            LinearLayout.LayoutParams(size, size).apply { marginEnd = gap },
         )
         row.addView(
-            pill("Cevapla", "Aramayı cevapla", OverlayStyle.Tone.CALL, R.drawable.mz_ic_phone) { answer(service) },
-            LinearLayout.LayoutParams(0, dp(64f), 1f),
+            round("Aramayı cevapla", com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.CALL, R.drawable.mz_ic_phone) { answer(service) },
+            LinearLayout.LayoutParams(size, size),
         )
         column.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         val params = WindowManager.LayoutParams(
@@ -330,13 +345,74 @@ object CallButtons {
             }
             return
         }
+        lastCaller = callerLabel
         if (savedRingerMode == null) savedRingerMode = audio.ringerMode
         runCatching { audio.ringerMode = android.media.AudioManager.RINGER_MODE_SILENT }
         // Bazı telefonlar zil kipine rağmen sesi kısmıyor: akışın kendisi de susturuluyor.
         runCatching { audio.adjustStreamVolume(android.media.AudioManager.STREAM_RING, android.media.AudioManager.ADJUST_MUTE, 0) }
-        // Görüntü: tam ekran arama ekranı ana ekrana inip üstte küçük bildirime dönüşüyor.
-        runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+        // Görüntü: tam ekran arama ekranı varsa ana ekrana iniyor, sonra üstteki arama
+        // bildirimi yukarı kaydırılıp durum çubuğuna kaldırılıyor (kullanıcı 2026-12-22:
+        // "sessize al dediğimde yukarıdaki butonlar da kaybolsun"). Arama bildirim panelinde
+        // durmaya devam ediyor, oradan yine cevaplanabiliyor.
+        if (fullScreenCall(service)) runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+        handler.postDelayed({ swipeAwayHeadsUp(service) }, 450L)
     }
+
+    /** Üstteki gelen arama bildiriminin üstünde yukarı doğru kısa bir kaydırma. */
+    private fun swipeAwayHeadsUp(service: AccessibilityService) {
+        val name = lastCaller?.lowercase(TR)
+        val words = listOfNotNull("gelen arama", "incoming call", "arıyor", name)
+        val screenH = service.resources.displayMetrics.heightPixels
+        val r = Rect()
+        val target = runCatching { service.windows }.getOrNull().orEmpty().firstNotNullOfOrNull { window ->
+            val root = runCatching { window.root }.getOrNull() ?: return@firstNotNullOfOrNull null
+            val pkg = root.packageName?.toString().orEmpty()
+            if (pkg == service.packageName) return@firstNotNullOfOrNull null
+            if (pkg != "com.android.systemui" && CALL_PACKAGES.none { pkg.contains(it) }) return@firstNotNullOfOrNull null
+            val node = findText(root, words, 0) ?: return@firstNotNullOfOrNull null
+            // Bildirimin kartı: yazının birkaç üstündeki, ekranın üst yarısında kalan en geniş kutu.
+            var card: AccessibilityNodeInfo = node
+            var up: AccessibilityNodeInfo? = node.parent
+            var hops = 0
+            while (up != null && hops < 6) {
+                up.getBoundsInScreen(r)
+                if (r.height() > screenH * 0.35f) break
+                card = up
+                up = up.parent
+                hops++
+            }
+            Rect().also { card.getBoundsInScreen(it) }.takeIf { it.height() > 0 && it.top < screenH / 2 }
+        } ?: return
+        val x = target.exactCenterX()
+        val path = android.graphics.Path().apply {
+            moveTo(x, target.exactCenterY())
+            lineTo(x, (target.top - dp(service, 120f)).coerceAtLeast(0).toFloat())
+        }
+        runCatching {
+            service.dispatchGesture(
+                android.accessibilityservice.GestureDescription.Builder()
+                    .addStroke(android.accessibilityservice.GestureDescription.StrokeDescription(path, 0L, 180L))
+                    .build(),
+                null,
+                null,
+            )
+        }
+    }
+
+    private fun findText(node: AccessibilityNodeInfo?, words: List<String>, depth: Int): AccessibilityNodeInfo? {
+        if (node == null || depth > 25) return null
+        val label = (node.text ?: node.contentDescription)?.toString()?.lowercase(TR).orEmpty()
+        if (label.isNotEmpty() && words.any { label.contains(it) }) return node
+        for (i in 0 until node.childCount) findText(runCatching { node.getChild(i) }.getOrNull(), words, depth + 1)?.let { return it }
+        return null
+    }
+
+    private fun dp(context: Context, v: Float): Int = (v * context.resources.displayMetrics.density).toInt()
+
+    /** Sessize alınan aramanın arayanı; düğmeler kapanınca [callerLabel] silinse de bildirimi bulmak için. */
+    private var lastCaller: String? = null
+
+    private const val SILENCE_GRAY = 0xFF5F6368.toInt()
 
     private fun restoreRinger(context: Context) {
         val mode = savedRingerMode ?: return

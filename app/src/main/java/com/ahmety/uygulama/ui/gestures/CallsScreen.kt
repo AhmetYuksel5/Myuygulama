@@ -315,15 +315,25 @@ private fun InCallBarPreview(enabled: Boolean) {
     }
 }
 
-/** Gelen aramada çıkan iki düğme: renk, simge ve sıra aynı. */
+/** Gelen aramada çıkan üç yuvarlak düğme: renk, simge ve sıra aynı. */
 @Composable
 private fun CallButtonsPreview(enabled: Boolean) {
     PreviewFrame(enabled) {
-        val neutral = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerHighest
-        val onNeutral = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
-        PreviewPill("Reddet", Color(MerkezTokens.Fixed.DANGER), Color.White, DsR.drawable.mz_ic_call_end, 100.dp)
-        PreviewPill("Sessiz", neutral, onNeutral, DsR.drawable.mz_ic_bell_off, 92.dp)
-        PreviewPill("Cevapla", Color(MerkezTokens.Fixed.CALL), Color.White, DsR.drawable.mz_ic_phone, 104.dp)
+        PreviewCircle(Color(MerkezTokens.Fixed.DANGER), DsR.drawable.mz_ic_call_end)
+        Spacer(Modifier.width(20.dp))
+        PreviewCircle(Color(0xFF5F6368), DsR.drawable.mz_ic_bell_off)
+        Spacer(Modifier.width(20.dp))
+        PreviewCircle(Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone)
+    }
+}
+
+@Composable
+private fun PreviewCircle(fill: Color, icon: Int) {
+    Box(
+        Modifier.size(PreviewHeight + 4.dp).clip(androidx.compose.foundation.shape.CircleShape).background(fill),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
     }
 }
 
