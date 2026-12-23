@@ -435,12 +435,12 @@ internal object CallRows {
 class AfterCallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val state = intent.getStringExtra(TelephonyManager.EXTRA_STATE) ?: return
-        CallButtons.onPhoneState(context, state)
         InCallBar.onPhoneState(context, state)
         // Numara yalnız arama kaydı izni olan uygulamaya, ayrı bir yayınla
         // geliyor; numarasız yayın da geldiği için boşsa eskisi korunuyor.
         @Suppress("DEPRECATION")
         val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER)
+        CallButtons.onPhoneState(context, state, number)
         AfterCall.onState(context, state, number)
     }
 }

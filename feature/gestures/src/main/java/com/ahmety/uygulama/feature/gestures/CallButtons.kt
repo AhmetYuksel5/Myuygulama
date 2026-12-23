@@ -68,7 +68,22 @@ object CallButtons {
 
     /** Bildirimin başlığı (arayanın adı ya da numarası); düğmelerin üstünde gösteriliyor. */
     private var callerLabel: String? = null
-    private var callerView: android.widget.TextView? = null
+    private var callerBox: LinearLayout? = null
+    private var callerName: android.widget.TextView? = null
+    private var callerNumberView: android.widget.TextView? = null
+
+    /** Çalan telefon aramasının numarası ve rehberdeki adı; WhatsApp aramasında boş. */
+    private var ringNumber: String? = null
+    private var ringName: String? = null
+
+    /**
+     * Üstteki arama bildirimi (kullanıcı 2026-12-23: "yukarıyı gizlerse aşağıda isim gözüksün,
+     * gizleyemezsek hem aşağıda hem yukarıda gözükmesin"). Arama boyunca sayılıyor; düğmeler
+     * tazelenince sıfırlanırsa kaydırma baştan başlardı.
+     */
+    private var topSwipes = 0
+    private var topQuietTicks = 0
+    private var callerShown = false
 
     /** Telefonun son durumu ve çalan aramanın süren bir görüşmenin üstüne gelip gelmediği. */
     private var lastState: String? = null
@@ -155,6 +170,7 @@ object CallButtons {
             handler.postDelayed(restoreCheck, TIMEOUT_MS)
         } else if (sbn.key != callKey && !samePhoneCall) {
             handledAt = 0L
+            resetTop()
         }
         callKey = sbn.key
         answerIntent = answer
@@ -165,7 +181,7 @@ object CallButtons {
         handler.post {
             // Aynı arama tazelendi (ad, fotoğraf): düğmeler yeniden kurulursa başlamış dokunuş kayboluyor.
             if (root != null && shownKey == sbn.key) {
-                callerLabel?.takeIf { it.isNotBlank() }?.let { callerView?.text = it }
+                fillCaller()
             } else {
                 show(sbn.key)
             }
@@ -176,6 +192,9 @@ object CallButtons {
 
     /** [key] bildirimindeki arama artık çalmıyor. */
     private fun callOver(key: String) {
+        // Üstteki kart kaldırılınca telefonun bildirimi de düşebiliyor; telefon hâlâ çalıyor.
+        // Biten aramayı telefon durumu ayrıca haber veriyor.
+        if (lastState == TelephonyManager.EXTRA_STATE_RINGING && key == callKey && isPhoneApp(callPackage)) return
         if (key == shownKey) handler.post { hide() }
         if (key == callKey) {
             // Önce düğmeler kapanıyor: o an basılıyorsa bildirimin düğmesi hâlâ elde olsun. Bildirim
@@ -199,10 +218,17 @@ object CallButtons {
         declineIntent = null
         callPackage = ""
         callerLabel = null
+        resetTop()
+    }
+
+    private fun resetTop() {
+        topSwipes = 0
+        topQuietTicks = 0
+        callerShown = false
     }
 
     /** Telefon durumu (AfterCallReceiver'dan): çalınca düğmeler, açılınca ya da bitince kapanıyor. */
-    internal fun onPhoneState(context: Context, state: String) {
+    internal fun onPhoneState(context: Context, state: String, number: String? = null) {
         recoverRinger(context)
         val previous = lastState
         lastState = state
@@ -211,6 +237,14 @@ object CallButtons {
                 if (previous != state) {
                     overCall = previous == TelephonyManager.EXTRA_STATE_OFFHOOK
                     handledAt = 0L
+                    ringNumber = null
+                    ringName = null
+                    resetTop()
+                }
+                // Numara ayrı bir yayınla geliyor; numarasız yayın gelen numarayı silmesin.
+                if (!number.isNullOrBlank() && number != ringNumber) {
+                    ringNumber = number
+                    findName(context.applicationContext ?: context, number)
                 }
                 if (isEnabled(context)) {
                     // Bildirim biraz sonra gelebiliyor; gelirse onun düğmeleri de kullanılıyor.
@@ -224,6 +258,8 @@ object CallButtons {
                     hide()
                     restoreRinger(context)
                     clearCall()
+                    ringNumber = null
+                    ringName = null
                     overCall = false
                     handledAt = 0L
                 }
@@ -270,40 +306,15 @@ object CallButtons {
             clipToPadding = false
             clipChildren = false
         }
-        // Kim arıyor: bildirim söylediyse küçük bir HUD kartında. Düğmeler
-        // ekranın altında, arama ekranı üstte; kimin aradığını görmek için
-        // yukarı bakmak gerekmesin.
-        val caller = callerLabel?.takeIf { it.isNotBlank() }
-        if (caller != null) {
-            column.addView(
-                OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, caller, maxLines = 1).apply {
-                    gravity = Gravity.CENTER
-                    val padH = dp(OverlayStyle.Space.MD.toFloat())
-                    val padV = dp(OverlayStyle.Space.XS.toFloat())
-                    setPadding(padH, padV, padH, padV)
-                    background = GradientDrawable().apply {
-                        cornerRadius = dp(p.bubbleRadius.toFloat()).toFloat()
-                        setColor(p.surface)
-                        setStroke(maxOf(1, dp(1f)), p.stroke)
-                    }
-                    elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
-                    accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-                    callerView = this
-                },
-                LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                ).apply { bottomMargin = dp(12f) },
-            )
-        }
         val look = backdrop(service)
-        val row = LinearLayout(service).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+        val (fill, line) = backdropColors(look)
+        // Ad ve düğmeler tek zeminin üstünde; zemin yoksa adın kendi küçük kartı var.
+        val panel = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             clipToPadding = false
             clipChildren = false
             if (look != Backdrop.NONE) {
-                val (fill, line) = backdropColors(look)
                 background = GradientDrawable().apply {
                     cornerRadius = dp(52f).toFloat()
                     setColor(fill)
@@ -312,6 +323,52 @@ object CallButtons {
                 elevation = dp(6f).toFloat()
                 setPadding(dp(18f), dp(14f), dp(18f), dp(14f))
             }
+        }
+        val onLook = when (look) {
+            Backdrop.NONE -> p.onSurface
+            Backdrop.MIST -> 0xFF1B1D21.toInt()
+            Backdrop.DARK, Backdrop.GLASS -> 0xFFFFFFFF.toInt()
+        }
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        val nameWidth = dp(248f)
+        val name = OverlayStyle.text(service, p, OverlayStyle.TextRole.TITLE, "", color = onLook, maxLines = 1).apply {
+            gravity = Gravity.CENTER
+            maxWidth = nameWidth
+        }
+        val number = OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, "", color = onLook, maxLines = 1).apply {
+            gravity = Gravity.CENTER
+            maxWidth = nameWidth
+            alpha = 0.8f
+        }
+        val box = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            visibility = View.GONE
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            addView(name, LinearLayout.LayoutParams(wrap, wrap))
+            addView(number, LinearLayout.LayoutParams(wrap, wrap))
+            if (look == Backdrop.NONE) {
+                val padH = dp(OverlayStyle.Space.MD.toFloat())
+                val padV = dp(OverlayStyle.Space.XS.toFloat())
+                setPadding(padH, padV, padH, padV)
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(p.bubbleRadius.toFloat()).toFloat()
+                    setColor(p.surface)
+                    setStroke(maxOf(1, dp(1f)), p.stroke)
+                }
+                elevation = dp(OverlayStyle.Size.ELEVATION_HUD.toFloat()).toFloat()
+            }
+        }
+        callerBox = box
+        callerName = name
+        callerNumberView = number
+        fillCaller()
+        panel.addView(box, LinearLayout.LayoutParams(wrap, wrap).apply { bottomMargin = dp(12f) })
+        val row = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            clipToPadding = false
+            clipChildren = false
         }
         // Yazısız, yuvarlak, telefonun kendi arama düğmeleri gibi (kullanıcı 2026-12-22: üç hap
         // yan yana sığmıyor, yazılar "Redd et", "Ceva pla" diye kırılıyordu). Ad ekran okuyucu
@@ -354,14 +411,8 @@ object CallButtons {
             round("Aramayı cevapla", com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.CALL, R.drawable.mz_ic_phone) { answer(service) },
             LinearLayout.LayoutParams(size, size),
         )
-        // Zeminli hâlde hap düğmeler kadar; zeminsizken satır boyunca ortalı.
-        column.addView(
-            row,
-            LinearLayout.LayoutParams(
-                if (look == Backdrop.NONE) ViewGroup.LayoutParams.MATCH_PARENT else ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ),
-        )
+        panel.addView(row, LinearLayout.LayoutParams(wrap, wrap))
+        column.addView(panel, LinearLayout.LayoutParams(wrap, wrap))
         val params = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -395,7 +446,64 @@ object CallButtons {
     private fun watchFullScreen() {
         if (root == null) return
         val service = QuickCursorService.current() ?: return
-        if (phoneLocked(service) || fullScreenCall(service)) hide() else handler.postDelayed(watchRunnable, WATCH_MS)
+        if (phoneLocked(service) || fullScreenCall(service)) {
+            hide()
+            return
+        }
+        tidyTop(service)
+        handler.postDelayed(watchRunnable, WATCH_MS)
+    }
+
+    private fun tidyTop(service: AccessibilityService) {
+        val card = topCard(service, callerLabel ?: ringName)
+        when (CallerCard.topStep(card != null, topSwipes, topQuietTicks)) {
+            CallerCard.TopStep.SWIPE -> {
+                topSwipes++
+                topQuietTicks = 0
+                callerShown = false
+                card?.let { swipeUp(service, it) }
+            }
+            CallerCard.TopStep.SHOW_NAME -> callerShown = true
+            CallerCard.TopStep.HIDE_NAME -> callerShown = false
+            CallerCard.TopStep.WAIT -> topQuietTicks++
+        }
+        fillCaller()
+    }
+
+    /** Aşağıdaki ad ve numara; yalnız üstteki kart gidince görünüyor. */
+    private fun fillCaller() {
+        val box = callerBox ?: return
+        val phoneCall = lastState == TelephonyManager.EXTRA_STATE_RINGING &&
+            (callPackage.isEmpty() || isPhoneApp(callPackage))
+        val (name, number) = CallerCard.callerLines(callerLabel, ringName.takeIf { phoneCall }, ringNumber.takeIf { phoneCall })
+        callerName?.text = name
+        callerNumberView?.text = number
+        callerNumberView?.visibility = if (number.isEmpty()) View.GONE else View.VISIBLE
+        val show = callerShown && name.isNotEmpty()
+        if (show && box.visibility != View.VISIBLE && OverlayStyle.animationScale(box.context) > 0f) {
+            box.alpha = 0f
+            box.animate().alpha(1f).setDuration(160L).start()
+        }
+        box.visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private fun findName(context: Context, number: String) {
+        if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return
+        Thread {
+            val uri = android.net.Uri.withAppendedPath(
+                android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI, android.net.Uri.encode(number),
+            )
+            val found = runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }.getOrNull() ?: return@Thread
+            handler.post {
+                if (ringNumber == number) {
+                    ringName = found
+                    fillCaller()
+                }
+            }
+        }.start()
     }
 
     private fun phoneLocked(context: Context): Boolean =
@@ -556,7 +664,7 @@ object CallButtons {
             }
             return
         }
-        lastCaller = callerLabel
+        lastCaller = callerLabel ?: ringName
         // Dosyada duruyor: uygulama o sırada yeniden başlarsa eski zil kipi unutulmasın.
         if (!ringerPrefs(service).contains(KEY_SAVED_RINGER)) {
             ringerPrefs(service).edit().putInt(KEY_SAVED_RINGER, audio.ringerMode).apply()
@@ -578,18 +686,25 @@ object CallButtons {
         handler.postDelayed({ swipeAwayHeadsUp(service) }, 450L)
     }
 
-    /** Üstteki gelen arama bildiriminin üstünde yukarı doğru kısa bir kaydırma. */
+    /** Üstteki gelen arama bildirimini yukarı kaydırıp ekrandan kaldırır. */
     private fun swipeAwayHeadsUp(service: AccessibilityService) {
-        val name = lastCaller?.lowercase(TR)
-        val words = listOfNotNull("gelen arama", "incoming call", "arıyor", name)
+        topCard(service, lastCaller)?.let { swipeUp(service, it) }
+    }
+
+    /** Üstte duran gelen arama kartının yeri; görünmüyorsa null. */
+    private fun topCard(service: AccessibilityService, caller: String?): Rect? {
+        val words = CallerCard.INCOMING_WORDS + listOfNotNull(caller?.lowercase(TR)?.takeIf { it.isNotBlank() })
         val screenH = service.resources.displayMetrics.heightPixels
         val r = Rect()
-        val target = runCatching { service.windows }.getOrNull().orEmpty().firstNotNullOfOrNull { window ->
+        return runCatching { service.windows }.getOrNull().orEmpty().firstNotNullOfOrNull { window ->
             val root = runCatching { window.root }.getOrNull() ?: return@firstNotNullOfOrNull null
             val pkg = root.packageName?.toString().orEmpty()
             if (pkg == service.packageName) return@firstNotNullOfOrNull null
             if (pkg != "com.android.systemui" && CALL_PACKAGES.none { pkg.contains(it) }) return@firstNotNullOfOrNull null
-            val node = findText(root, words, 0) ?: return@firstNotNullOfOrNull null
+            // Kartta ad da "gelen arama" da yazmayabiliyor; cevapla ile reddet yan yanaysa o da arama.
+            val node = findText(root, words, 0)
+                ?: findText(root, ANSWER_WORDS, 0)?.takeIf { findText(root, DECLINE_WORDS, 0) != null }
+                ?: return@firstNotNullOfOrNull null
             // Bildirimin kartı: yazının birkaç üstündeki, ekranın üst yarısında kalan en geniş kutu.
             var card: AccessibilityNodeInfo = node
             var up: AccessibilityNodeInfo? = node.parent
@@ -601,8 +716,13 @@ object CallButtons {
                 up = up.parent
                 hops++
             }
-            Rect().also { card.getBoundsInScreen(it) }.takeIf { it.height() > 0 && it.top < screenH / 2 }
-        } ?: return
+            // Durum çubuğundaki küçük arama simgesi kart değil.
+            Rect().also { card.getBoundsInScreen(it) }
+                .takeIf { it.height() > dp(service, 40f) && it.top < screenH / 2 && it.bottom > 0 }
+        }
+    }
+
+    private fun swipeUp(service: AccessibilityService, target: Rect) {
         val x = target.exactCenterX()
         val path = android.graphics.Path().apply {
             moveTo(x, target.exactCenterY())
@@ -620,7 +740,7 @@ object CallButtons {
     }
 
     private fun findText(node: AccessibilityNodeInfo?, words: List<String>, depth: Int): AccessibilityNodeInfo? {
-        if (node == null || depth > 25) return null
+        if (node == null || depth > 25 || !node.isVisibleToUser) return null
         val label = (node.text ?: node.contentDescription)?.toString()?.lowercase(TR).orEmpty()
         if (label.isNotEmpty() && words.any { label.contains(it) }) return node
         for (i in 0 until node.childCount) findText(runCatching { node.getChild(i) }.getOrNull(), words, depth + 1)?.let { return it }
@@ -744,7 +864,9 @@ object CallButtons {
         handler.removeCallbacks(watchRunnable)
         val view = root ?: return
         root = null
-        callerView = null
+        callerBox = null
+        callerName = null
+        callerNumberView = null
         shownKey = null
         val service = QuickCursorService.current() ?: return
         runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }
