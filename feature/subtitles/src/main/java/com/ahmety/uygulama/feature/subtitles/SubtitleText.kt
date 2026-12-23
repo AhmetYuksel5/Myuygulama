@@ -214,13 +214,24 @@ object SubtitleText {
             current.clear()
         }
 
-        srt.replace("\r\n", "\n").split("\n").forEach { raw ->
-            val line = raw.trim()
+        val lines = srt.replace("\r\n", "\n").split("\n").map { it.trim() }
+
+        // Yalnız rakamdan oluşan satır ancak zaman satırının hemen önündeyse
+        // sıra numarası; değilse replik ("3", "2", "1" diye sayan biri).
+        fun isCueNumber(index: Int): Boolean {
+            if (!lines[index].all { it.isDigit() }) return false
+            for (next in index + 1 until lines.size) {
+                if (lines[next].isNotEmpty()) return isTimeLine(lines[next])
+            }
+            return false
+        }
+
+        lines.forEachIndexed { index, line ->
             when {
                 line.isEmpty() -> flush()
                 // Zaman satırı yeni repliğin başı; sıra numarası da öyle.
                 isTimeLine(line) -> flush()
-                line.all { it.isDigit() } -> flush()
+                isCueNumber(index) -> flush()
                 else -> {
                     val text = stripTagsExceptItalic(line).trim()
                     if (text.isNotEmpty()) {

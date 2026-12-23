@@ -392,7 +392,6 @@ private fun systemIcon(key: String): ImageVector = when (key) {
     "last_app" -> MerkezIcons.Swap
     "ask_screen" -> MerkezIcons.Sparkle
     "screen_agent" -> MerkezIcons.Agent
-    "numbers" -> MerkezIcons.Phone
     "clipboard" -> MerkezIcons.Clipboard
     "notifications" -> MerkezIcons.Bell
     "quick_settings" -> MerkezIcons.Settings

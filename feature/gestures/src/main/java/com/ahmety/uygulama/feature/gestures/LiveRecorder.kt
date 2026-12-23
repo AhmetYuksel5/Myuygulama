@@ -79,7 +79,9 @@ internal class LiveRecorder(
             )
         }.getOrNull() ?: return false
         if (record.state != AudioRecord.STATE_INITIALIZED ||
-            runCatching { record.startRecording() }.isFailure
+            runCatching { record.startRecording() }.isFailure ||
+            // Sistem mikrofonu vermediğinde hata atmıyor, kayıt yalnız "durmuş" kalıyor.
+            record.recordingState != AudioRecord.RECORDSTATE_RECORDING
         ) {
             record.release()
             return false
@@ -91,11 +93,31 @@ internal class LiveRecorder(
     }
 
     private fun loop(record: AudioRecord) {
+        // Yakalanmayan hata (ör. bellek yetmezliği) bütün süreci, erişilebilirlikle
+        // birlikte düşürürdü. O ana kadarki ses duruyor, yazıya çevrilebiliyor.
+        try {
+            capture(record)
+        } catch (_: Throwable) {
+        } finally {
+            runCatching { record.stop() }
+            record.release()
+        }
+    }
+
+    private fun capture(record: AudioRecord) {
         val buffer = ByteArray(CHUNK)
         while (running) {
             val read = record.read(buffer, 0, buffer.size)
-            if (read <= 0) continue
-            synchronized(pcm) { pcm.write(buffer, 0, read) }
+            // Eksi değer kalıcı hata (mikrofon koptu): beklemeden döndüğü için döngü işlemciyi dolduruyordu.
+            if (read < 0) return
+            if (read == 0) {
+                Thread.sleep(IDLE_MS)
+                continue
+            }
+            val size = synchronized(pcm) {
+                pcm.write(buffer, 0, read)
+                pcm.size()
+            }
             var peak = 0
             var i = 0
             while (i + 1 < read) {
@@ -107,9 +129,9 @@ internal class LiveRecorder(
             if (peak > loudest) loudest = peak
             onLevel((peak / 12000f).coerceIn(0f, 1f))
             flush()
+            // Kaydı süre dolunca çağıran bitiriyor; gecikirse sunucunun 25 MB sınırı yine aşılmasın.
+            if (size >= MAX_BYTES) return
         }
-        runCatching { record.stop() }
-        record.release()
     }
 
     /** Önizlemeye henüz gitmemiş sesi gönderir; oturum hazır değilse bekletir. */
@@ -139,9 +161,11 @@ internal class LiveRecorder(
         running = false
         thread?.join(JOIN_MS)
         closeSocket()
-        val bytes = synchronized(pcm) { pcm.toByteArray() }
-        if (bytes.isEmpty()) return false
-        return runCatching { writeWav(file, bytes) }.isSuccess
+        return runCatching {
+            val bytes = synchronized(pcm) { pcm.toByteArray() }
+            if (bytes.isEmpty()) return false
+            writeWav(file, bytes)
+        }.isSuccess
     }
 
     fun cancel() {
@@ -251,6 +275,8 @@ internal class LiveRecorder(
         /** 100 ms'lik parça: seviye göstergesi ve önizleme bu sıklıkta tazeleniyor. */
         const val CHUNK = RATE * 2 / 10
         const val JOIN_MS = 1_000L
+        const val IDLE_MS = 10L
+        const val MAX_BYTES = 24_500_000
 
         const val LIVE_MODEL = "gpt-live-transcribe"
     }

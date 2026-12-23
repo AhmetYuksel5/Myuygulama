@@ -1,6 +1,5 @@
 package com.ahmety.uygulama.ui.permissions
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -9,15 +8,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -39,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ahmety.uygulama.core.designsystem.InfoButton
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
@@ -56,11 +54,9 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.AccessibilityGuard
 
 /**
- * İzinleri tek tek, ne işe yaradığı yazılı olarak isteyen sayfa.
- *
- * Eskiden gerekçe yalnız uzun basınca okunuyordu ve on bir izin tek
- * listedeydi. Şimdi gerekçe her satırda görünür, izinler onları isteyen
- * özelliğe göre gruplu ve eksik olan grubun en üstünde.
+ * İzinleri tek tek isteyen sayfa. Satırda yalnız ad ve düğme var, gerekçe
+ * ⓘ'de; izinler onları isteyen özelliğe göre gruplu ve eksik olan grubun
+ * en üstünde.
  */
 @Composable
 fun PermissionsScreen(
@@ -84,7 +80,18 @@ fun PermissionsScreen(
 
     val runtimeLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
-    ) { refreshKey++ }
+    ) { result ->
+        refreshKey++
+        // Kalıcı rette Android pencere açmadan "hayır" diyor ve düğme hiçbir şey
+        // yapmıyormuş gibi duruyordu; izin artık yalnız ayarlardan verilebiliyor.
+        val activity = context.findActivity()
+        val closed = result.any { (permission, granted) ->
+            !granted && activity?.shouldShowRequestPermissionRationale(permission) == false
+        }
+        if (closed) {
+            snackbar.show("İzin kapalı", actionLabel = "Ayarlar", onAction = { context.openAppDetails() })
+        }
+    }
 
     val specs = remember { permissionSpecs(includeDeveloper = true) }
     val statuses = remember(refreshKey) { specs.associate { it.id to it.isGranted(context) } }
@@ -152,7 +159,9 @@ fun PermissionsScreen(
                                     },
                                 ),
                             ),
-                            modifier = Modifier.settingsRow(),
+                            modifier = Modifier
+                                .settingsRow()
+                                .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xs),
                         )
                     }
                     // Bekçi ayarı hizmetin hemen altında: hizmet kapanırsa ne
@@ -178,7 +187,7 @@ fun PermissionsScreen(
                                 } else {
                                     "Hizmet kapanırsa bir bildirim çıkar; dokununca ayar açılır. Kendiliğinden " +
                                         "yeniden açılması için bilgisayardan bir kez izin vermek gerekir. " +
-                                        "Komut Ayarlar › Sorun giderme'de."
+                                        "Komut Araçlar › Sorun giderme'de."
                                 },
                             ),
                             dependent = true,
@@ -211,26 +220,38 @@ private fun iconFor(id: String): ImageVector = when (id) {
 
 /**
  * Özel iznin sistem sayfasını açar. Bazı üreticiler o ayar ekranını
- * kaldırıyor; o durumda uygulama ayarlarına düşüyoruz.
+ * kaldırıyor ya da başka uygulamaların açmasını yasaklıyor; o durumda
+ * uygulama ayarlarına düşüyoruz.
  */
 private fun Context.openSettings(spec: PermissionSpec) {
     val intent = spec.settingsIntent?.invoke(this) ?: return
     try {
         startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        runCatching {
-            startActivity(
-                Intent(
-                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.fromParts("package", packageName, null),
-                ),
-            )
-        }
+    } catch (_: Exception) {
+        openAppDetails()
     }
 }
 
-/** Sağ öğenin sabit genişliği: 'İzin ver' ile 'Verildi' arasında başlık kaymasın. */
-private val TrailingWidth = MerkezSizes.touch * 2
+private fun Context.openAppDetails() {
+    runCatching {
+        startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.fromParts("package", packageName, null),
+            ),
+        )
+    }
+}
+
+/**
+ * Bilgi düğmesinin dokunma alanı 48 dp kalıyor, satırda yalnız simgesi kadar yer
+ * tutuyor: 360 dp'lik telefonda başlık onun yüzünden ikinci satıra kayıyordu.
+ */
+private fun Modifier.iconSlot(): Modifier = layout { measurable, constraints ->
+    val p = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+    val side = (MerkezSizes.iconSmall + MerkezSpacing.xs).roundToPx()
+    layout(side, side) { p.place((side - p.width) / 2, (side - p.height) / 2) }
+}
 
 /**
  * İzin satırı. Kitin satırları sağda tek denetim (anahtar, ok) taşıyor;
@@ -264,66 +285,58 @@ private fun PermissionRow(
         modifier = Modifier
             .settingsRow(hasIcon = true)
             .fillMaxWidth()
-            .heightIn(min = MerkezSizes.rowTwoLine)
+            .heightIn(min = MerkezSizes.rowOneLine)
             .let { if (onClick != null) it.clickable(role = Role.Button, onClick = onClick) else it }
             .semantics { stateDescription = state }
-            .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+            .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.xxs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
     ) {
         Icon(
             icon,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(MerkezSizes.icon),
+            modifier = Modifier
+                .padding(end = MerkezSpacing.md)
+                .size(MerkezSizes.icon),
         )
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = spec.title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = spec.rationale,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Box(Modifier.width(TrailingWidth), contentAlignment = Alignment.CenterEnd) {
-            when {
-                granted -> GrantedBadge(external = spec.kind == PermissionKind.SPECIAL && spec.settingsIntent != null)
-                grantable -> MerkezTonalButton(
-                    onClick = onRequest,
-                    contentPadding = PaddingValues(horizontal = MerkezSpacing.md),
-                ) {
-                    Text(
-                        if (spec.kind == PermissionKind.RUNTIME) "İzin ver" else "Aç",
-                        maxLines = 1,
-                    )
-                }
-                // Telefondan verilemeyen izin: düğme yerine durum ve yolun
-                // devam ettiğini gösteren ok.
-                else -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
-                ) {
-                    Text(
-                        "Verilmedi",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                    Icon(
-                        MerkezIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(MerkezSizes.progressInline),
-                    )
-                }
+        Text(
+            text = spec.title,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        InfoButton(InfoSpec(spec.title, spec.rationale), Modifier.iconSlot())
+        when {
+            granted -> GrantedBadge()
+            grantable -> MerkezTonalButton(
+                onClick = onRequest,
+                contentPadding = PaddingValues(horizontal = MerkezSpacing.sm),
+            ) {
+                Text(
+                    if (spec.kind == PermissionKind.RUNTIME) "İzin ver" else "Aç",
+                    maxLines = 1,
+                )
+            }
+            // Telefondan verilemeyen izin: düğme yerine durum ve yolun
+            // devam ettiğini gösteren ok.
+            else -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
+            ) {
+                Text(
+                    "Verilmedi",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Icon(
+                    MerkezIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(MerkezSizes.progressInline),
+                )
             }
         }
     }
@@ -331,7 +344,7 @@ private fun PermissionRow(
 
 /** Verilmiş durum: renk tek işaret olmasın diye simge ve söz birlikte. */
 @Composable
-private fun GrantedBadge(external: Boolean) {
+private fun GrantedBadge() {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xxs),
@@ -348,13 +361,5 @@ private fun GrantedBadge(external: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
         )
-        if (external) {
-            Icon(
-                MerkezIcons.OpenExternal,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(MerkezSizes.progressInline),
-            )
-        }
     }
 }

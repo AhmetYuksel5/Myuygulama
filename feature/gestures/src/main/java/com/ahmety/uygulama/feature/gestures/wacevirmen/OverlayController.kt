@@ -20,6 +20,7 @@ import android.view.KeyEvent
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
@@ -454,16 +455,23 @@ class OverlayController(
         // Bottom vertical resize grip (drag UP to shrink, drag DOWN to expand)
         var resizeStartY = 0f
         var resizeStartHeight = 0
+        var resizing = false
+        val slop = ViewConfiguration.get(context).scaledTouchSlop
         resizeHandle.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     setInputFocusable(false)
                     resizeStartY = event.rawY
                     resizeStartHeight = cardsContainer.height
+                    resizing = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dy = (event.rawY - resizeStartY).toInt()
+                    // Yalnız dokunmak ya da metin gelmeden çekmek alanı en küçük boya düşürüyor,
+                    // sonraki uzun çeviriler de orada kalıyordu.
+                    if (resizeStartHeight == 0 || (!resizing && kotlin.math.abs(dy) < slop)) return@setOnTouchListener true
+                    resizing = true
                     val minH = dp(84)
                     val maxH = (screenHeight * 0.56f).toInt().coerceAtLeast(minH + 40)
                     savedCardsHeightPx = (resizeStartHeight + dy).coerceIn(minH, maxH)

@@ -2,11 +2,13 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.Manifest
 import android.accessibilityservice.AccessibilityService
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.PixelFormat
@@ -21,8 +23,8 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.text.Editable
-import android.text.TextUtils
 import android.text.TextWatcher
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -44,16 +46,16 @@ import android.widget.TextView
 import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.R
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
-import java.util.Locale
 import kotlin.math.hypot
 
 /**
  * Ekranın alt ~%35'ini (klavyenin bulunduğu alanı) kaplayan kompakt pano paneli.
  *
- * Üstte tek sıra küçük simge çubuğu: Geçmiş, Hazır ifadeler, Ekran görüntüleri,
- * Ara, (hazır ifadelerde) Ekle, Ayarlar ve Kapat. Altında son 10 görselin
+ * Üstte tek sıra küçük simge çubuğu: en solda çöp kutusu, sağda Ekle/Ara, Geçmiş,
+ * Hazır metinler, Ekran görüntüleri, Ayarlar ve Kapat. Altında son 10 görselin
  * yana kayan küçük şeridi (bkz. [loadImageStrip]).
  * Tek dokunuş doğrudan yapıştırıp kapatır; ~1 sn basılı tutup bırakınca küçük
  * açılır kutucukta Sabitle, Düzenle, Sil ve akıllı eylemler çıkar.
@@ -73,6 +75,12 @@ internal object ClipboardPanel {
     private const val STRIP_VISIBLE = 3.5f
     private const val STRIP_GAP = 6
     private const val STRIP_THUMB_H = 72
+    private const val SEARCH_DELAY_MS = 120L
+    private const val CLEAR_ARMED_MS = 3_000L
+    private const val UNDO_MS = 5_000L
+
+    /** Kutuda en çok 8 satır görünüyor; binlerce harfi dizmek her çizimde takılma yapıyordu. */
+    private const val CARD_TEXT_CHARS = 600
 
     /** Şerit dolunca görünürlüğü o anki sekmeye göre yeniden ayarlansın. */
     private var onStripLoaded: (() -> Unit)? = null
@@ -83,6 +91,7 @@ internal object ClipboardPanel {
     private var windowParams: WindowManager.LayoutParams? = null
     private var actionPopup: View? = null
     private var lastClosedAt = 0L
+    private var screenOff: BroadcastReceiver? = null
 
     val showing: Boolean get() = root != null
 
@@ -115,8 +124,26 @@ internal object ClipboardPanel {
         windowParams = null
         onStripLoaded = null
         lastClosedAt = SystemClock.uptimeMillis()
+        screenOff?.let { runCatching { service.unregisterReceiver(it) } }
+        screenOff = null
         val remove = { runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }; Unit }
         if (!animated || card == null) remove() else OverlayStyle.animateOut(card, OverlayStyle.Position.BOTTOM, remove)
+    }
+
+    /** Panel kilit ekranının da üstünde çiziliyor; ekran kapanınca kapanmazsa geçmişi herkes görür. */
+    private fun closeOnScreenOff(service: AccessibilityService) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) = close(service, animated = false)
+        }
+        val registered = runCatching {
+            ContextCompat.registerReceiver(
+                service,
+                receiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+        }.isSuccess
+        if (registered) screenOff = receiver
     }
 
     private fun dismissActionPopup() {
@@ -165,7 +192,7 @@ internal object ClipboardPanel {
         val card = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
-                cornerRadius = dp(18).toFloat()
+                cornerRadius = dp(p.cardRadius).toFloat()
                 setColor(frostedBg)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
@@ -177,6 +204,11 @@ internal object ClipboardPanel {
         var searchOpen = false
         var query = ""
         var fillingSnippet: ClipboardSnippet? = null
+        // Dosyadan bir kez okunuyor: aramada her harfte bütün geçmişi yeniden okumak yazarken takılıyordu.
+        var history = ClipboardStore.items(service)
+        // "Tümünü sil" düğmesinin durumu: basılmamış, onay bekliyor, geri alınabilir.
+        var clearArmed = false
+        var cleared: List<ClipboardItem> = emptyList()
 
         lateinit var historyBtn: ImageButton
         lateinit var snippetBtn: ImageButton
@@ -184,6 +216,8 @@ internal object ClipboardPanel {
         lateinit var searchBtn: ImageButton
         lateinit var addSnippetBtn: ImageButton
         lateinit var clearBtn: ImageButton
+        lateinit var confirmClearBtn: TextView
+        lateinit var undoClearBtn: TextView
         val contentHost = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
         // Şerit yana kayar; resimler azken de en yenisi sağ kenara yaslansın
         // diye satır görünür alanı dolduruyor ve içeriği sağa topluyor.
@@ -210,7 +244,7 @@ internal object ClipboardPanel {
             hint = "Ara…"
             setHintTextColor(p.hint)
             setTextColor(p.onSurface)
-            textSize = 13f
+            styleField(this)
             isSingleLine = true
             background = fieldBg(service, p)
             setPadding(dp(10), dp(5), dp(10), dp(5))
@@ -238,6 +272,18 @@ internal object ClipboardPanel {
             stripScroller.visibility = if (wanted && imageStrip.childCount > 0) View.VISIBLE else View.GONE
         }
 
+        fun syncClear() {
+            // Silme yalnız geçmişte: hazır metinler ve ekran görüntüleri ayrı.
+            val here = activeTab == Tab.HISTORY
+            val undo = here && cleared.isNotEmpty()
+            val armed = here && !undo && clearArmed
+            clearBtn.visibility = if (here && !undo && !armed) View.VISIBLE else View.GONE
+            clearBtn.isEnabled = history.any { !it.pinned }
+            clearBtn.alpha = if (clearBtn.isEnabled) 1f else 0.4f
+            confirmClearBtn.visibility = if (armed) View.VISIBLE else View.GONE
+            undoClearBtn.visibility = if (undo) View.VISIBLE else View.GONE
+        }
+
         fun render() {
             contentHost.removeAllViews()
             styleToolbarIcon(historyBtn, p, selected = activeTab == Tab.HISTORY)
@@ -247,8 +293,7 @@ internal object ClipboardPanel {
             addSnippetBtn.visibility = if (activeTab == Tab.SNIPPETS) View.VISIBLE else View.GONE
             styleToolbarIcon(addSnippetBtn, p, selected = addingSnippet)
             searchBtn.visibility = if (activeTab == Tab.IMAGES) View.GONE else View.VISIBLE
-            // Silme yalnız geçmişte: hazır ifadeler ve ekran görüntüleri ayrı.
-            clearBtn.visibility = if (activeTab == Tab.HISTORY) View.VISIBLE else View.GONE
+            syncClear()
             syncStrip()
             syncFocus()
 
@@ -269,32 +314,27 @@ internal object ClipboardPanel {
             }
 
             searchBox.visibility = if (searchOpen) View.VISIBLE else View.GONE
-            val normQ = if (searchOpen) query.trim().lowercase(Locale.forLanguageTag("tr")) else ""
+            val needle = if (searchOpen) MerkezFormat.fold(query.trim()) else ""
 
             if (activeTab == Tab.HISTORY) {
-                val all = ClipboardStore.items(service)
-                val filtered = if (normQ.isEmpty()) {
-                    all
-                } else {
-                    all.filter { it.text.lowercase(Locale.forLanguageTag("tr")).contains(normQ) }
+                val reload = {
+                    history = ClipboardStore.items(service)
+                    render()
                 }
+                val filtered = if (needle.isEmpty()) history else history.filter { MerkezFormat.fold(it.text).contains(needle) }
                 if (filtered.isEmpty()) {
-                    contentHost.addView(
-                        OverlayStyle.text(
-                            service,
-                            p,
-                            OverlayStyle.TextRole.CAPTION,
-                            if (all.isEmpty()) "Boş" else "Eşleşme yok",
-                            color = p.muted,
-                        ).apply { setPadding(dp(6), dp(8), dp(6), dp(8)) },
-                    )
+                    if (history.isEmpty()) {
+                        addEmptyState(service, p, contentHost, R.drawable.mz_ic_copy, "Kopya yok")
+                    } else {
+                        addEmptyState(service, p, contentHost, R.drawable.mz_ic_search, "Eşleşme yok")
+                    }
                 } else {
                     // Düzenlenen kopya tam genişlikte, ızgaranın üstünde.
                     filtered.firstOrNull { it.id == editingId }?.let { item ->
-                        contentHost.addView(buildHistoryRow(service, p, item, onRefresh = { render() }))
+                        contentHost.addView(buildHistoryEditor(service, p, item, onRefresh = reload))
                     }
                     contentHost.addView(
-                        buildHistoryGrid(service, p, filtered.take(40).filter { it.id != editingId }, onRefresh = { render() }),
+                        buildHistoryGrid(service, p, filtered.take(40).filter { it.id != editingId }, onRefresh = reload),
                     )
                 }
             } else {
@@ -307,30 +347,30 @@ internal object ClipboardPanel {
                     )
                 }
                 val all = ClipboardStore.snippets(service)
-                val filtered = if (normQ.isEmpty()) {
+                val filtered = if (needle.isEmpty()) {
                     all
                 } else {
-                    all.filter {
-                        it.title.lowercase(Locale.forLanguageTag("tr")).contains(normQ) ||
-                            it.body.lowercase(Locale.forLanguageTag("tr")).contains(normQ)
-                    }
+                    all.filter { MerkezFormat.fold(it.title).contains(needle) || MerkezFormat.fold(it.body).contains(needle) }
                 }
                 if (filtered.isEmpty() && !addingSnippet) {
-                    contentHost.addView(
-                        OverlayStyle.text(
-                            service,
-                            p,
-                            OverlayStyle.TextRole.CAPTION,
-                            if (all.isEmpty()) "Boş" else "Eşleşme yok",
-                            color = p.muted,
-                        ).apply { setPadding(dp(6), dp(8), dp(6), dp(8)) },
-                    )
+                    if (all.isEmpty()) {
+                        val add = OverlayStyle.chip(service, p, "Hazır metin ekle", icon = R.drawable.mz_ic_add) {
+                            addingSnippet = true
+                            render()
+                        }
+                        addEmptyState(service, p, contentHost, R.drawable.mz_ic_pin, "Hazır metin yok", action = add)
+                    } else {
+                        addEmptyState(service, p, contentHost, R.drawable.mz_ic_search, "Eşleşme yok")
+                    }
                 } else {
-                    // Hazır ifadeler de kutulu (kullanıcı 2026-12-13); düzenlenen
-                    // ifadenin formu tam genişlikte, ızgaranın üstünde.
+                    // Hazır metinler de kutulu (kullanıcı 2026-12-13); düzenlenen
+                    // metnin formu tam genişlikte, ızgaranın üstünde.
                     filtered.firstOrNull { it.id == editingSnippetId }?.let { snippet ->
                         contentHost.addView(
-                            buildSnippetRow(service, p, snippet, onFill = {}, onRefresh = { render() }),
+                            buildSnippetEditor(service, p, existing = snippet, onDone = {
+                                editingSnippetId = null
+                                render()
+                            }),
                         )
                     }
                     val cards = filtered.filter { it.id != editingSnippetId }.map { snippet ->
@@ -350,7 +390,7 @@ internal object ClipboardPanel {
             }
         }
 
-        // En üstte tek sıra çok küçük simge düğmeleri (28dp).
+        // En üstte tek sıra küçük simge düğmeleri.
         val toolbar = LinearLayout(service).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -367,7 +407,7 @@ internal object ClipboardPanel {
                 render()
             }
         }
-        snippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_pin, "Hazır ifadeler") {
+        snippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_pin, "Hazır metinler") {
             if (activeTab != Tab.SNIPPETS) {
                 dismissActionPopup()
                 activeTab = Tab.SNIPPETS
@@ -401,31 +441,43 @@ internal object ClipboardPanel {
                 OverlayStyle.showKeyboardWhenFocused(searchBox)
             }
         }
-        addSnippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_add, "Yeni ifade") {
+        addSnippetBtn = toolbarIcon(service, p, R.drawable.mz_ic_add, "Hazır metin ekle") {
             addingSnippet = !addingSnippet
             editingSnippetId = null
             render()
         }
         // Tümünü sil: yalnız çöp kutusu simgesi (kullanıcı 2026-12-16). Yanlışlıkla bütün geçmiş
-        // gitmesin diye ilk basış simgeyi kırmızıya çeviriyor, 3 sn içinde ikinci basış siliyor.
-        // Sabitlenenler kalıyor.
-        var clearArmed = false
+        // gitmesin diye ilk basış simgeyi kırmızı "Sil?" yapıyor, 3 sn içinde ikinci basış siliyor;
+        // silinenler 5 sn "Geri al" ile dönebiliyor. Sabitlenenler kalıyor.
         val disarm = Runnable {
             clearArmed = false
-            styleToolbarIcon(clearBtn, p, selected = false)
+            syncClear()
+        }
+        val forget = Runnable {
+            cleared = emptyList()
+            syncClear()
         }
         clearBtn = toolbarIcon(service, p, R.drawable.mz_ic_trash, "Tümünü sil") {
-            if (!clearArmed) {
-                clearArmed = true
-                clearBtn.imageTintList = ColorStateList.valueOf(p.danger)
-                clearBtn.postDelayed(disarm, 3_000L)
-            } else {
-                clearBtn.removeCallbacks(disarm)
-                disarm.run()
-                dismissActionPopup()
-                ClipboardStore.clearUnpinned(service)
-                render()
-            }
+            clearArmed = true
+            syncClear()
+            mainHandler.postDelayed(disarm, CLEAR_ARMED_MS)
+        }
+        confirmClearBtn = toolbarPill(service, p, "Sil?", OverlayStyle.Tone.DANGER) {
+            mainHandler.removeCallbacks(disarm)
+            clearArmed = false
+            dismissActionPopup()
+            editingId = null
+            cleared = ClipboardStore.clearUnpinned(service)
+            history = ClipboardStore.items(service)
+            render()
+            mainHandler.postDelayed(forget, UNDO_MS)
+        }
+        undoClearBtn = toolbarPill(service, p, "Geri al", OverlayStyle.Tone.NEUTRAL) {
+            mainHandler.removeCallbacks(forget)
+            ClipboardStore.restore(service, cleared)
+            cleared = emptyList()
+            history = ClipboardStore.items(service)
+            render()
         }
         val manageBtn = toolbarIcon(service, p, R.drawable.mz_ic_edit, "Pano ayarları") {
             close(service, animated = false)
@@ -435,16 +487,22 @@ internal object ClipboardPanel {
             close(service)
         }
 
-        val btnSize = dp(28)
+        val btnSize = dp(OverlayStyle.Size.COMPACT_TOUCH)
         val gap = dp(2)
-        // Bütün düğmeler sağda: sağ elin başparmağına yakın (kullanıcı 2026-12-13).
-        // Sekmeye göre gizlenip açılan Ekle ve Ara en solda: onlar kaybolunca
-        // yalnız sol taraf kayıyor, sekme düğmeleri hep aynı yerde kalıyor
+        // Çöp kutusu en solda, aramadan uzakta: yanlışlıkla basılmasın. Kalan genişliği o
+        // kaplıyor ki "Geri al" yazısı öteki düğmeleri itmesin.
+        val clearSlot = FrameLayout(service)
+        clearSlot.addView(clearBtn, FrameLayout.LayoutParams(btnSize, btnSize))
+        listOf(confirmClearBtn, undoClearBtn).forEach {
+            clearSlot.addView(it, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, btnSize))
+        }
+        // Öteki düğmeler sağda: sağ elin başparmağına yakın (kullanıcı 2026-12-13).
+        // Sekmeye göre gizlenip açılan Ekle ve Ara onların en solunda: kaybolunca
+        // sekme düğmeleri hep aynı yerde kalıyor
         // (kullanıcı 2026-12-13: "değişecek olanlar solda dursun").
-        toolbar.addView(View(service), LinearLayout.LayoutParams(0, 1, 1f))
+        toolbar.addView(clearSlot, LinearLayout.LayoutParams(0, btnSize, 1f))
         toolbar.addView(addSnippetBtn, toolbarLp(btnSize, 0))
         toolbar.addView(searchBtn, toolbarLp(btnSize, gap))
-        toolbar.addView(clearBtn, toolbarLp(btnSize, gap))
         toolbar.addView(historyBtn, toolbarLp(btnSize, dp(10)))
         toolbar.addView(snippetBtn, toolbarLp(btnSize, gap))
         toolbar.addView(imagesBtn, toolbarLp(btnSize, gap))
@@ -452,13 +510,16 @@ internal object ClipboardPanel {
         toolbar.addView(closeBtn, toolbarLp(btnSize, gap))
         card.addView(toolbar)
 
+        // Her harfte bütün kutular yeniden kuruluyor; hızlı yazarken harfler bitince bir kez.
+        val search = Runnable { if (root === frame) render() }
         searchBox.addTextChangedListener(
             object : TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
                 override fun afterTextChanged(s: Editable?) {
                     query = s?.toString().orEmpty()
-                    render()
+                    mainHandler.removeCallbacks(search)
+                    mainHandler.postDelayed(search, SEARCH_DELAY_MS)
                 }
             },
         )
@@ -487,6 +548,8 @@ internal object ClipboardPanel {
         val scroll = ScrollView(service).apply {
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_NEVER
+            // Boş sekmenin simgesi ve yazısı alanın ortasında dursun.
+            isFillViewport = true
             addView(contentHost)
         }
         card.addView(
@@ -503,6 +566,8 @@ internal object ClipboardPanel {
         )
 
         val bottomY = navBar + dp(10)
+        // NOT_TOUCH_MODAL: arama ya da düzenleme açılınca pencere odak alıyor; bu olmadan
+        // bütün ekranın dokunuşlarını yutuyor, telefon donmuş gibi duruyordu.
         // Arka plan bulanıklığı yok (kullanıcı 2026-12-09: "bulanıklaşmasının
         // hiçbir anlamı yok, kaldır"): bütün ekranı, gezinme düğmelerini de
         // bir süre sonra bulanıklaştırıyordu.
@@ -511,6 +576,7 @@ internal object ClipboardPanel {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT,
@@ -532,6 +598,7 @@ internal object ClipboardPanel {
         }
         root = frame
         rootCard = card
+        closeOnScreenOff(service)
         // Kenar şeritleri panelin üstüne: panel açıkken de kenar hareketleri çalışsın
         // (kullanıcı 2026-12-18: "pano aktifse kenar hareketleri kullanılmıyor").
         QuickCursorService.raise()
@@ -557,17 +624,75 @@ internal object ClipboardPanel {
         description: String,
         onClick: () -> Unit,
     ): ImageButton {
-        val size = OverlayStyle.dp(service, 28)
-        val pad = OverlayStyle.dp(service, 6)
+        val size = OverlayStyle.dp(service, OverlayStyle.Size.COMPACT_TOUCH)
+        val pad = OverlayStyle.dp(service, (OverlayStyle.Size.COMPACT_TOUCH - OverlayStyle.Size.COMPACT_ICON) / 2)
         return ImageButton(service).apply {
             setImageResource(icon)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(pad, pad, pad, pad)
             contentDescription = description
+            tooltipText = description
             layoutParams = LinearLayout.LayoutParams(size, size)
             setOnClickListener { onClick() }
             styleToolbarIcon(this, p, selected = false)
         }
+    }
+
+    /** Çöp kutusunun yerine geçen küçük yazılı düğme ("Sil?", "Geri al"). */
+    private fun toolbarPill(
+        service: Context,
+        p: OverlayStyle.Palette,
+        label: String,
+        tone: OverlayStyle.Tone,
+        onClick: () -> Unit,
+    ): TextView = OverlayStyle.button(service, p, label, tone, heightDp = OverlayStyle.Size.COMPACT_TOUCH, onClick = onClick).apply {
+        // Dar telefonda çöp kutusunun yerine 68 birim kalıyor; büyük yazı ayarında "Geri al" kesilmesin.
+        val dm = resources.displayMetrics
+        val wanted = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, OverlayStyle.TextRole.CAPTION.sp, dm)
+        setTextSize(TypedValue.COMPLEX_UNIT_PX, minOf(wanted, 16f * dm.density))
+        maxLines = 1
+        val pad = OverlayStyle.dp(service, 8)
+        setPadding(pad, 0, pad, 0)
+    }
+
+    /** Boş sekme: ortada soluk simge, altında adı ve varsa tek eylem. */
+    private fun addEmptyState(
+        service: Context,
+        p: OverlayStyle.Palette,
+        host: LinearLayout,
+        @DrawableRes icon: Int,
+        label: String,
+        action: View? = null,
+    ) {
+        fun dp(v: Int) = OverlayStyle.dp(service, v)
+        val box = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(OverlayStyle.Space.XS), dp(OverlayStyle.Space.XS), dp(OverlayStyle.Space.XS), dp(OverlayStyle.Space.XS))
+        }
+        box.addView(
+            ImageView(service).apply {
+                setImageResource(icon)
+                imageTintList = ColorStateList.valueOf(p.hint)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            },
+            LinearLayout.LayoutParams(dp(OverlayStyle.Size.ICON_LARGE), dp(OverlayStyle.Size.ICON_LARGE)),
+        )
+        box.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, label, color = p.muted),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            },
+        )
+        if (action != null) {
+            box.addView(
+                action,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(OverlayStyle.Space.XXS)
+                },
+            )
+        }
+        host.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
     private fun styleToolbarIcon(btn: ImageButton, p: OverlayStyle.Palette, selected: Boolean) {
@@ -627,7 +752,7 @@ internal object ClipboardPanel {
 
     /** Kutunun yuvarlak köşeli zemini ve dokunuş dalgası. */
     private fun cardBackground(service: AccessibilityService, p: OverlayStyle.Palette): android.graphics.drawable.Drawable {
-        val radius = OverlayStyle.dp(service, 14).toFloat()
+        val radius = OverlayStyle.dp(service, p.bubbleRadius).toFloat()
         val shape = GradientDrawable().apply {
             cornerRadius = radius
             setColor(p.surfaceInner)
@@ -644,7 +769,7 @@ internal object ClipboardPanel {
         )
     }
 
-    /** Hazır ifade kutusu: başlık kalın, altında metnin ilk satırları. */
+    /** Hazır metin kutusu: başlık kalın, altında metnin ilk satırları. */
     private fun buildSnippetCard(
         service: AccessibilityService,
         p: OverlayStyle.Palette,
@@ -660,27 +785,18 @@ internal object ClipboardPanel {
             setPadding(dp(10), dp(8), dp(10), dp(8))
         }
         card.addView(
-            TextView(service).apply {
-                text = snippet.title
-                setTextColor(p.onSurface)
-                textSize = 13.5f
-                setTypeface(typeface, android.graphics.Typeface.BOLD)
-                includeFontPadding = false
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-            },
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, snippet.title, maxLines = 2),
         )
         if (snippet.body.isNotBlank()) {
             card.addView(
-                TextView(service).apply {
-                    text = snippet.body
-                    setTextColor(p.muted)
-                    textSize = 12.5f
-                    includeFontPadding = false
-                    maxLines = 6
-                    ellipsize = TextUtils.TruncateAt.END
-                    setLineSpacing(dp(2).toFloat(), 1f)
-                },
+                OverlayStyle.text(
+                    service,
+                    p,
+                    OverlayStyle.TextRole.CAPTION,
+                    snippet.body.take(CARD_TEXT_CHARS),
+                    color = p.muted,
+                    maxLines = 6,
+                ),
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(4)
                 },
@@ -714,38 +830,35 @@ internal object ClipboardPanel {
         // yine hiçbir yazının üstüne binmez (WhatsApp balonlarındaki saat gibi).
         val time = buildString {
             if (item.pinned) append("★ ")
-            append(relativeTime(item.timestamp))
+            append(ClipboardStore.agoText(item.timestamp))
         }
-        val timeSize = 10.5f
         val card = FrameLayout(service).apply {
             background = cardBackground(service, p)
             setPadding(dp(10), dp(8), dp(10), dp(7))
         }
-        val body = TextView(service).apply {
-            text = android.text.SpannableStringBuilder(item.text).apply {
-                append("\u00A0\u00A0\u00A0")
-                val from = length
-                append(time.replace(' ', '\u00A0'))
-                setSpan(android.text.style.ForegroundColorSpan(0), from, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(android.text.style.AbsoluteSizeSpan(timeSize.toInt().coerceAtLeast(1), true), from, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-            }
-            setTextColor(p.onSurface)
-            textSize = 13.5f
-            maxLines = 8
-            ellipsize = TextUtils.TruncateAt.END
-            includeFontPadding = false
-            setLineSpacing(dp(2).toFloat(), 1f)
-        }
-        card.addView(body)
-        val stamp = TextView(service).apply {
-            text = time
-            setTextColor(if (item.pinned) p.accent else p.muted)
-            textSize = timeSize
-            includeFontPadding = false
+        val stamp = OverlayStyle.text(
+            service,
+            p,
+            OverlayStyle.TextRole.MICRO,
+            time,
+            color = if (item.pinned) p.accent else p.muted,
+            maxLines = 1,
+        ).apply {
             alpha = if (item.pinned) 0.9f else 0.6f
-            maxLines = 1
             setPadding(dp(4), 0, 0, 0)
         }
+        val shown = android.text.SpannableStringBuilder(item.text.take(CARD_TEXT_CHARS)).apply {
+            append("\u00A0\u00A0\u00A0")
+            val from = length
+            append(time.replace(' ', '\u00A0'))
+            listOf(
+                android.text.style.ForegroundColorSpan(0),
+                android.text.style.AbsoluteSizeSpan(stamp.textSize.toInt()),
+                android.text.style.TypefaceSpan(stamp.typeface),
+            ).forEach { setSpan(it, from, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
+        }
+        val body = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, shown, maxLines = 8)
+        card.addView(body)
         card.addView(
             stamp,
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END),
@@ -775,161 +888,53 @@ internal object ClipboardPanel {
         return card
     }
 
-    private fun buildHistoryRow(
+    /** Kopyanın metnini panel içinde düzenleme kutusu. */
+    private fun buildHistoryEditor(
         service: AccessibilityService,
         p: OverlayStyle.Palette,
         item: ClipboardItem,
         onRefresh: () -> Unit,
     ): View {
         fun dp(v: Int) = OverlayStyle.dp(service, v)
-        val editing = editingId == item.id
         val container = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-
-        if (editing) {
-            val field = EditText(service).apply {
-                setText(item.text)
-                setSelection(item.text.length)
-                setTextColor(p.onSurface)
-                textSize = 13f
-                maxLines = 4
-                background = fieldBg(service, p)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
-            }
-            container.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(3)
-            })
-            val row = OverlayStyle.wrapRow(service, OverlayStyle.Space.XS)
-            row.addView(
-                OverlayStyle.button(service, p, "Kaydet", OverlayStyle.Tone.PRIMARY) {
-                    ClipboardStore.updateText(service, item.id, field.text.toString())
-                    editingId = null
-                    onRefresh()
-                },
-            )
-            row.addView(
-                OverlayStyle.chip(service, p, "Vazgeç") {
-                    editingId = null
-                    onRefresh()
-                },
-            )
-            container.addView(
-                row,
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    topMargin = dp(3)
-                    bottomMargin = dp(3)
-                },
-            )
-            OverlayStyle.showKeyboardWhenFocused(field)
-            return container
-        }
-
-        // Sıkı, kibar satır: çizgilerin altı ve üstü minimum boşluk.
-        val bodyArea = FrameLayout(service).apply {
-            background = OverlayStyle.ripple(p, dp(6).toFloat())
-            setPadding(dp(6), dp(2), dp(6), dp(2))
-        }
-
-        val timeStr = buildString {
-            if (item.pinned) append("★ ")
-            append(relativeTime(item.timestamp))
-        }
-        val textView = TextView(service).apply {
-            text = item.text
+        val field = EditText(service).apply {
+            setText(item.text)
+            setSelection(item.text.length)
             setTextColor(p.onSurface)
-            textSize = 16f
-            maxLines = 2
-            includeFontPadding = false
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, 0, dp(46), 0)
+            styleField(this)
+            maxLines = 4
+            background = fieldBg(service, p)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
-        val timeView = TextView(service).apply {
-            text = timeStr
-            setTextColor(if (item.pinned) p.accent else p.muted)
-            textSize = 11f
-            includeFontPadding = false
-            alpha = if (item.pinned) 0.9f else 0.6f
-            maxLines = 1
-        }
-        bodyArea.addView(
-            textView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        bodyArea.addView(
-            timeView,
-            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END),
-        )
-
-        attachTapAndLongPress(
-            view = bodyArea,
-            onTap = {
-                GestureFeedback.tick(service)
-                pasteAndClose(service, item.text)
-            },
-            onLongPress = {
-                GestureFeedback.vibrateOnce(service, 25L)
-                showHistoryActionPopup(service, p, bodyArea, item, onRefresh)
+        container.addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(3)
+        })
+        val row = OverlayStyle.wrapRow(service, OverlayStyle.Space.XS)
+        row.addView(
+            OverlayStyle.button(service, p, "Kaydet", OverlayStyle.Tone.PRIMARY) {
+                ClipboardStore.updateText(service, item.id, field.text.toString())
+                editingId = null
+                onRefresh()
             },
         )
-
-        container.addView(bodyArea)
+        row.addView(
+            OverlayStyle.chip(service, p, "Vazgeç") {
+                editingId = null
+                onRefresh()
+            },
+        )
+        container.addView(
+            row,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(3)
+                bottomMargin = dp(3)
+            },
+        )
+        OverlayStyle.showKeyboardWhenFocused(field)
         return container
     }
 
-    private fun buildSnippetRow(
-        service: AccessibilityService,
-        p: OverlayStyle.Palette,
-        snippet: ClipboardSnippet,
-        onFill: () -> Unit,
-        onRefresh: () -> Unit,
-    ): View {
-        fun dp(v: Int) = OverlayStyle.dp(service, v)
-        if (editingSnippetId == snippet.id) {
-            return buildSnippetEditor(service, p, existing = snippet, onDone = {
-                editingSnippetId = null
-                onRefresh()
-            })
-        }
-        val placeholders = ClipboardStore.extractPlaceholders(snippet.body)
-        val row = LinearLayout(service).apply {
-            orientation = LinearLayout.VERTICAL
-            background = OverlayStyle.ripple(p, dp(6).toFloat())
-            setPadding(dp(6), dp(3), dp(6), dp(3))
-        }
-        row.addView(
-            TextView(service).apply {
-                text = snippet.title
-                setTextColor(p.onSurface)
-                textSize = 16f
-                includeFontPadding = false
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            },
-        )
-        row.addView(
-            TextView(service).apply {
-                text = snippet.body
-                setTextColor(p.muted)
-                textSize = 13.5f
-                includeFontPadding = false
-                maxLines = 1
-                ellipsize = TextUtils.TruncateAt.END
-            },
-        )
-        attachTapAndLongPress(
-            view = row,
-            onTap = {
-                GestureFeedback.tick(service)
-                if (placeholders.isEmpty()) pasteAndClose(service, snippet.body) else onFill()
-            },
-            onLongPress = {
-                GestureFeedback.vibrateOnce(service, 25L)
-                showSnippetActionPopup(service, p, row, snippet, onRefresh)
-            },
-        )
-        return row
-    }
-
-    /** Hazır ifade ekleme ve düzenleme formu: ayarlara gitmeden panel içinde. */
+    /** Hazır metin ekleme ve düzenleme formu: ayarlara gitmeden panel içinde. */
     private fun buildSnippetEditor(
         service: AccessibilityService,
         p: OverlayStyle.Palette,
@@ -946,7 +951,7 @@ internal object ClipboardPanel {
             setText(existing?.title.orEmpty())
             setHintTextColor(p.hint)
             setTextColor(p.onSurface)
-            textSize = 13f
+            styleField(this)
             isSingleLine = true
             // Klavyenin "İleri" tuşu Metin kutusuna geçsin.
             imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_NEXT
@@ -961,7 +966,7 @@ internal object ClipboardPanel {
             setText(existing?.body.orEmpty())
             setHintTextColor(p.hint)
             setTextColor(p.onSurface)
-            textSize = 13f
+            styleField(this)
             maxLines = 4
             background = fieldBg(service, p)
             setPadding(dp(10), dp(5), dp(10), dp(5))
@@ -1038,13 +1043,11 @@ internal object ClipboardPanel {
             val shots = queryScreenshots(service, limit = 15)
             val thumbs = shots.mapNotNull { uri -> ClipboardThumbs.decodeCover(service, uri, cellW, cellH)?.let { uri to it } }
             mainHandler.post {
-                if (!showing || host.parent == null) return@post
+                // Alan sekmelerin ortak: bu arada başka sekmeye geçildiyse onun içeriği silinmesin.
+                if (!showing || status.parent !== host) return@post
                 host.removeAllViews()
                 if (thumbs.isEmpty()) {
-                    host.addView(
-                        OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Ekran görüntüsü yok", color = p.muted)
-                            .apply { setPadding(dp(6), dp(10), dp(6), dp(10)) },
-                    )
+                    addEmptyState(service, p, host, R.drawable.mz_ic_image, "Ekran görüntüsü yok")
                     return@post
                 }
                 thumbs.chunked(cols).forEachIndexed { rIdx, rowItems ->
@@ -1069,6 +1072,7 @@ internal object ClipboardPanel {
                                     setColor(p.field)
                                 }
                                 clipToOutline = true
+                                contentDescription = "Görsel ${rIdx * cols + c + 1}"
                                 setOnClickListener {
                                     GestureFeedback.tick(service)
                                     pasteImageAndClose(service, uri)
@@ -1323,67 +1327,50 @@ internal object ClipboardPanel {
         val manager = service.getSystemService(WindowManager::class.java) ?: return
         fun dp(v: Int) = OverlayStyle.dp(service, v)
 
-        // Metin seçince çıkan "Kopyala | Yapıştır" araç çubuğu gibi yatay kutucuk.
-        val menu = object : LinearLayout(service) {
-            override fun onTouchEvent(event: MotionEvent): Boolean {
-                if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                    dismissActionPopup()
-                    return true
-                }
-                return super.onTouchEvent(event)
-            }
-        }.apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Sığmayan eylem alt satıra iniyor: tek satırda "Haritada aç" ekranın dışında kalıyordu.
+        val menu = OverlayStyle.wrapRow(service, OverlayStyle.Space.XXS).apply {
             background = GradientDrawable().apply {
-                cornerRadius = dp(12).toFloat()
+                cornerRadius = dp(minOf(12, p.cardRadius)).toFloat()
                 setColor(p.surface)
                 setStroke(maxOf(1, dp(1)), p.stroke)
             }
-            elevation = dp(12).toFloat()
+            elevation = dp(8).toFloat()
             setPadding(dp(4), dp(2), dp(4), dp(2))
+            setOnTouchListener { _, event ->
+                val outside = event.actionMasked == MotionEvent.ACTION_OUTSIDE
+                if (outside) dismissActionPopup()
+                outside
+            }
+        }
+        actions.forEach { act ->
+            val chip = OverlayStyle.chip(service, p, act.label, icon = act.icon) {
+                dismissActionPopup()
+                act.onClick()
+            }
+            if (act.danger) {
+                chip.setTextColor(p.danger)
+                chip.compoundDrawablesRelative[0]?.setTint(p.danger)
+            }
+            menu.addView(chip)
         }
 
-        actions.forEachIndexed { idx, act ->
-            if (idx > 0) {
-                menu.addView(
-                    View(service).apply { setBackgroundColor(p.stroke) },
-                    LinearLayout.LayoutParams(maxOf(1, dp(1)), dp(16)),
-                )
-            }
-            val tint = if (act.danger) p.danger else p.onSurface
-            val item = TextView(service).apply {
-                text = act.label
-                setTextColor(tint)
-                textSize = 12.5f
-                maxLines = 1
-                background = OverlayStyle.ripple(p, dp(8).toFloat())
-                setPadding(dp(10), dp(7), dp(10), dp(7))
-                setOnClickListener {
-                    dismissActionPopup()
-                    act.onClick()
-                }
-            }
-            menu.addView(item)
-        }
-
+        val metrics = service.resources.displayMetrics
+        val margin = dp(10)
         menu.measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            View.MeasureSpec.makeMeasureSpec(metrics.widthPixels - 2 * margin, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
         )
         val loc = IntArray(2)
         anchor.getLocationOnScreen(loc)
-        val metrics = service.resources.displayMetrics
         val popupW = menu.measuredWidth
         val popupH = menu.measuredHeight
-        val margin = dp(10)
         val x = (loc[0] + (anchor.width - popupW) / 2).coerceIn(margin, (metrics.widthPixels - popupW - margin).coerceAtLeast(margin))
         val above = loc[1] - popupH - dp(4)
         val y = if (above > dp(24)) above else (loc[1] + anchor.height + dp(4)).coerceAtMost((metrics.heightPixels - popupH - margin).coerceAtLeast(margin))
 
         val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            popupW,
+            popupH,
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or
@@ -1401,6 +1388,7 @@ internal object ClipboardPanel {
         val added = runCatching { manager.addView(menu, lp) }.isSuccess
         if (!added) return
         actionPopup = menu
+        QuickCursorService.raise()
         menu.animate()
             .alpha(1f)
             .scaleX(1f)
@@ -1480,7 +1468,7 @@ internal object ClipboardPanel {
                 hint = field
                 setHintTextColor(p.hint)
                 setTextColor(p.onSurface)
-                textSize = 13f
+                styleField(this)
                 isSingleLine = true
                 background = fieldBg(service, p)
                 setPadding(dp(10), dp(5), dp(10), dp(5))
@@ -1516,7 +1504,7 @@ internal object ClipboardPanel {
     private fun pasteAndClose(service: AccessibilityService, text: String) {
         val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ClipboardWatcher.suppressNext(text)
-        cm?.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
+        cm?.setPrimaryClip(ClipData.newPlainText(ClipboardWatcher.OWN_LABEL, text))
         val wasFocusable = windowParams?.let { (it.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) == 0 } ?: false
         close(service, animated = false)
         mainHandler.postDelayed({
@@ -1570,7 +1558,7 @@ internal object ClipboardPanel {
     private fun copyOnly(service: AccessibilityService, text: String, toast: String) {
         val cm = service.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
         ClipboardWatcher.suppressNext(text)
-        cm?.setPrimaryClip(ClipData.newPlainText("MyUygulama", text))
+        cm?.setPrimaryClip(ClipData.newPlainText(ClipboardWatcher.OWN_LABEL, text))
         OverlayStyle.toast(service, toast)
     }
 
@@ -1580,16 +1568,10 @@ internal object ClipboardPanel {
         }
     }
 
-    private fun addDivider(service: AccessibilityService, p: OverlayStyle.Palette, parent: LinearLayout) {
-        parent.addView(
-            View(service).apply {
-                // Çok açık gri, silik (kullanıcı 2026-12-09: "çok siyah olmuş"):
-                // tema çizgisi yerine yazı renginin %8'i.
-                setBackgroundColor((p.onSurface and 0x00FFFFFF) or 0x14000000)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            },
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, maxOf(1, OverlayStyle.dp(service, 1))),
-        )
+    private fun styleField(field: EditText) {
+        val role = OverlayStyle.TextRole.CAPTION
+        field.typeface = OverlayStyle.font(field.context, role.weight)
+        field.textSize = role.sp
     }
 
     private fun fieldBg(context: Context, p: OverlayStyle.Palette) =
@@ -1598,15 +1580,4 @@ internal object ClipboardPanel {
             setColor(p.field)
             setStroke(maxOf(1, OverlayStyle.dp(context, 1)), p.stroke)
         }
-
-    private fun relativeTime(ts: Long): String {
-        if (ts <= 0L) return ""
-        val diffSec = ((System.currentTimeMillis() - ts) / 1_000L).coerceAtLeast(0L)
-        return when {
-            diffSec < 60L -> "şimdi"
-            diffSec < 3_600L -> "${diffSec / 60L} dk"
-            diffSec < 86_400L -> "${diffSec / 3_600L} sa"
-            else -> "${diffSec / 86_400L} g"
-        }
-    }
 }

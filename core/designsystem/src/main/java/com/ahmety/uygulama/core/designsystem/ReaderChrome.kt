@@ -299,7 +299,7 @@ fun ReaderBottomBar(
  * Okuyucu çubuğunun etiketli düğmesi. Etiket hep görünür: okuyucu
  * simgeleri (Görünüm, İçindekiler) tek başına tanınmıyordu.
  *
- * @param checked null değilse aç/kapa düğmesi; açıkken simge çivit hapın
+ * @param checked null değilse aç/kapa düğmesi; açıkken simge vurgu renginde bir hapın
  *  içinde.
  */
 @Composable

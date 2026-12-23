@@ -115,13 +115,14 @@ class TextActionActivity : ComponentActivity() {
             Intent.ACTION_PROCESS_TEXT ->
                 intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
 
-            Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            // Düz String istemek, biçimli metin paylaşan uygulamada boş dönüyordu.
+            Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             else -> null
         }
         if (text.isNullOrBlank()) return null
         return SharedText(
             text = text,
-            subject = intent.getStringExtra(Intent.EXTRA_SUBJECT),
+            subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString(),
             // Yalnızca paylaş menüsünden gelen bir bağlantı sayfa sayılıyor.
             // Metin seçim menüsü (PROCESS_TEXT) her zaman kelime demek.
             fromShare = intent.action == Intent.ACTION_SEND,
@@ -218,7 +219,7 @@ private fun ButtonRow(onClose: () -> Unit, actions: @Composable () -> Unit) {
  * Tarayıcıdan "paylaş" deyince gelen adres kelime destesine düşmemeli;
  * oraya bir sayfanın adresini yazmanın anlamı yok. Yine de ayırma kuralı
  * yanılabildiği için kelime tarafına geçiş kapısı (alt satırda
- * 'Kelimelere ekle') duruyor.
+ * 'Kelime olarak aç') duruyor.
  */
 @Composable
 private fun PageContent(state: TextActionUiState) {
@@ -266,7 +267,7 @@ private fun PageContent(state: TextActionUiState) {
 @Composable
 private fun PageButtons(state: TextActionUiState, viewModel: TextActionViewModel) {
     if (state.saved == null) {
-        MerkezTextButton(onClick = viewModel::useAsWord) { Text("Kelimelere ekle") }
+        MerkezTextButton(onClick = viewModel::useAsWord) { Text("Kelime olarak aç") }
     }
     MerkezButton(
         enabled = !state.savingPage && state.saved == null,
@@ -308,7 +309,6 @@ private fun ColumnScope.WordContent(
         StatusCard(
             title = "Yapay zekâ anahtarı eklenmemiş",
             tone = StatusTone.Warning,
-            summary = "Anlamı getirmek için gerekiyor; kelimeyi yine de ekleyebilirsin.",
             actionLabel = "Ayarları aç",
             onAction = { MerkezDeepLink.open(context, MerkezDeepLink.Route.AI_KEYS) },
         )

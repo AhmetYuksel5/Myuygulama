@@ -4,20 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,15 +19,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -42,7 +32,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.Choice
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.ExpandableSettingsGroup
-import com.ahmety.uygulama.core.designsystem.InlineEmpty
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.MerkezBottomActionBar
 import com.ahmety.uygulama.core.designsystem.MerkezButton
@@ -50,11 +39,10 @@ import com.ahmety.uygulama.core.designsystem.MerkezCard
 import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezOutlinedButton
-import com.ahmety.uygulama.core.designsystem.MerkezReadingType
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
-import com.ahmety.uygulama.core.designsystem.MerkezTextButton
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import com.ahmety.uygulama.core.designsystem.SettingsChoiceRow
 import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.StatusCard
@@ -66,10 +54,8 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 /**
  * Film izlemeden önce hazırlık.
  *
- * Filmin adı yazılıyor; aynı sürüme ait öğrenilen dildeki ve Türkçe
- * altyazı indiriliyor, öğrenilen dildekinden filmin kelimeleri (en sık
- * geçen önde) çıkarılıyor. Listeyi onaylayınca destene giriyor ve
- * filmi izlemeden önce çalışabiliyorsun.
+ * Filmin adı yazılıyor, öğrenilen dildeki altyazısı iniyor ve kitaplığa
+ * ekleniyor; kelimeler orada, okurken işaretleniyor.
  */
 @Composable
 fun SubtitleRoute(
@@ -162,7 +148,7 @@ fun SubtitleRoute(
                         .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
                     horizontalArrangement = Arrangement.spacedBy(MerkezSpacing.xs),
                 ) {
-                    SubtitleField(
+                    MerkezTextField(
                         value = state.query,
                         onValueChange = viewModel::onQueryChange,
                         label = "Film adı",
@@ -171,18 +157,18 @@ fun SubtitleRoute(
                         onImeAction = { if (state.query.isNotBlank()) search() },
                         modifier = Modifier.weight(1f),
                     )
-                    SubtitleField(
+                    MerkezTextField(
                         value = state.year,
                         onValueChange = viewModel::onYearChange,
                         label = "Yıl",
-                        placeholder = "isteğe bağlı",
                         enabled = inputsEnabled,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Number,
                             imeAction = ImeAction.Search,
                         ),
                         onImeAction = { if (state.query.isNotBlank()) search() },
-                        modifier = Modifier.width(YearFieldWidth),
+                        // Büyük telefon yazısında dört rakam sabit ene sığmıyordu.
+                        modifier = Modifier.width(YearFieldWidth * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)),
                     )
                 }
             }
@@ -220,41 +206,33 @@ fun SubtitleRoute(
 
         state.message?.let { message ->
             item(key = "mesaj") {
-                if (state.failed) {
-                    MerkezCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = MerkezSpacing.sm),
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        ErrorState(
-                            message = message,
-                            detail = state.detail,
-                            actionLabel = when (state.errorAction) {
-                                SubtitleErrorAction.Settings -> "Ayarları aç"
-                                SubtitleErrorAction.Retry -> "Yeniden dene"
-                                null -> null
-                            },
-                            onAction = when (state.errorAction) {
-                                SubtitleErrorAction.Settings -> ({ showSettings = true })
-                                SubtitleErrorAction.Retry -> search
-                                null -> null
-                            },
-                            inline = true,
-                        )
-                    }
-                } else {
-                    InlineEmpty(message)
+                MerkezCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = MerkezSpacing.sm),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    ErrorState(
+                        message = message,
+                        detail = state.detail,
+                        actionLabel = when (state.errorAction) {
+                            SubtitleErrorAction.Settings -> "Ayarları aç"
+                            SubtitleErrorAction.Retry -> "Yeniden dene"
+                            null -> null
+                        },
+                        onAction = when (state.errorAction) {
+                            SubtitleErrorAction.Settings -> ({ showSettings = true })
+                            SubtitleErrorAction.Retry -> search
+                            null -> null
+                        },
+                        inline = true,
+                    )
                 }
             }
         }
 
         val pair = state.pair
-        if (pair == null) {
-            if (!state.busy && state.message == null && state.configured) {
-                item(key = "bos") { InlineEmpty("Film adını yazıp altyazıları getir") }
-            }
-        } else {
+        if (pair != null) {
             item(key = "film") {
                 MerkezCard(
                     modifier = Modifier
@@ -305,39 +283,7 @@ fun SubtitleRoute(
 private enum class MatchState { Same, Different, None }
 
 /** Yıl alanı dört rakam ve etiket için yeter; film adı geri kalanı alıyor. */
-private val YearFieldWidth = 120.dp
-
-/**
- * Kit alanının devre dışı bırakılabilen ikizi.
- *
- * Hesap bağlı değilken film adı yazılabiliyordu ama hiçbir şey
- * getirilemiyordu; kitin alanı `enabled` almadığı için burada aynı
- * görünümde küçük bir kopya var.
- */
-@Composable
-private fun SubtitleField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    enabled: Boolean,
-    keyboardOptions: KeyboardOptions,
-    onImeAction: () -> Unit,
-    modifier: Modifier = Modifier,
-    placeholder: String? = null,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        placeholder = placeholder?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
-        enabled = enabled,
-        singleLine = true,
-        shape = MaterialTheme.shapes.small,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = KeyboardActions(onSearch = { onImeAction() }),
-    )
-}
+private val YearFieldWidth = 88.dp
 
 /** Sürüm ayrıntılarında bir satır: hangi altyazı, ham sürüm adı. */
 @Composable
@@ -359,4 +305,3 @@ private fun ReleaseRow(title: String, release: String) {
         )
     }
 }
-

@@ -260,14 +260,17 @@ private fun FolderEntry(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             ItemPicture(item, iconDp)
-            // Üç nokta yok, sığdığı kadar; taşarsa baştan başlıyor (kullanıcı 2026-12-14).
+            // Üç nokta yok, sığdığı kadar; taşarsa baştan başlıyor (kullanıcı 2026-12-14). İki kelimelik
+            // ad ("Hesap Makinesi") ana ekrandaki gibi iki satıra bölünüyor.
+            val twoWords = ' ' in label.trim()
             var tasti by remember(label) { mutableStateOf(false) }
             Text(
                 label,
                 color = Color.White,
                 fontSize = 12.sp,
-                maxLines = 1,
-                softWrap = false,
+                lineHeight = 14.sp,
+                maxLines = if (twoWords) 2 else 1,
+                softWrap = twoWords,
                 overflow = TextOverflow.Clip,
                 onTextLayout = { if (it.hasVisualOverflow) tasti = true },
                 textAlign = if (tasti) TextAlign.Start else TextAlign.Center,

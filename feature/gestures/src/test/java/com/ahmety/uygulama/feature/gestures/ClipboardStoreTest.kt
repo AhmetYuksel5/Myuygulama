@@ -77,4 +77,53 @@ class ClipboardStoreTest {
         org.junit.Assert.assertFalse(ClipboardStore.isIbanOnly("TR120001001234567890123456 şifre 1234"))
         org.junit.Assert.assertFalse(ClipboardStore.isIbanOnly("merhaba"))
     }
+
+    @Test
+    fun boslukluIbanKartSanilmaz() {
+        // Bu IBAN'ın dört grubu yan yana Luhn denetiminden de geçiyor.
+        val iban = "TR69 0000 0012 3456 7806 1234 56"
+        assertFalse(ClipboardStore.isEphemeralSecret(iban))
+        assertTrue(ClipboardStore.isEphemeralSecret("$iban\n4532 0151 1283 0366"))
+    }
+
+    @Test
+    fun adresIcinKapiNumarasiGerekir() {
+        fun adres(text: String) = ClipboardStore.detectTags(text).any { it is ClipboardTag.Address }
+        assertFalse(adres("Daireyi not ettim, yarın bakarız"))
+        assertFalse(adres("Fatura no: 12345 ödendi"))
+        assertTrue(adres("Çiçek Sokak no 14 Üsküdar"))
+        assertTrue(adres("Bahariye Cad. No:7 Kadıköy"))
+    }
+
+    @Test
+    fun kopyaYasi() {
+        val zone = java.time.ZoneId.of("Europe/Istanbul")
+        fun at(day: Int, hour: Int) =
+            java.time.LocalDateTime.of(2026, 12, day, hour, 0).atZone(zone).toInstant().toEpochMilli()
+        val now = at(23, 22)
+        assertEquals("", ClipboardStore.agoText(0L, now, zone))
+        assertEquals("şimdi", ClipboardStore.agoText(now - 30_000L, now, zone))
+        assertEquals("5 dk", ClipboardStore.agoText(now - 5 * 60_000L, now, zone))
+        assertEquals("23 sa", ClipboardStore.agoText(at(22, 23), now, zone))
+        assertEquals("dün", ClipboardStore.agoText(at(22, 9), now, zone))
+        assertEquals("2 gün", ClipboardStore.agoText(at(21, 23), now, zone))
+        assertEquals("3 gün", ClipboardStore.agoText(at(20, 9), now, zone))
+    }
+
+    @Test
+    fun kaynakKopyaninAnindakiUygulama() {
+        val sources = CopySources()
+        assertEquals(CopySources.Source("", false), sources.at(5L))
+        sources.note(10L, "com.whatsapp", password = false)
+        sources.note(20L, "com.banka.mobil", password = false)
+        sources.notePassword(25L, password = true)
+        sources.note(30L, "com.android.chrome", password = false)
+        // Panel tarayıcıdayken açılsa da kopya bankada, şifre kutusunda yapılmış.
+        assertEquals(CopySources.Source("com.banka.mobil", true), sources.at(27L))
+        assertEquals("com.banka.mobil", sources.at(20L).pkg)
+        // Bankaya geçmeden önceki kopya banka sayılmasın.
+        assertEquals("com.whatsapp", sources.at(19L).pkg)
+        assertEquals("com.android.chrome", sources.at(99L).pkg)
+        assertEquals("", sources.at(9L).pkg)
+    }
 }

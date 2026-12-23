@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import com.ahmety.uygulama.core.designsystem.MerkezBottomActionBar
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSnackbarHost
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SectionHeader
 import com.ahmety.uygulama.core.model.HabitCheck
@@ -91,6 +93,7 @@ internal fun HabitDetailScreen(
     /** Bütün geçmiş; dosyadan okunana kadar null. */
     checks: List<HabitCheck>?,
     today: Int,
+    snackbarHost: SnackbarHostState,
     /** [count] günün şimdiki sayacı; geri alınınca ona dönülüyor. */
     onToggleDay: (date: Int, done: Boolean, count: Int) -> Unit,
     onSetCount: (date: Int, count: Int) -> Unit,
@@ -148,31 +151,34 @@ internal fun HabitDetailScreen(
             }
         },
         bottomBar = {
-            MerkezBottomActionBar(
-                // Günde birkaç kezse her basış bir tane: "İşaretle (3/5)".
-                primaryLabel = when {
-                    selectedDone -> "İşareti kaldır"
-                    target > 1 -> "İşaretle (${selectedCount + 1}/$target)"
-                    else -> "Yapıldı olarak işaretle"
-                },
-                onPrimary = {
-                    if (selectedDone || target == 1) {
-                        onToggleDay(selected, !selectedDone, selectedCount)
-                    } else {
-                        onAdvanceDay(selected)
-                    }
-                },
-                // Yarım günde fazla basılanı geri almanın yolu hedefe varıp sıfırlamaktı.
-                secondaryLabel = "Azalt".takeIf { !selectedDone && selectedCount > 0 },
-                onSecondary = { onSetCount(selected, selectedCount - 1) },
-                status = {
-                    Text(
-                        text = selectedLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                },
-            )
+            Column {
+                MerkezSnackbarHost(snackbarHost)
+                MerkezBottomActionBar(
+                    // Günde birkaç kezse her basış bir tane: "İşaretle (3/5)".
+                    primaryLabel = when {
+                        selectedDone -> "İşareti kaldır"
+                        target > 1 -> "İşaretle (${selectedCount + 1}/$target)"
+                        else -> "Yapıldı olarak işaretle"
+                    },
+                    onPrimary = {
+                        if (selectedDone || target == 1) {
+                            onToggleDay(selected, !selectedDone, selectedCount)
+                        } else {
+                            onAdvanceDay(selected)
+                        }
+                    },
+                    // Yarım günde fazla basılanı geri almanın yolu hedefe varıp sıfırlamaktı.
+                    secondaryLabel = "Azalt".takeIf { !selectedDone && selectedCount > 0 },
+                    onSecondary = { onSetCount(selected, selectedCount - 1) },
+                    status = {
+                        Text(
+                            text = selectedLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    },
+                )
+            }
         },
     ) {
         item(key = "siklik") {

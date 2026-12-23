@@ -39,6 +39,7 @@ object AgentLog {
     }
 
     /** Henüz yazılmamış satırları dosyaya ekler; dosya büyüyünce baştan kırpılıyor. */
+    @Synchronized // Durdurulan turun kaydı ile yeni turun kaydı aynı dosyaya çakışmasın.
     internal fun persist(context: Context, session: AgentSession) = runCatching {
         val fresh = synchronized(session.log) {
             session.log.drop(session.loggedUpTo).also { session.loggedUpTo = session.log.size }

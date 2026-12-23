@@ -64,4 +64,31 @@ class ReleaseNotesTest {
     fun `bos not bos liste veriyor`() {
         assertEquals(emptyList<NoteBlock>(), formatReleaseNotes("   \n\n  "))
     }
+
+    @Test
+    fun `birlesik notta her surum yeni baslik aciyor`() {
+        val raw = "0.301\nYeni takvim\n\n- Takvim geldi.\n\n0.300\nDüzeltmeler\n\nBir hata\ndüzeldi."
+
+        assertEquals(
+            listOf(
+                NoteBlock.Version("0.301"),
+                NoteBlock.Heading("Yeni takvim"),
+                NoteBlock.Bullet("Takvim geldi."),
+                NoteBlock.Version("0.300"),
+                NoteBlock.Heading("Düzeltmeler"),
+                NoteBlock.Paragraph("Bir hata düzeldi."),
+            ),
+            formatReleaseNotes(raw),
+        )
+    }
+
+    @Test
+    fun `cumle icinde sarilan sayi surum sayilmiyor`() {
+        val raw = "Başlık\n\n- Saydamlık artık\n0.5\nolarak başlıyor."
+
+        assertEquals(
+            NoteBlock.Bullet("Saydamlık artık 0.5 olarak başlıyor."),
+            formatReleaseNotes(raw)[1],
+        )
+    }
 }

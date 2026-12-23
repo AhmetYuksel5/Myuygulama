@@ -242,6 +242,7 @@ internal object ScreenAsk {
     private fun begin(service: AccessibilityService, selection: String) {
         selectedText = mask(selection)
         selectionFresh = selectedText.isNotBlank()
+        selectionAction = null
         currentPkg = foregroundPackage(service)
         screen = mask(screenText(service))
         image = null
@@ -554,6 +555,18 @@ internal object ScreenAsk {
             addToCalendar(service)
             return
         }
+        // Chrome'da seçim, kart açılırken "Kopyala"ya basılınca kapanıyor. Düğmeye basılınca seçim
+        // yeniden bulunamıyor ve bütün sayfa çevriliyordu (kullanıcı 2026-12-20: "sadece vurgulu
+        // alanın çevrilmesi"). Yeni bir seçim yoksa eldeki sürüyor; sayfa değiştiyse ya da aynı
+        // düğmeye yine basıldıysa istenen bütün ekran.
+        val kept = selectedText.takeIf {
+            ScreenAskSettings.keepsSelection(
+                selected = it.isNotBlank(),
+                repeated = selectionAction == action,
+                fresh = selectionFresh,
+                samePage = { mask(screenText(service)) == screen },
+            )
+        }.orEmpty()
         cancelRequest()
         val token = requestId
         lastPrompt = null
@@ -585,6 +598,7 @@ internal object ScreenAsk {
         val withSelection = { text: String ->
             rereadScreen(service, again, keepLearn = keepLearn) {
                 selectedText = mask(text)
+                selectionAction = action
                 image = null
                 run()
             }
@@ -604,10 +618,12 @@ internal object ScreenAsk {
                     when {
                         token != requestId -> Unit
                         copied.isNotBlank() -> withSelection(copied)
+                        kept.isNotBlank() -> withSelection(kept)
                         else -> fromScreen()
                     }
                 } -> Unit
                 attempt < 2 -> handler.postDelayed({ trySelection(attempt + 1) }, 200L)
+                kept.isNotBlank() -> withSelection(kept)
                 else -> fromScreen()
             }
         }
@@ -832,6 +848,9 @@ internal object ScreenAsk {
     private var unseen: View? = null
 
     private fun openSection(next: Section) {
+        // Not sayfasına girip çıkınca odaktaki kutu gizleniyor; Android klavyeyi kendisi
+        // kapatmıyor, yazılanlar görünmeyen kutuya gidiyordu.
+        if (section != next && (section == Section.MEMORY || next == Section.MEMORY)) giveFocusBack()
         section = next
         applySection?.invoke()
         if (next == Section.ANSWER) unseen?.let { scrollToTop(it) }
@@ -1787,6 +1806,7 @@ internal object ScreenAsk {
         screen = ""
         selectedText = ""
         selectionFresh = false
+        selectionAction = null
         chatList = null
         chatScroll = null
         root = null
@@ -2162,6 +2182,9 @@ internal object ScreenAsk {
 
     /** Kart bu seçimle açıldı ve seçim daha sorulmadı. */
     private var selectionFresh = false
+
+    /** Eldeki seçim için en son basılan hazır düğme. */
+    private var selectionAction: ScreenAskSettings.Action? = null
 
     /** Ekranda kullanıcının seçtiği bir metin parçası varsa onu çıkarır. */
     private fun extractSelectedText(service: AccessibilityService): String {

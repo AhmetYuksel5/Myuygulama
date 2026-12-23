@@ -25,6 +25,10 @@ interface ChangeLogDao {
     )
     suspend fun pendingForExport(deviceId: String, limit: Int): List<ChangeLogEntity>
 
+    /** En son gönderilen satır; yeni dosya hangi dosyadan sonra geldiğini buradan yazıyor. */
+    @Query("SELECT MAX(seq) FROM change_log WHERE deviceId = :deviceId AND exported = 1")
+    suspend fun lastExportedSeq(deviceId: String): Long?
+
     @Query("UPDATE change_log SET exported = 1 WHERE id IN (:ids)")
     suspend fun markExported(ids: List<Long>)
 

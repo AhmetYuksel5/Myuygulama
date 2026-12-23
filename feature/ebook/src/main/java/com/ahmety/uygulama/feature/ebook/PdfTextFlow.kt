@@ -500,7 +500,10 @@ private fun dropRunningLines(lines: List<PdfLine>, body: Body, source: PdfLineSo
     // En üstteki ve en alttaki birkaç satıra bakmak yetiyor.
     val byTop = lines.sortedBy { it.top }
     val candidates = (byTop.take(EDGE_CANDIDATES) + byTop.takeLast(EDGE_CANDIDATES)).toSet()
-    fun bigger(line: PdfLine) = source.sizeReliable && line.size > 0f && body.size > 0f && line.size > body.size * 1.15f
+    // Yazı tanımada boy kaba, eşik geniş; yalnız sayfa numarası olan satır
+    // orada iri çıksa da sayfa numarası.
+    fun bigger(line: PdfLine) = line.size > 0f && body.size > 0f &&
+        if (source.sizeReliable) line.size > body.size * 1.15f else line.size > body.size * 1.45f && !isPageNumber(line.text)
     fun inZone(line: PdfLine) = line.bottom <= EDGE_ZONE || line.top >= 1f - EDGE_ZONE
     val dropped = candidates.filter { line ->
         val bottom = line.top >= 1f - EDGE_ZONE

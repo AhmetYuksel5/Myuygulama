@@ -2,22 +2,21 @@ package com.ahmety.uygulama.feature.subtitles
 
 import com.ahmety.uygulama.core.database.repository.EntryRepository
 import com.ahmety.uygulama.core.model.EntryType
-import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.feature.ebook.BookRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Bir film için indirilen altyazı çifti. */
+/** Bir film için bulunan altyazı çifti; metni yalnız öğrenilen dildeki iniyor. */
 data class SubtitlePair(
     val movie: String,
     val year: Int,
     val english: SubtitleHit,
     val turkish: SubtitleHit?,
     val englishText: String,
-    val turkishText: String,
 )
 
 @Singleton
@@ -28,11 +27,12 @@ class SubtitleRepository @Inject constructor(
 ) {
 
     /**
-     * Filmi arayıp aynı sürüme ait İngilizce ve Türkçe altyazıyı indirir.
+     * Filmi arayıp öğrenilen dildeki altyazıyı indirir, aynı sürümün Türkçesini
+     * eşleştirir.
      *
-     * Önce en çok indirilen İngilizce altyazı seçiliyor; Türkçesi ona göre,
-     * [ReleaseMatch] puanıyla eşleştiriliyor. Türkçesi bulunamazsa akış
-     * durmuyor — İngilizce tek başına da kelime çıkarmaya yetiyor.
+     * Önce en çok indirilen altyazı seçiliyor; Türkçesi ona göre,
+     * [ReleaseMatch] puanıyla eşleştiriliyor. Türkçesi yalnız var mı diye
+     * gösteriliyor, inmiyor: her indirme günlük sınırdan yiyor.
      */
     suspend fun prepare(
         query: String,
@@ -49,8 +49,7 @@ class SubtitleRepository @Inject constructor(
             .maxByOrNull { it.downloads + if (it.fromHash) 100_000 else 0 }
             ?: return SubtitleResult.Failed("${language.label} altyazı bulunamadı.")
 
-        val turkish = hits.filter { it.language.startsWith("tr") }
-            .maxByOrNull { ReleaseMatch.score(english.release, it.release) * 1000 + it.downloads }
+        val turkish = ReleaseMatch.turkishFor(english, hits)
 
         val englishText = when (val result = client.download(english.fileId)) {
             is SubtitleResult.Failed -> return result
@@ -58,17 +57,13 @@ class SubtitleRepository @Inject constructor(
         }
         // İndirme "başarılı" dönüp elimize altyazı yerine boş gövde ya da bir
         // hata sayfası geçebiliyor. Bunu burada yakalamazsak akış sessizce
-        // "kelime bulunamadı" diye biter ve sebep görünmez.
+        // boş bir filmle biter ve sebep görünmez.
         if (SubtitleText.lines(englishText).size < MIN_LINES) {
             return SubtitleResult.Failed(
                 "Altyazı indirildi ama içi okunamadı. Günlük indirme hakkın " +
                     "dolmuş olabilir; Ayar'dan kullanıcı adı ve parolanı gir.",
             )
         }
-        // Türkçe indirilemezse (kota, yok) sessizce boş geçiyoruz.
-        val turkishText = turkish?.let {
-            (client.download(it.fileId) as? SubtitleResult.Ok)?.value
-        }.orEmpty()
 
         return SubtitleResult.Ok(
             SubtitlePair(
@@ -77,54 +72,15 @@ class SubtitleRepository @Inject constructor(
                 english = english,
                 turkish = turkish,
                 englishText = englishText,
-                turkishText = turkishText,
             ),
         )
     }
 
     /**
-     * Altyazıdaki kelimeleri listeye çıkarır.
+     * Filmi okunmak üzere kitaplığa koyar.
      *
-     * Zorluğa göre seçim yok (bkz. [SubtitleText.selectWords]); filmde en
-     * çok geçen kelimeler önde. Cümle önerisi de yok: hangi cümlenin seni
-     * durdurduğunu ölçüyle tahmin etmek tutmuyordu, onları altyazıyı
-     * kitaplıkta okurken kendin işaretliyorsun.
-     */
-    suspend fun extract(
-        pair: SubtitlePair,
-        wordLimit: Int,
-    ): List<SubtitlePick> = withContext(Dispatchers.IO) {
-        // Arap harfi görülürse kayıttaki kod ne derse desin Arapça.
-        val code = if (ArabicText.isArabic(pair.englishText.take(SCRIPT_SAMPLE))) {
-            "ar"
-        } else {
-            pair.english.language.take(2).lowercase().ifBlank { "en" }
-        }
-        // Sıklık listeleri uygulamayı büyüttüğü için silindi (2026-12-14);
-        // zorluk ve ad eleme artık yalnız altyazının kendisine bakıyor.
-        val ranks = emptyMap<String, Int>()
-        val seen = entryRepository.listByType(EntryType.HIGHLIGHT)
-            .map { it.title.trim().lowercase() }
-            .toSet()
-
-        // Almancada bütün isimler büyük harfle yazılıyor; "hiç küçük harfle
-        // geçmeyen kelime özel addır" kuralı orada isimlerin hepsini atardı.
-        val properNouns = if (code == "de") emptySet() else SubtitleText.properNouns(pair.englishText)
-        SubtitleText.selectWords(
-            words = SubtitleText.words(pair.englishText),
-            ranks = ranks,
-            properNouns = properNouns,
-            alreadySeen = seen,
-            limit = wordLimit,
-        )
-    }
-
-    /**
-     * Filmi yalnızca okumak için kitaplığa koyar.
-     *
-     * Kelime seçmek zorunda kalmadan altyazıyı okuyabilmek gerekiyordu;
-     * eskiden film ancak en az bir madde eklendiğinde kaydediliyordu.
-     * Dönen kimlik, sonradan kelime eklenirse aynı kaydın kullanılması için.
+     * Okuma ekranına replikler gidiyor, birleştirilmiş cümleler değil: filmi
+     * izlerken ekranda gördüğün parça replik.
      */
     suspend fun saveFilm(pair: SubtitlePair): Long = bookRepository.importFilm(
         title = titleOf(pair),
@@ -132,60 +88,27 @@ class SubtitleRepository @Inject constructor(
         sentences = SubtitleText.cues(pair.englishText),
     )
 
+    /**
+     * Bu altyazı kitaplıkta zaten varsa kaydının kimliği; aynı filmi yeniden
+     * aratınca ikinci kez eklenebiliyordu. Metin dosyası kayıpsa yok sayılıyor:
+     * açılmayan kaydın yerine film yeniden eklenebilsin.
+     */
+    suspend fun findSaved(pair: SubtitlePair): Long? = withContext(Dispatchers.IO) {
+        val title = titleOf(pair).trim()
+        entryRepository.listByType(EntryType.DOCUMENT).firstOrNull { entry ->
+            val source = entry.source.orEmpty()
+            HighlightRef.isFilmDocument(source) && entry.title == title && entry.body == pair.english.release &&
+                File(source.substringAfter(':', "")).isFile
+        }?.id
+    }
+
     private fun titleOf(pair: SubtitlePair): String = buildString {
         append(pair.movie)
         if (pair.year > 0) append(" (").append(pair.year).append(")")
     }
 
-    /**
-     * Kaydın sonucu: kaç madde eklendi ve film hangi kayda gitti.
-     *
-     * Kimliği geri veriyoruz ki ekran filmin artık kitaplıkta olduğunu
-     * bilsin; bilmezse "Altyazıyı ekle" düğmesi hâlâ açık kalıyor ve aynı
-     * film ikinci kez ekleniyordu.
-     */
-    data class SaveResult(val count: Int, val movieId: Long?)
-
-    /**
-     * Seçilenleri kelime destesine aktarır.
-     *
-     * Film, kitaplarla aynı biçimde okunabilir bir belge olarak kaydediliyor:
-     * altyazıyı kitap gibi okuyup cümleleri de kendin işaretleyebilesin diye.
-     */
-    suspend fun save(
-        pair: SubtitlePair,
-        picks: List<SubtitlePick>,
-        existingMovieId: Long? = null,
-    ): SaveResult {
-        if (picks.isEmpty()) return SaveResult(0, existingMovieId)
-        // Film zaten eklendiyse ikinci bir kayıt açmıyoruz.
-        val movieId = existingMovieId ?: bookRepository.importFilm(
-            title = titleOf(pair),
-            release = pair.english.release,
-            // Okuma ekranına replikler gidiyor, birleştirilmiş cümleler
-            // değil: filmi izlerken ekranda gördüğün parça replik.
-            sentences = SubtitleText.cues(pair.englishText),
-        )
-        picks.forEach { pick ->
-            entryRepository.createEntry(
-                type = EntryType.HIGHLIGHT,
-                title = pick.text,
-                body = pick.context,
-                source = HighlightRef.encode(
-                    kind = HighlightRef.KIND_SUBTITLE,
-                    sourceId = movieId,
-                    color = HighlightColor.BLUE,
-                ),
-            )
-        }
-        return SaveResult(picks.size, movieId)
-    }
-
     private companion object {
         /** Bu kadar replik yoksa elimizdeki şey altyazı değildir. */
         const val MIN_LINES = 20
-
-        /** Metnin dilini anlamak için bakılan karakter sayısı. */
-        const val SCRIPT_SAMPLE = 4000
     }
 }

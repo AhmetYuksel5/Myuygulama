@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.ebook
 
+import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -37,12 +38,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -55,12 +58,16 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -120,15 +127,20 @@ import com.ahmety.uygulama.core.model.HighlightRef
 import com.ahmety.uygulama.core.model.PdfRect
 import com.ahmety.uygulama.core.model.PdfSpot
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import kotlin.math.roundToInt
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class PdfUiState(
@@ -283,6 +295,7 @@ data class PdfMark(
 
 @HiltViewModel
 class PdfReaderViewModel @Inject constructor(
+    @ApplicationContext context: Context,
     private val repository: BookRepository,
     openAi: OpenAiClient,
     briefs: WorkBriefStore,
@@ -297,9 +310,31 @@ class PdfReaderViewModel @Inject constructor(
     private var pages: PdfPages? = null
     private var bookId: Long = 0L
 
+    /** Kitaplığın kitap başına kayıtları (dil, kaldığın yer) burada; çerçeve de. */
+    private val bookPrefs = context.getSharedPreferences("merkez_kitap", Context.MODE_PRIVATE)
+
+    /** Kırpma şu an isteniyor mu; hesap sürerken kapatılırsa sonuç uygulanmıyor. */
+    private var cropWanted = true
+    private var cropJob: Job? = null
+
+    /** Okunan yer: saklanacak sayfa ve yüzde. */
+    private val place = MutableStateFlow<Pair<Int, Int>?>(null)
+
+    init {
+        // Tek sıradan yazılıyor: her sayfa için ayrı iş açılınca hızlı
+        // kaydırmada eski sayfa yenisinin üstüne yazılabiliyordu.
+        viewModelScope.launch {
+            place.filterNotNull().collect { (page, percent) ->
+                repository.saveLastPage(bookId, page)
+                repository.saveReadingPercent(bookId, percent)
+            }
+        }
+    }
+
     fun load(id: Long, crop: Boolean) {
         if (bookId == id && pages != null) return
         bookId = id
+        cropWanted = crop
         viewModelScope.launch {
             val title = repository.titleOf(id)
             val opened = repository.openPdf(id)
@@ -312,10 +347,15 @@ class PdfReaderViewModel @Inject constructor(
                 return@launch
             }
             pages = opened
+            val sizes = opened.sizes()
+            val startPage = repository.lastPage(id)
             _state.value = PdfUiState(
                 title = title,
-                sizes = opened.sizes(),
-                startPage = repository.lastPage(id),
+                sizes = sizes,
+                // Bir kez bulunan çerçeve saklanıyor; sayfalar ilk karede
+                // kırpılmış geliyor, sonradan yer değiştirmiyor.
+                crop = savedCrop(opened).takeIf { cropWanted } ?: PdfCrop.FULL,
+                startPage = startPage,
                 loading = false,
             )
             // Dil PDF başına bir kez belirleniyor. Sayfalar göründükten
@@ -337,13 +377,26 @@ class PdfReaderViewModel @Inject constructor(
                 }
                 words.autoGloss = language != TextLanguage.TURKISH
             }
+            refreshMarks()
             // Çerçeve sayfalar göründükten sonra hesaplanıyor: birkaç
             // sayfa çizmek yarım saniye sürebiliyor ve okumanın önünde
             // beklemek anlamsız.
-            if (crop) {
-                _state.value = _state.value.copy(crop = opened.contentBox())
-            }
-            refreshMarks()
+            if (cropWanted) startCrop(opened)
+        }
+    }
+
+    private fun cropKey() = "cerceve_$bookId"
+
+    private fun savedCrop(opened: PdfPages): PdfCrop? =
+        cropFromStored(bookPrefs.getString(cropKey(), null), opened.fingerprint)
+
+    private fun startCrop(opened: PdfPages) {
+        cropJob?.cancel()
+        cropJob = viewModelScope.launch {
+            val box = savedCrop(opened) ?: opened.contentBox()?.also { found ->
+                bookPrefs.edit().putString(cropKey(), storedCrop(found, opened.fingerprint)).apply()
+            } ?: return@launch
+            _state.update { it.copy(crop = box) }
         }
     }
 
@@ -354,8 +407,8 @@ class PdfReaderViewModel @Inject constructor(
     suspend fun lines(index: Int): List<PdfBand> = pages?.lines(index).orEmpty()
 
     /** Seçimin başladığı kelimenin çerçevesi; seçim onun başına oturuyor. */
-    suspend fun wordBoxAt(index: Int, x: Float, y: Float): PdfBand? =
-        pages?.wordBoxAt(index, x, y)
+    suspend fun wordBoxAt(index: Int, x: Float, y: Float, held: Boolean = false): PdfBand? =
+        pages?.wordBoxAt(index, x, y, held)
 
     /** İki nokta arasındaki metin; noktalar sayfanın oranı olarak. */
     suspend fun selection(
@@ -410,6 +463,9 @@ class PdfReaderViewModel @Inject constructor(
     /** Metin görünümü için sayfanın paragrafları. */
     suspend fun pageText(index: Int): PdfPageText = pages?.pageText(index) ?: PdfPageText(emptyList())
 
+    /** Sayfanın yazısı hazırsa; okunmadıysa null. */
+    fun cachedText(index: Int): PdfPageText? = pages?.cachedText(index)
+
     /** Metin görünümünde seçileni işaretler; [place] seçimin sayfadaki yeri. */
     fun markText(word: String, context: String, color: HighlightColor, place: String?) {
         viewModelScope.launch {
@@ -447,31 +503,29 @@ class PdfReaderViewModel @Inject constructor(
                 }
             }
             .groupBy { it.spot.page }
-        _state.value = _state.value.copy(marks = grouped, textMarks = textMarks)
+        _state.update { it.copy(marks = grouped, textMarks = textMarks) }
     }
 
     /** Kırpmayı açıp kapatır; kapalıyken çerçeve tam sayfaya dönüyor. */
     fun setCrop(enabled: Boolean) {
-        viewModelScope.launch {
-            _state.value = _state.value.copy(
-                crop = if (enabled) pages?.contentBox() ?: PdfCrop.FULL else PdfCrop.FULL,
-            )
+        cropWanted = enabled
+        if (enabled) {
+            pages?.let(::startCrop)
+        } else {
+            cropJob?.cancel()
+            _state.update { it.copy(crop = PdfCrop.FULL) }
         }
     }
 
     /**
-     * Kaldığın yer. Sayfa numarası hem burada saklanıyor hem de kitaplık
+     * Kaldığın yer. [index] en üstteki sayfa, yeniden açınca oraya
+     * dönülüyor; [reached] okunan sayfa ([reachedPage]), kitaplık
      * satırındaki çizgi için yüzdeye çevriliyor.
      */
-    fun rememberPage(index: Int) {
-        if (bookId == 0L) return
-        viewModelScope.launch {
-            repository.saveLastPage(bookId, index)
-            val total = _state.value.sizes.size
-            if (total > 0) {
-                repository.saveReadingPercent(bookId, (index + 1) * 100 / total)
-            }
-        }
+    fun rememberPage(index: Int, reached: Int) {
+        val total = _state.value.sizes.size
+        if (bookId == 0L || total == 0) return
+        place.value = index to (reached + 1) * 100 / total
     }
 
     override fun onCleared() {
@@ -532,9 +586,6 @@ fun PdfReaderRoute(
     var textPlace by remember { mutableStateOf<String?>(null) }
     var textPreview by remember { mutableStateOf<String?>(null) }
     var showGoTo by remember { mutableStateOf(false) }
-    // Görünüm (Metin/sayfa) ya da yazı boyu değişince dönülecek yer.
-    var readingPlace by remember { mutableStateOf<PageAnchor?>(null) }
-    var placeSerial by remember { mutableLongStateOf(0L) }
     // Parmak basılıyken seçilen aralık; sayfanın üstünde canlı gösteriliyor.
     var dragging by remember { mutableStateOf<DragBox?>(null) }
     // Seçimin çizileceği satır çerçeveleri. Sürükleme başlayınca yükleniyor:
@@ -558,13 +609,24 @@ fun PdfReaderRoute(
     // ancak birincisi boş dönünce çalıştırılıyor.
     LaunchedEffect(tapped) {
         val spot = tapped ?: return@LaunchedEffect
-        val word = viewModel.selection(spot.page, spot.x, spot.y, spot.endX, spot.endY)
+        // Yarıda kalan önceki seçimin hapı ekranda kalmasın.
+        reading = false
+        // Parmak hareket hâlindeyken bırakıldıysa altındaki son kelime daha
+        // gelmemiş oluyor; bırakılan yere burada bir kez bakılıyor.
+        val under = if (spot.held == null) {
+            null
+        } else {
+            viewModel.wordBoxAt(spot.page, spot.end.x, spot.end.y) ?: spot.under
+        }
+        val lines = if (bandPage == spot.page) bands else emptyList()
+        val (from, to) = selectionSpan(spot.held, under, spot.start, spot.end, lines)
+        val word = viewModel.selection(spot.page, from.x, from.y, to.x, to.y)
         if (word != null) {
             picking = Pick(spot.page, word)
             return@LaunchedEffect
         }
         reading = true
-        val outcome = viewModel.ocrSelection(spot.page, spot.x, spot.y, spot.endX, spot.endY)
+        val outcome = viewModel.ocrSelection(spot.page, from.x, from.y, to.x, to.y)
         reading = false
         when (outcome) {
             is OcrOutcome.Word -> picking = Pick(spot.page, outcome.word)
@@ -577,7 +639,7 @@ fun PdfReaderRoute(
 
     LaunchedEffect(dragging?.page) {
         val page = dragging?.page ?: return@LaunchedEffect
-        if (bandPage == page) return@LaunchedEffect
+        if (bandPage == page && bands.isNotEmpty()) return@LaunchedEffect
         val loaded = viewModel.lines(page)
         bandPage = page
         bands = loaded
@@ -590,18 +652,19 @@ fun PdfReaderRoute(
         anchor = null
         focus = null
         if (drag == null) return@LaunchedEffect
-        anchor = viewModel.wordBoxAt(drag.page, drag.start.x, drag.start.y)
+        anchor = viewModel.wordBoxAt(drag.page, drag.start.x, drag.start.y, held = true)
     }
 
-    // Parmak gezerken altındaki kelime. Sorgu sırayla yapılıyor ve yenisi
-    // geldiğinde eskisi bırakılıyor; parmağın her karesi için ayrı bir
-    // sorgu birikmiyor.
+    // Parmak gezerken altındaki kelime. Sorgular sırayla; biri sürerken gelen
+    // ara yerler atlanıyor (snapshotFlow), parmağın her karesi için ayrı bir
+    // sorgu birikmiyor. Süren sorgu iptal edilmiyor: edilince parmak durmadan
+    // seçim hiç ilerlemiyordu.
     LaunchedEffect(dragging?.page) {
         val page = dragging?.page ?: return@LaunchedEffect
         snapshotFlow { dragging?.end }
             .distinctUntilChanged()
-            .collectLatest { end ->
-                focus = end?.let { viewModel.wordBoxAt(page, it.x, it.y) }
+            .collect { end ->
+                focus = end?.let { viewModel.wordBoxAt(page, it.x, it.y) ?: focus }
             }
     }
 
@@ -646,18 +709,62 @@ fun PdfReaderRoute(
         }
         restored = true
     }
+    // Okunan sayfa: çubuktaki sayı, hap ve yüzde hep buna bakıyor. Metin
+    // görünümünde son sayfanın yazısı gelmeden kısa yer tutucusuna bakıp
+    // "bitti" denmiyor.
+    val total = state.sizes.size
+    val reached by remember(listState, total) {
+        derivedStateOf {
+            listState.reachedPage(total, lastReady = !textMode || viewModel.cachedText(total - 1) != null)
+        }
+    }
     // Görünen sayfa değiştikçe saklanıyor. Uygulamayı kapatınca değil
     // anında: telefon uygulamayı arka planda öldürürse kaldığın yer
     // kaybolmasın. Kaldığın yere dönülmeden saklanmıyor.
-    LaunchedEffect(listState, restored) {
+    LaunchedEffect(listState, restored, total) {
         if (!restored) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex }
+        snapshotFlow { listState.firstVisibleItemIndex to reached }
             .distinctUntilChanged()
-            .collect { viewModel.rememberPage(it) }
+            .collect { (page, end) -> viewModel.rememberPage(page, end) }
     }
+    // Görünüm (Metin/sayfa) ya da yazı boyu değişince dönülecek yer. Ekran
+    // yeniden kurulunca (döndürme, koyu tema) da o anki yer alınıyor: listenin
+    // sakladığı piksel, sayfaların boyu daha belli değilken uygulanıp sonraki
+    // sayfalara taşıyordu.
+    var readingPlace by rememberSaveable(
+        stateSaver = Saver<PageAnchor?, ArrayList<Float>>(
+            save = { pending ->
+                val here = if (listState.layoutInfo.visibleItemsInfo.isEmpty()) pending else listState.anchor(0L)
+                here?.takeIf { restored }?.let { arrayListOf(it.page.toFloat(), it.fraction) }
+            },
+            restore = { PageAnchor(it[0].toInt(), it[1], serial = 0L) },
+        ),
+    ) { mutableStateOf<PageAnchor?>(null) }
+    var placeSerial by remember { mutableLongStateOf(0L) }
     val keepPlace = {
         readingPlace = listState.anchor(++placeSerial)
     }
+    // Ekrandaki çerçeve. Yeni çerçeve gelince (Kenar düğmesi, ilk açılıştaki
+    // hesap) sayfaların boyu değişiyor; aynı karede liste de okunan satıra
+    // kaydırılıyor, yoksa yer birkaç satır oynuyordu.
+    var shownCrop by remember { mutableStateOf<PdfCrop?>(null) }
+    LaunchedEffect(ready, state.crop) {
+        if (!ready) return@LaunchedEffect
+        val old = shownCrop
+        if (old != null && old != state.crop && restored && !textMode) {
+            val page = listState.firstVisibleItemIndex
+            val size = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == page }?.size ?: 0
+            listState.requestScrollToItem(
+                page,
+                offsetAfterCrop(listState.firstVisibleItemScrollOffset, size, old, state.crop),
+            )
+        }
+        shownCrop = state.crop
+    }
+    // Çubukların boyu içerikte ayrılıyor: ilk ve son satır altlarında kalmasın.
+    val topPadding = MerkezSizes.rowOneLine + MerkezSpacing.sm
+    val bottomPadding = MerkezSizes.readerBar +
+        WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + MerkezSpacing.md
 
     ReaderThemeProvider(theme) {
         ReaderChrome(
@@ -667,17 +774,14 @@ fun PdfReaderRoute(
             top = { ReaderTopBar(title = state.title, onBack = onBack) },
             bottom = {
                 if (ready) {
-                    val page by remember(listState) {
-                        derivedStateOf { listState.firstVisibleItemIndex + 1 }
-                    }
-                    val total = state.sizes.size
-                    val zoomPercent = (zoom * 100).toInt()
                     ReaderBottomBar(
-                        progress = if (total > 0) page.toFloat() / total else 0f,
-                        positionText = if (zoomPercent > 100) {
-                            "Sayfa $page/$total · ${MerkezFormat.percent(zoomPercent)}"
+                        progress = if (total > 0) (reached + 1f) / total else 0f,
+                        // Oran yalnız yakınlaştırırken: parmak durunca
+                        // [renderZoom] ona yetişiyor ve yazı kalkıyor.
+                        positionText = if (!textMode && zoom != renderZoom) {
+                            "${pagePosition(reached, total)} · ${MerkezFormat.percent((zoom * 100).roundToInt())}"
                         } else {
-                            "Sayfa $page/$total"
+                            pagePosition(reached, total)
                         },
                         onPositionClick = { showGoTo = true },
                         // İki geçiş sayının yanında: okurken lazım olan
@@ -747,9 +851,8 @@ fun PdfReaderRoute(
                         viewModel = viewModel,
                         fontSizeSp = fontSize,
                         margin = marginDp.dp,
-                        topPadding = MerkezSizes.rowOneLine + MerkezSpacing.sm,
-                        bottomPadding = MerkezSizes.readerBar +
-                            WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + MerkezSpacing.md,
+                        topPadding = topPadding,
+                        bottomPadding = bottomPadding,
                         restoreTo = readingPlace,
                         onToggleChrome = { chromeVisible = !chromeVisible },
                         onSelection = { page, text, context, place ->
@@ -763,6 +866,9 @@ fun PdfReaderRoute(
                         state = state,
                         listState = listState,
                         viewModel = viewModel,
+                        crop = shownCrop ?: state.crop,
+                        topPadding = topPadding,
+                        bottomPadding = bottomPadding,
                         restoreTo = readingPlace,
                         zoom = zoom,
                         zoomLocked = zoomLocked,
@@ -781,14 +887,14 @@ fun PdfReaderRoute(
                         onToggleChrome = { chromeVisible = !chromeVisible },
                         onPick = { picking = it },
                         onDragging = { dragging = it },
-                        onSelected = { index, from, to ->
+                        onSelected = { index, start, end ->
                             selectionSerial++
                             tapped = TapSpot(
                                 page = index,
-                                x = from.x,
-                                y = from.y,
-                                endX = to.x,
-                                endY = to.y,
+                                start = start,
+                                end = end,
+                                held = anchor,
+                                under = focus,
                                 serial = selectionSerial,
                             )
                         },
@@ -798,12 +904,9 @@ fun PdfReaderRoute(
                 // Çubuklar gizliyken de kaçıncı sayfada olunduğu görünsün;
                 // sağ kenardaki tutamakla hızlı gezinilebilsin (kullanıcı 2026-12-09).
                 if (ready) {
-                    val page by remember(listState) {
-                        derivedStateOf { listState.firstVisibleItemIndex + 1 }
-                    }
                     ReaderScrollIndicator(
                         listState = listState,
-                        pageLabel = "Sayfa $page / ${state.sizes.size}",
+                        pageLabel = pagePosition(reached, total),
                         showLabel = !chromeVisible,
                         // Tutamak çubukların altında kalıp tutulamıyordu.
                         topPadding = MerkezSizes.rowOneLine,
@@ -859,49 +962,52 @@ fun PdfReaderRoute(
 
         // Kitaptaki kutunun aynısı, aynı modülden: kalemler, karşılık, soru,
         // kart. Okuma temasının içinde çağrılıyor ki pencereler de onu giysin.
-        SelectionDialogs(
-            request = picking?.let { PendingHighlight(it.word.text, it.word.context) },
-            current = picking?.current,
-            lookup = viewModel.words,
-            onPick = { color, keepContext ->
-                picking?.let { pick ->
-                    viewModel.mark(
-                        word = if (keepContext) pick.word else pick.word.copy(context = ""),
-                        page = pick.page,
-                        color = color,
-                    )
-                }
-                picking = null
-            },
-            onRemove = {
-                picking?.let { viewModel.removeMark(it.word.text, it.page, it.word.rects) }
-                picking = null
-            },
-            onDismiss = { picking = null },
-        )
-
-        // Metin görünümündeki seçimin kutusu; kitaptakinin aynısı.
-        SelectionDialogs(
-            request = textPending,
-            current = textPending?.let { pending -> pdfTextCurrent(state.textMarks, pending.word, textPlace) },
-            lookup = viewModel.words,
-            onPick = { color, keepContext ->
-                textPending?.let { request ->
-                    viewModel.markText(
-                        word = request.word,
-                        context = if (keepContext) request.sentence else "",
-                        color = color,
-                        place = textPlace,
-                    )
-                }
-                textPending = null
-            },
-            onRemove = {
-                textPending?.let { viewModel.removeTextMark(it.word, textPlace) }
-                textPending = null
-            },
-            onDismiss = { textPending = null },
-        )
+        // Sayfa ve metin seçiminin kutusu aynı anda yalnız biri: ikisi birden
+        // durunca kelime kartı üst üste iki pencere açıyordu.
+        if (picking != null) {
+            SelectionDialogs(
+                request = picking?.let { PendingHighlight(it.word.text, it.word.context) },
+                current = picking?.current,
+                lookup = viewModel.words,
+                onPick = { color, keepContext ->
+                    picking?.let { pick ->
+                        viewModel.mark(
+                            word = if (keepContext) pick.word else pick.word.copy(context = ""),
+                            page = pick.page,
+                            color = color,
+                        )
+                    }
+                    picking = null
+                },
+                onRemove = {
+                    picking?.let { viewModel.removeMark(it.word.text, it.page, it.word.rects) }
+                    picking = null
+                },
+                onDismiss = { picking = null },
+            )
+        } else {
+            SelectionDialogs(
+                request = textPending,
+                current = textPending?.let { pending -> pdfTextCurrent(state.textMarks, pending.word, textPlace) },
+                lookup = viewModel.words,
+                onPick = { color, keepContext ->
+                    textPending?.let { request ->
+                        viewModel.markText(
+                            word = request.word,
+                            context = if (keepContext) request.sentence else "",
+                            color = color,
+                            place = textPlace,
+                        )
+                    }
+                    textPending = null
+                },
+                onRemove = {
+                    textPending?.let { viewModel.removeTextMark(it.word, textPlace) }
+                    textPending = null
+                },
+                onDismiss = { textPending = null },
+            )
+        }
 
         // Sayfa görünümünde yazı boyutu ve kenar yok (sayfa bir resim);
         // metin görünümünde kitaptaki gibi ikisi de var.
@@ -929,8 +1035,8 @@ fun PdfReaderRoute(
 
         if (showGoTo) {
             GoToPageDialog(
-                total = state.sizes.size,
-                current = listState.firstVisibleItemIndex + 1,
+                total = total,
+                current = reached + 1,
                 onGo = { target ->
                     showGoTo = false
                     scope.launch { listState.scrollToItem(target - 1) }
@@ -956,6 +1062,9 @@ private fun PdfPages(
     state: PdfUiState,
     listState: LazyListState,
     viewModel: PdfReaderViewModel,
+    crop: PdfCrop,
+    topPadding: Dp,
+    bottomPadding: Dp,
     restoreTo: PageAnchor?,
     zoom: Float,
     zoomLocked: Boolean,
@@ -971,7 +1080,7 @@ private fun PdfPages(
     onToggleChrome: () -> Unit,
     onPick: (Pick) -> Unit,
     onDragging: (DragBox?) -> Unit,
-    onSelected: (Int, Offset, Offset) -> Unit,
+    onSelected: (page: Int, start: Offset, end: Offset) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val horizontal = rememberScrollState()
@@ -991,11 +1100,16 @@ private fun PdfPages(
         snapshotFlow { listState.firstVisibleItemIndex }
             .distinctUntilChanged()
             .collectLatest { page ->
+                // Üstünde durulan sayfa için: hızla geçilen her sayfada yazı
+                // tanımak görünen sayfanın çizilmesini bekletiyordu.
+                delay(BANDS_DELAY_MS)
                 val loaded = viewModel.lines(page)
                 onBands(page, loaded)
             }
     }
 
+    val topPx = with(LocalDensity.current) { topPadding.toPx() }
+    val top by rememberUpdatedState(topPx)
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1017,27 +1131,20 @@ private fun PdfPages(
                 // kaydırma da o kadar ilerletiliyor. Bu olmadan
                 // sayfa hep sol üstünden büyüyordu.
                 if (step != 1f) {
+                    // Nokta kaydırılan içeriğin içinde ölçülüyor: yatayda
+                    // kaydırma zaten içinde, dikeyde üst boşluk var.
+                    val viewX = centroid.x - horizontal.value
+                    val viewY = centroid.y - top
                     scope.launch {
-                        horizontal.scrollTo(
-                            ((horizontal.value + centroid.x) * step - centroid.x)
-                                .roundToInt()
-                                .coerceAtLeast(0),
-                        )
+                        horizontal.scrollTo(scrollAfterZoom(horizontal.value, viewX, step))
                         listState.scrollToItem(
                             listState.firstVisibleItemIndex,
-                            ((listState.firstVisibleItemScrollOffset + centroid.y) *
-                                step - centroid.y)
-                                .roundToInt()
-                                .coerceAtLeast(0),
+                            scrollAfterZoom(listState.firstVisibleItemScrollOffset, viewY, step),
                         )
                     }
                 }
             },
     ) {
-        // Alt boşluk gezinti çubuğunu da içeriyor: okuyucu sürükleyici,
-        // dış çerçeve bu boşluğu vermiyor; son sayfanın altı çubuğun
-        // arkasında kalmasın.
-        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -1046,34 +1153,16 @@ private fun PdfPages(
             contentPadding = PaddingValues(
                 start = if (zoom > 1f) 0.dp else MerkezSpacing.xs,
                 end = if (zoom > 1f) 0.dp else MerkezSpacing.xs,
-                top = MerkezSpacing.sm,
-                bottom = MerkezSpacing.sm + navBottom,
+                top = topPadding,
+                bottom = bottomPadding,
             ),
             verticalArrangement = Arrangement.spacedBy(MerkezSpacing.sm),
         ) {
-            // Seçimin kelimelere oturmuş iki ucu.
-            //
-            // Tutulan kelime ile parmağın üstündeki kelime
-            // hangisi önce geliyorsa seçim ondan başlıyor ve
-            // diğerinin sonunda bitiyor; iki kelimenin de
-            // tamamı içeride kalıyor. Geriye doğru sürüklemek
-            // de böylece çalışıyor.
-            val span: (Offset, Offset) -> Pair<Offset, Offset> = { from, to ->
-                val held = anchor
-                val under = focus
-                when {
-                    held == null -> from to to
-                    under == null -> wordStart(held) to wordEnd(held)
-                    comesFirst(held, under) -> wordStart(held) to wordEnd(under)
-                    else -> wordStart(under) to wordEnd(held)
-                }
-            }
-
             items(state.sizes.size) { index ->
                 PdfPage(
                     index = index,
                     pageSize = state.sizes[index],
-                    crop = state.crop,
+                    crop = crop,
                     marks = state.marks[index].orEmpty(),
                     widthPx = renderWidthPx,
                     render = viewModel::render,
@@ -1107,7 +1196,8 @@ private fun PdfPages(
                     },
                     selecting = if (dragging?.page == index) {
                         dragging?.let { drag ->
-                            val (from, to) = span(drag.start, drag.end)
+                            val shown = if (bandPage == index) bands else emptyList()
+                            val (from, to) = selectionSpan(anchor, focus, drag.start, drag.end, shown)
                             drag.copy(start = from, end = to)
                         }
                     } else {
@@ -1123,10 +1213,7 @@ private fun PdfPages(
                             },
                         )
                     },
-                    onSelected = { start, end ->
-                        val (from, to) = span(start, end)
-                        onSelected(index, from, to)
-                    },
+                    onSelected = { start, end -> onSelected(index, start, end) },
                 )
             }
         }
@@ -1159,7 +1246,7 @@ private fun GoToPageDialog(
             onValueChange = { value -> text = value.filter { it.isDigit() }.take(6) },
             label = "Sayfa numarası",
             placeholder = "$current",
-            supporting = "1 ile $total arasında",
+            supporting = if (text.isNotBlank() && target == null) "1 ile $total arasında" else null,
             isError = text.isNotBlank() && target == null,
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Number,
@@ -1200,15 +1287,106 @@ private fun OcrFailedDialog(detail: String, onDismiss: () -> Unit) {
 }
 
 /**
+ * Seçimin kelimelere oturmuş iki ucu.
+ *
+ * Tutulan kelime ([held]) ile parmağın üstündeki kelimeden ([under])
+ * hangisi önce geliyorsa seçim ondan başlıyor ve diğerinin sonunda bitiyor;
+ * iki kelimenin de tamamı içeride kalıyor. Geriye doğru sürüklemek de
+ * böylece çalışıyor. Tutulan kelime bilinmiyorsa parmağın kendi noktaları.
+ */
+private fun selectionSpan(
+    held: PdfBand?,
+    under: PdfBand?,
+    from: Offset,
+    to: Offset,
+    lines: List<PdfBand>,
+): Pair<Offset, Offset> = when {
+    held == null -> from to to
+    under == null -> wordStart(held) to wordEnd(held)
+    comesFirst(held, under, lines) -> wordStart(held) to wordEnd(under)
+    else -> wordStart(under) to wordEnd(held)
+}
+
+/**
  * İki kelimeden hangisi metinde önce geliyor.
  *
- * Aynı satırdaysalar soldaki, değilse yukarıdaki. Satır kararı dikey
- * örtüşmeye bakıyor: kutuların tepe noktaları aynı satırda bile birkaç
- * piksel oynuyor.
+ * Aynı satırdaysalar soldaki, değilse satırı ([lines], okuma sırasıyla) önce
+ * gelen: iki sütunda sağ sütunun tepesi sol sütunun dibinden sonra okunuyor.
+ * Satırlar bilinmiyorsa yukarıdaki. Aynı satır kararı dikey örtüşmeye
+ * bakıyor: kutuların tepe noktaları aynı satırda bile birkaç piksel oynuyor.
  */
-private fun comesFirst(a: PdfBand, b: PdfBand): Boolean {
-    val sameRow = a.bottom > b.top && b.bottom > a.top
-    return if (sameRow) a.left <= b.left else a.top < b.top
+internal fun comesFirst(a: PdfBand, b: PdfBand, lines: List<PdfBand>): Boolean {
+    if (a.bottom > b.top && b.bottom > a.top) return a.left <= b.left
+    if (lines.isEmpty()) return a.top < b.top
+    fun lineOf(word: PdfBand) =
+        lineIndexAt(lines, (word.left + word.right) / 2f, (word.top + word.bottom) / 2f)
+    val first = lineOf(a)
+    val second = lineOf(b)
+    return if (first == second) a.top < b.top else first < second
+}
+
+/**
+ * Okunan sayfa (0'dan). En üstteki sayfa; ama son sayfanın sonu ekrandaysa
+ * son sayfa. Sayfa ekrandan kısa olduğu için belgenin sonunda en üstte hep
+ * daha önceki bir sayfa duruyor ve biten PDF hiç %100 olmuyordu.
+ *
+ * [lastEnd] görünen son sayfanın alt kenarı, [viewportEnd] görünür alanınki.
+ */
+internal fun reachedPage(first: Int, last: Int, lastEnd: Int, viewportEnd: Int, total: Int): Int =
+    if (total > 0 && last == total - 1 && lastEnd <= viewportEnd) last else first
+
+private fun LazyListState.reachedPage(total: Int, lastReady: Boolean): Int {
+    val info = layoutInfo
+    val last = info.visibleItemsInfo.lastOrNull()
+    if (last == null || !lastReady) return firstVisibleItemIndex
+    return reachedPage(
+        first = firstVisibleItemIndex,
+        last = last.index,
+        lastEnd = last.offset + last.size,
+        viewportEnd = info.viewportEndOffset - info.afterContentPadding,
+        total = total,
+    )
+}
+
+/** Konum yazısı; alt çubukta ve kaydırırken çıkan hapta aynı. [page] 0'dan. */
+internal fun pagePosition(page: Int, total: Int): String = "${page + 1}/$total"
+
+/** Yakınlaştırınca görünür alandaki [point] noktası yerinde kalsın diye gidilecek kaydırma. */
+internal fun scrollAfterZoom(scroll: Int, point: Float, step: Float): Int =
+    ((scroll + point) * step - point).roundToInt().coerceAtLeast(0)
+
+/**
+ * Çerçeve değişince sayfanın içindeki aynı satıra karşılık gelen kaydırma.
+ * [size] sayfanın eski çerçevedeki boyu; eni değişmiyor. Sayfanın tepesinde
+ * durulmuşsa yeni çerçevenin de tepesi.
+ */
+internal fun offsetAfterCrop(offset: Int, size: Int, old: PdfCrop, new: PdfCrop): Int {
+    if (offset <= 0 || size <= 0) return 0
+    val onPage = old.top + (offset.toFloat() / size).coerceAtMost(1f) * old.height
+    val inside = ((onPage - new.top) / new.height).coerceIn(0f, 0.999f)
+    val newSize = size * (new.height / new.width) / (old.height / old.width)
+    return (inside * newSize).roundToInt()
+}
+
+/**
+ * Koyu okuma temasında sayfanın renkleri: beyaz kâğıt okuma zeminine, siyah
+ * yazı okuma yazısının rengine iniyor. Renkler parlaklığı ters çevrilip tonu
+ * korunarak: düz ters çevirmede kırmızı uyarı camgöbeği oluyordu.
+ */
+internal fun darkPageMatrix(paper: Color, ink: Color): FloatArray {
+    val luma = floatArrayOf(0.213f, 0.715f, 0.072f)
+    val low = floatArrayOf(paper.red, paper.green, paper.blue)
+    val high = floatArrayOf(ink.red, ink.green, ink.blue)
+    val out = FloatArray(20)
+    for (row in 0..2) {
+        val range = high[row] - low[row]
+        for (column in 0..2) {
+            out[row * 5 + column] = range * ((if (row == column) 1f else 0f) - 2f * luma[column])
+        }
+        out[row * 5 + 4] = 255f * (low[row] + range)
+    }
+    out[18] = 1f
+    return out
 }
 
 /** Kelimenin başı; tam kenar bazen kelimenin dışına düştüğü için bir tık içi. */
@@ -1243,16 +1421,25 @@ private val MAGNIFIER_HEIGHT = 76.dp
  */
 private const val MAGNIFIER_ZOOM = 2f
 
+/** Satır çerçeveleri sayfada bu kadar durulunca hazırlanıyor. */
+private const val BANDS_DELAY_MS = 400L
+
+/** Çizilen sayfada halka bu kadar sonra; çoğu sayfa daha önce geliyor. */
+private const val PAGE_RING_DELAY_MS = 300L
+
 /** Parmak basılıyken sürüklenen aralık; sayfanın üstünde çiziliyor. */
 private data class DragBox(val page: Int, val start: Offset, val end: Offset)
 
-/** Seçilen aralık: hangi sayfa, nereden nereye (sayfanın oranı olarak). */
+/**
+ * Seçilen aralık: hangi sayfa, parmak nereden nereye (sayfanın oranı olarak),
+ * bırakıldığı an bilinen iki kelime.
+ */
 private data class TapSpot(
     val page: Int,
-    val x: Float,
-    val y: Float,
-    val endX: Float,
-    val endY: Float,
+    val start: Offset,
+    val end: Offset,
+    val held: PdfBand?,
+    val under: PdfBand?,
     /**
      * Her seçim için artan sıra numarası.
      *
@@ -1304,8 +1491,29 @@ private fun PdfPage(
     val selectedNow by rememberUpdatedState(onSelected)
     // Seçim şeridi marka renginde; okuma şemasından geliyor.
     val selectionTint = MaterialTheme.colorScheme.primary
-    val bitmap by produceState<ImageBitmap?>(null, index, widthPx, crop) {
+    // Koyu okuma temasında sayfa da kararıyor; gece beyaz kâğıt parlıyordu.
+    // Çizilen resim aynı kalıyor, renk ekrana basılırken değişiyor.
+    val paper = MaterialTheme.colorScheme.background
+    val ink = MaterialTheme.colorScheme.onSurface
+    val darkPage = paper.luminance() < 0.5f
+    val pageFilter = remember(darkPage, paper, ink) {
+        if (darkPage) ColorFilter.colorMatrix(ColorMatrix(darkPageMatrix(paper, ink))) else null
+    }
+    var attempt by remember(index) { mutableIntStateOf(0) }
+    var failed by remember(index) { mutableStateOf(false) }
+    val bitmap by produceState<ImageBitmap?>(null, index, widthPx, crop, attempt) {
+        failed = false
         value = render(index, widthPx, crop)?.asImageBitmap()
+        failed = value == null
+    }
+    val waiting = bitmap == null && !failed
+    var showRing by remember(index) { mutableStateOf(false) }
+    LaunchedEffect(waiting) {
+        showRing = false
+        if (waiting) {
+            delay(PAGE_RING_DELAY_MS)
+            showRing = true
+        }
     }
 
     // Satırlar gelmeden çizilen tahmini şerit nereye kadar uzanabilir:
@@ -1411,13 +1619,35 @@ private fun PdfPage(
         bitmap?.let { image ->
             Image(
                 bitmap = image,
-                contentDescription = null,
-                // Fit, FillWidth değil: oran bir kıl payı şaşsa bile
-                // sayfanın bir parçası kesilmiyor, en fazla kenarda
-                // birkaç piksel boşluk kalıyor.
-                contentScale = ContentScale.Fit,
+                contentDescription = "Sayfa ${index + 1}",
+                // Resim çerçevenin tamamı, kutu da öyle: tam oturtuluyor.
+                // Çok uzun sayfada resmin boyu sınırlı kalıp oranı değişiyor;
+                // sığdırınca (Fit) işaretler ve dokunuş yazıdan kayıyordu.
+                contentScale = ContentScale.FillBounds,
+                colorFilter = pageFilter,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+        if (waiting && showRing) {
+            CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(MerkezSizes.progressInline),
+            )
+        }
+        if (failed) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.align(Alignment.Center),
+            ) {
+                Text(
+                    text = "Sayfa çizilemedi",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                MerkezTextButton(onClick = { attempt++ }) { Text("Yeniden dene") }
+            }
         }
         // İşaretler sayfanın üstüne çiziliyor. Yerleri sayfanın oranı
         // olarak saklandığı için yakınlaştırma ve kırpma değişse de
@@ -1467,10 +1697,14 @@ private fun PdfPage(
                         val right = (rect.right - crop.left) / crop.width * boxWidth
                         val bottom = (rect.bottom - crop.top) / crop.height * boxHeight
                         if (right <= left || bottom <= top) return@forEach
+                        // Koyu sayfada kitaptaki koyu ton; yazı daha açık
+                        // olduğu için "açık olan kalsın" onu olduğu gibi bırakıyor.
                         drawRect(
-                            color = markPaint(mark.color).copy(alpha = 0.38f),
+                            color = MerkezHighlight.mark(mark.color, darkPage)
+                                .copy(alpha = if (darkPage) 1f else 0.38f),
                             topLeft = Offset(left, top),
                             size = Size(right - left, bottom - top),
+                            blendMode = if (darkPage) BlendMode.Lighten else BlendMode.SrcOver,
                         )
                     }
                 }
@@ -1531,7 +1765,7 @@ private fun PdfPage(
                 clipPath(shape) {
                     // Sayfa saydam gelirse camın arkası boş kalmasın.
                     drawRect(
-                        color = Color.White,
+                        color = if (darkPage) paper else Color.White,
                         topLeft = Offset(left, top),
                         size = Size(glassWidth, glassHeight),
                     )
@@ -1550,6 +1784,7 @@ private fun PdfPage(
                             glassWidth.roundToInt().coerceAtLeast(1),
                             glassHeight.roundToInt().coerceAtLeast(1),
                         ),
+                        colorFilter = pageFilter,
                     )
 
                     // Seçim camın içinde de görünüyor. Büyütecin işe
@@ -1588,7 +1823,7 @@ private fun PdfPage(
                     }
                 }
                 drawRoundRect(
-                    color = Color.Black.copy(alpha = 0.2f),
+                    color = if (darkPage) ink.copy(alpha = 0.35f) else Color.Black.copy(alpha = 0.2f),
                     topLeft = Offset(left, top),
                     size = Size(glassWidth, glassHeight),
                     cornerRadius = corner,
@@ -1598,9 +1833,3 @@ private fun PdfPage(
         }
     }
 }
-
-/**
- * İşaret rengi; kitaptaki kalemlerle aynı kaynaktan. PDF sayfası tema ne
- * olursa olsun beyaz kâğıt olarak çiziliyor, o yüzden hep açık sayfa tonu.
- */
-private fun markPaint(color: HighlightColor): Color = MerkezHighlight.mark(color, darkPage = false)

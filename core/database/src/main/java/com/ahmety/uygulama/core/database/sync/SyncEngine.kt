@@ -53,6 +53,12 @@ internal data class SyncRecord(
      * numaranın hangi telefona ait olduğu bilinmiyor. Eski sürüm bu alanı atlıyor.
      */
     val sourceUuid: String? = null,
+    /**
+     * Yalnız dosyanın ilk satırında: bir önceki dosyanın son sıra numarası. Klasörü başka bir
+     * uygulama taşıyorsa sonraki dosya öncekinden erken gelebiliyor; aradaki eksik böyle
+     * anlaşılıyor. Eski sürüm bu alanı atlıyor.
+     */
+    val afterSeq: Long? = null,
 )
 
 /**
@@ -145,7 +151,8 @@ class SyncEngine @Inject constructor(
 
         changeLogDao.markAllPending(deviceId)
         changeLogDao.dropSuperseded(deviceId, ChangeEntityType.READING)
-        val stamp = now.millis()
+        // Saat geri alınmışsa damga küçük çıkar, karşı telefon eski klasörde kalırdı.
+        val stamp = maxOf(now.millis(), exportState.logStamp + 1, exportState.filesStamp + 1)
         val saved = exportState.save(
             target = target,
             key = key,
@@ -172,8 +179,10 @@ class SyncEngine @Inject constructor(
             val batch = changeLogDao.pendingForExport(deviceId, BATCH_SIZE)
             if (batch.isEmpty()) return total
 
-            val payload = batch.map { change ->
-                json.encodeToString(SyncRecord.serializer(), change.toRecord(sourceUuidOf(change)))
+            val previous = changeLogDao.lastExportedSeq(deviceId) ?: 0L
+            val payload = batch.mapIndexed { i, change ->
+                val record = change.toRecord(sourceUuidOf(change), afterSeq = previous.takeIf { i == 0 })
+                json.encodeToString(SyncRecord.serializer(), record)
             }.joinToString("\n").toByteArray()
 
             val fileName = fileNameFor(batch.first().seq, batch.last().seq)
@@ -263,7 +272,17 @@ class SyncEngine @Inject constructor(
                 continue
             }
 
-            for (line in plain.decodeToString().lineSequence()) {
+            val lines = plain.decodeToString()
+            val first = lines.lineSequence().firstOrNull { it.isNotBlank() }
+                ?.let { runCatching { json.decodeFromString(SyncRecord.serializer(), it) }.getOrNull() }
+            if (first != null && waitsForEarlier(first.afterSeq, highestSeq, first.createdAt, now.millis())) {
+                // Önceki dosya daha gelmemiş. Bu uygulanırsa işaret onu da aşar, içindekiler
+                // bir daha hiç istenmezdi.
+                outcome.readFailed = true
+                break
+            }
+
+            for (line in lines.lineSequence()) {
                 if (line.isBlank()) continue
                 val record = runCatching {
                     json.decodeFromString(SyncRecord.serializer(), line)
@@ -291,7 +310,7 @@ class SyncEngine @Inject constructor(
         }
     }
 
-    private fun ChangeLogEntity.toRecord(sourceUuid: String?) = SyncRecord(
+    private fun ChangeLogEntity.toRecord(sourceUuid: String?, afterSeq: Long?) = SyncRecord(
         opId = opId,
         seq = seq,
         entityType = entityType,
@@ -300,6 +319,7 @@ class SyncEngine @Inject constructor(
         payload = payload,
         createdAt = createdAt,
         sourceUuid = sourceUuid,
+        afterSeq = afterSeq,
     )
 
     private companion object {

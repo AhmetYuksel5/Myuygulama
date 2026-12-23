@@ -20,6 +20,7 @@ class TakvimBildirimAlicisi : BroadcastReceiver() {
             TakvimBildirimi.ACTION_BUGUN -> TakvimBildirimi.kaydir(context, 0)
             TakvimBildirimi.ACTION_GUN_DONDU -> TakvimBildirimi.gunDondu(context)
             // Yeniden başlatmada bildirim kayboluyor; açıksa geri koyuyoruz.
+            // Uygulama güncellenince aynı işi UpdatedReceiver yapıyor.
             Intent.ACTION_BOOT_COMPLETED -> {
                 if (TakvimBildirimi.acikMi(context)) TakvimBildirimi.goster(context)
                 // Reklam engelleyici açıkken telefon kapandıysa açılışta yeniden başlıyor; yoksa

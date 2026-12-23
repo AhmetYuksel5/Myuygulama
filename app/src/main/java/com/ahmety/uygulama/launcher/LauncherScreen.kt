@@ -283,6 +283,8 @@ fun LauncherScreen(homeTick: Int) {
             openFolder = null
             pendingContact = null
             waChoices = emptyList()
+            // "Geri al" şeridi alttaki simge sırasını örtüyor; ana tuşuna basan işini bitirmiştir.
+            snackHost.currentSnackbarData?.dismiss()
             pager.animateScrollToPage(0)
         }
     }
@@ -1510,6 +1512,7 @@ private fun HomeIcon(
     var menu by remember { mutableStateOf(false) }
     // Menü yukarı kaydırmayla mı açıldı: o zaman kısayollar ayardan bağımsız gösteriliyor.
     val shortcutsInMenu by LauncherStore.shortcutsInMenu.collectAsState()
+    val customIconsOn by LauncherStore.customIconsOn.collectAsState()
     var renaming by remember { mutableStateOf(false) }
     var changingIcon by remember { mutableStateOf(false) }
     LaunchedEffect(homeTick) {
@@ -1665,7 +1668,8 @@ private fun HomeIcon(
                     },
                 )
             }
-            run {
+            // Özel simgeler kapalıyken seçilen simge çizilmiyor; kısayolda ise hep çiziliyor.
+            if (customIconsOn || item.isShortcut) {
                 DropdownMenuItem(
                     text = { Text("Simgeyi değiştir") },
                     leadingIcon = { Icon(MerkezIcons.Image, null) },

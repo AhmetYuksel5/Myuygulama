@@ -23,8 +23,8 @@ import androidx.core.content.ContextCompat
  *
  * Bu uygulama Play Store'a çıkmadığı için mağazanın kısıtladığı izinleri
  * (tüm dosyalara erişim, tam saatinde alarm, arka planda kapanmama)
- * serbestçe isteyebiliyoruz. Yine de her izin, ne işe yaradığı yazılı olarak
- * ve tek tek isteniyor; toptan bir "hepsine izin ver" düğmesi yok.
+ * serbestçe isteyebiliyoruz. Yine de her izin tek tek isteniyor ve ne işe
+ * yaradığı satırındaki ⓘ'de yazıyor; toptan bir "hepsine izin ver" düğmesi yok.
  */
 enum class PermissionKind {
     /** Sistem diyaloğuyla istenen normal çalışma zamanı izni. */
@@ -54,8 +54,9 @@ object PermissionGroups {
 
 data class PermissionSpec(
     val id: String,
+    /** Kısa: dar telefonda ⓘ ve düğmenin yanında tek satıra sığsın. */
     val title: String,
-    /** Sayfada her zaman görünen tek cümlelik gerekçe. */
+    /** Neden istendiği; satırda görünmez, ⓘ ile açılır. */
     val rationale: String,
     val kind: PermissionKind,
     /** RUNTIME izinler için istenecek Android izin adları. */
@@ -94,7 +95,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
             PermissionSpec(
                 id = "notifications",
                 title = "Bildirimler",
-                rationale = "Hatırlatma, takvim ve güncelleme bildirimleri için",
+                rationale = "Hatırlatmalar, takvim bildirimi ve uyarılar bildirimle geliyor; izin yoksa hiçbiri görünmez.",
                 kind = PermissionKind.RUNTIME,
                 manifestPermissions = listOf(Manifest.permission.POST_NOTIFICATIONS),
                 isGranted = { it.hasPermission(Manifest.permission.POST_NOTIFICATIONS) },
@@ -107,8 +108,9 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
     add(
         PermissionSpec(
             id = "battery",
-            title = "Arka planda kapanmasın",
-            rationale = "Yedekleme ve hatırlatmalar uykuya alınmasın",
+            title = "Arka planda çalışma",
+            rationale = "Android, pil tasarrufu için uygulamayı uyutabiliyor. Bu izinle hatırlatmalar ve " +
+                "kenar hizmeti arka planda çalışmayı sürdürür.",
             kind = PermissionKind.SPECIAL,
             isGranted = { context ->
                 val powerManager = context.getSystemService(PowerManager::class.java)
@@ -133,8 +135,9 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         add(
             PermissionSpec(
                 id = "auto_revoke",
-                title = "İzinler geri alınmasın",
-                rationale = "Uzun süre açmasan da Android izinleri geri almaz",
+                title = "Kalıcı izinler",
+                rationale = "Android, uzun süre açılmayan uygulamanın izinlerini geri alır. Açılan sayfada " +
+                    "kullanılmayan uygulamanın izinlerini kaldırma ayarını kapat.",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { context ->
                     runCatching { context.packageManager.isAutoRevokeWhitelisted }
@@ -155,8 +158,9 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
     add(
         PermissionSpec(
             id = "quick_cursor",
-            title = "Kenar ve imleç (erişilebilirlik)",
-            rationale = "Kenardan kaydırma, tek elle imleç ve kısayol çubuğu",
+            title = "Kenar ve imleç",
+            rationale = "Kenardan kaydırma, fare imleci ve yüzen buton Android'in erişilebilirlik " +
+                "hizmetiyle çalışır. Açılan sayfada MyUygulama'yı bulup aç.",
             kind = PermissionKind.SPECIAL,
             // Ayarda açık olması yetmiyor: hizmet bağlı değilse (temizleyici
             // kapattıysa) eksik sayılıyor, satır kapatıp açmaya götürüyor.
@@ -174,8 +178,8 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         add(
             PermissionSpec(
                 id = "miui_autostart",
-                title = "Otomatik başlatma (Xiaomi)",
-                rationale = "Telefon temizlenince hizmet yeniden açılsın",
+                title = "Otomatik başlatma",
+                rationale = "Xiaomi telefon temizlenince hizmeti kapatır; bu ayar açıksa hizmet kendiliğinden yeniden başlar.",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { miuiOp(it, 10008) ?: true },
                 settingsIntent = { context ->
@@ -198,8 +202,8 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
     add(
         PermissionSpec(
             id = "usage_access",
-            title = "Son uygulamaları görme",
-            rationale = "Önceki uygulamaya geçiş doğru uygulamayı bulsun",
+            title = "Kullanım erişimi",
+            rationale = "Önceki uygulamaya geçiş, en son hangi uygulamada olduğunu buradan öğrenir.",
             kind = PermissionKind.SPECIAL,
             isGranted = { context ->
                 runCatching {
@@ -227,7 +231,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         PermissionSpec(
             id = "microphone",
             title = "Mikrofon",
-            rationale = "Sesli yazma için; yalnız konuşurken kaydeder",
+            rationale = "Sesli yazma ve sesli soru için. Yalnız sen başlatınca kaydeder.",
             kind = PermissionKind.RUNTIME,
             manifestPermissions = listOf(Manifest.permission.RECORD_AUDIO),
             isGranted = { it.hasPermission(Manifest.permission.RECORD_AUDIO) },
@@ -242,8 +246,9 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
     add(
         PermissionSpec(
             id = "calls",
-            title = "Telefon ve arama kaydı",
-            rationale = "Görüşme bitince mesaj kartını göstermek için",
+            title = "Arama kaydı",
+            rationale = "Görüşme bitince çıkan mesaj kartı aramanın numarasını buradan okur; karttaki Ara düğmesi " +
+                "de bununla arar.",
             kind = PermissionKind.RUNTIME,
             // CALL_PHONE: karttaki "Ara" doğrudan arasın, arama ekranına atmasın.
             manifestPermissions = listOf(
@@ -267,7 +272,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         PermissionSpec(
             id = "answer_calls",
             title = "Aramaları yanıtlama",
-            rationale = "Cevapla ve Reddet düğmeleri için",
+            rationale = "Gelen aramada Cevapla ve Reddet düğmeleri bu izinle çalışır.",
             kind = PermissionKind.RUNTIME,
             manifestPermissions = listOf(
                 Manifest.permission.READ_PHONE_STATE,
@@ -288,7 +293,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         PermissionSpec(
             id = "notification_access",
             title = "Bildirim erişimi",
-            rationale = "Bildirim engelleyici istemediğin bildirimleri gizler",
+            rationale = "Bildirim engelleyici, istemediğin bildirimleri bu erişimle gizler.",
             kind = PermissionKind.SPECIAL,
             isGranted = { context ->
                 context.packageName in NotificationManagerCompat.getEnabledListenerPackages(context)
@@ -306,7 +311,7 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         PermissionSpec(
             id = "calendar",
             title = "Takvim",
-            rationale = "Telefondaki takvimi okuyup yazmak için",
+            rationale = "Telefondaki takvimi okumak ve takvime yazmak için.",
             kind = PermissionKind.RUNTIME,
             manifestPermissions = listOf(
                 Manifest.permission.READ_CALENDAR,
@@ -326,8 +331,8 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         add(
             PermissionSpec(
                 id = "exact_alarm",
-                title = "Tam saatinde hatırlatma",
-                rationale = "Hatırlatmalar dakikası dakikasına çalsın",
+                title = "Dakik hatırlatma",
+                rationale = "Verilmezse Android hatırlatmaları geciktirebilir.",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { context ->
                     val alarmManager = context.getSystemService(AlarmManager::class.java)
@@ -351,8 +356,8 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         add(
             PermissionSpec(
                 id = "all_files",
-                title = "Tüm dosyalara erişim",
-                rationale = "PDF ve yedekler MyUygulama klasöründe dursun",
+                title = "Dosya erişimi",
+                rationale = "PDF'ler ve yedekler telefondaki MyUygulama klasöründe durur; uygulama silinse de kalır.",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { Environment.isExternalStorageManager() },
                 settingsIntent = { context ->
@@ -372,8 +377,8 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
     add(
         PermissionSpec(
             id = "install_packages",
-            title = "Bilinmeyen uygulamaları yükle",
-            rationale = "Güncellemeleri uygulamanın içinden kurmak için",
+            title = "Uygulama yükleme",
+            rationale = "Güncellemeler uygulamanın içinden bu izinle kurulur. Android'de adı 'Bilinmeyen uygulamaları yükle'.",
             kind = PermissionKind.SPECIAL,
             isGranted = { context -> context.packageManager.canRequestPackageInstalls() },
             settingsIntent = { context ->
@@ -394,8 +399,9 @@ fun permissionSpecs(includeDeveloper: Boolean = false): List<PermissionSpec> = b
         add(
             PermissionSpec(
                 id = "write_secure_settings",
-                title = "Güvenli ayarları yazma",
-                rationale = "Bilgisayardan verilir · Ayarlar › Sorun giderme",
+                title = "Güvenli ayarlar",
+                rationale = "Kapanan kenar hizmetini uygulama kendisi yeniden açabilir. Telefondan verilemez; " +
+                    "bilgisayarda çalıştırılacak komut Araçlar › Sorun giderme'de.",
                 kind = PermissionKind.SPECIAL,
                 isGranted = { it.hasPermission(Manifest.permission.WRITE_SECURE_SETTINGS) },
                 settingsIntent = null,

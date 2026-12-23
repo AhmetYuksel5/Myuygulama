@@ -122,6 +122,17 @@ class ChangeApplierTest {
     }
 
     @Test
+    fun `kitabi bulamayan telefonun duzenlemesi bagi koparmiyor`() {
+        shelf()
+        rows["isaret"] = entry("isaret", 50L, EntryType.HIGHLIGHT, "book:3;color=BLUE")
+        assertTrue(apply(entry("isaret", 8L, EntryType.HIGHLIGHT, "book:0;color=RED", updatedAt = 200L), null))
+        assertEquals("book:3;color=RED", rows["isaret"]?.source)
+        // Elle eklenen kelimenin kitabı hiç yok.
+        assertTrue(apply(entry("elle", 9L, EntryType.HIGHLIGHT, "manual:0;color=BLUE"), null))
+        assertEquals("manual:0;color=BLUE", rows["elle"]?.source)
+    }
+
+    @Test
     fun `kitabin kendi kaynagina dokunulmuyor`() {
         shelf()
         val film = entry("film", 9L, EntryType.DOCUMENT, "film:/kitaplar/film_1.json")

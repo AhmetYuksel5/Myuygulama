@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.ahmety.uygulama.feature.gestures.AdBlockDns
+import com.ahmety.uygulama.takvim.TakvimBildirimi
 import java.util.Calendar
 
 /**
@@ -47,9 +49,9 @@ class UpdateAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * Uygulama güncellendi. Güncellemeyi MyUygulama arka planda kendisi
- * kurduysa kullanıcı fark etmiyordu; "güncellendi" bildirimi düşüyor. Elle
- * kurulan güncellemede bildirim yok.
+ * Uygulama güncellendi. Android eski sürümü kapatırken takvim bildirimini ve
+ * reklam engelleyiciyi de götürüyor, anahtarları ise açık görünmeye devam
+ * ediyordu; açık olanlar burada geri geliyor.
  */
 class UpdatedReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -57,5 +59,8 @@ class UpdatedReceiver : BroadcastReceiver() {
         // kurulumun kaydı yalnız temizleniyor.
         context.getSharedPreferences(UpdateChecker.CACHE_PREFS, Context.MODE_PRIVATE)
             .edit().remove("silent_code").apply()
+        UpdateChecker.deleteApks(context)
+        if (TakvimBildirimi.acikMi(context)) TakvimBildirimi.goster(context)
+        AdBlockDns.resumeAfterBoot(context)
     }
 }

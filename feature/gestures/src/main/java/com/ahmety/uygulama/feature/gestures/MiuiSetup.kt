@@ -148,9 +148,9 @@ object MiuiSetup {
         card.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK) || longPress(service, bounds)
         Thread.sleep(900)
         val root = service.rootInActiveWindow
-        val lock = root?.let { findLockButton(it) }
-        if (lock != null) {
-            val desc = (lock.contentDescription ?: lock.text)?.toString()?.lowercase(TR).orEmpty()
+        val hit = root?.let { findLockButton(it) }
+        if (hit != null) {
+            val (lock, desc) = hit
             // "Kilidi aç" da "Kilidini aç" da olabiliyor; basılırsa kilit açılırdı.
             if (desc.contains("kilidi") || desc.contains("unlock")) {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
@@ -186,14 +186,18 @@ object MiuiSetup {
         return null
     }
 
-    private fun findLockButton(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    /**
+     * Basılacak düğme ve onu tanıtan yazı. Yazı düğmenin içindeki ayrı bir satırda durabiliyor;
+     * düğmenin kendisinden okununca boş çıkıyor, "Kilidi aç"a basılıp kilit açılıyordu.
+     */
+    private fun findLockButton(root: AccessibilityNodeInfo): Pair<AccessibilityNodeInfo, String>? {
         val words = listOf("kilitle", "kilit", "kilidi", "lock", "sabitle")
-        var found: AccessibilityNodeInfo? = null
+        var found: Pair<AccessibilityNodeInfo, String>? = null
         fun walk(n: AccessibilityNodeInfo, depth: Int) {
             if (found != null || depth > 25) return
             val label = (n.contentDescription ?: n.text)?.toString()?.lowercase(TR).orEmpty()
             if (label.isNotEmpty() && words.any { label.contains(it) } && (n.isClickable || n.parent?.isClickable == true)) {
-                found = if (n.isClickable) n else n.parent
+                found = (if (n.isClickable) n else n.parent)?.let { it to label }
                 return
             }
             for (i in 0 until n.childCount) {

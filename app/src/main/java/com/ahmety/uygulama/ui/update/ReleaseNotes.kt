@@ -2,6 +2,9 @@ package com.ahmety.uygulama.ui.update
 
 /** Sürüm notunun tek bir parçası. */
 sealed interface NoteBlock {
+    /** Birleşik notta sürümün numarası ("0.300"); ardından o sürümün başlığı geliyor. */
+    data class Version(val text: String) : NoteBlock
+
     /** İlk satır: sürümün özeti. */
     data class Heading(val text: String) : NoteBlock
 
@@ -48,6 +51,11 @@ fun formatReleaseNotes(raw: String): List<NoteBlock> {
         val trimmed = line.trim()
         when {
             trimmed.isEmpty() -> flush()
+            // Yalnız parçanın başında: cümle içinde sarılan bir sayı sürüm değil.
+            current.isEmpty() && VERSION_LINE.matches(trimmed) -> {
+                blocks += NoteBlock.Version(trimmed)
+                first = true
+            }
             isTrailer(trimmed) -> flush()
             isBulletStart(trimmed) -> {
                 flush()
@@ -63,6 +71,9 @@ fun formatReleaseNotes(raw: String): List<NoteBlock> {
     flush()
     return blocks
 }
+
+/** Birleşik notta her sürümün başına yazılan numara ("0.300"). */
+private val VERSION_LINE = Regex("""0\.\d+""")
 
 private fun isBulletStart(line: String): Boolean =
     line.length > 2 && line[1] == ' ' && (line[0] == '-' || line[0] == '*' || line[0] == '•')

@@ -4,12 +4,14 @@ import android.content.pm.PackageInstaller
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 /**
@@ -100,7 +102,9 @@ class UpdateViewModel @Inject constructor(
         if (_uiState.value.promptOnLaunch || _uiState.value.downloadProgress != null) return
         viewModelScope.launch {
             val info = checker.knownUpdate(maxAgeMs = 5 * 60_000L) ?: return@launch
-            _uiState.value = _uiState.value.copy(available = info, promptOnLaunch = true)
+            // Denetim sürerken elle açılan pencere "Sonra" ile kapatılmış olabilir.
+            val dismissed = System.currentTimeMillis() - dismissedAt < REPROMPT_MS
+            _uiState.value = _uiState.value.copy(available = info, promptOnLaunch = !dismissed)
         }
     }
 
@@ -178,12 +182,15 @@ class UpdateViewModel @Inject constructor(
                 )
             } else {
                 _uiState.value = _uiState.value.copy(installing = true)
-                checker.install(file, versionName = info.versionName)
+                // Süre kurulumdan önce başlıyor: sonuç kopyalama biter bitmez gelebiliyor.
                 installTimeout?.cancel()
                 installTimeout = viewModelScope.launch {
                     delay(INSTALL_TIMEOUT_MS)
                     _uiState.value = _uiState.value.copy(installing = false)
                 }
+                // Dosya kurulum oturumuna kopyalanıyor; ana iş parçacığında imleç ve
+                // kenar hareketleri de bu süre boyunca donuyordu.
+                withContext(Dispatchers.IO) { checker.install(file, versionName = info.versionName) }
             }
         }
     }

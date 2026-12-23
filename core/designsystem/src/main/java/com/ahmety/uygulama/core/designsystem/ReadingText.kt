@@ -784,6 +784,8 @@ fun ColorPickerDialog(
     onAsk: ((String) -> Unit)? = null,
     /** Sorunun cevabı. */
     answer: WordGloss? = null,
+    /** Gelmeyen anlamı yeniden ister; verilmezse düğme çıkmıyor. */
+    onRetry: (() -> Unit)? = null,
 ) {
     // Soru alanı kapalı başlıyor: her seçimde soru sorulmuyor, kutu
     // kalabalıklaşmasın.
@@ -833,11 +835,15 @@ fun ColorPickerDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = colors.onSurface,
                 )
-                info.error.isNotBlank() -> Text(
-                    text = info.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.error,
-                )
+                info.error.isNotBlank() -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = info.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colors.error,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onRetry != null) MerkezTextButton(onClick = onRetry) { Text("Yeniden dene") }
+                }
             }
         }
 

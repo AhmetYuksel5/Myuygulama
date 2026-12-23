@@ -25,7 +25,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -36,8 +39,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.ahmety.uygulama.core.designsystem.MerkezButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezSheet
+import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -112,7 +118,14 @@ internal fun AddSheet(onDismiss: () -> Unit, onPick: (AddKind) -> Unit) {
 @Composable
 internal fun ShortcutPickerSheet(onDismiss: () -> Unit, onPicked: () -> Unit, page: Int) {
     val context = LocalContext.current
-    val groups by produceState<List<Pair<LauncherApp, List<LoadedShortcut>>>?>(null) {
+    // Kısayolları yalnız varsayılan ana ekran okuyabiliyor; seçim yapılıp dönülünce liste yeniden okunuyor.
+    var isHome by remember { mutableStateOf(isDefaultHome(context)) }
+    LifecycleResumeEffect(Unit) {
+        isHome = isDefaultHome(context)
+        onPauseOrDispose { }
+    }
+    val groups by produceState<List<Pair<LauncherApp, List<LoadedShortcut>>>?>(null, isHome) {
+        value = null
         value = withContext(Dispatchers.IO) {
             runCatching { allShortcuts(context, LauncherPlatform.apps(context)) }.getOrDefault(emptyList())
         }
@@ -123,11 +136,11 @@ internal fun ShortcutPickerSheet(onDismiss: () -> Unit, onPicked: () -> Unit, pa
             list == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            list.isEmpty() -> Text(
-                // Kısayolları yalnız varsayılan ana ekran okuyabiliyor.
-                if (isDefaultHome(context)) "Kısayol bulunamadı" else "Önce varsayılan ana ekran yapılmalı",
-                modifier = Modifier.padding(24.dp),
-            )
+            list.isEmpty() && !isHome -> MerkezButton(
+                onClick = { openHomeSettings(context) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.sm),
+            ) { Text("Varsayılan ana ekran yap") }
+            list.isEmpty() -> Text("Kısayol bulunamadı", modifier = Modifier.padding(24.dp))
             else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
                 list.forEach { (app, shortcuts) ->
                     item(key = "h" + app.pkg) {

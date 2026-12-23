@@ -1,5 +1,7 @@
 package com.ahmety.uygulama.launcher
 
+import java.util.Locale
+
 /** Çekmece kategorileri. Sıra şeritteki sırayla aynı; ad kalıcı kayıtta anahtar olarak tutuluyor. */
 enum class AppCategory(val title: String) {
     ALL("Tümü"),
@@ -180,8 +182,23 @@ object CustomCategories {
 
     fun cleanName(raw: String): String = raw.replace(Regex("[\\t\\n\\r]"), " ").trim().take(30)
 
+    /** Şeritteki harf: Türkçe büyütülüyor ("i" → "İ"); tam karakter alınıyor ki emojiyle başlayan ad bozulmasın. */
+    fun initial(name: String): String =
+        if (name.isEmpty()) "" else String(Character.toChars(name.codePointAt(0))).uppercase(Locale.forLanguageTag("tr"))
+
     /** Şeridin sırası: Tümü, gizlenmemiş dolu hazır kategoriler, sonra elle açılanlar (boş da olsa). */
     fun railKeys(builtinPresent: Collection<AppCategory>, hidden: Set<AppCategory>, customs: List<CustomCategory>): List<String> =
         AppCategories.nonEmpty(builtinPresent).filter { it == AppCategory.ALL || it !in hidden }.map { it.name } +
             customs.map { KEY_PREFIX + it.id }
+}
+
+/** Kategori şeridinin kayması: seçili kategori görünür alanın dışındaysa nereye kayılacağı. */
+object RailScroll {
+    /** [start]..[end] seçilinin şeritteki yeri (px); zaten bütünüyle görünüyorsa null. */
+    fun target(start: Int, end: Int, scroll: Int, viewport: Int, margin: Int): Int? = when {
+        viewport <= 0 -> null
+        start < scroll -> (start - margin).coerceAtLeast(0)
+        end > scroll + viewport -> end - viewport + margin
+        else -> null
+    }
 }

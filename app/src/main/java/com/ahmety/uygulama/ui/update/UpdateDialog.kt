@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
@@ -21,7 +23,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
@@ -32,6 +36,7 @@ import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.InlineProgress
 import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
+import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.StatusCard
@@ -85,15 +90,21 @@ fun UpdateDialog(
             var auto by remember { mutableStateOf(UpdateChecker.autoUpdate(context)) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (fromLaunch) "Yeni sürüm var" else "Güncelleme", modifier = Modifier.weight(1f))
-                Text("Otomatik", style = MaterialTheme.typography.labelLarge)
-                Spacer(Modifier.width(MerkezSpacing.sm))
-                Switch(
-                    checked = auto,
-                    onCheckedChange = {
-                        auto = it
-                        UpdateChecker.setAutoUpdate(context, it)
-                    },
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(MaterialTheme.shapes.small)
+                        .toggleable(value = auto, role = Role.Switch) {
+                            auto = it
+                            UpdateChecker.setAutoUpdate(context, it)
+                        }
+                        .heightIn(min = MerkezSizes.touch)
+                        .padding(start = MerkezSpacing.xs),
+                ) {
+                    Text("Otomatik", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(MerkezSpacing.sm))
+                    Switch(checked = auto, onCheckedChange = null)
+                }
             }
         },
         text = {
@@ -230,8 +241,15 @@ private fun ReleaseNotes(raw: String) {
             .heightIn(max = NotesMaxHeight)
             .verticalScroll(rememberScrollState()),
     ) {
-        blocks.forEach { block ->
+        blocks.forEachIndexed { index, block ->
             when (block) {
+                is NoteBlock.Version -> Text(
+                    text = block.text,
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = if (index == 0) 0.dp else MerkezSpacing.sm),
+                )
+
                 is NoteBlock.Heading -> Text(
                     text = block.text,
                     style = MaterialTheme.typography.titleSmall,

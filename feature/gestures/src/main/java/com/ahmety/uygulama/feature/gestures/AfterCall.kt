@@ -58,6 +58,10 @@ object AfterCall {
     @Volatile
     private var round = 0
 
+    /** Konuşurken arayan ikinci kişinin çalmaya başladığı an. */
+    @Volatile
+    private var secondRangAt = 0L
+
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun isEnabled(context: Context) = prefs(context).getBoolean(KEY_ON, true)
@@ -86,6 +90,7 @@ object AfterCall {
         val live = liveNumber(app)
         if (previous == TelephonyManager.EXTRA_STATE_OFFHOOK && state == TelephonyManager.EXTRA_STATE_RINGING) {
             // Konuşurken ikinci kişi arıyor: açılmazsa görüşme ilk kişiyle sürüyor.
+            secondRangAt = System.currentTimeMillis()
             prefs(app).edit().putString(KEY_HELD_NUMBER, prefs(app).getString(KEY_LIVE_NUMBER, null)).apply()
         }
         prefs(app).edit().putString(KEY_LAST_STATE, state).apply()
@@ -147,12 +152,15 @@ object AfterCall {
     private fun restoreHeldNumber(app: Context) {
         val held = prefs(app).getString(KEY_HELD_NUMBER, null) ?: return
         val mine = round
+        // Kayıt çalma başlangıcını tutuyor. Aynı kişinin daha önceki cevapsız araması, bu kez
+        // açılmış olan aramasını açılmamış göstermesin.
+        val since = secondRangAt - 10_000L
         handler.postDelayed({
             if (round != mine) return@postDelayed
             worker.execute {
                 val row = recentCalls(app)?.firstOrNull() ?: return@execute
                 val second = liveNumber(app) ?: return@execute
-                if (round == mine && row.type in CallRows.NOT_TALKED && CallRows.clean(row.number) == second) {
+                if (round == mine && row.date > since && row.type in CallRows.NOT_TALKED && CallRows.clean(row.number) == second) {
                     prefs(app).edit().putString(KEY_LIVE_NUMBER, held).apply()
                 }
             }

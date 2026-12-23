@@ -8,7 +8,13 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
@@ -192,7 +198,7 @@ class OpenAiClient @Inject constructor(
 
         // Kartla aynı model. Uzun bir seçimin çevirisi kesilmesin diye geniş
         // bir sınır; tek kelimede zaten birkaç belirteç harcanıyor.
-        return when (val result = complete(instruction, userText, temperature = 0.2, maxTokens = 700)) {
+        return when (val result = complete(instruction, userText, temperature = 0.2, maxTokens = GLOSS_TOKENS)) {
             is AiResult.Failed -> result
             is AiResult.Ok -> {
                 val content = result.value.trim().trim('"')
@@ -738,9 +744,19 @@ class OpenAiClient @Inject constructor(
                 WordProvider.CLAUDE -> completeClaude(system, user, json, maxTokens)
                 WordProvider.GEMINI -> completeGemini(system, user, json)
             }
-        }.getOrElse { error ->
-            AiResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
-        }
+        }.getOrElse { error -> AiResult.Failed(failureText(error)) }
+    }
+
+    /**
+     * İstisnanın kendi metni İngilizce ve teknik ("Unable to resolve host…");
+     * kutuda olduğu gibi görünüyordu.
+     */
+    private fun failureText(error: Throwable): String = when (error) {
+        is InterruptedIOException -> "Cevap gecikti. Yeniden dene."
+        is UnknownHostException, is ConnectException, is NoRouteToHostException -> "İnternet bağlantısı yok."
+        is IOException -> "Bağlantı kurulamadı."
+        is JSONException -> "Yanıt anlaşılamadı."
+        else -> "İstek gönderilemedi."
     }
 
     private fun completeOpenAi(
@@ -765,10 +781,10 @@ class OpenAiClient @Inject constructor(
         return send(ENDPOINT, settings.apiKey, payload).use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) return@use AiResult.Failed(readableError(response.code, body, "OpenAI"))
-            AiResult.Ok(
-                JSONObject(body).getJSONArray("choices").getJSONObject(0)
-                    .getJSONObject("message").getString("content"),
-            )
+            val choice = JSONObject(body).getJSONArray("choices").getJSONObject(0)
+            // Yarım çeviri tam gibi görünüyor ve önbellekte öyle kalıyordu.
+            if (choice.optString("finish_reason") == "length") return@use AiResult.Failed(CUT_SHORT)
+            AiResult.Ok(choice.getJSONObject("message").getString("content"))
         }
     }
 
@@ -778,9 +794,15 @@ class OpenAiClient @Inject constructor(
      * sonuna hatırlatma ekleniyor, cevaptan da süslü parantez arası alınıyor.
      */
     private fun completeClaude(system: String, user: String, json: Boolean, maxTokens: Int?): AiResult<String> {
+        val model = settings.wordClaudeModel
         val payload = JSONObject().apply {
-            put("model", settings.wordClaudeModel)
-            put("max_tokens", maxTokens ?: 4000)
+            put("model", model)
+            // Modelin düşünmesi de bu sınırdan yiyor: dar sınırda çeviri boş
+            // geliyor ya da yarıda kesiliyordu.
+            put("max_tokens", if (maxTokens == null) CLAUDE_CARD_TOKENS else maxOf(maxTokens, CLAUDE_MIN_TOKENS))
+            // Kelime kartı uzun akıl yürütme istemiyor; eski modeller bu alanı
+            // tanımayıp isteği reddediyor.
+            if (CLAUDE_EFFORT.containsMatchIn(model)) put("output_config", JSONObject().put("effort", "low"))
             put("system", if (json) "$system\nReply with the JSON object only." else system)
             put(
                 "messages",
@@ -797,7 +819,10 @@ class OpenAiClient @Inject constructor(
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) return@use AiResult.Failed(readableError(response.code, body, "Claude"))
             val reply = JSONObject(body)
-            if (reply.optString("stop_reason") == "refusal") return@use AiResult.Failed("Claude yanıt vermedi.")
+            when (reply.optString("stop_reason")) {
+                "refusal" -> return@use AiResult.Failed("Claude yanıt vermedi.")
+                "max_tokens" -> return@use AiResult.Failed(CUT_SHORT)
+            }
             val blocks = reply.optJSONArray("content") ?: JSONArray()
             val text = buildString {
                 for (i in 0 until blocks.length()) {
@@ -857,7 +882,14 @@ class OpenAiClient @Inject constructor(
 
     /** Anahtarı asla mesaja koymuyoruz; yalnızca ne yapılacağını söylüyoruz. */
     private fun readableError(code: Int, body: String, provider: String = "OpenAI"): String = when (code) {
-        401, 403 -> "Anahtar reddedildi. Ayarlardan yeniden gir."
+        // Anahtar doğru ama hesap bu modeli kullanamıyor: anahtarı yeniden
+        // girmek işe yaramıyordu.
+        403 -> if (body.contains("model", ignoreCase = true)) {
+            "$provider bu anahtarla bu modele izin vermiyor."
+        } else {
+            KEY_REJECTED
+        }
+        401 -> KEY_REJECTED
         429 -> "Kota doldu ya da çok sık istek gönderildi."
         in 500..599 -> "$provider tarafında geçici bir sorun var."
         else -> {
@@ -917,7 +949,7 @@ class OpenAiClient @Inject constructor(
                     AiResult.Ok(Base64.getDecoder().decode(encoded))
                 }
             }.getOrElse { error ->
-                AiResult.Failed(error.message ?: "Görsel üretilemedi.")
+                AiResult.Failed(if (error is IOException) failureText(error) else "Görsel üretilemedi.")
             }
         }
     }
@@ -935,7 +967,7 @@ class OpenAiClient @Inject constructor(
         val first = http.newCall(request(url, key, forModel(payload))).execute()
         if (first.isSuccessful) return first
         val fallback = FALLBACK[payload.optString("model")]
-        if (fallback == null || first.code !in RETRY_CODES) return first
+        if (fallback == null || !(first.code in RETRY_CODES || modelForbidden(first))) return first
         val retry = runCatching {
             http.newCall(request(url, key, JSONObject(payload.toString()).put("model", fallback))).execute()
         }.getOrNull() ?: return first
@@ -946,6 +978,10 @@ class OpenAiClient @Inject constructor(
         retry.close()
         return first
     }
+
+    /** Hesabın bu modele izni yok; gövde sonra da okunabilsin diye yalnız göz atılıyor. */
+    private fun modelForbidden(response: okhttp3.Response): Boolean = response.code == 403 &&
+        runCatching { response.peekBody(ERROR_PEEK_BYTES).string() }.getOrDefault("").contains("model", ignoreCase = true)
 
     private fun request(url: String, key: String, payload: JSONObject): Request =
         Request.Builder()
@@ -1010,6 +1046,18 @@ class OpenAiClient @Inject constructor(
         // Model ya da ayar hatası; ağ, anahtar ve kota hatalarında eski
         // modeli denemek bir şey değiştirmez.
         val RETRY_CODES = setOf(400, 404, 422)
+        const val ERROR_PEEK_BYTES = 4_096L
+
+        /** Uzun bir paragrafın çevirisi de sığsın; tek kelimede yine birkaç belirteç harcanıyor. */
+        const val GLOSS_TOKENS = 3_000
+        const val CLAUDE_MIN_TOKENS = 4_096
+        const val CLAUDE_CARD_TOKENS = 8_000
+
+        /** Düşünme seviyesi alanını tanıyan Claude modelleri (ekran ajanındaki kuralla aynı). */
+        val CLAUDE_EFFORT = Regex("claude-(opus|sonnet|haiku|fable|mythos)-(5|4-6|4-7|4-8)")
+
+        const val CUT_SHORT = "Cevap yarıda kesildi."
+        const val KEY_REJECTED = "Anahtar reddedildi. Ayarlardan yeniden gir."
 
         const val ENDPOINT = "https://api.openai.com/v1/chat/completions"
 

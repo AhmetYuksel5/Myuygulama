@@ -137,11 +137,12 @@ class ChangeApplier @Inject constructor(
     ): Long? {
         if (received.type != EntryType.HIGHLIGHT) return null
         val foreign = HighlightRef.sourceId(received.source) ?: return null
-        if (foreign <= 0L) return null
+        val known = local?.let { HighlightRef.sourceId(it.source) }
+        // Karşı telefon kitabı bulamayıp 0 yazmış olabilir; buradaki bağ kopmasın.
+        if (foreign <= 0L) return known?.takeIf { it > 0L }
         if (sourceUuid != null) {
             entryDao.getByUuid(sourceUuid)?.let { return it.id }
         }
-        val known = local?.let { HighlightRef.sourceId(it.source) }
         // 0 hiçbir kitabın numarası değil; yanlış kitapta görünmektense kitapsız.
         return known ?: if (sourceUuid != null) 0L else null
     }

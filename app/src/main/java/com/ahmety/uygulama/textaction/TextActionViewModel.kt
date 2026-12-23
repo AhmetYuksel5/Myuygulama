@@ -11,12 +11,15 @@ import com.ahmety.uygulama.core.designsystem.sameCardKey
 import com.ahmety.uygulama.core.model.EntryType
 import com.ahmety.uygulama.core.model.HighlightColor
 import com.ahmety.uygulama.core.model.HighlightRef
+import com.ahmety.uygulama.core.model.VocabWord
 import com.ahmety.uygulama.core.model.penFor
 import com.ahmety.uygulama.feature.reader.ReaderRepository
 import com.ahmety.uygulama.feature.reader.SaveArticleResult
 import com.ahmety.uygulama.feature.vocab.VocabRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +70,8 @@ data class TextActionUiState(
     val asking: Boolean = false,
     val question: String = "",
     val answer: String = "",
+    /** [answer] hangi soruya geldi: kutuda bu arada başka bir soru yazılmış olabilir. */
+    val askedQuestion: String = "",
     val answering: Boolean = false,
 )
 
@@ -96,9 +101,21 @@ class TextActionViewModel @Inject constructor(
      */
     private var started: String? = null
 
+    /**
+     * Süren sorgular. Metin ya da tür değişince iptal ediliyor: geç gelen
+     * cevap yeni kelimenin altında görünüyor ve onun kartına yazılıyordu.
+     */
+    private var askJob: Job? = null
+    private var questionJob: Job? = null
+
+    /** Karta en son yazılan kelime ve not; tür değişip yeniden eklenince aynı not iki kez yazılmasın. */
+    private var savedNote: Pair<String, String>? = null
+
     fun start(raw: String, subject: String? = null, fromShare: Boolean = false) {
         if (started == raw) return
         started = raw
+        askJob?.cancel()
+        questionJob?.cancel()
         val text = normalize(raw)
         val url = if (fromShare) pageUrl(raw) else null
         _state.value = TextActionUiState(
@@ -134,7 +151,8 @@ class TextActionViewModel @Inject constructor(
     /** Kutunun tepesinde görünecek ad: paylaşımın başlığı, yoksa alan adı. */
     private fun pageTitle(raw: String, url: String, subject: String?): String {
         val rest = raw.replace(url, " ").replace(Regex("\\s+"), " ").trim()
-        val named = rest.ifBlank { subject?.trim().orEmpty() }
+        // Adresten sonra kalan tek bir nokta başlık olmasın.
+        val named = rest.takeIf { it.any(Char::isLetterOrDigit) } ?: subject?.trim().orEmpty()
         if (named.isNotBlank()) return named
         return url.substringAfter("://").substringBefore('/')
     }
@@ -168,7 +186,10 @@ class TextActionViewModel @Inject constructor(
         )
         viewModelScope.launch {
             withContext(NonCancellable) {
-                when (val result = readerRepository.saveFromUrl(url)) {
+                val result = readerRepository.saveFromUrl(url)
+                // Bu arada kutuya başka bir metin geldi: kayıt bitti, sonucu onu ilgilendirmiyor.
+                if (_state.value.url != url) return@withContext
+                when (result) {
                     is SaveArticleResult.Saved -> _state.value = _state.value.copy(
                         savingPage = false,
                         saved = "Pocket'a eklendi.",
@@ -200,7 +221,7 @@ class TextActionViewModel @Inject constructor(
     fun useAsWord() {
         val current = _state.value
         if (current.url == null) return
-        _state.value = current.copy(url = null, error = null, errorDetail = null, saved = null)
+        _state.value = current.copy(url = null, savingPage = false, error = null, errorDetail = null, saved = null)
         if (settings.wordsConfigured && current.text.isNotBlank()) ask()
     }
 
@@ -212,12 +233,14 @@ class TextActionViewModel @Inject constructor(
             return
         }
         _state.value = _state.value.copy(loading = true, error = null, errorDetail = null)
-        viewModelScope.launch {
+        askJob = viewModelScope.launch {
             // Kalem hangisiyse sorgu da o kalıpta: kırmızı "anlamadığım
             // ifade" demek ve çeviri, sade İngilizce, içindeki kalıplar
             // isteniyor; mavi ise sözlük maddesi.
             val passage = _state.value.pen == HighlightColor.RED
-            when (val result = client.describeWord(text, context = text, passage = passage)) {
+            val result = client.describeWord(text, context = text, passage = passage)
+            ensureActive()
+            when (result) {
                 is AiResult.Ok -> _state.value = _state.value.copy(
                     loading = false,
                     info = result.value,
@@ -238,7 +261,9 @@ class TextActionViewModel @Inject constructor(
 
     /** Bilinmeyen kelimeler destesine ekler (kitaptaki mavi işaretlemeyle aynı yer). */
     fun addToVocab() {
-        val text = _state.value.text
+        // Kayıt sürerken kutuya yeni bir metin gelebilir; yazılan, basıldığı andaki kart.
+        val current = _state.value
+        val text = current.text
         if (text.isBlank()) return
         viewModelScope.launch {
             withContext(NonCancellable) {
@@ -258,22 +283,27 @@ class TextActionViewModel @Inject constructor(
                         source = HighlightRef.encode(
                             kind = HighlightRef.KIND_SELECTION,
                             sourceId = 0L,
-                            color = _state.value.pen,
+                            color = current.pen,
                         ),
                     )
                 }
                 // Yapay zekâ zaten getirdiyse kartta hazır dursun; sorulan
                 // soru varsa cevabı da kartın altına yazılıyor.
-                val note = savedAnswer()
-                _state.value.info?.let { info ->
+                val note = answerNote(current.askedQuestion, current.answer)
+                val info = current.info
+                if (info != null) {
                     vocabRepository.saveEnrichment(
                         info.copy(
                             word = text,
                             answers = info.answers + listOfNotNull(note),
                         ),
                     )
+                } else if (note != null && savedNote != text to note) {
+                    // Anlam gelmese de sorunun cevabı karta yazılıyor.
+                    vocabRepository.saveAnswer(VocabWord(word = text, meaning = ""), note)
                 }
-                _state.value = _state.value.copy(
+                if (note != null) savedNote = text to note
+                if (_state.value.text == text) _state.value = _state.value.copy(
                     saved = if (already) "Bu zaten kelimelerde vardı." else "Kelimelere eklendi.",
                     addedToVocab = true,
                 )
@@ -296,8 +326,11 @@ class TextActionViewModel @Inject constructor(
         } else {
             HighlightColor.RED
         }
+        // Süren sorgu eski türün; bitmesi beklenirse cevabı yeni türün altına düşüyordu.
+        askJob?.cancel()
         _state.value = current.copy(
             pen = next,
+            loading = false,
             info = null,
             error = null,
             errorDetail = null,
@@ -332,11 +365,14 @@ class TextActionViewModel @Inject constructor(
             return
         }
         _state.value = current.copy(answering = true, error = null, errorDetail = null)
-        viewModelScope.launch {
-            when (val result = client.askAbout(text, question, context = text, card = cardSummary())) {
+        questionJob = viewModelScope.launch {
+            val result = client.askAbout(text, question, context = text, card = cardSummary())
+            ensureActive()
+            when (result) {
                 is AiResult.Ok -> _state.value = _state.value.copy(
                     answering = false,
                     answer = result.value,
+                    askedQuestion = question,
                     // Yeni cevap karta yalnız eklemeyle yazılıyor; ekledikten
                     // sonra sorulan soru için düğme yeniden açılır.
                     addedToVocab = false,
@@ -381,16 +417,6 @@ class TextActionViewModel @Inject constructor(
             .joinToString(" — ")
     }
 
-    /** Soruldu ve cevaplandıysa karta yazılacak not. */
-    private fun savedAnswer(): String? {
-        val current = _state.value
-        if (current.answer.isBlank()) return null
-        return buildString {
-            if (current.question.isNotBlank()) append(current.question.trim()).append("\n")
-            append(current.answer.trim())
-        }
-    }
-
     /**
      * Seçim genelde satır sonları ve fazladan boşluk taşıyor; sözlüğe de
      * kayda da tek satır hâlinde gitmeli.
@@ -412,5 +438,14 @@ class TextActionViewModel @Inject constructor(
         const val AI_DOWN = "Yapay zekâ şu an cevap vermiyor. Biraz sonra yeniden dene."
         const val PAGE_ERROR =
             "Bu sayfa okunamadı. Bazı siteler yazıyı yalnız tarayıcıda gösteriyor."
+    }
+}
+
+/** Soruldu ve cevaplandıysa karta yazılacak not: sorunun kendisi, altında cevabı. */
+internal fun answerNote(question: String, answer: String): String? {
+    if (answer.isBlank()) return null
+    return buildString {
+        if (question.isNotBlank()) append(question.trim()).append("\n")
+        append(answer.trim())
     }
 }

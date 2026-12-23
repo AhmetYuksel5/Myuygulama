@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
@@ -182,6 +183,8 @@ internal fun ResizeFrame(
             .pointerInput(limits, areaW, areaH) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
+                    // Düğmeler çerçevenin içine düşebiliyor: dokunuş düğmenindir, taşıma onu iptal etmesin.
+                    if (down.isConsumed) return@awaitEachGesture
                     val start = current
                     val reach = HANDLE_REACH_DP.dp.toPx()
                     val handle = handles
@@ -261,16 +264,17 @@ internal fun ResizeFrame(
                     .border(2.dp, color, CircleShape),
             )
         }
-        // Üstte yer yoksa düğmeler alt kenarın altına; tutamağın erişiminden uzak duruyorlar.
-        val above = top >= BUTTON_GAP_DP + 40
-        val rowY = if (above) top - BUTTON_GAP_DP - 36 else top + frame.h + BUTTON_GAP_DP
         Row(
-            Modifier.offset { IntOffset(left.dp.roundToPx(), rowY.dp.roundToPx()) },
+            Modifier.layout { measurable, constraints ->
+                val row = measurable.measure(constraints)
+                val (x, y) = FrameButtons.place(left, top, frame.h, row.width.toDp().value.roundToInt(), areaW, areaH)
+                layout(row.width, row.height) { row.place(x.dp.roundToPx(), y.dp.roundToPx()) }
+            },
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            MerkezTonalButton(onClick = onRemove, modifier = Modifier.height(36.dp)) { Text("Kaldır") }
+            MerkezTonalButton(onClick = onRemove, modifier = Modifier.height(FrameButtons.HEIGHT.dp)) { Text("Kaldır") }
             if (onConfigure != null) {
-                MerkezTonalButton(onClick = onConfigure, modifier = Modifier.height(36.dp)) { Text("Ayarla") }
+                MerkezTonalButton(onClick = onConfigure, modifier = Modifier.height(FrameButtons.HEIGHT.dp)) { Text("Ayarla") }
             }
         }
     }
@@ -294,7 +298,26 @@ private fun handleCenter(f: WidgetSizing.Frame, h: WidgetSizing.Handle, areaW: I
 }
 
 private const val HANDLE_REACH_DP = 28
-private const val BUTTON_GAP_DP = 32
+
+/**
+ * Boyutlandırma çerçevesinin Kaldır / Ayarla sırası (dp). Sağ kenardaki dar widget'ta "Ayarla",
+ * sayfa boyundaki widget'ta bütün sıra ekranın dışında kalıyordu; widget'ı kaldırmanın tek yolu bu sıra.
+ */
+internal object FrameButtons {
+    const val HEIGHT = 36
+    // Tutamağın erişiminden uzak dursun.
+    const val GAP = 32
+
+    /** Üstte yer varsa üste, yoksa alta, o da yoksa çerçevenin içine; yatayda ekranın içinde. */
+    fun place(left: Int, top: Int, frameH: Int, rowW: Int, areaW: Int, areaH: Int): Pair<Int, Int> {
+        val y = when {
+            top >= GAP + HEIGHT + 4 -> top - GAP - HEIGHT
+            top + frameH + GAP + HEIGHT <= areaH -> top + frameH + GAP
+            else -> top + GAP
+        }
+        return left.coerceAtMost(areaW - rowW).coerceAtLeast(0) to y
+    }
+}
 
 /**
  * Çift dokunuş hedefinin rozeti: simgenin sol alt köşesine biraz taşarak

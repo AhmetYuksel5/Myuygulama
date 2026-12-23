@@ -47,4 +47,61 @@ class CookieBannerCloserTest {
         )
         assertEquals(30_000L, CookieBannerCloser.backoff(500))
     }
+
+    /** Sahte sayfa düğümü: yazı, dokunulur mu, çocuklar. */
+    private class Node(val text: String = "", val clickable: Boolean = false, vararg val kids: Node) {
+        var parent: Node? = null
+
+        init {
+            kids.forEach { it.parent = this }
+        }
+    }
+
+    private fun button(text: String) = Node(text, true)
+    private fun box(vararg kids: Node) = Node("", false, *kids)
+
+    private fun all(node: Node): List<Node> = listOf(node) + node.kids.flatMap { all(it) }
+
+    /** Sayfadaki ilk reddetme düğmesine basılır mıydı. */
+    private fun presses(page: Node): Boolean {
+        val target = all(page).first { it.clickable && reject(it.text) }
+        return CookieBannerCloser.isCookieDialog(
+            target,
+            CookieBannerCloser.normalize(target.text),
+            parentOf = { it.parent },
+            childrenOf = { it.kids.asSequence() },
+            rawOf = { it.text },
+            clickableOf = { it.clickable },
+        )
+    }
+
+    private val notice = "Bu site deneyiminizi iyileştirmek için çerez kullanıyor."
+
+    @Test
+    fun `gercek cerez pencereleri kapatiliyor`() {
+        val beside = box(Node(notice), button("Tümünü kabul et"), button("Reddet"))
+        val split = box(
+            box(Node("Çerezler"), Node(notice), button("Çerez politikası")),
+            box(button("Çerez ayarları"), box(button("Reddet"), button("Kabul et"))),
+        )
+        val necessary = box(Node("Çerezler"), box(button("Yalnızca gerekli"), button("Tümünü kabul et")))
+        listOf(beside, split, necessary).forEach {
+            assertTrue(presses(it))
+            assertTrue(presses(box(box(Node("Haber başlığı")), box(it))))
+        }
+    }
+
+    @Test
+    fun `sayfanin kendi reddet dugmesine basilmiyor`() {
+        val invite = box(Node("Toplantı daveti"), button("Kabul et"), button("Reddet"))
+        // Sayfanın altında ayrı bir çerez şeridi: onun düğmesi kendi içinde.
+        assertFalse(presses(box(invite, box(Node(notice), button("Tamam")))))
+        assertFalse(presses(box(invite, box(Node(notice), button("Çerezleri kabul et")))))
+        assertFalse(presses(box(box(button("Katıl"), button("Reddet")), box(Node(notice), button("Kabul et")))))
+        // Onay listesi: aynı düğmeden satır satır var.
+        fun row() = box(Node("Yıllık izin"), button("Onayla"), button("Reddet"))
+        assertFalse(presses(box(box(row(), row()), Node(notice))))
+        // Alt bilgide yalnız bağlantı.
+        assertFalse(presses(box(invite, box(button("Çerez politikası")))))
+    }
 }

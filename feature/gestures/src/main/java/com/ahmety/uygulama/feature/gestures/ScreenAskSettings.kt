@@ -78,6 +78,10 @@ object ScreenAskSettings {
     internal const val DETAIL_PROMPT =
         "Son cevabını detaylandır: aynı konuyu daha ayrıntılı ve açıklayıcı anlat."
 
+    /** Sayfada yeni bir seçim bulunamayınca eldeki seçim sürsün mü; [samePage] pahalı, en son soruluyor. */
+    fun keepsSelection(selected: Boolean, repeated: Boolean, fresh: Boolean, samePage: () -> Boolean): Boolean =
+        selected && !repeated && (fresh || samePage())
+
     /** İsteğin ekranda görünen adı: hazır düğmelerde düğmenin adı, kendi sorusunda sorunun kendisi. */
     internal fun titleOf(prompt: String): String = when {
         prompt.startsWith(LEARN_TAG) -> Action.LEARN.label

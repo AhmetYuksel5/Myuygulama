@@ -321,7 +321,9 @@ fun BookShelfRoute(
         }
 
         resume?.let {
-            item(key = "resume") {
+            // Anahtarda eser de var: kart başka esere geçince açık kalan silme ya
+            // da ad penceresi yeni esere uygulanmasın.
+            item(key = "resume-${it.entry.id}") {
                 card(it, true, Modifier.animateItem().padding(bottom = MerkezSpacing.sm))
             }
         }

@@ -1,12 +1,15 @@
 package com.ahmety.uygulama.ui.update
 
+import android.Manifest
 import android.content.Context
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.os.Build
 import android.net.Uri
 import android.provider.Settings
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -140,6 +143,7 @@ class UpdateChecker @Inject constructor(
         onProgress: (Float) -> Unit,
     ): File? = withContext(Dispatchers.IO) {
         val target = File(context.cacheDir, "merkez-${info.versionName}.apk")
+        deleteApks(context, except = target)
         runCatching {
             val connection = (URL(info.downloadUrl).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = true
@@ -218,13 +222,21 @@ class UpdateChecker @Inject constructor(
 
     /**
      * Sormadan kurulabilir mi: Android 12+ bir uygulamanın kendini onaysız
-     * güncellemesine, paketin son kurucusu kendisiyse izin veriyor.
+     * güncellemesine, paketin son kurucusu kendisiyse ve sormadan güncelleme
+     * izni bildirilmişse izin veriyor. O izin bilerek bildirilmiyor (sessiz
+     * kurulum istenmedi); bakılmayınca telefon her seferinde onay istiyor,
+     * arka plan ise aynı dosyayı durmadan yeniden indiriyordu.
      */
     fun silentInstallable(): Boolean =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canInstallPackages() && runCatching {
-            context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName ==
-                context.packageName
-        }.getOrDefault(false)
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && canInstallPackages() &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION,
+            ) == PackageManager.PERMISSION_GRANTED &&
+            runCatching {
+                context.packageManager.getInstallSourceInfo(context.packageName).installingPackageName ==
+                    context.packageName
+            }.getOrDefault(false)
 
     /**
      * Önbellekli denetim: her açılışta GitHub'a gitmesin (girişsiz istekte
@@ -331,6 +343,18 @@ class UpdateChecker @Inject constructor(
     internal companion object {
         const val CACHE_PREFS = "guncelleme_onbellek"
         private const val KEY_AUTO = "otomatik"
+
+        /**
+         * İnmiş güncelleme dosyalarını siler. Adları sürüm taşıdığı için her
+         * güncelleme yeni bir dosya bırakıyor, önbellek aylar içinde yüzlerce
+         * megabayta çıkıyordu.
+         */
+        fun deleteApks(context: Context, except: File? = null) {
+            context.cacheDir.listFiles()?.forEach { file ->
+                val apk = file.name.startsWith("merkez-") && file.name.endsWith(".apk")
+                if (apk && file != except) file.delete()
+            }
+        }
 
         /** Otomatik güncelleme ve güncelleme bildirimleri açık mı; elle denetleme hep çalışır. */
         fun autoUpdate(context: Context): Boolean =

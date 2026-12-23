@@ -4,11 +4,15 @@ import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.util.SizeF
+import android.view.ContextThemeWrapper
 import android.view.View
 import android.widget.RemoteViews
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
  * Yüzen butonun panelindeki widget'lar ve takvim barı (kullanıcı 2026-12-22:
@@ -105,7 +109,24 @@ object PanelWidgets {
 
     /** Takvim barı; uygulama henüz vermediyse ya da kurulamadıysa null. */
     internal fun calendar(context: Context, parent: android.view.ViewGroup): View? =
-        runCatching { calendarView?.invoke(context)?.apply(context, parent) }.getOrNull()
+        runCatching {
+            val themed = cardThemed(context)
+            calendarView?.invoke(themed)?.apply(themed, parent)
+        }.getOrNull()
+
+    /**
+     * Takvimin renkleri kaynaklardan (values-night) geliyor ve telefonun gece kipine bakıyor;
+     * altındaki kart ise uygulamanın temasına. İkisi ayrıyken koyu üstüne koyu yazı çıkıyordu:
+     * gece kipi kartın kendi renginden belirleniyor.
+     */
+    private fun cardThemed(context: Context): Context {
+        val dark = Color.luminance(OverlayStyle.palette(context).surfaceInner) < 0.5f
+        val config = Configuration(context.resources.configuration).apply {
+            uiMode = (uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or
+                if (dark) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        }
+        return ContextThemeWrapper(context.createConfigurationContext(config), android.R.style.Theme_DeviceDefault_DayNight)
+    }
 
     /** Kaydedilen widget'ın adı (ayar ekranındaki liste için). */
     fun label(context: Context, id: Int): String =

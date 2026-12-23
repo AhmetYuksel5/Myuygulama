@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.gestures
 
+import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import java.util.Locale
 
 /**
@@ -24,6 +25,13 @@ object OtpExtractor {
         """(?:doğrulama|dogrulama|onay|güvenlik|guvenlik|tek\s+kullan[ıi]ml[ıi]k|geçici|gecici|harcama|sms|giriş|giris|işlem|islem)\s+(?:giriş\s+|giris\s+)?(?:kod\w*|şifre\w*|sifre\w*|parola\w*)\s*(?:[:\-]|is\s*:?)?\s*(\d{4,8})\b""" +
             """|(?:\b(?:şifreniz|sifreniz|kodunuz|otp|passcode|verification\s+code|security\s+code|login\s+code|auth\s+code)\s*(?:[:\-]|is\s*:?)?\s*(\d{4,8})\b)""",
         setOf(RegexOption.IGNORE_CASE),
+    )
+
+    // "Teslimat kodunuz: 4821": giriş kodu değil, mesajın geri kalanı (saat, adres) da gerekli.
+    // Yalnız "kodunuz" kelimesinin hemen önündeki kelimeye bakılıyor; yazılışlar sadeleştirilmiş.
+    private val OTHER_CODES = listOf(
+        "teslimat", "indirim", "kampanya", "hediye", "kupon", "promosyon",
+        "randevu", "kargo", "rezervasyon", "basvuru", "takip", "musteri",
     )
 
     // Satır başında kod: bildirim metninde ilk satır gönderici adı ("GuzelHsting\n663191 ..."),
@@ -70,10 +78,16 @@ object OtpExtractor {
             .replace(PHONE_TOKEN, " ")
 
         // 3) Açık etiketli kod ("sifreniz:383054", "dogrulama kodunuz: 250135", "Your OTP is: 7649").
-        LABELED_CODE.find(cleaned)?.let { match ->
+        var otherCode = false
+        LABELED_CODE.findAll(cleaned).forEach { match ->
             val code = match.groupValues.drop(1).firstOrNull { it.isNotEmpty() }
-            if (code != null && !isLikelyYear(code)) return code
+            when {
+                code == null || isLikelyYear(code) -> Unit
+                match.groupValues[2].isNotEmpty() && followsOtherCode(cleaned, match.range.first) -> otherCode = true
+                else -> return code
+            }
         }
+        if (otherCode) return null
 
         // 4) Bilgilendirme / kampanya mesajıysa gevşek eşleşmeye geçme.
         if (NON_OTP_SIGNALS.containsMatchIn(raw.lowercase(TR))) return null
@@ -88,6 +102,31 @@ object OtpExtractor {
 
         return null
     }
+
+    private fun followsOtherCode(text: String, at: Int): Boolean {
+        val word = MerkezFormat.fold(text.substring(0, at)).trimEnd().takeLastWhile { it.isLetter() }
+        return OTHER_CODES.any { word.startsWith(it) }
+    }
+
+    /**
+     * Bir bildirimdeki en yeni mesajın yazıları, güvenilirlik sırasıyla. Satır listesi ve
+     * durum çubuğu yazısı yalnız mesaj başka yerde bulunmuyorsa: listede eski mesaj da olabilir.
+     */
+    internal fun newestTexts(
+        title: String,
+        text: String,
+        messages: List<String>,
+        lines: List<String>,
+        ticker: String,
+    ): List<String> = buildList {
+        add(text)
+        when {
+            messages.isNotEmpty() -> add(messages.last())
+            lines.isNotEmpty() -> if (text !in lines) add(lines.last())
+            // Çubuk yazısı "gönderici: mesaj" biçiminde; gönderici numarası kod sanılmasın.
+            else -> add(ticker.removePrefix(title).trimStart(':', ' '))
+        }
+    }.filter { it.isNotBlank() }
 
     private fun isLikelyYear(code: String): Boolean =
         code.length == 4 && (code.startsWith("19") || code.startsWith("20"))

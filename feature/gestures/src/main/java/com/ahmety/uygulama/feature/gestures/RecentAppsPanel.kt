@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.KeyEvent
@@ -539,6 +540,8 @@ internal object RecentAppsPanel {
         stack.removeView(old)
         val fresh = if (apps.isEmpty()) {
             cards.clear()
+            // Önceki iki sıralı ızgaranın taşma payı kalırsa "Geri al" şeridi ekranın altında kalıyor.
+            overflow = 0
             Space(service)
         } else {
             buildGrid(service, apps, d)
@@ -999,8 +1002,13 @@ internal object RecentAppsPanel {
             return
         }
         // Yeniden açılan uygulama listeye geri giriyor. Açık uygulama kapatılırken panel kalkınca
-        // penceresi bir an öne gelip listeye girebiliyor; ana ekrandaysak yine kapatılıyor.
-        val stillClosed = { !AppHistory.isListed(service, pkg) || (wasCurrent && AppHistory.isAtHome()) }
+        // penceresi bir an öne gelip listeye girebiliyor; ana ekrandaysak ya da ana ekran daha
+        // yerleşmediyse yine kapatılıyor (ADB bağlıyken komut ana ekranın haberinden önce gidebiliyor).
+        val closedAt = SystemClock.uptimeMillis()
+        val stillClosed = {
+            !AppHistory.isListed(service, pkg) ||
+                (wasCurrent && (AppHistory.isAtHome() || SystemClock.uptimeMillis() - closedAt < HOME_SETTLE_MS))
+        }
         val killOld = {
             if (!wasCurrent) {
                 runCatching {
@@ -1149,6 +1157,7 @@ internal object RecentAppsPanel {
     private const val OVERFLOW = 0.25f
     private const val HAPTIC_AT = 0.18f
     private const val UNDO_MS = 4000L
+    private const val HOME_SETTLE_MS = 1_000L
     private const val BLUR_DP = 40
     private const val BG_BLUR = 75f
     private const val OPEN_TIMEOUT_MS = 1_500L

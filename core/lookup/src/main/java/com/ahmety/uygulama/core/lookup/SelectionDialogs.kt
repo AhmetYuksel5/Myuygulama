@@ -70,6 +70,7 @@ private fun SelectionDialogsContent(
             request = pending,
             current = current,
             gloss = gloss,
+            onRetry = { lookup.lookUp(pending.word, pending.sentence) },
             onDetail = { lookup.openDetail(pending.word, pending.sentence) },
             onAsk = { question -> lookup.ask(pending.word, pending.sentence, question) },
             answer = answer,
@@ -92,6 +93,7 @@ private fun SelectionDialogsContent(
         WordDetailDialog(
             detail = card,
             onMoreExamples = lookup::moreExamples,
+            onRetry = lookup::retryDetail,
             onDismiss = lookup::closeDetail,
         )
     }

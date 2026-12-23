@@ -313,7 +313,7 @@ private fun EmptyDeck(
                 state.newCount > 0 ->
                     "Bugünkü yeni kelime hedefi tamam; Yeni'de ${state.newCount} kelime bekliyor."
                 state.nextDueInDays != null -> "Sıradaki tekrar ${state.nextDueInDays} gün sonra."
-                else -> "Kitapta ya da makalede bir kelimeye dokunup işaretle."
+                else -> null
             },
             glyph = { MerkezGlyphs.Done() },
             actionLabel = if (state.newCount > 0) "Yeni kelimelere geç" else "Kelime ekle",
@@ -323,7 +323,6 @@ private fun EmptyDeck(
         VocabMode.ALL -> when {
             !state.filter.isDefault -> MerkezEmptyState(
                 title = "Bu süzgeçte kelime yok",
-                description = "Süzgeci kaldırınca bütün kelimeler görünür.",
                 glyph = { MerkezGlyphs.NoResults() },
                 actionLabel = "Süzgeci kaldır",
                 onAction = onResetFilter,
@@ -331,7 +330,6 @@ private fun EmptyDeck(
             )
             state.totalCount > 0 -> MerkezEmptyState(
                 title = "Çalışılacak kelime kalmadı",
-                description = "Hepsi öğrenildi ya da önemsiz sayıldı.",
                 glyph = { MerkezGlyphs.Done() },
                 actionLabel = "Öğrendiklerimi gör",
                 onAction = { onMode(VocabMode.KNOWN) },
@@ -339,7 +337,6 @@ private fun EmptyDeck(
             )
             else -> MerkezEmptyState(
                 title = "Henüz kelime yok",
-                description = "Kitapta ya da makalede bir kelimeye dokunup işaretle.",
                 glyph = { MerkezGlyphs.CardStack() },
                 actionLabel = "Kelime ekle",
                 onAction = onAdd,
@@ -348,7 +345,6 @@ private fun EmptyDeck(
         }
         VocabMode.NEW -> MerkezEmptyState(
             title = "Yeni kelime kalmadı",
-            description = "Her kelimeye en az bir kez karar verdin.",
             glyph = { MerkezGlyphs.Done() },
             actionLabel = "Kelime ekle",
             onAction = onAdd,
@@ -356,7 +352,6 @@ private fun EmptyDeck(
         )
         VocabMode.KNOWN -> MerkezEmptyState(
             title = "Öğrendiğin kelime yok",
-            description = "Öğrendim'e basınca buraya gelir.",
             glyph = { MerkezGlyphs.CardStack() },
             actionLabel = "Desteye dön",
             onAction = { onMode(VocabMode.ALL) },
@@ -364,7 +359,6 @@ private fun EmptyDeck(
         )
         VocabMode.IGNORED -> MerkezEmptyState(
             title = "Önemsiz kelime yok",
-            description = "Önemsiz'e basınca buraya gelir.",
             glyph = { MerkezGlyphs.CardStack() },
             actionLabel = "Desteye dön",
             onAction = { onMode(VocabMode.ALL) },

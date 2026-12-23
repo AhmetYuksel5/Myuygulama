@@ -7,13 +7,16 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.view.WindowManager
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
 import com.ahmety.uygulama.core.designsystem.MerkezNotifier
+import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.DayOfWeek
@@ -68,7 +71,7 @@ object AgentScheduler {
 
     /** Görevi kaydeder ve alarmı kurar; kurulan iş döner. */
     internal fun add(context: Context, task: String, at: LocalDateTime, repeat: String): AgentJob {
-        val clean = normalizeRepeat(repeat)
+        val clean = normalizeRepeat(repeat) ?: "none"
         var millis = at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
         // Tekrarlı işte verilen gün uymuyorsa ilk uygun güne kaydır.
         if (clean != "none") {
@@ -95,7 +98,13 @@ object AgentScheduler {
             when {
                 job.atMillis > now -> job
                 // Kaçırılmış tek seferlik iş: kısa gecikmede yine çalışsın, uzunda düşsün.
-                job.repeat == "none" -> if (now - job.atMillis < MISS_GRACE_MS) job.copy(atMillis = now + 5_000) else null
+                job.repeat == "none" -> if (now - job.atMillis < MISS_GRACE_MS) {
+                    job.copy(atMillis = now + 5_000)
+                } else {
+                    // Listeden sessizce silinirse kullanıcı işin yapıldığını sanıyordu.
+                    notify(context, TITLE_NOT_STARTED, job.task, "saati kaçtı")
+                    null
+                }
                 else -> job.copy(atMillis = nextAfter(job.time, job.repeat, LocalDateTime.now()))
             }
         }
@@ -103,7 +112,7 @@ object AgentScheduler {
         kept.forEach { arm(context, it) }
     }
 
-    /** Alarm çaldı: tekrarlı işi bir sonrakine kur, sonra ekranı uyandırıp görevi başlat. */
+    /** Alarm çaldı: tekrarlı işi bir sonrakine kur, sonra görevi başlat. */
     internal fun fire(context: Context, id: Long) {
         val job = list(context).firstOrNull { it.id == id } ?: return
         val rest = list(context).filter { it.id != id }
@@ -114,12 +123,56 @@ object AgentScheduler {
             save(context, rest + next)
             arm(context, next)
         }
+        // Servis kapalıyken Android uyandırma ekranını hata vermeden engelliyor;
+        // görev ne çalışıyor ne de haber veriyordu.
+        if (QuickCursorService.current() == null && !QuickCursorSettings.isServiceEnabled(context)) {
+            notify(context, TITLE_NOT_STARTED, job.task, "Kenar ve imleç kapalı")
+            return
+        }
+        if (postponeInCall(context, job.task)) return
+        val service = QuickCursorService.current()
+        if (service != null && phoneInUse(context) && !ScreenAgent.active) {
+            // Telefon eldeyken ekranı birden elinden almasın: önce sorulur, cevapsız kalırsa başlar.
+            ScreenAgent.confirmScheduled(service, job.task)
+        } else {
+            wake(context, job.task)
+        }
+    }
+
+    /** Geri sayım bitti ya da "Başlat"a basıldı; bu arada ekran kapandıysa yine uyandırılıyor. */
+    internal fun startConfirmed(context: Context, task: String) {
+        if (postponeInCall(context, task)) {
+            OverlayStyle.toast(context, "Görüşme sürüyor, 10 dk sonraya ertelendi")
+            return
+        }
+        if (phoneInUse(context)) runNow(context, task) else wake(context, task)
+    }
+
+    /** Görevi [SNOOZE_MINUTES] dakika sonraya tek seferlik olarak kurar. */
+    internal fun snooze(context: Context, task: String) {
+        add(context, task, LocalDateTime.now().plusMinutes(SNOOZE_MINUTES), "none")
+    }
+
+    /** Telefon çalarken ya da görüşme sürerken (WhatsApp araması dahil) görev başlamaz, ertelenir. */
+    private fun postponeInCall(context: Context, task: String): Boolean {
+        val mode = context.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
+        val busy = mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION
+        if (busy) snooze(context, task)
+        return busy
+    }
+
+    private fun phoneInUse(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive == true &&
+            context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked != true
+
+    private fun wake(context: Context, task: String) {
         val wake = Intent(context, AgentWakeActivity::class.java)
-            .putExtra(EXTRA_TASK, job.task)
+            .putExtra(EXTRA_TASK, task)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         runCatching { context.startActivity(wake) }.onFailure {
             // Bildirime dokununca Ekran ajanı sayfası açılıyor; metindeki öneri böylece gerçek oluyor.
-            notify(context, TITLE_NOT_STARTED, job.task, "MyUygulama'yı açıp yeniden dene")
+            notify(context, TITLE_NOT_STARTED, task, "MyUygulama'yı açıp yeniden dene")
         }
     }
 
@@ -130,6 +183,7 @@ object AgentScheduler {
             notify(context, TITLE_NOT_STARTED, task, "Kenar ve imleç kapalı")
             return
         }
+        if (postponeInCall(context, task)) return
         Handler(Looper.getMainLooper()).post { ScreenAgent.startScheduled(service, task) }
     }
 
@@ -159,12 +213,19 @@ object AgentScheduler {
 
     private fun alarms(context: Context) = context.getSystemService(AlarmManager::class.java)
 
-    internal fun normalizeRepeat(raw: String): String {
+    /**
+     * Modelin yazdığı tekrar kuralı; anlaşılmazsa null. Gün adları tam
+     * karşılaştırılıyor: yalnız ilk üç harfe bakınca "pazartesi" pazar,
+     * "cumartesi" cuma, "monthly" pazartesi oluyordu.
+     */
+    internal fun normalizeRepeat(raw: String): String? {
         val r = raw.trim().lowercase(Locale.ROOT)
-        if (r.isEmpty() || r == "none" || r == "once") return "none"
-        if (r == "daily" || r == "weekdays") return r
-        val days = r.split(',', ' ').mapNotNull { DAY_KEYS[it.trim().take(3)] }.distinct()
-        return if (days.isEmpty()) "none" else days.joinToString(",") { it.name.lowercase(Locale.ROOT).take(3) }
+        if (r.isEmpty() || r in ONCE_WORDS) return "none"
+        if (r in DAILY_WORDS) return "daily"
+        if (r in WEEKDAY_WORDS) return "weekdays"
+        val words = r.split(',', ' ').map { it.trim() }.filter { it.isNotEmpty() && it !in FILLER_WORDS }
+        val days = words.map { word -> DAY_KEYS[word] ?: DAY_NAMES[word] ?: return null }.distinct()
+        return if (days.isEmpty()) null else days.joinToString(",") { it.name.lowercase(Locale.ROOT).take(3) }
     }
 
     private fun matches(repeat: String, day: DayOfWeek): Boolean = when (repeat) {
@@ -233,6 +294,8 @@ object AgentScheduler {
             text = text,
             route = MerkezDeepLink.Route.AGENT,
             // Uzun sonuç açılınca tamamı okunsun; kısa satır yalnız ilk cümle.
+            // Tekrarlı görevin dünkü bildirimi perdede duruyorsa bugünkü sessizce onun yerine geçiyordu.
+            alertAgain = true,
             bigText = if (full.length > 200 || full.contains('\n')) "${task.trim().take(200)}:\n$full".take(1_000) else null,
         )
     }
@@ -252,7 +315,22 @@ object AgentScheduler {
         "paz" to DayOfWeek.SUNDAY,
     )
 
+    private val DAY_NAMES = mapOf(
+        "monday" to DayOfWeek.MONDAY, "tuesday" to DayOfWeek.TUESDAY, "tues" to DayOfWeek.TUESDAY,
+        "wednesday" to DayOfWeek.WEDNESDAY, "thursday" to DayOfWeek.THURSDAY, "thurs" to DayOfWeek.THURSDAY,
+        "friday" to DayOfWeek.FRIDAY, "saturday" to DayOfWeek.SATURDAY, "sunday" to DayOfWeek.SUNDAY,
+        "pazartesi" to DayOfWeek.MONDAY, "salı" to DayOfWeek.TUESDAY, "sali" to DayOfWeek.TUESDAY,
+        "çarşamba" to DayOfWeek.WEDNESDAY, "carsamba" to DayOfWeek.WEDNESDAY,
+        "perşembe" to DayOfWeek.THURSDAY, "persembe" to DayOfWeek.THURSDAY,
+        "cuma" to DayOfWeek.FRIDAY, "cumartesi" to DayOfWeek.SATURDAY, "pazar" to DayOfWeek.SUNDAY,
+    )
+    private val ONCE_WORDS = setOf("none", "once", "one-time", "no", "false", "yok", "tek seferlik", "bir kez")
+    private val DAILY_WORDS = setOf("daily", "everyday", "every day", "her gün", "hergün", "günlük")
+    private val WEEKDAY_WORDS = setOf("weekdays", "weekday", "mon-fri", "hafta içi", "hafta içi her gün")
+    private val FILLER_WORDS = setOf("her", "every", "ve", "and", "günü", "günleri", "hafta", "week", "weekly")
+
     private const val MISS_GRACE_MS = 15 * 60_000L
+    private const val SNOOZE_MINUTES = 10L
 }
 
 /** Zamanlanan saat geldi. */
@@ -280,6 +358,9 @@ class AgentRearmReceiver : BroadcastReceiver() {
  * uygulamaya açtırmıyor; o zaman kullanıcı açınca görev başlıyor.
  */
 class AgentWakeActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var done = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setShowWhenLocked(true)
@@ -291,23 +372,40 @@ class AgentWakeActivity : Activity() {
             go(task)
             return
         }
+        // Şifreli kilidi kimse açmazsa ekran saatlerce açık kalıyordu.
+        handler.postDelayed({ giveUp(task) }, UNLOCK_WAIT_MS)
         keyguard.requestDismissKeyguard(
             this,
             object : KeyguardManager.KeyguardDismissCallback() {
                 override fun onDismissSucceeded() = go(task)
-                override fun onDismissCancelled() {
-                    AgentScheduler.notify(applicationContext, AgentScheduler.TITLE_NOT_STARTED, task, "kilit açılmadı")
-                    finish()
-                }
+                override fun onDismissCancelled() = giveUp(task)
                 override fun onDismissError() = go(task)
             },
         )
     }
 
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    private fun giveUp(task: String) {
+        if (done) return
+        done = true
+        AgentScheduler.notify(applicationContext, AgentScheduler.TITLE_NOT_STARTED, task, "kilit açılmadı")
+        finish()
+    }
+
     private fun go(task: String) {
+        if (done) return
+        done = true
         val app = applicationContext
         finish()
         // Ekran kapanıp kilit tamamen kalksın, sonra ajan başlasın.
         Handler(Looper.getMainLooper()).postDelayed({ AgentScheduler.runNow(app, task) }, 900L)
+    }
+
+    private companion object {
+        const val UNLOCK_WAIT_MS = 60_000L
     }
 }

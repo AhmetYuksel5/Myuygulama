@@ -493,8 +493,8 @@ data class Swatch(val color: Color, val name: String, val caption: String? = nul
   - İki `FilledTonalIconButton`, 48 dp, Minus/Add simgeli. Sınırda devre dışı, basılı tutunca tekrarlar, haptik tık verir.
   - Değer kutusu en az 72 dp, titleMedium tnum, ortalı. Düğmeler hiç kaymaz.
   - `semantics`: `progressBarRangeInfo`, `setProgress`, `stateDescription`.
-- **MerkezSegmented:** `SingleChoiceSegmentedButtonRow`, tam genişlik, 2–5 seçenek, labelLarge tek satır. Etkin renkler secondaryContainer / onSecondaryContainer; seçilide Check. `count` etiketten sonra labelMedium onSurfaceVariant (parantez yok).
-- **SettingsMultiChoiceRow:** `MultiChoiceSegmentedButtonRow`. Seçili sayısı `minSelected`'e eşitken o seçenekler kaldırılamaz ve özet 'En az biri seçili kalmalı' olur.
+- **MerkezSegmented** (`MerkezControls.kt`): kendi çizimimiz, Material'ın çerçeveli seçicisi değil. Açık renkli oluk (onSurface %7), seçili bölme dolu vurgu rengi (primary / onPrimary), köşe temanın düğme köşesi. 2–5 kısa seçenek, tek satır. Bir ad payına sığmıyorsa payı komşudan alır; yazı büyümesi 1,15'te durur.
+- **SettingsMultiChoiceRow:** aynı oluk, seçili olanlar onay işaretli. Seçili sayısı `minSelected`'e eşitken o seçenek kaldırılamaz; dokununca snackbar 'En az biri seçili kalmalı' der, satırda açıklama durmaz.
 - **MerkezChoiceSheet:**
   - `ModalBottomSheet` + sürükleme tutamağı. Başlık headlineSmall, 20 dp dolgu.
   - Satırlar 56/72 dp: ikon 24 + bodyLarge + özet + sağda RadioButton. `Modifier.selectable(role = RadioButton)`.
@@ -541,6 +541,15 @@ data class Swatch(val color: Color, val name: String, val caption: String? = nul
   - Seçili: 2 dp boşluk + 2 dp onSurface halka + parlaklığa göre siyah ya da beyaz 18 dp Check.
   - Role.RadioButton, `contentDescription = name`; isteğe bağlı labelMedium alt yazı.
 - **ChoiceTile:** 72×72 önizleme kutusu (shapes.small, 1 dp outlineVariant) + labelMedium ad (2 satır, ortalı). Seçili: 2 dp primary çerçeve + köşede 20 dp Check rozeti. Role.RadioButton.
+
+### 4.2b Düğmeler, ilerleme ve dar yerler — `MerkezControls.kt`
+- **Düğme ailesi:** `MerkezButton` (sayfanın tek birincil eylemi), `MerkezTonalButton` (ikincil ama görünür), `MerkezOutlinedButton` (yan yana ikinci seçenek), `MerkezTextButton` (pencere altı, satır içi). İmzaları Material'ınkiyle aynı. Ham `Button`, `OutlinedButton`, `TextButton` kullanılmaz: Material köşeyi temadan almıyor, köşeli temalarda (İsviçre, Brütalizm, Bauhaus) düğmeler hap kalıyordu. Köşe: `LocalDesignStyle.current.buttonShape`. İstisna: Glance (ana ekran kartı) kendi `Button`'ını kullanır.
+- **MerkezProgressBar:** ince belirli ilerleme; uçta nokta yok.
+- **groupBorder():** kartın temaya uyan ince kenarı; `MerkezCard` ve `SettingsGroup` kendisi çizer.
+- **CappedFontScale(max):** yeri dar olan kısa adlar (alt çubuk, yan yana düğmeler) telefonun yazısı büyütülünce kesilmesin diye büyümeyi sınırlar. Sayfa metninde kullanılmaz.
+- **MerkezFormat.fold(metin):** aramada iki tarafa da uygulanır; büyük/küçük ve Türkçe harf farkı yok sayılır.
+- **Üst pencereler:** köşeler `p.cardRadius`, `p.panelRadius`, `p.bubbleRadius`, `p.corner(yükseklik)`; sabit dp yazılmaz.
+- **Görünümü değiştiren iş**, sürüm çıkmadan görüntü alınıp bakılarak kontrol edilir: açık + koyu tema, köşeli + yuvarlak tema, yazı boyu 1,0 + 1,3.
 
 ### 4.3 Geri bildirim ve pencereler — `MerkezFeedback.kt`
 ```kotlin
@@ -649,8 +658,8 @@ fun readerColorScheme(theme: ReaderTheme, base: ColorScheme): ColorScheme
 @Composable fun ReaderBarButton(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, checked: Boolean? = null)
 ```
 - **readerColorScheme:**
-  - Kâğıt ve Krem açık şemadır: background = surface = sayfa, onSurface = yazı, primary #4B3FD6, surfaceContainer seviyeleri sayfanın %3/%5/%7 koyusu, error #B3261E.
-  - Gece ve Mürekkep koyu şemadır: primary #B9B2FF, error #FFB4AB, kapsayıcılar sayfanın %4/%7/%10 açığı.
+  - Kâğıt ve Krem açık şemadır: background = surface = sayfa, onSurface = yazı, primary uygulamanın vurgu rengi (sayfada 3:1 tutana kadar koyulaşır), surfaceContainer seviyeleri sayfanın %3/%5/%7 koyusu, error #B3261E.
+  - Gece ve Mürekkep koyu şemadır: primary aynı görünümün koyu vurgusu, error #FFB4AB, kapsayıcılar sayfanın %4/%7/%10 açığı.
 - **ReaderThemeProvider:**
   - İçeriği bu şemayla `MaterialTheme`'e sarar; zemini sayfa rengine boyar.
   - `WindowInsets.statusBars` kadar üst boşluğu sayfa rengiyle doldurur. Durum çubuğu simge rengini `WindowInsetsControllerCompat` ile ayarlar ve çıkışta geri alır.

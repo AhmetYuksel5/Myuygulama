@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -17,6 +18,11 @@ import androidx.annotation.DrawableRes
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
 import com.ahmety.uygulama.core.designsystem.R
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /**
@@ -53,7 +59,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         // Görüşme sürüyorsa konuşulan numara en üstte: rehberdeki kişide
         // görüşme ekranında yalnız ad yazıyor, numara ekrandan okunamıyor.
         val live = AfterCall.liveNumber(service)
-        val numbers = (listOfNotNull(live) + runCatching { ScreenNumbers.collect(service) }.getOrDefault(emptyList()))
+        val numbers = (listOfNotNull(live) + readScreen())
             .distinct()
             .take(NUMBERS_IN_PANEL)
 
@@ -172,7 +178,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
 
         if (items.isEmpty()) {
             card.addView(
-                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Henüz kısayol yok.", color = p.muted),
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Kısayol yok", color = p.muted),
                 LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -184,7 +190,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             card.addView(
                 OverlayStyle.button(service, p, "Kısayol ekle", OverlayStyle.Tone.PRIMARY) {
                     hide()
-                    OverlayStyle.openApp(service, MerkezDeepLink.Route.SHORTCUTS)
+                    OverlayStyle.openApp(service, MerkezDeepLink.Route.SHORTCUTS_ADD)
                 },
             )
         } else {
@@ -213,6 +219,8 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                         hide()
                         val ok = runShortcut(service, item)
                         GestureFeedback.vibrateOnce(service, if (ok) 15L else 8L)
+                        // Kaldırılmış uygulamanın kısayolu sessizce hiçbir şey yapmıyordu.
+                        if (!ok && item.kind == ShortcutKind.APP) OverlayStyle.toast(service, "${item.label} açılamadı.")
                     },
                     onLift = { GestureFeedback.vibrateOnce(service, 25L) },
                     onDrop = { all ->
@@ -368,8 +376,17 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         val screenH = service.resources.displayMetrics.heightPixels
         val box = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
         val scroll = object : android.widget.ScrollView(service) {
+            // Panel ekrana sığmayınca kart yalnız bu alanı küçültüyor (ağırlığı var): en alttaki,
+            // başparmağa en yakın kısayollar ekranın dışında kalıyordu. O ölçüm kesin boyla geliyor.
             override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec((screenH * 0.45f).toInt(), MeasureSpec.AT_MOST))
+                val cap = (screenH * 0.45f).toInt()
+                val mode = MeasureSpec.getMode(heightMeasureSpec)
+                val spec = if (mode == MeasureSpec.UNSPECIFIED) {
+                    MeasureSpec.makeMeasureSpec(cap, MeasureSpec.AT_MOST)
+                } else {
+                    MeasureSpec.makeMeasureSpec(minOf(cap, MeasureSpec.getSize(heightMeasureSpec)), mode)
+                }
+                super.onMeasure(widthMeasureSpec, spec)
             }
         }.apply { addView(box) }
         fun framed(v: View) = FrameLayout(service).apply {
@@ -401,7 +418,11 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             widgetsListening = true
             val widthDp = (service.resources.displayMetrics.widthPixels / service.resources.displayMetrics.density).roundToInt() - 40
             entries.forEach { entry ->
-                val v = PanelWidgets.view(service, entry, widthDp) ?: return@forEach
+                val v = PanelWidgets.view(service, entry, widthDp)
+                if (v == null) {
+                    box.addView(goneWidget(p, entry, ::framed) { if (box.childCount == 0) scroll.visibility = View.GONE })
+                    return@forEach
+                }
                 box.addView(
                     framed(v),
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(entry.heightDp)).apply {
@@ -413,10 +434,91 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         if (box.childCount == 0) return
         card.addView(
             scroll,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 bottomMargin = dp(OverlayStyle.Space.XS)
             },
         )
+    }
+
+    /** Uygulaması kaldırılmış widget: sessizce kaybolmasın, buradan da kaldırılabilsin. */
+    private fun goneWidget(
+        p: OverlayStyle.Palette,
+        entry: PanelWidgets.Entry,
+        framed: (View) -> FrameLayout,
+        onRemoved: () -> Unit,
+    ): View {
+        fun dp(v: Number) = OverlayStyle.dp(service, v)
+        val row = LinearLayout(service).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(OverlayStyle.Space.SM), dp(OverlayStyle.Space.XXS), dp(OverlayStyle.Space.XS), dp(OverlayStyle.Space.XXS))
+        }
+        val card = framed(row)
+        row.addView(
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, "Widget açılamadı", color = p.muted, maxLines = 1),
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f),
+        )
+        row.addView(
+            OverlayStyle.chip(service, p, "Kaldır", icon = R.drawable.mz_ic_trash) {
+                PanelWidgets.remove(service, entry.id)
+                (card.parent as? ViewGroup)?.removeView(card)
+                onRemoved()
+            },
+        )
+        card.layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(OverlayStyle.Space.XS)
+        }
+        return card
+    }
+
+    // ---- Öndeki uygulama ----
+
+    /** Panel açılırken öndeki uygulama; okunamadıysa null. */
+    private var front = AtomicReference<String?>()
+
+    /**
+     * Ekrandaki numaralar ve öndeki uygulamanın adı. İkisi de o uygulamaya sorulup cevabı
+     * beklenen çağrılar; uygulama donmuşsa saniyelerce dönmüyor, ana iş parçacığında
+     * imleç ve kenarlar da donuyordu. Kısa süre bekleniyor, gecikirse panel numarasız açılıyor.
+     *
+     * Kendi pencerelerimizin cevabını ise bu iş parçacığı veriyor; o beklerken arka plandan
+     * sormak süre dolana kadar kilitliyor, ana ekranda panel hep geç açılırdı. Kendi ekranımız
+     * görünürken burada okunuyor; odak kendi kartımızdaysa öndeki uygulama sorulmuyor.
+     */
+    private fun readScreen(): List<String> {
+        val found = AtomicReference<String?>()
+        front = found
+        val own = runCatching { WindowInspector.getGlobalWindowViews() }.getOrDefault(emptyList())
+        val ownScreen = own.any {
+            val type = (it.layoutParams as? WindowManager.LayoutParams)?.type ?: return@any false
+            type <= WindowManager.LayoutParams.LAST_APPLICATION_WINDOW && it.windowVisibility == View.VISIBLE
+        }
+        val askFront = ownScreen || own.none { it.hasWindowFocus() }
+        fun read(): List<String> {
+            if (askFront) found.set(runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull())
+            return ScreenNumbers.collect(service)
+        }
+        if (ownScreen) return runCatching { read() }.getOrDefault(emptyList())
+        val task = FutureTask { read() }
+        return runCatching {
+            READER.execute(task)
+            task.get(READ_WAIT_MS, TimeUnit.MILLISECONDS)
+        }.getOrElse {
+            task.cancel(false)
+            emptyList()
+        }
+    }
+
+    /**
+     * Widget'a dokununca açılan uygulama panelin altında kalıyordu: kısayollarda panel önce
+     * kapanıyor, widget'ın dokunuşu ise doğrudan sisteme gidiyor. Öne başka bir uygulama
+     * gelince panel kapanıyor. Aynı uygulamanın kendi ekran değişiklikleri sayılmıyor.
+     */
+    fun onWindowChanged(pkg: String?, className: CharSequence?) {
+        if (!showing || !widgetsListening || pkg.isNullOrEmpty()) return
+        val opened = front.get() ?: return
+        if (pkg == opened || !ClipboardWatcher.isAppWindow(service, pkg, className)) return
+        hide()
     }
 
     private var widgetsListening = false
@@ -512,7 +614,6 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             "ask_screen" -> R.drawable.mz_ic_sparkle
             "screen_agent" -> R.drawable.mz_ic_agent
             "clipboard" -> R.drawable.mz_ic_copy
-            "numbers" -> R.drawable.mz_ic_phone
             else -> R.drawable.mz_ic_apps
         }
     }
@@ -522,5 +623,9 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         const val CELL_EXTRA_W = 24
         const val CELL_EXTRA_H = 34
         const val NUMBERS_IN_PANEL = 3
+        const val READ_WAIT_MS = 400L
+
+        /** Tek iş parçacığı: donmuş uygulama her açılışta yeni bir bekleyen üretmesin. */
+        val READER: ExecutorService by lazy { Executors.newSingleThreadExecutor() }
     }
 }

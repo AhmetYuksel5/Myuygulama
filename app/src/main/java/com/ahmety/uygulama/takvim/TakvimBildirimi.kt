@@ -54,6 +54,9 @@ object TakvimBildirimi {
     private const val NOTIFICATION_ID = 4201
     private const val PREFS = "merkez_takvim"
     private const val KEY_KAYMA = "ay_kaymasi"
+
+    /** Kaymanın yazıldığı gün: ertesi gün takvim yeniden bugünden başlıyor. */
+    private const val KEY_KAYMA_GUNU = "ay_kaymasi_gunu"
     private const val KEY_ACIK = "acik"
 
     const val ACTION_GERI = "com.ahmety.uygulama.TAKVIM_GERI"
@@ -81,13 +84,28 @@ object TakvimBildirimi {
 
     /** Gösterilen ayı [delta] kadar kaydırır; sıfır verilirse bugüne döner. */
     fun kaydir(context: Context, delta: Int) {
-        val store = prefs(context)
-        val yeni = if (delta == 0) 0 else store.getInt(KEY_KAYMA, 0) + delta
-        store.edit().putInt(KEY_KAYMA, yeni).apply()
+        val yeni = if (delta == 0) 0 else kayma(context) + delta
+        prefs(context).edit()
+            .putInt(KEY_KAYMA, yeni)
+            .putLong(KEY_KAYMA_GUNU, LocalDate.now().toEpochDay())
+            .apply()
         // Bildirim kapalıyken de oklar yüzen butonun panelindeki takvimi çeviriyor;
         // bildirim yalnız açıksa yenileniyor.
         if (acikMi(context)) goster(context)
         com.ahmety.uygulama.feature.gestures.PanelWidgets.calendarChanged()
+    }
+
+    /**
+     * Bugün geçerli kayma. Gece yarısı alarmı yalnız bildirim açıkken kurulu;
+     * kapalıyken paneldeki takvim bir kez çevrilen ayda günlerce kalıyordu.
+     */
+    private fun kayma(context: Context): Int {
+        val store = prefs(context)
+        return gecerliKayma(
+            kayma = store.getInt(KEY_KAYMA, 0),
+            yazildigiGun = store.getLong(KEY_KAYMA_GUNU, Long.MIN_VALUE),
+            bugun = LocalDate.now().toEpochDay(),
+        )
     }
 
     fun kaldir(context: Context) {
@@ -114,8 +132,7 @@ object TakvimBildirimi {
      */
     fun ayGorunumu(context: Context): RemoteViews {
         val bugun = LocalDate.now()
-        val kayma = prefs(context).getInt(KEY_KAYMA, 0)
-        val ay = YearMonth.from(bugun).plusMonths(kayma.toLong())
+        val ay = YearMonth.from(bugun).plusMonths(kayma(context).toLong())
         val buAy = ay == YearMonth.from(bugun)
         val ayBasligi = "${AYLAR[ay.monthValue - 1]} ${ay.year}"
 
@@ -174,8 +191,7 @@ object TakvimBildirimi {
         alarmKur(context)
 
         val bugun = LocalDate.now()
-        val kayma = prefs(context).getInt(KEY_KAYMA, 0)
-        val ay = YearMonth.from(bugun).plusMonths(kayma.toLong())
+        val ay = YearMonth.from(bugun).plusMonths(kayma(context).toLong())
         val ayBasligi = "${AYLAR[ay.monthValue - 1]} ${ay.year}"
         val bugunYazi = ContextCompat.getColor(context, R.color.merkez_on_primary)
         val govde = ayGorunumu(context)
@@ -257,7 +273,13 @@ object TakvimBildirimi {
                     "setBackgroundResource",
                     R.drawable.takvim_bugun,
                 )
-                hucre.setTextColor(R.id.takvim_hucre_yazi, bugunYazi)
+                // Hap rengini sistem tema değişince yeniden okuyor; yazı sayı olarak
+                // verilince eski temanın renginde kalıp okunmuyordu.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    hucre.setColor(R.id.takvim_hucre_yazi, "setTextColor", R.color.merkez_on_primary)
+                } else {
+                    hucre.setTextColor(R.id.takvim_hucre_yazi, bugunYazi)
+                }
             }
 
             haftaSonu -> hucre.setInt(
@@ -326,3 +348,7 @@ object TakvimBildirimi {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
+
+/** Kayma yalnız yazıldığı gün geçerli; başka bir günde takvim bugünün ayına döner. */
+internal fun gecerliKayma(kayma: Int, yazildigiGun: Long, bugun: Long): Int =
+    if (yazildigiGun == bugun) kayma else 0

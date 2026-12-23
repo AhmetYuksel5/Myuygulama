@@ -27,4 +27,17 @@ class ScreenAskTitleTest {
         assertFalse("satır" in VoiceTyping.fieldForLog("iki\nsatır"))
         assertTrue(VoiceTyping.fieldForLog("").isNotEmpty())
     }
+
+    // Chrome'da seçim, kart açılırken kapanıyor: ilk düğme yine o seçim için olmalı.
+    @Test fun acilistakiSecimSurer() {
+        fun sor(selected: Boolean = true, repeated: Boolean = false, fresh: Boolean = false, same: Boolean = false) =
+            ScreenAskSettings.keepsSelection(selected, repeated, fresh) { same }
+        assertTrue(sor(fresh = true))
+        // Seçim çevrildi, sonra başka bir düğme: sayfa aynıysa yine o seçim.
+        assertTrue(sor(same = true))
+        // Sayfa kaydırıldı ya da aynı düğmeye yine basıldı: bütün ekran.
+        assertFalse(sor(same = false))
+        assertFalse(sor(repeated = true, same = true))
+        assertFalse(sor(selected = false, fresh = true))
+    }
 }

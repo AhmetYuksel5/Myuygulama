@@ -248,6 +248,7 @@ fun MerkezTopBar(
                 Text(
                     text = title,
                     style = titleStyle,
+                    autoSize = shrinkToFit(titleStyle),
                     color = colors.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

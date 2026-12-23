@@ -292,4 +292,54 @@ class SubtitleTextTest {
         )
         assertEquals("yify", ReleaseMatch.groupOf(turkishYify))
     }
+
+    @Test
+    fun `yalniz rakamli replik kalir sira numarasi gider`() {
+        val srt = """
+            1
+            00:00:01,000 --> 00:00:03,000
+            3
+
+            2
+            00:00:04,000 --> 00:00:06,000
+            Call
+            911
+
+            3
+
+            00:00:07,000 --> 00:00:08,000
+            1984
+        """.trimIndent()
+
+        assertEquals(listOf("3", "Call\n911", "1984"), SubtitleText.cues(srt))
+    }
+
+    private fun hit(
+        language: String,
+        release: String,
+        movie: String = "Dune",
+        year: Int = 2021,
+        downloads: Int = 10,
+    ) = SubtitleHit(
+        fileId = 1,
+        language = language,
+        release = release,
+        movieName = movie,
+        year = year,
+        downloads = downloads,
+        fromHash = false,
+    )
+
+    @Test
+    fun `turkce altyazi ayni adli baska filmden secilmiyor`() {
+        val english = hit("en", "Dune.2021.1080p.WEBRip.x264-YIFY")
+        val old = hit("tr", "Dune.1984.1080p.BluRay.x264-YIFY", year = 1984, downloads = 900)
+        val right = hit("tr", "Dune.2021.720p.WEB.RARBG")
+        assertEquals(right, ReleaseMatch.turkishFor(english, listOf(english, old, right)))
+        assertNull(ReleaseMatch.turkishFor(english, listOf(english, old)))
+        // Yıl gelmemişse bilinmiyor sayılıyor, elenmiyor.
+        val unknown = old.copy(year = 0)
+        assertEquals(unknown, ReleaseMatch.turkishFor(english, listOf(unknown)))
+        assertNull(ReleaseMatch.turkishFor(english, listOf(right.copy(movieName = "Dune: Part Two"))))
+    }
 }

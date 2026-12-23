@@ -178,10 +178,12 @@ object CallButtons {
     private fun callOver(key: String) {
         if (key == shownKey) handler.post { hide() }
         if (key == callKey) {
-            // Önce düğmeler kapanıyor: o an basılıyorsa bildirimin düğmesi hâlâ elde olsun.
+            // Önce düğmeler kapanıyor: o an basılıyorsa bildirimin düğmesi hâlâ elde olsun. Bildirim
+            // hemen aynı kimlikle yeniden geldiyse bilgiler artık yenisinin, silinmiyor.
+            val ended = answerIntent
             handler.post {
-                if (key == callKey) clearCall()
-                if (key != silencedKey) handledAt = 0L
+                if (key == callKey && answerIntent === ended) clearCall()
+                if (silencedKey == null) handledAt = 0L
             }
         }
         if (key == silencedKey) {

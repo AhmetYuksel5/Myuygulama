@@ -73,6 +73,21 @@ object ReleaseMatch {
         return score
     }
 
+    /**
+     * [english] altyazısının filmine ait en uyumlu Türkçe altyazı; yoksa null.
+     *
+     * Aynı adlı başka bir filmin altyazısı, sürüm grubu tutunca öne geçiyor ve
+     * "zamanlama uyumlu" deniyordu. Ad ya da yıl gelmemişse elenmiyor.
+     */
+    fun turkishFor(english: SubtitleHit, hits: List<SubtitleHit>): SubtitleHit? = hits
+        .filter { it.language.startsWith("tr") }
+        .filter {
+            it.movieName.isBlank() || english.movieName.isBlank() ||
+                it.movieName.equals(english.movieName, ignoreCase = true)
+        }
+        .filter { it.year == 0 || english.year == 0 || it.year == english.year }
+        .maxByOrNull { score(english.release, it.release) * 1000 + it.downloads }
+
     private fun tokens(release: String): Set<String> =
         release.lowercase()
             .split('.', ' ', '-', '_', '[', ']', '(', ')')

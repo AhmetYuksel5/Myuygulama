@@ -154,7 +154,9 @@ class LanTransport @Inject constructor(
             // geri yollamanın anlamı yok.
             if (SyncFolders.owner(folder) == target.id) continue
             val already = peer.files(target, folder)?.toSet() ?: return@withContext false
-            for (name in store.files(folder)) {
+            // Sırayla: aktarım yarıda kesilince arada boşluk kalmasın. Karşısı
+            // boşluğun ötesindekini uygulayınca aradaki bir daha istenmiyor.
+            for (name in store.files(folder).sorted()) {
                 if (name in already) continue
                 val bytes = store.read(folder, name) ?: continue
                 if (!peer.send(target, folder, name, bytes)) return@withContext false

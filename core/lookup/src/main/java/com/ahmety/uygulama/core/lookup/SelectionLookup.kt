@@ -4,6 +4,7 @@ import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
 import com.ahmety.uygulama.core.designsystem.WordGloss
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,6 +42,13 @@ class SelectionLookup(
     private val _detail = MutableStateFlow<WordDetail?>(null)
     val detail: StateFlow<WordDetail?> = _detail.asStateFlow()
 
+    // Yarıda kalan sorgular: kutu ya da kart kapandıktan sonra gelen cevap
+    // sonraki kelimenin altına yazılıyor, kapatılan kart kendi kendine
+    // yeniden açılıyordu.
+    private var glossJob: Job? = null
+    private var answerJob: Job? = null
+    private var detailJob: Job? = null
+
     /**
      * Kutu açılınca karşılık kendiliğinden sorulsun mu.
      *
@@ -54,27 +62,41 @@ class SelectionLookup(
 
     /** Kutu açılınca karşılığı sorar; karar buna bakılarak veriliyor. */
     fun lookUp(word: String, context: String) {
+        glossJob?.cancel()
+        // Ekran döndürülünce kutu kapanmadan yok oluyor; önceki sorunun
+        // cevabı yeni kelimede görünmesin.
+        answerJob?.cancel()
+        _answer.value = WordGloss()
         if (!autoGloss) {
             _gloss.value = WordGloss()
             return
         }
-        scope.launch { lookup.into(_gloss, word, context, sourceName()) }
+        glossJob = scope.launch { lookup.into(_gloss, word, context, sourceName()) }
     }
 
     fun ask(word: String, context: String, question: String) {
         if (_answer.value.busy) return
-        scope.launch { lookup.ask(_answer, word, context, question, sourceName()) }
+        answerJob?.cancel()
+        answerJob = scope.launch { lookup.ask(_answer, word, context, question, sourceName()) }
     }
 
     fun openDetail(word: String, context: String) {
-        scope.launch { lookup.detail(_detail, word, context, sourceName()) }
+        detailJob?.cancel()
+        detailJob = scope.launch { lookup.detail(_detail, word, context, sourceName()) }
+    }
+
+    /** Gelmeyen kartı aynı kelimeyle yeniden ister. */
+    fun retryDetail() {
+        val current = _detail.value ?: return
+        if (!current.busy) openDetail(current.word, current.context)
     }
 
     /** Karta üç örnek daha ekler. */
     fun moreExamples() {
         val current = _detail.value ?: return
         if (current.busy) return
-        scope.launch {
+        detailJob?.cancel()
+        detailJob = scope.launch {
             lookup.detail(
                 state = _detail,
                 word = current.word,
@@ -86,11 +108,14 @@ class SelectionLookup(
     }
 
     fun closeDetail() {
+        detailJob?.cancel()
         _detail.value = null
     }
 
     /** Kutu kapanınca: bir sonraki seçim öncekinin karşılığıyla açılmasın. */
     fun clear() {
+        glossJob?.cancel()
+        answerJob?.cancel()
         _gloss.value = WordGloss()
         _answer.value = WordGloss()
     }

@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.launcher
 
 import android.Manifest
+import android.app.Activity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 
 /** Harfli yuvarlakların zeminleri: koyu, beyaz yazı her birinde okunuyor. */
@@ -96,7 +99,22 @@ internal fun ContactPickerCards(onClose: () -> Unit, onPick: (ContactShortcut) -
     var granted by remember { mutableStateOf(LauncherPlatform.hasContacts(context)) }
     var contacts by remember { mutableStateOf<List<LauncherContact>?>(null) }
     val keyboard = LocalSoftwareKeyboardController.current
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> granted = ok }
+    val activity = context as? Activity
+    // Satıra dokunulurken sistem artık sormuyor olabilir; açılıştaki kendiliğinden
+    // soru hiç işaretlemiyor, yoksa sayfa durup dururken ayarlara atardı.
+    var maybeBlocked by remember { mutableStateOf(false) }
+    val canExplain = { activity?.shouldShowRequestPermissionRationale(Manifest.permission.READ_CONTACTS) == true }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        granted = ok
+        // İki kez reddedilince Android pencereyi göstermeden "hayır" diyor, satır ölü görünüyordu.
+        if (!ok && maybeBlocked && !canExplain()) LauncherPlatform.appInfo(context, context.packageName)
+        maybeBlocked = false
+    }
+    // İzin telefon ayarlarından verilip dönülünce liste gelsin.
+    LifecycleResumeEffect(Unit) {
+        granted = LauncherPlatform.hasContacts(context)
+        onPauseOrDispose { }
+    }
     LaunchedEffect(Unit) {
         if (!granted) {
             LauncherStore.markContactsAsked()
@@ -124,6 +142,11 @@ internal fun ContactPickerCards(onClose: () -> Unit, onPick: (ContactShortcut) -
     Box(Modifier.fillMaxSize().background(ZeminOpak)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
             SearchBox(query, { query = it }, onClose)
+            if (granted && contacts == null) {
+                Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Vurgu)
+                }
+            }
             LazyColumn(
                 Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 24.dp),
@@ -134,7 +157,10 @@ internal fun ContactPickerCards(onClose: () -> Unit, onPick: (ContactShortcut) -
                             title = "Rehber izni ver",
                             subtitle = null,
                             leading = { Icon(MerkezIcons.Lock, null, tint = Yazi, modifier = Modifier.size(24.dp)) },
-                            onClick = { ask.launch(Manifest.permission.READ_CONTACTS) },
+                            onClick = {
+                                maybeBlocked = !canExplain()
+                                ask.launch(Manifest.permission.READ_CONTACTS)
+                            },
                         )
                     }
                 }
@@ -151,6 +177,9 @@ internal fun ContactPickerCards(onClose: () -> Unit, onPick: (ContactShortcut) -
                             },
                         )
                     }
+                }
+                if (query.isNotBlank() && contacts != null && shown.isEmpty() && rawNumber == null) {
+                    item(key = "yok") { NoResult() }
                 }
                 itemsIndexed(shown, key = { i, p -> "k$i|${p.contactId}|${p.number}" }) { _, person ->
                     val c = ContactShortcut(person.contactId, person.lookupKey, person.name, person.number)

@@ -48,6 +48,8 @@ import com.ahmety.uygulama.core.designsystem.MerkezTextButton
 import com.ahmety.uygulama.core.designsystem.rememberReadingSelection
 import com.ahmety.uygulama.core.designsystem.selectionHandles
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -136,6 +138,16 @@ internal fun PdfTextPages(
         if (listState.firstVisibleItemIndex != page) return@LaunchedEffect
         listState.restore(target.copy(page = page), total)
     }
+    // Önceki sayfa da hazırlanıyor. Yukarı kaydırınca yazısı sonradan gelen
+    // sayfa aşağı doğru uzuyor, sonu yerine başı görünüyordu.
+    LaunchedEffect(listState, total) {
+        snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { page ->
+            if (page in 1 until total) {
+                delay(PRELOAD_DELAY_MS)
+                viewModel.pageText(page - 1)
+            }
+        }
+    }
     // Seçimi olan sayfa. Her sayfanın kendi seçimi var; yenisi başlayınca
     // ötekiler bırakılıyor, yoksa iki sayfada aynı anda iki seçim duruyordu.
     var selectedPage by remember { mutableStateOf<Int?>(null) }
@@ -162,15 +174,22 @@ internal fun PdfTextPages(
     ) {
         items(total) { page ->
             var attempt by remember { mutableIntStateOf(0) }
-            val text by produceState<PdfPageText?>(null, page, attempt) {
-                loaded[page] = false
-                value = null
-                value = viewModel.pageText(page)
+            // Okunmuş sayfa ilk karede kendi boyuyla geliyor: önce kısa yer
+            // tutucu çizilince liste sonraki sayfalara kayıyordu.
+            val text by produceState(viewModel.cachedText(page), page, attempt) {
+                if (value == null || value?.failed == true) {
+                    loaded[page] = false
+                    value = null
+                    value = viewModel.pageText(page)
+                }
                 loaded[page] = true
             }
             DisposableEffect(page) { onDispose { loaded.remove(page) } }
             val shown = text
-            Column(verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(MerkezSpacing.md),
+            ) {
                 if (page > 0) HorizontalDivider(Modifier.padding(vertical = MerkezSpacing.sm))
                 Text(
                     text = "${page + 1}",
@@ -367,6 +386,9 @@ private const val MIN_CHROMA = 0.15f
 
 /** Renkli yazının zeminle en az karşıtlığı (WCAG AA, gövde yazısı). */
 private const val MIN_CONTRAST = 4.5f
+
+/** Hızla geçilen sayfaların öncekileri okunmasın. */
+private const val PRELOAD_DELAY_MS = 300L
 
 /** Yere dönerken sayfanın yazısını bekleme süresi. */
 private const val RESTORE_WAIT_MS = 15_000L

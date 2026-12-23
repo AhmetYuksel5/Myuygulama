@@ -14,6 +14,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +40,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.SheetAction
 import com.ahmety.uygulama.core.designsystem.SheetSection
+import com.ahmety.uygulama.core.designsystem.rememberHostSnackbar
 import com.ahmety.uygulama.core.designsystem.rememberMerkezSnackbar
 import com.ahmety.uygulama.core.model.Habit
 import kotlinx.coroutines.delay
@@ -138,14 +140,19 @@ fun HabitsRoute(
             val history by remember(detailItem.habit.uuid) {
                 viewModel.historyOf(detailItem.habit.uuid)
             }.collectAsStateWithLifecycle(initialValue = null)
+            // Ortak bildirim alttaki işaretleme düğmesinin üstüne düşüp on saniye basılmaz
+            // yapıyordu; burada düğmenin üstünde kendi yeri var.
+            val detailHost = remember { SnackbarHostState() }
+            val detailSnackbar = rememberHostSnackbar(detailHost)
             HabitDetailScreen(
                 item = detailItem,
+                snackbarHost = detailHost,
                 checks = history,
                 today = state.today,
                 onToggleDay = { date, done, count ->
                     viewModel.setDay(detailItem, date, done)
                     if (!done && detailItem.habit.targetPerDay > 1) {
-                        snackbar.showUndo(
+                        detailSnackbar.showUndo(
                             message = "${dayFullName(date)} işareti kaldırıldı",
                             onUndo = { viewModel.restoreDayCount(detailItem.habit.uuid, date, count) },
                         )

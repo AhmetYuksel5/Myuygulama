@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,6 +37,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezSheet
 import com.ahmety.uygulama.core.designsystem.MerkezTextField
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -134,6 +136,24 @@ fun ChangeIconSheet(pkg: String, onDismiss: () -> Unit) {
         if (old != icon) LauncherIconFiles.deleteUnused(context, old)
         onDismiss()
     }
+    // Kısayolun asıl simgesi yalnız kaydettiğimiz resim: önce sistemden yeniden okunuyor,
+    // okunamazsa eldeki resim silinmiyor. Yarıda kesilirse yeni dosya sahipsiz kalmasın.
+    var reading by remember { mutableStateOf(false) }
+    fun restoreShortcutIcon() {
+        if (reading) return
+        reading = true
+        scope.launch {
+            withContext(NonCancellable) {
+                val fresh = withContext(Dispatchers.IO) { reloadShortcutIcon(context, pkg) }
+                if (fresh != null) {
+                    apply(fresh)
+                } else {
+                    Toast.makeText(context, "Simge alınamadı", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                }
+            }
+        }
+    }
     if (pickingApp) {
         AppIconPicker(onDismiss = onDismiss, onPick = { apply(CustomIcon.OtherApp(it)) })
         return
@@ -144,7 +164,7 @@ fun ChangeIconSheet(pkg: String, onDismiss: () -> Unit) {
             LauncherIconPickActivity.open(context, pkg)
         }
         SheetRow(MerkezIcons.Apps, "Başka uygulamanın simgesi") { pickingApp = true }
-        SheetRow(MerkezIcons.Refresh, "Asıl simge") { apply(null) }
+        SheetRow(MerkezIcons.Refresh, "Asıl simge") { if (pkg.startsWith(PinnedShortcuts.PREFIX)) restoreShortcutIcon() else apply(null) }
     }
 }
 
@@ -174,8 +194,7 @@ private fun AppIconPicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
         )
         val shown = remember(apps, query) {
-            val q = query.trim()
-            if (q.isEmpty()) apps else apps.filter { it.label.contains(q, ignoreCase = true) }
+            if (query.isBlank()) apps else LauncherSearch.rank(apps, query) { it.label }
         }
         LazyColumn(Modifier.heightIn(max = 480.dp)) {
             items(shown, key = { it.pkg }) { app ->

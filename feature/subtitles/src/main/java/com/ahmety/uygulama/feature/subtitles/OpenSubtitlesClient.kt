@@ -27,7 +27,9 @@ data class SubtitleHit(
 
 sealed interface SubtitleResult<out T> {
     data class Ok<T>(val value: T) : SubtitleResult<T>
-    data class Failed(val reason: String) : SubtitleResult<Nothing>
+
+    /** [code]: sunucunun durum kodu; cevap hiç gelmediyse null. */
+    data class Failed(val reason: String, val code: Int? = null) : SubtitleResult<Nothing>
 }
 
 /**
@@ -74,14 +76,27 @@ class OpenSubtitlesClient @Inject constructor(
             }
             // Adresi elle birleştirmiyoruz: film adlarında boşluk, kesme
             // işareti, iki nokta oluyor ve yanlış kodlama sunucuyu şaşırtıyor.
-            val url = "$BASE/subtitles".toHttpUrl().newBuilder()
+            // İki kez kurulabiliyor: giriş, hesabın sunucusunu değiştirebiliyor.
+            fun ask() = "$BASE/subtitles".toHttpUrl().newBuilder()
                 .addQueryParameter("languages", "$learning,tr")
                 .addQueryParameter("order_by", "download_count")
                 .addQueryParameter("order_direction", "desc")
                 .addQueryParameter("query", query.trim().lowercase())
                 .apply { if (year != null) addQueryParameter("year", year.toString()) }
                 .build()
-            request(Request.Builder().url(url).get()).map { body ->
+                .let { url -> request(Request.Builder().url(url).get()) }
+
+            var answer = ask()
+            // Kayıtlı oturumun süresi dolmuş olabilir: hesap doğruyken "anahtar
+            // kabul edilmedi" deniyordu. Bir kez yeniden giriş, olmazsa oturumsuz.
+            if (answer is SubtitleResult.Failed && answer.code == 401 &&
+                settings.token.isNotBlank() && settings.username.isNotBlank()
+            ) {
+                settings.token = ""
+                login()
+                answer = ask()
+            }
+            answer.map { body ->
                 val items = JSONObject(body).optJSONArray("data") ?: return@map emptyList()
                 (0 until items.length()).mapNotNull { index ->
                     val attributes = items.getJSONObject(index).optJSONObject("attributes")
@@ -196,11 +211,11 @@ class OpenSubtitlesClient @Inject constructor(
                 if (response.isSuccessful) return@runCatching SubtitleResult.Ok(body)
                 lastCode = response.code
                 if (response.code < 500) {
-                    return@runCatching SubtitleResult.Failed(readableError(response.code))
+                    return@runCatching SubtitleResult.Failed(readableError(response.code), response.code)
                 }
             }
         }
-        SubtitleResult.Failed(readableError(lastCode))
+        SubtitleResult.Failed(readableError(lastCode), lastCode)
     }.getOrElse { error ->
         SubtitleResult.Failed("Bağlantı kurulamadı: ${error.message ?: "bilinmeyen hata"}")
     }

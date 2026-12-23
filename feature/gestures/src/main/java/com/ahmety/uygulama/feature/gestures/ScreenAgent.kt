@@ -2,20 +2,24 @@ package com.ahmety.uygulama.feature.gestures
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.drawable.RotateDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
 import android.view.Gravity
@@ -29,8 +33,11 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
+import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink
+import com.ahmety.uygulama.feature.gestures.overlay.CountdownBar
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
@@ -104,6 +111,7 @@ internal object ScreenAgent {
     private var pillParams: WindowManager.LayoutParams? = null
     private var pillStatus: TextView? = null
     private var statusRoot: View? = null
+    private var confirmRoot: View? = null
 
     /** Ajan o an bir görevi yürütüyor mu. */
     val active: Boolean get() = running
@@ -132,12 +140,12 @@ internal object ScreenAgent {
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
             // Yol tarifi yerine kart: ne eksik, ve doğrudan Anahtarlar sayfasını açan düğme.
-            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS, "Anahtar ekle")
+            showKeyNotice(service)
             return false
         }
         findSensitivePackage(service)?.let { pkg ->
-            // Bankalara izin Ekran ajanı sayfasındaki Bankalar bölümünde veriliyor.
-            showNotice(service, "${appLabel(service, pkg)} ajana kapalı.", MerkezDeepLink.Route.AGENT)
+            // Banka uygulamaları ajana hep kapalı (kullanıcı 2026-12-10); açacak bir ayar yok.
+            showNotice(service, "${appLabel(service, pkg)} ajana kapalı", "Yeni görev") { newTask(service) }
             return false
         }
         val recent = freshSession()
@@ -170,18 +178,82 @@ internal object ScreenAgent {
         closeResult(service)
         val session = AgentSession(goal = task, provider = provider, alwaysScreenshot = false, scheduledRun = true)
         currentSession = session
-        acquireWake(service)
         startRun(service, session, config.copy(provider = provider), resumed = false)
+    }
+
+    /**
+     * Zamanlanan saat geldi ama telefon elde: görev ekranı birden almasın diye
+     * önce soruluyor. Dokunulmazsa süre bitince kendiliğinden başlıyor.
+     */
+    fun confirmScheduled(service: AccessibilityService, task: String) {
+        if (confirmRoot != null) {
+            // Aynı anda gelen ikinci görev sorulanın yerine geçip onu düşürmesin.
+            AgentScheduler.snooze(service, task)
+            return
+        }
+        val p = OverlayStyle.palette(service)
+        lateinit var bar: CountdownBar
+        // Kart sönerken düğmeler hâlâ dokunulabiliyor: ikinci dokunuş görevi iki kez kurmasın.
+        var answered = false
+        fun close(): Boolean {
+            if (answered) return false
+            answered = true
+            // Kart kapanırken süre dolarsa ertelenen görev bir de şimdi başlamasın.
+            bar.cancel()
+            closeConfirm(service)
+            return true
+        }
+        fun start() {
+            if (!close()) return
+            handler.postDelayed({ AgentScheduler.startConfirmed(service, task) }, 300L)
+        }
+        val frame = OverlayStyle.dismissibleWindow(service, { close() }, closeOnOutside = false)
+        val card = OverlayStyle.card(service, p)
+        val header = OverlayStyle.header(service, p, "Zamanlanmış görev", onClose = { close() }, dragHandle = true)
+        card.addView(header)
+        card.addView(OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY, task, maxLines = 3), matchWidth(service, 0))
+        bar = OverlayStyle.countdownBar(service, p, CONFIRM_MS) { start() }
+        card.addView(bar, matchWidth(service, OverlayStyle.Space.SM))
+        val actions = OverlayStyle.wrapRow(service)
+        actions.addView(OverlayStyle.button(service, p, "Başlat", OverlayStyle.Tone.PRIMARY) { start() })
+        actions.addView(
+            OverlayStyle.button(service, p, "10 dk sonra", OverlayStyle.Tone.NEUTRAL) {
+                if (close()) AgentScheduler.snooze(service, task)
+            },
+        )
+        card.addView(actions, matchWidth(service, OverlayStyle.Space.SM))
+        // Odak almıyor: kullanıcı o an başka bir uygulamada yazıyor olabilir.
+        confirmRoot = attachCard(service, frame, card, header, focusable = false)
+        if (confirmRoot == null) {
+            start()
+            return
+        }
+        // Bu sırada telefon kilitlenirse işlemci uyuyup geri sayımı dondurmasın.
+        runCatching {
+            service.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "merkez:ajan-soru")
+                ?.acquire(CONFIRM_MS + 5_000L)
+        }
+        GestureFeedback.vibrateOnce(service, 25L)
+    }
+
+    private fun closeConfirm(service: AccessibilityService) {
+        val view = confirmRoot ?: return
+        confirmRoot = null
+        removeCard(service, view)
     }
 
     private var wakeLock: PowerManager.WakeLock? = null
 
     @Suppress("DEPRECATION") // Ekranı açık tutan başka bir yol erişilebilirlik servisinde yok.
-    private fun acquireWake(context: Context) {
+    private fun acquireWake(context: Context, wakeUp: Boolean) {
         releaseWake()
+        // Elle başlatılan görev bitince ekran hemen kararmasın, sonuç kartı okunabilsin.
+        val level = PowerManager.SCREEN_DIM_WAKE_LOCK or
+            (if (wakeUp) PowerManager.ACQUIRE_CAUSES_WAKEUP else PowerManager.ON_AFTER_RELEASE)
         wakeLock = runCatching {
             context.getSystemService(PowerManager::class.java)
-                ?.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "merkez:ajan")
+                ?.newWakeLock(level, "merkez:ajan")
                 ?.apply { acquire(WAKE_MS) }
         }.getOrNull()
     }
@@ -190,6 +262,9 @@ internal object ScreenAgent {
         runCatching { wakeLock?.takeIf { it.isHeld }?.release() }
         wakeLock = null
     }
+
+    private fun screenOff(context: Context): Boolean =
+        context.getSystemService(PowerManager::class.java)?.isInteractive == false
 
     /**
      * Çalışan ajanı ve açık katmanlarını anında kapatır.
@@ -205,6 +280,13 @@ internal object ScreenAgent {
         sessionCounter.incrementAndGet()
         runCatching { activeCall?.cancel() }
         activeCall = null
+        ScreenAgentStorage.cancelTool()
+        val stopped = currentSession
+        if (wasRunning && stopped != null) {
+            // Günlük en çok burada gerekiyor: ajan takılınca kullanıcı durduruyor.
+            AgentLog.add(stopped, if (showCard) "Sonuç: kullanıcı durdurdu" else "Sonuç: servis kapandı")
+            Thread { AgentLog.persist(service, stopped) }.start()
+        }
         handler.post {
             closePrompt(service)
             hideStopPill(service)
@@ -212,17 +294,15 @@ internal object ScreenAgent {
                 GestureFeedback.vibrateOnce(service, 20L)
                 val session = currentSession
                 if (session != null) {
-                    val stepInfo = if (session.totalSteps > 0) " (${session.totalSteps}. adımda)" else ""
-                    val outcome = AgentOutcome(
-                        kind = OutcomeKind.STOPPED,
-                        message = "İşlem durduruldu$stepInfo. İstersen alttan düzeltme yazıp kaldığı yerden devam ettirebilirsin.",
-                    )
+                    // Başlık durduğunu, alt satırı adımı söylüyor; ayrıca metin yok.
+                    val outcome = AgentOutcome(kind = OutcomeKind.STOPPED, message = "")
                     session.lastOutcome = outcome
                     session.updatedAtMs = System.currentTimeMillis()
                     showResultCard(service, session, outcome)
                 }
             } else {
                 closeResult(service)
+                closeConfirm(service)
             }
         }
     }
@@ -291,7 +371,7 @@ internal object ScreenAgent {
                             {
                                 resumeSession(
                                     service = service,
-                                    session = recentSession.copy(
+                                    previous = recentSession.copy(
                                         provider = selectedProvider,
                                         alwaysScreenshot = alwaysScreenshot,
                                     ),
@@ -394,13 +474,12 @@ internal object ScreenAgent {
         options.addView(shotRow, matchWidth(service, OverlayStyle.Space.XXS))
 
         lateinit var optionsChip: TextView
-        optionsChip = OverlayStyle.chip(service, p, "Seçenekler ▾") {
+        optionsChip = OverlayStyle.chip(service, p, "Seçenekler") {
             val open = options.visibility != View.VISIBLE
             options.visibility = if (open) View.VISIBLE else View.GONE
-            optionsChip.text = if (open) "Seçenekler ▴" else "Seçenekler ▾"
-            ViewCompat.setStateDescription(optionsChip, if (open) "Açık" else "Kapalı")
+            markExpanded(optionsChip, p, open)
         }
-        ViewCompat.setStateDescription(optionsChip, "Kapalı")
+        markExpanded(optionsChip, p, open = false)
         val optionsToggle = OverlayStyle.wrapRow(service)
         optionsToggle.addView(optionsChip)
         card.addView(optionsToggle, matchWidth(service, OverlayStyle.Space.XS))
@@ -428,17 +507,33 @@ internal object ScreenAgent {
         attachCard(service, frame, card, header)?.let { promptRoot = it }
     }
 
+    private fun showKeyNotice(service: AccessibilityService) =
+        showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", "Anahtar ekle") {
+            OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
+        }
+
+    /**
+     * Boş görev kartı. Önde banka varsa önce ana ekrana dönülüyor: ajan orada
+     * çalışmadığı için görev daha ilk adımda duracaktı.
+     */
+    private fun newTask(service: AccessibilityService) {
+        currentSession = null
+        val config = loadConfig(service)
+        if (!config.hasAnyKey) return
+        val leave = findSensitivePackage(service) != null
+        if (leave) runCatching { service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME) }
+        handler.postDelayed({ showPrompt(service, config, recentSession = null) }, if (leave) 600L else 180L)
+    }
+
     /**
      * Ajan açılamadığında (anahtar yok, banka kapalı) yol tarifli Toast
-     * yerine kısa kart: ne olduğu ve doğrudan ilgili sayfayı açan düğme.
+     * yerine kısa kart: ne olduğu ve çözen tek düğme.
      */
     private fun showNotice(
         service: AccessibilityService,
         message: String,
-        route: String,
-        // Anahtar eksikliğinde uygulamanın her yerindeki düğme adı
-        // 'Anahtar ekle'; banka gibi diğer ayarlar için genel ad kalıyor.
-        actionLabel: String = "Ayarları aç",
+        actionLabel: String,
+        onAction: () -> Unit,
     ) {
         closePrompt(service)
         closeResult(service)
@@ -455,7 +550,7 @@ internal object ScreenAgent {
         actions.addView(
             OverlayStyle.button(service, p, actionLabel, OverlayStyle.Tone.TEXT) {
                 closePrompt(service)
-                OverlayStyle.openApp(service, route)
+                onAction()
             },
         )
         card.addView(actions, matchWidth(service, OverlayStyle.Space.XXS))
@@ -477,7 +572,6 @@ internal object ScreenAgent {
     ) {
         closePrompt(service)
         closeResult(service)
-        val metrics = service.resources.displayMetrics
         val p = OverlayStyle.palette(service)
 
         val frame = OverlayStyle.dismissibleWindow(service, { closeResult(service) })
@@ -513,18 +607,20 @@ internal object ScreenAgent {
 
         // Görev başlığı: bağlamı unutturmayan ince üst satır.
         card.addView(
-            OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, session.goal, color = p.muted, maxLines = 1),
+            OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, session.goal, color = p.muted, maxLines = 2),
             matchWidth(service, OverlayStyle.Space.XXS),
         )
 
-        // Kaydırılabilir tam metin: iki satırda kesilmez, kaybolmaz.
-        val bodyContainer = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
-        bodyContainer.addView(OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY_LARGE, outcome.message))
+        // Tam metin: iki satırda kesilmez, kaybolmaz.
+        val bodyPanel = OverlayStyle.panel(service, p)
+        if (outcome.message.isNotBlank()) {
+            bodyPanel.addView(OverlayStyle.text(service, p, OverlayStyle.TextRole.BODY_LARGE, outcome.message))
+        }
         if (session.stateSummary.isNotBlank() &&
             outcome.kind != OutcomeKind.DONE &&
             session.stateSummary != outcome.message
         ) {
-            bodyContainer.addView(
+            bodyPanel.addView(
                 OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Kaldığı yer: ${session.stateSummary}", color = p.muted),
                 matchWidth(service, OverlayStyle.Space.XS),
             )
@@ -532,23 +628,15 @@ internal object ScreenAgent {
         // Model ve harcama satırı burada yok: Ekran ajanı › Harcama'da duruyor,
         // sonuç kartında yalnız işin kendisi okunsun.
         if (outcome.learned.isNotBlank()) {
-            bodyContainer.addView(
+            bodyPanel.addView(
                 OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, "Önerilen yol: ${outcome.learned}", color = p.accent),
                 matchWidth(service, OverlayStyle.Space.XS),
             )
         }
-        val maxBodyHeight = (metrics.heightPixels * 0.30f).toInt()
-        val scroll = object : ScrollView(service) {
-            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(maxBodyHeight, MeasureSpec.AT_MOST))
-            }
-        }.apply {
-            isVerticalScrollBarEnabled = true
-            addView(bodyContainer)
-        }
-        val bodyPanel = OverlayStyle.panel(service, p)
-        bodyPanel.addView(scroll)
-        card.addView(bodyPanel, matchWidth(service, OverlayStyle.Space.XS))
+        // Metin, seçenekler ve 'Diğer' satırları birlikte kayıyor: çok seçenekli kart
+        // uzayınca cevap kutusu klavyenin altında kalıyordu.
+        val content = LinearLayout(service).apply { orientation = LinearLayout.VERTICAL }
+        if (bodyPanel.childCount > 0) content.addView(bodyPanel, matchWidth(service, 0))
 
         // Modelin sunduğu somut seçenekler: tam metin görünsün diye alt alta tek dokunuşluk satırlar.
         if (outcome.options.isNotEmpty()) {
@@ -562,7 +650,7 @@ internal object ScreenAgent {
                     matchWidth(service, OverlayStyle.Space.XS),
                 )
             }
-            card.addView(optionsColumn, matchWidth(service, OverlayStyle.Space.XXS))
+            content.addView(optionsColumn, matchWidth(service, 0))
         }
 
         // Kart içi geri bildirim (kopyalandı, notlara eklendi): kart açıkken Toast yok.
@@ -579,22 +667,6 @@ internal object ScreenAgent {
         val more = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
-        }
-        // Kapalı bankada durduysa: kullanıcı tek dokunuşla o bankayı ajana açabilsin.
-        if (outcome.kind == OutcomeKind.SENSITIVE && outcome.blockedPackage.isNotBlank() &&
-            BankAccess.isBankLike(outcome.blockedPackage)
-        ) {
-            more.addView(
-                choiceRow(service, p, "${appLabel(service, outcome.blockedPackage)} için izin ver", selected = false) {
-                    BankAccess.setAllowed(service, outcome.blockedPackage, true)
-                    closeResult(service)
-                    handler.postDelayed(
-                        { resumeSession(service, session, userReply = "Banka ajana açıldı; kaldığın yerden devam et.") },
-                        280L,
-                    )
-                },
-                matchWidth(service, OverlayStyle.Space.XS),
-            )
         }
         // Küçük model takıldıysa ya da yanlış yoldaysa: sonraki tur en güçlü modelle başlasın.
         val cfgNow = loadConfig(service)
@@ -641,11 +713,13 @@ internal object ScreenAgent {
             )
         }
 
+        content.addView(more, matchWidth(service, 0))
+        val scroll = resultScroll(service, frame, card, content)
+        card.addView(scroll, matchWidth(service, OverlayStyle.Space.XS))
+
         val actionRow = OverlayStyle.wrapRow(service)
-        if (outcome.kind == OutcomeKind.STOPPED ||
-            outcome.kind == OutcomeKind.ERROR ||
-            outcome.kind == OutcomeKind.SENSITIVE
-        ) {
+        // Bankada durduysa "Devam et" yok: aynı ekranda hemen yine dururdu.
+        if (outcome.kind == OutcomeKind.STOPPED || outcome.kind == OutcomeKind.ERROR) {
             actionRow.addView(
                 OverlayStyle.button(service, p, "Devam et", OverlayStyle.Tone.PRIMARY) {
                     closeResult(service)
@@ -658,27 +732,23 @@ internal object ScreenAgent {
         }
         actionRow.addView(
             OverlayStyle.button(service, p, "Yeni görev", OverlayStyle.Tone.NEUTRAL) {
-                currentSession = null
                 closeResult(service)
-                val cfg = loadConfig(service)
-                if (cfg.hasAnyKey) {
-                    handler.postDelayed({ showPrompt(service, cfg, recentSession = null) }, 180L)
-                }
+                newTask(service)
             },
         )
         if (more.childCount > 0) {
             lateinit var moreChip: TextView
-            moreChip = OverlayStyle.chip(service, p, "Diğer ▾") {
+            moreChip = OverlayStyle.chip(service, p, "Diğer") {
                 val open = more.visibility != View.VISIBLE
                 more.visibility = if (open) View.VISIBLE else View.GONE
-                moreChip.text = if (open) "Diğer ▴" else "Diğer ▾"
-                ViewCompat.setStateDescription(moreChip, if (open) "Açık" else "Kapalı")
+                markExpanded(moreChip, p, open)
+                // Satırlar kayan alanın sonunda açılıyor; açıldığı görünsün.
+                if (open) scroll.postDelayed({ scroll.smoothScrollTo(0, more.top) }, 250L)
             }
-            ViewCompat.setStateDescription(moreChip, "Kapalı")
+            markExpanded(moreChip, p, open = false)
             actionRow.addView(moreChip)
         }
         card.addView(actionRow, matchWidth(service, OverlayStyle.Space.SM))
-        card.addView(more, matchWidth(service, 0))
         card.addView(feedback, matchWidth(service, OverlayStyle.Space.XXS))
 
         // Doğrudan yanıt / devam talimatı kutusu
@@ -698,6 +768,43 @@ internal object ScreenAgent {
         attachCard(service, frame, card, header)?.let { resultRoot = it }
     }
 
+    /**
+     * Sonuç kartının kayan orta kısmı. Boyu en çok ekranın %40'ı; klavye
+     * açıkken kartın geri kalanından artan yer kadar, cevap kutusu hep klavyenin üstünde.
+     */
+    private fun resultScroll(
+        service: AccessibilityService,
+        frame: View,
+        card: View,
+        content: View,
+    ): ScrollView {
+        val screenH = OverlayStyle.screenSize(service).second
+        val least = OverlayStyle.dp(service, 56)
+        // Yatay ekranda başlık, düğmeler ve cevap kutusuna yer kalsın.
+        val most = minOf((screenH * 0.40f).toInt(), screenH - OverlayStyle.dp(service, 300)).coerceAtLeast(least)
+        val scroll = object : ScrollView(service) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                val room = if (card.height > 0) OverlayStyle.roomAboveKeyboard(frame, this, card) else null
+                val limit = room?.coerceIn(least, most) ?: most
+                super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+            }
+        }.apply {
+            isVerticalScrollBarEnabled = true
+            addView(content)
+        }
+        // Klavye açılıp kapanınca ya da cevap kutusu satır satır büyüyünce kayan alanın
+        // kendi ölçüsü değişmediği için kendiliğinden yeniden ölçülmüyordu.
+        var room: Int? = null
+        frame.viewTreeObserver.addOnGlobalLayoutListener {
+            val now = OverlayStyle.roomAboveKeyboard(frame, scroll, card)
+            if (now != room) {
+                room = now
+                scroll.post { scroll.requestLayout() }
+            }
+        }
+        return scroll
+    }
+
     private fun closeResult(service: AccessibilityService) {
         val view = resultRoot ?: return
         resultRoot = null
@@ -706,17 +813,20 @@ internal object ScreenAgent {
 
     private fun resumeSession(
         service: AccessibilityService,
-        session: AgentSession,
+        previous: AgentSession,
         userReply: String,
     ) {
+        // Kullanıcı kartın başında: "yarın bir daha yap" derse görev şimdi çalışmasın, zamanlansın.
+        val session = if (previous.scheduledRun) previous.copy(scheduledRun = false) else previous
         val config = loadConfig(service)
         if (!config.hasAnyKey) {
-            showNotice(service, "Gemini ya da Claude anahtarı eklenmemiş.", MerkezDeepLink.Route.AI_KEYS, "Anahtar ekle")
+            showKeyNotice(service)
             return
         }
         val blockedNow = findSensitivePackage(service)
         if (blockedNow != null) {
             val outcome = blockedOutcome(service, blockedNow)
+            currentSession = session
             session.lastOutcome = outcome
             session.updatedAtMs = System.currentTimeMillis()
             showResultCard(service, session, outcome)
@@ -773,11 +883,16 @@ internal object ScreenAgent {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = height
-            background = OverlayStyle.rippleBackground(service, p, p.surface, height / 2f, p.stroke)
+            // Arkası görünsün diye yalnız zemin saydam; yazı saydam olunca açık ekranda okunmuyordu.
+            background = OverlayStyle.rippleBackground(
+                service,
+                p,
+                ColorUtils.setAlphaComponent(p.surface, PILL_ALPHA),
+                height / 2f,
+                ColorUtils.setAlphaComponent(p.stroke, minOf(Color.alpha(p.stroke), PILL_ALPHA)),
+            )
             val side = OverlayStyle.dp(service, OverlayStyle.Space.SM)
             setPadding(side, 0, side, 0)
-            // Arkası görünsün: yazı okunur kalıyor, altındaki sohbet de seçiliyor.
-            alpha = 0.72f
         }
         pill.addView(OverlayStyle.loadingDots(service, p))
         val status = OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, label, maxLines = 1).apply {
@@ -945,6 +1060,8 @@ internal object ScreenAgent {
     ) {
         val sessionId = sessionCounter.incrementAndGet()
         running = true
+        // Elle verilen görevde de ekran açık kalsın: uzun bir adımda ekran kararınca ajan duruyor.
+        acquireWake(service, wakeUp = session.scheduledRun)
         val startStep = session.totalSteps + 1
         showStopPill(service, stepText(startStep, "ekran okunuyor…"))
         val model = if (config.provider == PROVIDER_CLAUDE) config.claudeModel else config.geminiModel
@@ -975,8 +1092,8 @@ internal object ScreenAgent {
         var forceShotNext = false
         val driveEnabled = ScreenAgentStorage.isBridgeConfigured(service)
         val personalGmailEnabled = ScreenAgentStorage.isPersonalGmailConfigured(service)
-        var memoryText = ScreenAgentStorage.syncMemoryFromDrive(service)
-            .getOrElse { ScreenAgentStorage.readLocalMemory(service) }
+        // Notlar arka planda eşitleniyor: görev, Drive cevabını beklemeden başlasın.
+        if (driveEnabled) Thread { ScreenAgentStorage.syncMemoryFromDrive(service) }.start()
         // Takılma izleri: Haiku zorlanınca birkaç adımlığına Opus devralıyor.
         val ladder = ModelLadder(config, forceSmart = session.forceSmart)
         session.forceSmart = false
@@ -993,21 +1110,17 @@ internal object ScreenAgent {
             }
             for (localStep in 1..MAX_STEPS_PER_RUN) {
                 if (!isAlive(sessionId)) return
+                if (screenOff(service)) {
+                    finish(service, sessionId, session, SCREEN_OFF)
+                    return
+                }
                 val displayStep = session.totalSteps + 1
 
                 // Boş metin "hassas uygulama yok", null "telefon yanıt vermedi".
                 // Kontrol yapılamadıysa ajan durur: güvenlik açık kalmasın.
-                val sensitiveNow = onMainBlocking { findSensitivePackage(service).orEmpty() }
+                val sensitiveNow = checkSensitive(service)
                 if (sensitiveNow == null) {
-                    finish(
-                        service,
-                        sessionId,
-                        session,
-                        AgentOutcome(
-                            kind = OutcomeKind.ERROR,
-                            message = "Telefon ekran bilgisini zamanında vermedi; güvenlik kontrolü yapılamadığı için ajan durdu. \"Devam et\" ile tekrar deneyebilirsin.",
-                        ),
-                    )
+                    finish(service, sessionId, session, UNREADABLE)
                     return
                 }
                 if (sensitiveNow.isNotEmpty()) {
@@ -1016,19 +1129,11 @@ internal object ScreenAgent {
                 }
 
                 updateStopPill(stepText(displayStep, "ekran okunuyor…"))
-                val snapshot = onMainBlocking { readScreen(service) }
+                val snapshot = readScreen(service)
                 if (!isAlive(sessionId)) return
                 if (snapshot == null) {
                     // Önceden burada sessizce çıkılıyordu; "Durdur" hapı ekranda kalıyordu.
-                    finish(
-                        service,
-                        sessionId,
-                        session,
-                        AgentOutcome(
-                            kind = OutcomeKind.ERROR,
-                            message = "Ekran okunamadı (telefon yanıt vermedi). \"Devam et\" ile tekrar deneyebilirsin.",
-                        ),
-                    )
+                    finish(service, sessionId, session, UNREADABLE)
                     return
                 }
 
@@ -1042,13 +1147,10 @@ internal object ScreenAgent {
                 // dönmüşse UI ağacı yeterliyse fazladan görüntü gönderilmez.
                 val hasToolResult = session.lastToolOutput.isNotBlank()
                 val sameScreen = !hasToolResult && lastSignature.isNotEmpty() && snapshot.signature == lastSignature
-                // Bankalar ekran görüntüsünü engelliyor (siyah çıkıyor); boşuna gönderilmiyor.
-                val needShot = !snapshot.bank && (
-                    session.alwaysScreenshot || forceShotNext ||
-                        (!resumed && localStep == 1) ||
-                        snapshot.nodeCount < SPARSE_NODE_THRESHOLD ||
-                        sameScreen
-                    )
+                val needShot = session.alwaysScreenshot || forceShotNext ||
+                    (!resumed && localStep == 1) ||
+                    snapshot.nodeCount < SPARSE_NODE_THRESHOLD ||
+                    sameScreen
                 forceShotNext = false
                 lastSignature = snapshot.signature
 
@@ -1059,19 +1161,14 @@ internal object ScreenAgent {
                     if (!escalate(service, sessionId, session, ladder, "ekran değişmiyor")) return
                 }
 
-                val screenshotBase64 = if (needShot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val screenshot = if (needShot && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     captureSync(service)
                 } else {
                     null
                 }
                 if (!isAlive(sessionId)) return
 
-                // Bankada yanlış adım pahalı: Claude seçiliyse her adımı Opus yapıyor.
-                val stepModel = if (snapshot.bank && config.provider == PROVIDER_CLAUDE) {
-                    ESCALATION_MODEL
-                } else {
-                    ladder.modelForStep()
-                }
+                val stepModel = ladder.modelForStep()
                 val who = modelLabel(config.provider, stepModel)
                 updateStopPill(stepText(displayStep, "düşünüyor…"))
 
@@ -1081,18 +1178,20 @@ internal object ScreenAgent {
                     maxSteps = MAX_STEPS_PER_RUN,
                     snapshot = snapshot,
                     stateSummary = session.stateSummary,
-                    memoryText = memoryText,
+                    // Her adımda dosyadan: hem yeni öğrenilen not hem arka plandaki eşitleme görülsün.
+                    memoryText = ScreenAgentStorage.readLocalMemory(service),
                     toolOutput = session.lastToolOutput,
                     userNotes = session.userNotes,
                     history = session.history,
-                    hasScreenshot = screenshotBase64 != null,
+                    hasScreenshot = screenshot != null,
+                    screenshotSize = screenshot?.let { it.width to it.height },
                     sameScreen = sameScreen,
                     now = java.time.LocalDateTime.now().format(
                         java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd EEEE HH:mm", java.util.Locale.forLanguageTag("tr")),
                     ),
                     scheduledRun = session.scheduledRun,
                     plan = session.plan,
-                ) + if (snapshot.bank) BANK_NOTE else ""
+                )
                 // Araç çıktısı bir kez modele verildikten sonra temizlenir ki token şişmesin.
                 session.lastToolOutput = ""
 
@@ -1107,11 +1206,11 @@ internal object ScreenAgent {
                         personalGmailEnabled = personalGmailEnabled,
                     ),
                     userPrompt,
-                    screenshotBase64,
+                    screenshot?.base64,
                 )
                 ladder.stepDone()
                 val stepHead = "#$displayStep $who · ${snapshot.packageName.substringAfterLast('.')} · " +
-                    "${snapshot.nodeCount} öğe" + (if (screenshotBase64 != null) " · görüntü" else "") +
+                    "${snapshot.nodeCount} öğe" + (if (screenshot != null) " · görüntü" else "") +
                     (if (sameScreen) " · ekran aynı" else "") +
                     " · ${System.currentTimeMillis() - callStart} ms" +
                     session.lastCall.let { if (it.isEmpty()) "" else " · $it" }
@@ -1157,7 +1256,7 @@ internal object ScreenAgent {
                     }
                     val at = runCatching { java.time.LocalDateTime.parse(decision.at.take(16)) }.getOrNull()
                     val repeat = AgentScheduler.normalizeRepeat(decision.repeat)
-                    if (at == null || (repeat == "none" && at.isBefore(java.time.LocalDateTime.now()))) {
+                    if (at == null || repeat == null || (repeat == "none" && at.isBefore(java.time.LocalDateTime.now()))) {
                         finish(
                             service,
                             sessionId,
@@ -1250,6 +1349,7 @@ internal object ScreenAgent {
                     updateStopPill(stepText(displayStep, "Drive'da arıyor…"))
                     val q = decision.query.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.driveSearch(service, q, account, decision.limit)
+                    if (!isAlive(sessionId)) return
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(3500)
                     val shortOut = if (res.isSuccess) "sonuçlar alındı" else "hata"
@@ -1266,6 +1366,7 @@ internal object ScreenAgent {
                     updateStopPill(stepText(displayStep, "Drive dosyası okunuyor…"))
                     val fid = decision.fileId.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.driveRead(service, fid, account)
+                    if (!isAlive(sessionId)) return
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(3500)
                     val shortOut = if (res.isSuccess) "okundu" else "hata"
@@ -1282,6 +1383,7 @@ internal object ScreenAgent {
                     updateStopPill(stepText(displayStep, "Gmail'de arıyor…"))
                     val q = decision.query.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.gmailSearch(service, q, account, decision.limit)
+                    if (!isAlive(sessionId)) return
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(4000)
                     val shortOut = if (res.isSuccess) "sonuçlar alındı" else "hata"
@@ -1298,6 +1400,7 @@ internal object ScreenAgent {
                     updateStopPill(stepText(displayStep, "e-posta okunuyor…"))
                     val tid = decision.threadId.ifBlank { decision.text }.trim()
                     val res = ScreenAgentStorage.gmailRead(service, tid, account)
+                    if (!isAlive(sessionId)) return
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(4500)
                     val shortOut = if (res.isSuccess) "okundu" else "hata"
@@ -1314,12 +1417,18 @@ internal object ScreenAgent {
                     updateStopPill(stepText(displayStep, "e-posta taslağı hazırlanıyor…"))
                     val bodyText = decision.body.ifBlank { decision.text }
                     val res = ScreenAgentStorage.gmailDraft(service, decision.to, decision.subject, bodyText, account)
-                    val out = res.getOrElse { "Hata: ${it.message}" }
-                    session.lastToolOutput = out.take(1500)
-                    val shortOut = if (res.isSuccess) "taslak oluşturuldu" else "hata"
+                    val alive = isAlive(sessionId)
+                    if (alive) session.lastToolOutput = res.getOrElse { "Hata: ${it.message}" }.take(1500)
+                    val shortOut = when {
+                        res.isSuccess -> "taslak oluşturuldu"
+                        // İstek sunucuya varmış olabilir; devam edilince ikinci kez yapılmasın.
+                        !alive -> "yarıda kesildi, oluşmuş olabilir; tekrarlamadan önce kontrol et"
+                        else -> "hata"
+                    }
                     AgentLog.add(session, "$stepHead\n   gmail_draft($account, \"${decision.to}\") → $shortOut")
                     session.history += "Adım $displayStep: gmail_draft($account, \"${decision.to}\") → $shortOut"
                     while (session.history.size > MAX_HISTORY) session.history.removeAt(0)
+                    if (!alive) return
                     continue
                 }
 
@@ -1329,6 +1438,7 @@ internal object ScreenAgent {
                     val account = decision.account.trim()
                     updateStopPill(stepText(displayStep, "takvim okunuyor…"))
                     val res = ScreenAgentStorage.calendarList(service, decision.start, decision.end, account, decision.limit)
+                    if (!isAlive(sessionId)) return
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(4000)
                     val shortOut = if (res.isSuccess) "etkinlikler alındı" else "hata"
@@ -1353,6 +1463,7 @@ internal object ScreenAgent {
                         account,
                         decision.limit,
                     )
+                    if (!isAlive(sessionId)) return
                     val out = res.getOrElse { "Hata: ${it.message}" }
                     session.lastToolOutput = out.take(4000)
                     val shortOut = if (res.isSuccess) "sonuçlar alındı" else "hata"
@@ -1379,12 +1490,18 @@ internal object ScreenAgent {
                         location = decision.location,
                         account = account,
                     )
-                    val out = res.getOrElse { "Hata: ${it.message}" }
-                    session.lastToolOutput = out.take(1500)
-                    val shortOut = if (res.isSuccess) "etkinlik eklendi" else "hata"
+                    val alive = isAlive(sessionId)
+                    if (alive) session.lastToolOutput = res.getOrElse { "Hata: ${it.message}" }.take(1500)
+                    val shortOut = when {
+                        res.isSuccess -> "etkinlik eklendi"
+                        // İstek sunucuya varmış olabilir; devam edilince ikinci kez yapılmasın.
+                        !alive -> "yarıda kesildi, eklenmiş olabilir; tekrarlamadan önce kontrol et"
+                        else -> "hata"
+                    }
                     AgentLog.add(session, "$stepHead\n   calendar_create($account, \"$title\") → $shortOut")
                     session.history += "Adım $displayStep: calendar_create($account, \"$title\") → $shortOut"
                     while (session.history.size > MAX_HISTORY) session.history.removeAt(0)
+                    if (!alive) return
                     continue
                 }
 
@@ -1392,7 +1509,7 @@ internal object ScreenAgent {
                     lastActed = false
                     val note = decision.note.ifBlank { decision.learned.ifBlank { decision.text } }.trim()
                     if (note.isNotEmpty()) {
-                        memoryText = ScreenAgentStorage.appendMemory(service, note).take(MAX_MEMORY_CHARS)
+                        ScreenAgentStorage.appendMemory(service, note)
                         AgentLog.add(session, "$stepHead\n   remember → \"$note\"")
                         session.history += "Adım $displayStep: hafızaya eklendi → \"${note.take(50)}\""
                         while (session.history.size > MAX_HISTORY) session.history.removeAt(0)
@@ -1400,52 +1517,39 @@ internal object ScreenAgent {
                     continue
                 }
 
-                // Eylemi uygulamadan hemen önce bir kez daha hassas ekran kontrolü;
-                // yanıt gelmezse de durur.
-                val sensitiveBefore = onMainBlocking { findSensitivePackage(service).orEmpty() }
-                if (sensitiveBefore != "") {
-                    finish(service, sessionId, session, blockedOutcome(service, sensitiveBefore.orEmpty()))
+                if (screenOff(service)) {
+                    // Kilit ekranına dokunmasın: cevap beklenirken telefon kapatılmış olabilir.
+                    finish(service, sessionId, session, SCREEN_OFF)
                     return
                 }
-                // Kapalı bir bankayı açmaya kalkıyorsa: açmadan dur, kartta "ajana aç" çıksın.
+
+                // Eylemi uygulamadan hemen önce bir kez daha hassas ekran kontrolü;
+                // yanıt gelmezse de durur.
+                val sensitiveBefore = checkSensitive(service)
+                if (sensitiveBefore == null) {
+                    finish(service, sessionId, session, UNREADABLE)
+                    return
+                }
+                if (sensitiveBefore.isNotEmpty()) {
+                    finish(service, sessionId, session, blockedOutcome(service, sensitiveBefore))
+                    return
+                }
+                // Bir bankayı açmaya kalkıyorsa: açmadan dur.
                 if (decision.action == "open_app") {
                     val target = onMainBlocking { resolveApp(service, decision.packageName) }
-                    if (target != null && BankAccess.blocked(service, target)) {
+                    if (target != null && BankAccess.isBankLike(target)) {
                         finish(service, sessionId, session, blockedOutcome(service, target))
                         return
                     }
                 }
 
-                // Para kilidi: bankada basılacak düğmenin yazısı telefonun kendisinden
-                // okunuyor; para çıkaran bir düğmeyse ya da okunamıyorsa ajan basmıyor.
-                if (snapshot.bank && (decision.action == "tap" || decision.action == "long_press")) {
-                    val label = onMainBlocking { labelAt(service, decision.x, decision.y) }
-                    if (BankAccess.isMoneyButton(label)) {
-                        val shown = label?.takeIf { it.isNotBlank() }?.let { "\"$it\"" } ?: "yazısı okunamayan"
-                        AgentLog.add(session, "$stepHead\n   para kilidi: $shown düğmeye basılmadı")
-                        finish(
-                            service,
-                            sessionId,
-                            session,
-                            AgentOutcome(
-                                kind = OutcomeKind.ASK,
-                                message = "Para kilidi: $shown düğmeye ajan basmaz. " +
-                                    "Ekrandaki alıcı ve tutarı kontrol edip son dokunuşu sen yap. " +
-                                    "Sonra istersen \"Devam et\" diyebilirsin." +
-                                    decision.thought.takeIf { it.isNotBlank() }?.let { "\n\nAjanın notu: $it" }.orEmpty(),
-                            ),
-                        )
-                        return
-                    }
-                }
-                // Bankada yazılan metin "gönder" tuşuyla yollanmıyor.
-                val action = if (snapshot.bank && decision.submit) decision.copy(submit = false) else decision
-
+                // Yukarıdaki okumalar sürerken "Durdur"a basılmış olabilir.
+                if (!isAlive(sessionId)) return
                 session.totalSteps = displayStep
                 val stepLabel = decision.thought.ifBlank { actionLabel(decision) }
                 updateStopPill(stepText(displayStep, stepLabel))
 
-                val outcomeText = executeAction(service, sessionId, action, snapshot)
+                val outcomeText = executeAction(service, sessionId, decision, snapshot)
                 AgentLog.add(
                     session,
                     stepHead +
@@ -1472,7 +1576,7 @@ internal object ScreenAgent {
                 session,
                 AgentOutcome(
                     kind = OutcomeKind.STOPPED,
-                    message = "Bu turda $MAX_STEPS_PER_RUN adım sınırına ulaşıldı. Devam etmek istersen \"Devam et\"e dokunabilir veya yönlendirme yazabilirsin.",
+                    message = "$MAX_STEPS_PER_RUN adım sınırına ulaşıldı.",
                 ),
             )
         } catch (e: Throwable) {
@@ -1493,24 +1597,9 @@ internal object ScreenAgent {
         }
     }
 
-    /**
-     * Takılınca güçlü modele geçiş. Turdaki Opus adımı sınırı dolduysa ajan
-     * durup soruyor: pahalı model sessizce para yakmasın. false: tur bitti.
-     */
-    /** Kapalı bankada durma sonucu: hangi banka olduğu ve nasıl açılacağı yazıyor. */
-    private fun blockedOutcome(context: Context, pkg: String): AgentOutcome {
-        val name = appLabel(context, pkg)
-        return AgentOutcome(
-            kind = OutcomeKind.SENSITIVE,
-            message = if (pkg.isNotBlank() && BankAccess.isBankLike(pkg)) {
-                "$name ajana kapalı, güvenlik için durdum. Ayarlar › '$name için izin ver' ile açarsan kaldığım yerden " +
-                    "devam ederim; para çıkaran düğmelere yine basmam."
-            } else {
-                "Banka ya da ödeme ekranı algılandı, ajan güvenlik için durdu."
-            },
-            blockedPackage = pkg,
-        )
-    }
+    /** Bankada durma sonucu: hangi uygulama olduğu yazıyor. */
+    private fun blockedOutcome(context: Context, pkg: String): AgentOutcome =
+        AgentOutcome(kind = OutcomeKind.SENSITIVE, message = "${appLabel(context, pkg)} ajana kapalı")
 
     private fun appLabel(context: Context, pkg: String): String = runCatching {
         val pm = context.packageManager
@@ -1556,7 +1645,7 @@ internal object ScreenAgent {
         personalGmailEnabled: Boolean,
     ) {
         updateStopPill(stepText(session.totalSteps + 1, "plan yapıyor…"))
-        val snapshot = onMainBlocking { readScreen(service) } ?: return
+        val snapshot = readScreen(service) ?: return
         if (snapshot.sensitive || !isAlive(sessionId)) return
         val prompt = AgentProtocol.buildStepPrompt(
             goal = session.goal,
@@ -1594,6 +1683,10 @@ internal object ScreenAgent {
         }
     }
 
+    /**
+     * Takılınca güçlü modele geçiş. Turdaki adım sınırı dolduysa ajan durup
+     * soruyor: pahalı model sessizce para yakmasın. false: tur bitti.
+     */
     private fun escalate(
         service: AccessibilityService,
         sessionId: Int,
@@ -1615,8 +1708,7 @@ internal object ScreenAgent {
             session,
             AgentOutcome(
                 kind = OutcomeKind.STOPPED,
-                message = "Takıldım ($reason). " +
-                    "Yön göstermek için bir şey yazabilir ya da \"Devam et\" diyebilirsin.",
+                message = "Takıldı: $reason.",
             ),
         )
         return false
@@ -1719,8 +1811,30 @@ internal object ScreenAgent {
         handler.post {
             hideStopPill(service)
             GestureFeedback.vibrateOnce(service, 25L)
-            showResultCard(service, session, outcome)
+            showWhenUnlocked(service, session, outcome)
         }
+    }
+
+    /**
+     * Sonuç kartı kilit ekranında şifre tuşlarını örtmesin: ekran kapalı ya da
+     * kilitliyse açılınca gösteriliyor. Bu arada başka görev başladıysa bırakılıyor.
+     */
+    private fun showWhenUnlocked(service: AccessibilityService, session: AgentSession, outcome: AgentOutcome) {
+        val locked = screenOff(service) ||
+            service.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        if (!locked) {
+            showResultCard(service, session, outcome)
+            return
+        }
+        handler.postDelayed(
+            {
+                val waiting = QuickCursorService.current() === service && !running && currentSession === session &&
+                    session.lastOutcome === outcome && promptRoot == null && resultRoot == null &&
+                    System.currentTimeMillis() - session.updatedAtMs < CARD_WAIT_MS
+                if (waiting) showWhenUnlocked(service, session, outcome)
+            },
+            UNLOCK_POLL_MS,
+        )
     }
 
     private fun sleepInterruptible(sessionId: Int, ms: Long) {
@@ -1732,22 +1846,40 @@ internal object ScreenAgent {
 
     // ---- Ekrandan düğüm ağacı ve görüntü okuma ----
 
+    /**
+     * Önde banka var mı; ajanın kendi iş parçacığında. "" yok, null telefon
+     * cevap vermedi (geç kalan ya da hata veren kontrol "yok" sayılmasın).
+     *
+     * Ekran okuma alttaki uygulamayı bekliyor. Ana iş parçacığında yapılınca
+     * donmuş bir uygulama Durdur düğmesini ve bütün katmanları da donduruyordu.
+     */
+    private fun checkSensitive(service: AccessibilityService): String? {
+        val start = SystemClock.uptimeMillis()
+        val pkg = runCatching { findSensitivePackage(service).orEmpty() }.getOrNull() ?: return null
+        return pkg.takeIf { it.isNotEmpty() || SystemClock.uptimeMillis() - start < READ_LIMIT_MS }
+    }
+
     private fun findSensitivePackage(service: AccessibilityService): String? {
         val activePkg = runCatching { service.rootInActiveWindow?.packageName?.toString() }.getOrNull()
-        if (activePkg != null && BankAccess.blocked(service, activePkg)) return activePkg
+        if (activePkg != null && BankAccess.isBankLike(activePkg)) return activePkg
         val windows = runCatching { service.windows }.getOrNull().orEmpty()
         for (w in windows) {
             if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
             val pkg = runCatching { w.root?.packageName?.toString() }.getOrNull() ?: continue
-            if (BankAccess.blocked(service, pkg)) return pkg
+            if (BankAccess.isBankLike(pkg)) return pkg
         }
         return null
     }
 
-    private fun readScreen(service: AccessibilityService): ScreenSnapshot {
-        val metrics = service.resources.displayMetrics
-        val w = metrics.widthPixels
-        val h = metrics.heightPixels
+    /** Ekranın okunmuş hâli; uygulama zamanında cevap vermediyse null. Arka planda çağrılmalı. */
+    private fun readScreen(service: AccessibilityService): ScreenSnapshot? =
+        runCatching { readNodes(service) }.getOrNull()
+
+    private fun readNodes(service: AccessibilityService): ScreenSnapshot? {
+        val walk = Walk(deadline = SystemClock.uptimeMillis() + READ_LIMIT_MS)
+        // Çubuklar dahil tam ekran: düğüm yerleri ve dokunuşlar öyle ölçülüyor. Gezinme
+        // çubuğu düşülünce alttaki sekmelerin yazıları ekran dışı sayılıp atlanıyordu.
+        val (w, h) = OverlayStyle.screenSize(service)
 
         val windows = runCatching { service.windows }.getOrNull().orEmpty()
         val keyboardOpen = windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
@@ -1762,11 +1894,13 @@ internal object ScreenAgent {
             }
 
         val packages = roots.mapNotNull { it.packageName?.toString() }.distinct()
-        if (packages.any { BankAccess.blocked(service, it) }) {
+        val bank = packages.firstOrNull { BankAccess.isBankLike(it) }
+        if (bank != null) {
             return ScreenSnapshot(
                 width = w,
                 height = h,
-                packageName = packages.firstOrNull().orEmpty(),
+                // Bölünmüş ekranda kapalı olan uygulamanın adı söylensin, yanındakinin değil.
+                packageName = bank,
                 keyboardOpen = keyboardOpen,
                 treeText = "",
                 nodeCount = 0,
@@ -1777,7 +1911,8 @@ internal object ScreenAgent {
 
         val entries = mutableListOf<String>()
         val seen = mutableSetOf<String>()
-        roots.forEach { root -> collectNodes(root, w, h, 0, entries, seen) }
+        roots.forEach { root -> collectNodes(root, w, h, 0, entries, seen, walk) }
+        if (walk.late) return null
 
         val tree = entries.joinToString("\n")
         val pkg = packages.firstOrNull().orEmpty()
@@ -1790,8 +1925,13 @@ internal object ScreenAgent {
             nodeCount = entries.size,
             signature = "$pkg|${tree.hashCode()}|${entries.size}",
             sensitive = false,
-            bank = packages.any { BankAccess.isAllowedBank(service, it) },
         )
+    }
+
+    /** Bir ekran okumasının sınırları: yalnız yazılan değil gezilen öğe sayısı ve süre de sınırlı. */
+    private class Walk(private val deadline: Long) {
+        var visited = 0
+        val late: Boolean get() = SystemClock.uptimeMillis() > deadline
     }
 
     private fun collectNodes(
@@ -1801,8 +1941,10 @@ internal object ScreenAgent {
         depth: Int,
         out: MutableList<String>,
         seen: MutableSet<String>,
+        walk: Walk,
     ) {
-        if (node == null || depth > MAX_DEPTH || out.size >= MAX_NODES) return
+        if (node == null || depth > MAX_DEPTH || out.size >= MAX_NODES || walk.visited >= MAX_VISITS || walk.late) return
+        walk.visited++
         // Görünmeyen dalın çocukları da görünmüyor; ağır sayfalarda bütün
         // ağacı gezmek servisi kilitleyebiliyordu.
         if (!node.isVisibleToUser) return
@@ -1875,14 +2017,17 @@ internal object ScreenAgent {
         }
         for (i in 0 until node.childCount) {
             if (out.size >= MAX_NODES) break
-            collectNodes(node.getChild(i), screenW, screenH, depth + 1, out, seen)
+            collectNodes(node.getChild(i), screenW, screenH, depth + 1, out, seen, walk)
         }
     }
 
-    private fun captureSync(service: AccessibilityService): String? {
+    /** Modele giden görüntü ve küçültülmüş ölçüsü. */
+    private class Shot(val base64: String, val width: Int, val height: Int)
+
+    private fun captureSync(service: AccessibilityService): Shot? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         val latch = CountDownLatch(1)
-        val resultRef = AtomicReference<String?>(null)
+        val resultRef = AtomicReference<Shot?>(null)
         handler.post {
             val callback = object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
@@ -1918,7 +2063,7 @@ internal object ScreenAgent {
         return resultRef.get()
     }
 
-    private fun encodeScreenshot(source: Bitmap): String {
+    private fun encodeScreenshot(source: Bitmap): Shot {
         val longSide = maxOf(source.width, source.height)
         val scale = (MAX_IMAGE_SIDE.toFloat() / longSide).coerceAtMost(1f)
         val scaled = if (scale < 1f) {
@@ -1932,12 +2077,14 @@ internal object ScreenAgent {
             source
         }
         val bytes = ByteArrayOutputStream()
+        val width = scaled.width
+        val height = scaled.height
         try {
             scaled.compress(Bitmap.CompressFormat.JPEG, 72, bytes)
         } finally {
             if (scaled !== source) scaled.recycle()
         }
-        return Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+        return Shot(Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP), width, height)
     }
 
     // ---- Eylem uygulama ----
@@ -1988,7 +2135,7 @@ internal object ScreenAgent {
             when {
                 query.isEmpty() -> "uygulama adı boş"
                 pkg == null -> "uygulama bulunamadı: $query (çekmecede ya da aramada ara)"
-                BankAccess.blocked(service, pkg) -> "güvenlik nedeniyle açılmadı: ajana kapalı banka"
+                BankAccess.isBankLike(pkg) -> "güvenlik nedeniyle açılmadı: ajana kapalı banka"
                 // Ayarlar her seferinde ana sayfasından açılıyor: son kalınan
                 // arama sayfasında açılınca ajan eski aramanın içinde dönüyordu.
                 isSettingsPackage(service, pkg) && onMainBlocking { openSettingsHome(service) } == true ->
@@ -2029,11 +2176,7 @@ internal object ScreenAgent {
     private fun dispatchTap(service: AccessibilityService, x: Float, y: Float, durationMs: Long): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val stroke = GestureDescription.StrokeDescription(path, 0L, durationMs)
-        return dispatchStroke(
-            service,
-            stroke,
-            nearTop = y < OverlayStyle.statusBarHeight(service) + 120 * service.resources.displayMetrics.density,
-        )
+        return dispatchStroke(service, stroke)
     }
 
     private fun dispatchScroll(
@@ -2055,8 +2198,7 @@ internal object ScreenAgent {
             lineTo(ex, ey)
         }
         val stroke = GestureDescription.StrokeDescription(path, 0L, 320L)
-        val topZone = OverlayStyle.statusBarHeight(service) + 120 * service.resources.displayMetrics.density
-        return dispatchStroke(service, stroke, nearTop = minOf(sy, ey) < topZone)
+        return dispatchStroke(service, stroke)
     }
 
     private data class Quad(val a: Float, val b: Float, val c: Float, val d: Float)
@@ -2064,7 +2206,6 @@ internal object ScreenAgent {
     private fun dispatchStroke(
         service: AccessibilityService,
         stroke: GestureDescription.StrokeDescription,
-        nearTop: Boolean,
     ): Boolean {
         val latch = CountDownLatch(1)
         val okRef = AtomicReference(false)
@@ -2154,46 +2295,6 @@ internal object ScreenAgent {
             result.isEmpty() || result == text -> "metin yazıldı"
             else -> "yazıldı ama kutuda \"${ScreenAsk.mask(result).take(60)}\" görünüyor (karakter sınırı olabilir)"
         }
-    }
-
-    /**
-     * Ekranda (x, y)'deki düğmenin yazısı: o noktayı içeren en küçük
-     * tıklanabilir düğüm, yazısı yoksa içindeki yazılar. Para kilidi buna
-     * bakıyor. Hiç düğüm bulunamazsa boş metin döner (kilit onu da tutar).
-     */
-    private fun labelAt(service: AccessibilityService, x: Int, y: Int): String {
-        val roots = runCatching { service.windows }.getOrNull().orEmpty()
-            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
-            .mapNotNull { runCatching { it.root }.getOrNull() }
-            .filter { it.packageName?.toString() != service.packageName }
-        var best: AccessibilityNodeInfo? = null
-        var bestArea = Long.MAX_VALUE
-        var visited = 0
-        val rect = Rect()
-        fun walk(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > MAX_DEPTH || visited >= MAX_WALK) return
-            visited++
-            if (!node.isVisibleToUser) return
-            node.getBoundsInScreen(rect)
-            if (!rect.contains(x, y)) return
-            val area = rect.width().toLong() * rect.height().toLong()
-            if (node.isClickable && area in 1 until bestArea) {
-                best = node
-                bestArea = area
-            }
-            for (i in 0 until node.childCount) walk(node.getChild(i), depth + 1)
-        }
-        roots.forEach { walk(it, 0) }
-        val target = best ?: return ""
-        fun textOf(node: AccessibilityNodeInfo?, depth: Int): String {
-            if (node == null || depth > 3) return ""
-            val own = node.text?.toString()?.trim().orEmpty()
-                .ifEmpty { node.contentDescription?.toString()?.trim().orEmpty() }
-            if (own.isNotEmpty()) return own
-            return (0 until node.childCount).map { textOf(node.getChild(it), depth + 1) }
-                .filter { it.isNotEmpty() }.joinToString(" ")
-        }
-        return textOf(target, 0).take(80)
     }
 
     private fun findEditableTarget(service: AccessibilityService, x: Int, y: Int): AccessibilityNodeInfo? {
@@ -2402,8 +2503,8 @@ internal object ScreenAgent {
     private fun friendlyError(error: Throwable, provider: String): String {
         val name = if (provider == PROVIDER_CLAUDE) "Claude" else "Gemini"
         return when {
-            error is SocketTimeoutException -> "$name zaman aşımına uğradı. \"Devam et\" diyerek tekrar deneyebilirsin."
-            error is UnknownHostException -> "İnternet bağlantısı yok. Bağlantı gelince \"Devam et\" diyebilirsin."
+            error is SocketTimeoutException -> "$name zaman aşımına uğradı."
+            error is UnknownHostException -> "İnternet bağlantısı yok."
             error is ApiException && (error.code == 401 || error.code == 403) ->
                 "$name anahtarı geçersiz veya yetkisiz."
             error is ApiException && error.code == 429 -> "$name kotası veya hız sınırı doldu."
@@ -2470,10 +2571,11 @@ internal object ScreenAgent {
         frame: FrameLayout,
         card: LinearLayout,
         header: View,
+        focusable: Boolean = true,
     ): View? {
         val manager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return null
         frame.addView(card, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = true)
+        val params = OverlayStyle.layoutParams(service, OverlayStyle.Position.BOTTOM, focusable = focusable)
         if (runCatching { manager.addView(frame, params) }.isFailure) return null
         OverlayStyle.liftAboveKeyboard(frame, service)
         header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
@@ -2528,6 +2630,24 @@ internal object ScreenAgent {
             if (selected) p.accent else p.stroke,
         )
         setOnClickListener { onClick() }
+    }
+
+    /** Açılır çipin ucundaki ok: kapalıyken aşağı, açıkken yukarı bakar. */
+    private fun markExpanded(chip: TextView, p: OverlayStyle.Palette, open: Boolean) {
+        val size = OverlayStyle.dp(chip.context, OverlayStyle.Size.COMPACT_ICON)
+        val arrow = ContextCompat.getDrawable(chip.context, DsR.drawable.mz_ic_chevron_right)?.mutate()?.apply {
+            setTint(p.muted)
+        }
+        // Tasarım setinde yalnız sağa bakan ok var; dönüş açısı seviyeyle uygulanıyor.
+        val turned = RotateDrawable().apply {
+            drawable = arrow
+            fromDegrees = 0f
+            toDegrees = if (open) -90f else 90f
+            level = 10_000
+            setBounds(0, 0, size, size)
+        }
+        chip.setCompoundDrawablesRelative(null, null, turned, null)
+        ViewCompat.setStateDescription(chip, if (open) "Açık" else "Kapalı")
     }
 
     /** TalkBack'e "düğme" diyen, kapatılınca solan satır. */
@@ -2606,16 +2726,27 @@ internal object ScreenAgent {
     private const val MAX_WALK = 800
     private const val WAKE_MS = 15 * 60_000L
 
-    /** Bankada adım isteğine eklenen not; asıl kilit kodda, bu modeli yönlendirmek için. */
-    private const val BANK_NOTE = "\n\nBANKA MODU: Bu bir banka uygulaması. Bilgi okuyabilir, gezinebilir ve form " +
-        "doldurabilirsin. Onayla, Gönder, Öde, Tamamla gibi para çıkaran düğmelere basma: o noktaya " +
-        "gelince ask ile alıcıyı ve tutarı yazıp son dokunuşu kullanıcıya bırak."
+    /** Bir ekran okumasında gezilen öğe ve süre sınırı. */
+    private const val MAX_VISITS = 1_500
+    private const val READ_LIMIT_MS = 4_000L
+
+    /** Zamanlanan görev sorulurken cevap bekleme süresi. */
+    private const val CONFIRM_MS = 15_000L
+
+    /** Kilitliyken biten görevin kartı en çok bu kadar bekletilir. */
+    private const val CARD_WAIT_MS = 30 * 60_000L
+    private const val UNLOCK_POLL_MS = 2_000L
+
+    /** Durum yazısının zemini, 0-255. */
+    private const val PILL_ALPHA = 184
+
+    private val UNREADABLE = AgentOutcome(kind = OutcomeKind.ERROR, message = "Ekran okunamadı.")
+    private val SCREEN_OFF = AgentOutcome(kind = OutcomeKind.STOPPED, message = "Ekran kapandı.")
 
     private const val MAX_STEPS_PER_RUN = 20
     private const val MAX_HISTORY = 6
     private const val MAX_USER_NOTES = 4
     private const val MAX_OPTIONS = 4
-    private const val MAX_MEMORY_CHARS = 2_400
     private const val SESSION_TTL_MS = 5 * 60 * 1_000L
     private const val MAX_DEPTH = 45
     private const val MAX_NODES = 120
@@ -2641,8 +2772,6 @@ internal data class AgentOutcome(
     val kind: OutcomeKind,
     val message: String,
     val options: List<String> = emptyList(),
-    /** Ajanın durduğu, kullanıcının açmadığı banka; kartta "ajana aç" düğmesi için. */
-    val blockedPackage: String = "",
     /** Ajanın gelecekteki görevler için önerdiği merdiven metodu. */
     val learned: String = "",
 )
@@ -2693,8 +2822,6 @@ internal data class ScreenSnapshot(
     val nodeCount: Int,
     val signature: String,
     val sensitive: Boolean,
-    /** Kullanıcının ajana açtığı bir bankadayız: para kilidi ve Opus devrede. */
-    val bank: Boolean = false,
 )
 
 /** Modelin bir adımda verdiği karar. */
@@ -2792,8 +2919,8 @@ internal object AgentProtocol {
             ""
         }
         val activeAccounts = buildList {
-            if (driveEnabled) add("\"work\" (yesiltemizlik@gmail.com)")
-            if (personalGmailEnabled) add("\"personal\" (ahmetyuksel5@gmail.com)")
+            if (driveEnabled) add("\"work\" (iş hesabı)")
+            if (personalGmailEnabled) add("\"personal\" (kişisel hesap)")
         }.joinToString(" ve ")
         val bridgeRules = if (bridgeEnabled) {
             "\n- Google Drive köprüsü AKTİF ($activeAccounts): dosya veya klasör ararken Drive uygulamasında elle aramak yerine önce \"drive_search\" ve gerekirse \"drive_read\" kullan (\"account\": \"work\" veya \"personal\"); dosyayı ekranda açmak gerekiyorsa dönen linki \"open_url\" ile tek adımda aç." +
@@ -2855,6 +2982,7 @@ Kurallar:
         userNotes: List<String> = emptyList(),
         history: List<String> = emptyList(),
         hasScreenshot: Boolean = false,
+        screenshotSize: Pair<Int, Int>? = null,
         sameScreen: Boolean = false,
         now: String = "",
         scheduledRun: Boolean = false,
@@ -2887,6 +3015,11 @@ Kurallar:
         if (snapshot.packageName.isNotBlank()) append(" · Paket: ").append(snapshot.packageName)
         if (snapshot.keyboardOpen) append(" · Klavye açık")
         if (hasScreenshot) append(" · Ekran görüntüsü ekli")
+        if (screenshotSize != null && screenshotSize.first != snapshot.width) {
+            // Model noktayı küçük görüntüden okuyup öyle verince dokunuş hedefin çok uzağına düşüyordu.
+            append(" (").append(screenshotSize.first).append('x').append(screenshotSize.second)
+            append(" küçültülmüş; koordinatları ekran boyutuna göre ver)")
+        }
         append('\n')
         if (sameScreen) {
             append("Uyarı: Önceki eylemden sonra ekran değişmedi; farklı bir yol dene.\n")
@@ -2907,53 +3040,57 @@ Kurallar:
     fun parsePlan(raw: String): List<String> {
         val jsonText = extractJsonObject(raw) ?: return emptyList()
         val arr = runCatching { JSONObject(jsonText).optJSONArray("plan") }.getOrNull() ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }.take(8)
+        return (0 until arr.length()).filterNot { arr.isNull(it) }.mapNotNull { arr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }.take(8)
     }
+
+    /** Boş alan: model kullanmadığı alana null yazınca Android onu "null" yazısı olarak veriyordu. */
+    internal fun JSONObject.str(name: String, fallback: String = ""): String =
+        if (isNull(name)) fallback else optString(name, fallback)
 
     /** Modelin döndürdüğü ham metinden JSON eylemini çıkarır. */
     fun parseAction(raw: String): AgentAction? {
         val jsonText = extractJsonObject(raw) ?: return null
         val obj = runCatching { JSONObject(jsonText) }.getOrNull() ?: return null
-        val action = obj.optString("action").trim().lowercase()
+        val action = obj.str("action").trim().lowercase()
         if (action.isEmpty()) return null
         val options = obj.optJSONArray("options")?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
+            (0 until arr.length()).filterNot { arr.isNull(it) }.mapNotNull { i ->
                 arr.optString(i).trim().takeIf { it.isNotEmpty() }
             }.take(4)
         }.orEmpty()
         return AgentAction(
             action = action,
-            thought = obj.optString("thought").trim(),
-            state = obj.optString("state").trim(),
+            thought = obj.str("thought").trim(),
+            state = obj.str("state").trim(),
             x = obj.optInt("x", 0),
             y = obj.optInt("y", 0),
-            text = obj.optString("text"),
+            text = obj.str("text"),
             submit = obj.optBoolean("submit", false),
-            direction = obj.optString("direction", "down").trim().lowercase().ifEmpty { "down" },
-            packageName = obj.optString("package").trim(),
-            url = obj.optString("url").trim(),
-            query = obj.optString("query").trim(),
-            fileId = obj.optString("file_id").ifBlank { obj.optString("fileId") }.trim(),
-            threadId = obj.optString("threadId").ifBlank { obj.optString("thread_id") }.trim(),
-            account = obj.optString("account").trim(),
-            to = obj.optString("to").trim(),
-            subject = obj.optString("subject").trim(),
-            body = obj.optString("body"),
+            direction = obj.str("direction", "down").trim().lowercase().ifEmpty { "down" },
+            packageName = obj.str("package").trim(),
+            url = obj.str("url").trim(),
+            query = obj.str("query").trim(),
+            fileId = obj.str("file_id").ifBlank { obj.str("fileId") }.trim(),
+            threadId = obj.str("threadId").ifBlank { obj.str("thread_id") }.trim(),
+            account = obj.str("account").trim(),
+            to = obj.str("to").trim(),
+            subject = obj.str("subject").trim(),
+            body = obj.str("body"),
             limit = obj.optInt("limit", 10),
-            title = obj.optString("title").trim(),
-            start = obj.optString("start").trim(),
-            end = obj.optString("end").trim(),
+            title = obj.str("title").trim(),
+            start = obj.str("start").trim(),
+            end = obj.str("end").trim(),
             allDay = obj.optBoolean("allDay", false) || obj.optBoolean("all_day", false),
-            description = obj.optString("description").trim(),
-            location = obj.optString("location").trim(),
-            note = obj.optString("note").trim(),
-            learned = obj.optString("learned").trim(),
+            description = obj.str("description").trim(),
+            location = obj.str("location").trim(),
+            note = obj.str("note").trim(),
+            learned = obj.str("learned").trim(),
             ms = obj.optLong("ms", 1_000L),
-            message = obj.optString("message").trim(),
+            message = obj.str("message").trim(),
             options = options,
-            at = obj.optString("at").trim(),
-            repeat = obj.optString("repeat").trim(),
-            task = obj.optString("task").trim(),
+            at = obj.str("at").trim(),
+            repeat = obj.str("repeat").trim(),
+            task = obj.str("task").trim(),
         )
     }
 

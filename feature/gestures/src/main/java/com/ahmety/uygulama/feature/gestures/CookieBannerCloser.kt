@@ -57,6 +57,11 @@ internal object CookieBannerCloser {
         "zustimmen", "akzeptieren", "alle akzeptieren", "accepter", "tout accepter",
     ).map(::fold)
 
+    /** Yalnız bilgi veren çerez şeridinin düğmesi; onun yanındaki "Reddet" şeride ait değil. */
+    private val DISMISS = listOf(
+        "tamam", "anladım", "ok", "okay", "got it", "i understand", "understood", "verstanden",
+    ).map(::fold).toSet()
+
     @Volatile
     private var enabledAt = 0L
     @Volatile
@@ -286,40 +291,78 @@ internal object CookieBannerCloser {
         return found
     }
 
+    private fun inCookieDialog(button: AccessibilityNodeInfo, label: String): Boolean = isCookieDialog(
+        button,
+        label,
+        parentOf = { runCatching { it.parent }.getOrNull() },
+        childrenOf = { node -> (0 until node.childCount).asSequence().mapNotNull { runCatching { node.getChild(it) }.getOrNull() } },
+        rawOf = ::rawOf,
+        clickableOf = { it.isClickable },
+    )
+
     /**
      * Reddetme düğmesi bir çerez penceresinin içinde mi. Düğmeden yukarı çıkılıyor: en çok altı
      * adımda yanında bir kabul düğmesi, ondan sonra en çok dört adımda çerezden söz eden bir yazı
      * bulunmalı. Kutu büyüyüp sayfanın kendisi olursa vazgeçiliyor.
+     *
+     * Kısa sayfada (davet, onay listesi) yukarı çıkarken sayfanın kendi çerez şeridine de
+     * varılıyor. İki işaret bunu ele veriyor: şeridin kendi "Tamam"ı ya da "Kabul et"i kendi
+     * içinde, "Reddet" ise dışında; ya da aynı "Reddet"ten bir tane daha var.
      */
-    private fun inCookieDialog(button: AccessibilityNodeInfo, label: String): Boolean {
+    internal fun <T : Any> isCookieDialog(
+        button: T,
+        label: String,
+        parentOf: (T) -> T?,
+        childrenOf: (T) -> Sequence<T>,
+        rawOf: (T) -> String,
+        clickableOf: (T) -> Boolean,
+    ): Boolean {
         val anyMention = isOnlyNecessary(label)
         var budget = MAX_DIALOG_NODES
         var accept = false
         var cookies = mentionsCookies(label)
-        fun look(node: AccessibilityNodeInfo?, skip: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 60 || budget < 0 || (accept && cookies)) return
+        // Düğmenin kendi yazısı çerezi anlatıyorsa başka şeride ait olamaz.
+        val sure = anyMention || cookies
+        var branchConfirm = false
+        var branchNotice = false
+        var twin = false
+        fun read(node: T) {
             budget--
             val raw = rawOf(node)
-            if (raw.isNotEmpty()) {
-                val text = buttonLabel(raw)
-                val isAcceptButton = text.length in 2..40 && isAccept(text) && !isReject(text)
-                if (isAcceptButton) accept = true
-                if (!cookies && mentionsCookies(raw)) {
-                    cookies = isAcceptButton || anyMention || isNotice(raw, node.isClickable)
-                }
+            if (raw.isEmpty()) return
+            val text = buttonLabel(raw)
+            val clickable = clickableOf(node)
+            val isAcceptButton = text.length in 2..40 && isAccept(text) && !isReject(text)
+            if (isAcceptButton) accept = true
+            if (clickable && (isAcceptButton || text in DISMISS)) branchConfirm = true
+            if (text == label) twin = true
+            if (mentionsCookies(raw)) {
+                val notice = isNotice(raw, clickable)
+                if (isAcceptButton || anyMention || notice) cookies = true
+                if (notice || (!clickable && !isAcceptButton)) branchNotice = true
             }
-            for (i in 0 until node.childCount) {
-                val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-                if (child != skip) look(child, null, depth + 1)
-            }
+        }
+        fun look(node: T, depth: Int) {
+            if (depth > 60 || budget < 0 || (sure && accept && cookies)) return
+            read(node)
+            for (child in childrenOf(node)) look(child, depth + 1)
         }
         var from = button
         var acceptLevel = 0
         for (level in 1..MAX_ACCEPT_LEVEL + MAX_NOTICE_LEVEL) {
-            val up = runCatching { from.parent }.getOrNull() ?: return false
-            look(up, from, 0)
+            val up = parentOf(from) ?: return false
+            read(up)
+            for (child in childrenOf(up)) {
+                if (accept && cookies) return true
+                if (child == from) continue
+                branchConfirm = false
+                branchNotice = false
+                twin = false
+                look(child, 1)
+                if (!sure && (twin || (branchConfirm && branchNotice))) return false
+                if (budget < 0) return sure && accept && cookies
+            }
             if (accept && cookies) return true
-            if (budget < 0) return false
             if (accept && acceptLevel == 0) acceptLevel = level
             if (acceptLevel == 0 && level >= MAX_ACCEPT_LEVEL) return false
             if (acceptLevel > 0 && level - acceptLevel >= MAX_NOTICE_LEVEL) return false

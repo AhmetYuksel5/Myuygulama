@@ -3,6 +3,7 @@ package com.ahmety.uygulama.ui.diagnostics
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -139,7 +140,8 @@ fun DiagnosticsScreen(
     fun copy(label: String, text: String) {
         val cm = context.getSystemService(ClipboardManager::class.java)
         cm?.setPrimaryClip(ClipData.newPlainText(label, text))
-        snackbar.show("Kopyalandı")
+        // Android 13'ten beri sistem kendi kopyalama balonunu gösteriyor.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) snackbar.show("Kopyalandı")
     }
 
     fun fullReport(): String = buildString {

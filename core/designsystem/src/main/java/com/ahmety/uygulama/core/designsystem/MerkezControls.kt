@@ -17,6 +17,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -174,6 +176,13 @@ fun CappedFontScale(max: Float = 1f, content: @Composable () -> Unit) {
         CompositionLocalProvider(LocalDensity provides Density(density.density, max), content = content)
     }
 }
+
+/**
+ * Sığmayan tek satırlık yazıyı biraz küçültür. Geniş harfli temalarda (Brütalizm, Art Deco)
+ * kısa adlar bile üç noktayla bitiyordu; sığan yazının boyu değişmiyor.
+ */
+internal fun shrinkToFit(style: TextStyle): TextAutoSize =
+    TextAutoSize.StepBased(minFontSize = style.fontSize * 0.72f, maxFontSize = style.fontSize, stepSize = 0.5.sp)
 
 private val SegmentGap = 2.dp
 
@@ -375,6 +384,7 @@ private fun Segment(
             color = text,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            autoSize = shrinkToFit(MaterialTheme.typography.labelLarge),
             modifier = Modifier.weight(1f, fill = false),
         )
         if (count != null) {

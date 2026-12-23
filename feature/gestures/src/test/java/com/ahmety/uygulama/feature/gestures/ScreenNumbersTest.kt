@@ -22,6 +22,19 @@ class ScreenNumbersTest {
     }
 
     @Test
+    fun `yan yana numaralar ayrilir`() {
+        val both = listOf("02125551122", "05321112233")
+        assertEquals(both, ScreenNumbers.find("0212 555 11 22 - 0532 111 22 33"))
+        assertEquals(both, ScreenNumbers.find("0212\u00A0555 11 22 / +90 532 111 22 33"))
+        assertEquals(listOf("05321112233", "05334445566"), ScreenNumbers.find("0532 111 22 33 0533 444 55 66"))
+        assertEquals(listOf("05321112233"), ScreenNumbers.find("0532 111 22 33 12:45"))
+        // Kart ve IBAN düzenleri yeni kalıba da takılmasın.
+        assertEquals(emptyList<String>(), ScreenNumbers.find("5312 3456 7890 1234"))
+        assertEquals(emptyList<String>(), ScreenNumbers.find("TR330006100519786457841326"))
+        assertEquals(emptyList<String>(), ScreenNumbers.find("TR33 0006 1005 1978 6457 8413 26"))
+    }
+
+    @Test
     fun `whatsapp bicimi`() {
         assertEquals("905321234567", ScreenNumbers.forWhatsApp("05321234567"))
         assertEquals("447911123456", ScreenNumbers.forWhatsApp("+447911123456"))

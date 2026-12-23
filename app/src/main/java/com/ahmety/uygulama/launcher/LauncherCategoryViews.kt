@@ -19,27 +19,48 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmety.uygulama.core.designsystem.MerkezAlertDialog
+import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezTextButton
+import com.ahmety.uygulama.core.designsystem.MerkezTextField
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -78,6 +99,13 @@ object CategoryStore {
     // Seçili elle açılmış kategori; null ise [selected] geçerli.
     private val _selectedCustom = MutableStateFlow<String?>(null)
     val selectedCustom: StateFlow<String?> = _selectedCustom
+
+    /**
+     * Uygulamaların en son okunan bilgisi. Çekmece her kapanışta ekrandan kalkıyor; yeniden
+     * açılırken bilgi boş başlayınca seçili kategori yerine bir an "Tümü" görünüyordu.
+     */
+    @Volatile
+    var lastTraits: Map<String, AppTraits> = emptyMap()
 
     fun load(context: Context) {
         if (prefs != null) return
@@ -123,6 +151,13 @@ object CategoryStore {
             ?.putString(K_CUSTOM, CustomCategories.encode(_customs.value))
             ?.putString(K_CUSTOM_OF, CustomCategories.encodeMap(_customOf.value))
             ?.apply()
+    }
+
+    fun renameCustom(id: String, name: String) {
+        val clean = CustomCategories.cleanName(name)
+        if (clean.isEmpty()) return
+        _customs.value = _customs.value.map { if (it.id == id) it.copy(name = clean) else it }
+        prefs?.edit()?.putString(K_CUSTOM, CustomCategories.encode(_customs.value))?.apply()
     }
 
     fun assignCustom(pkg: String, id: String) {
@@ -180,10 +215,12 @@ internal fun rememberAppCategories(apps: List<LauncherApp>?): Map<String, AppCat
     val context = LocalContext.current
     CategoryStore.load(context)
     val manual by CategoryStore.manual.collectAsState()
-    val traits by produceState(emptyMap<String, AppTraits>(), apps) {
+    val traits by produceState(CategoryStore.lastTraits, apps) {
+        // Liste daha gelmediyse eldeki bilgi boşla ezilmesin.
+        if (apps.isNullOrEmpty()) return@produceState
         value = withContext(Dispatchers.IO) {
             val pm = context.packageManager
-            apps.orEmpty().associate { app ->
+            apps.associate { app ->
                 val info = runCatching { pm.getApplicationInfo(app.pkg, 0) }.getOrNull()
                 app.pkg to AppTraits(
                     osCategory = if (info != null && Build.VERSION.SDK_INT >= 26) info.category else -1,
@@ -192,6 +229,7 @@ internal fun rememberAppCategories(apps: List<LauncherApp>?): Map<String, AppCat
                 )
             }
         }
+        CategoryStore.lastTraits = value
     }
     return apps.orEmpty().associate { it.pkg to AppCategories.categorize(it.pkg, traits[it.pkg] ?: AppTraits(), manual) }
 }
@@ -210,6 +248,18 @@ internal fun railEntry(key: String, customs: List<CustomCategory>): RailEntry? =
 @Composable
 internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: (RailEntry) -> Unit) {
     val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    // Seçilinin şeritteki yeri; ancak yerleşince belli oluyor.
+    var spot by remember { mutableStateOf<Pair<String, IntRange>?>(null) }
+    // Çekmece açılınca seçili kategori ekranın dışında kalıyordu. Yer değişince (kategoriler
+    // sonradan yüklenince) yine bakılıyor; şeridi parmakla kaydırmak yeri değiştirmiyor.
+    LaunchedEffect(selected) {
+        snapshotFlow { spot }.collect { now ->
+            if (now == null || now.first != selected) return@collect
+            val margin = with(density) { 16.dp.roundToPx() }
+            RailScroll.target(now.second.first, now.second.last, scroll.value, scroll.viewportSize, margin)?.let { scroll.scrollTo(it) }
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -227,11 +277,25 @@ internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: 
         entries.forEach { e ->
             val on = e.key == selected
             Column(
-                Modifier.clip(RoundedCornerShape(12.dp)).clickable { onSelect(e) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier
+                    .then(
+                        if (on) {
+                            Modifier.onPlaced { at ->
+                                val x = at.positionInParent().x.roundToInt()
+                                spot = e.key to x..(x + at.size.width)
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .clip(RoundedCornerShape(12.dp))
+                    .selectable(selected = on, role = Role.Tab) { onSelect(e) }
+                    .semantics { contentDescription = e.title }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (e.icon != null) {
-                    Icon(e.icon, contentDescription = e.title, tint = if (on) Vurgu else SolukYazi, modifier = Modifier.size(24.dp))
+                    Icon(e.icon, contentDescription = null, tint = if (on) Vurgu else SolukYazi, modifier = Modifier.size(24.dp))
                 } else {
                     Box(
                         Modifier.size(24.dp).clip(androidx.compose.foundation.shape.CircleShape)
@@ -239,9 +303,11 @@ internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: 
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            e.title.take(1).uppercase(),
+                            CustomCategories.initial(e.title),
                             fontSize = 13.sp,
                             color = androidx.compose.ui.graphics.Color.Black,
+                            // Adın tamamı zaten okunuyor; tek harf ayrıca söylenmesin.
+                            modifier = Modifier.clearAndSetSemantics { },
                         )
                     }
                 }
@@ -255,25 +321,51 @@ internal fun CategoryRail(entries: List<RailEntry>, selected: String, onSelect: 
     }
 }
 
-/** Kategori adı sorulan küçük pencere. */
+/** Kategori adı sorulan küçük pencere; ad verme ve yeniden adlandırma aynı pencere. */
 @Composable
-internal fun CategoryNameDialog(onDone: (String) -> Unit, onDismiss: () -> Unit) {
-    var name by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
-    MerkezAlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Yeni kategori") },
-        text = {
-            androidx.compose.material3.OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(30) },
-                singleLine = true,
-                placeholder = { Text("Ad") },
-            )
+internal fun CategoryNameDialog(
+    onDone: (String) -> Unit,
+    onDismiss: () -> Unit,
+    title: String = "Yeni kategori",
+    confirmLabel: String = "Ekle",
+    initial: String = "",
+) {
+    var name by rememberSaveable { mutableStateOf(initial) }
+    val focus = remember { FocusRequester() }
+    val submit = { if (name.isNotBlank()) onDone(name) }
+    MerkezConfirmDialog(
+        title = title,
+        confirmLabel = confirmLabel,
+        confirmEnabled = name.isNotBlank(),
+        onConfirm = submit,
+        onDismiss = onDismiss,
+    ) {
+        // Pencerenin içinde: dışarıda istenince kutu daha kurulmamış oluyor. Dolu gelen adda
+        // odak istenmiyor, imleç yazının başına düşüyordu.
+        LaunchedEffect(Unit) { if (initial.isEmpty()) runCatching { focus.requestFocus() } }
+        MerkezTextField(
+            value = name,
+            onValueChange = { name = it.take(30) },
+            label = "Ad",
+            modifier = Modifier.focusRequester(focus),
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+            onImeAction = submit,
+        )
+    }
+}
+
+/** Elle açılan kategoriyi kaldırma onayı: içindeki atamalar da gidiyor, geri alınmıyor. */
+@Composable
+internal fun RemoveCategoryDialog(category: CustomCategory, onDismiss: () -> Unit) {
+    MerkezConfirmDialog(
+        title = "\"${category.name}\" kaldırılsın mı?",
+        confirmLabel = "Kaldır",
+        destructive = true,
+        onDismiss = onDismiss,
+        onConfirm = {
+            CategoryStore.removeCustom(category.id)
+            onDismiss()
         },
-        confirmButton = {
-            MerkezTextButton(onClick = { onDone(name) }, enabled = name.isNotBlank()) { Text("Ekle") }
-        },
-        dismissButton = { MerkezTextButton(onClick = onDismiss) { Text("Vazgeç") } },
     )
 }
 

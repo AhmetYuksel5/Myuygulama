@@ -343,8 +343,9 @@ private fun WeekStrip(
                         .background(
                             when {
                                 cell.isComplete -> accent
-                                cell.isDue -> colors.outlineVariant
-                                else -> colors.outlineVariant.copy(alpha = 0.35f)
+                                // Çizgi rengi değil: Brütalizm'de çizgi siyah, boş gün dolu gibi duruyordu.
+                                cell.isDue -> colors.onSurface.copy(alpha = 0.12f)
+                                else -> colors.onSurface.copy(alpha = 0.05f)
                             },
                         )
                         .let {
@@ -447,7 +448,7 @@ private fun ProgressBadge(
                 CircularProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.size(BadgeSize),
-                    color = if (enabled) accent else MaterialTheme.colorScheme.outlineVariant,
+                    color = if (enabled) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
                 if (target > 1) {

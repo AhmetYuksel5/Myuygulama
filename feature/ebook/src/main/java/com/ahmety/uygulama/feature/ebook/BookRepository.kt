@@ -350,8 +350,10 @@ class BookRepository @Inject constructor(
      * üstüne yazmak yer bittiğinde kitabın tek kopyasını yarım bırakıyordu.
      */
     private fun writeBook(file: File, book: EpubBook): Boolean {
-        // Kitap klasöründe değil: oradaki her dosya senkrona gidiyor.
-        val tmp = File(context.cacheDir, file.name + ".tmp")
+        // Kitap klasöründe değil: oradaki her dosya senkrona gidiyor. Önbellekte
+        // de değil: bazı telefonlarda onun kotası ayrı, oradan taşımak başarısız
+        // oluyor ve hiçbir kitap eklenemezdi.
+        val tmp = File(context.filesDir, file.name + ".tmp")
         val written = runCatching {
             tmp.writeText(encodeBook(book))
             tmp.renameTo(file)
@@ -790,6 +792,8 @@ class BookRepository @Inject constructor(
             }
         }
         covers.delete(entry.id)
+        // PDF'in saklanan kenar kırpması da; okuyucu bu adla yazıyor.
+        readerPrefs.edit().remove("cerceve_${entry.id}").apply()
         entryRepository.deleteEntry(entry.id)
     }
 

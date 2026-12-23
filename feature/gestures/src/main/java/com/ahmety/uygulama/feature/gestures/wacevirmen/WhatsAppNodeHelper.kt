@@ -478,8 +478,9 @@ internal object ReplyBox {
     fun merge(current: String, last: String, reply: String): String = when {
         current.isBlank() -> reply
         last.isNotBlank() && last in current -> current.replaceFirst(last, reply)
-        // Elle biraz değiştirilmiş eski taslak: iki cevap üst üste yazılmasın.
-        last.isNotBlank() && current.commonPrefixWith(last).length * 2 > last.length -> reply
+        // Elle biraz değiştirilmiş eski taslak: iki cevap üst üste yazılmasın. Kutudaki metnin de
+        // yarısı aynı olmalı; kısa bir taslakla aynı başlayan kendi mesajı silinmesin.
+        current.commonPrefixWith(last).length * 2 > maxOf(current.length, last.length) -> reply
         else -> current.trimEnd() + "\n" + reply
     }
 }

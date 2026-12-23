@@ -9,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -39,6 +38,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -191,7 +191,15 @@ fun MerkezApp(
         )
 
     if (showUpdate) {
-        UpdateDialog(onDismiss = { showUpdate = false }, viewModel = updateViewModel)
+        UpdateDialog(
+            onDismiss = {
+                showUpdate = false
+                // "Sonra" dendi: açılış penceresi aynı sürüm için hemen ardından çıkmasın.
+                // Yeni sürüm görülmediyse (internet yoktu) açılıştaki haber susmuyor.
+                if (updateState.available != null) updateViewModel.dismissLaunchPrompt()
+            },
+            viewModel = updateViewModel,
+        )
     } else if (updateState.promptOnLaunch && !immersive) {
         // Okurken araya pencere girmesin; okuyucudan çıkılınca açılıyor.
         UpdateDialog(
@@ -201,12 +209,18 @@ fun MerkezApp(
         )
     }
 
+    // Eski sayfa geçiş sürerken dokunuşu almaya devam ediyor; çift dokunuş aynı
+    // kitabı iki kez açıp geri tuşunu yine kitaba götürüyordu.
+    val openPage: (String) -> Unit = { target ->
+        navController.navigate(target) { launchSingleTop = true }
+    }
+
     if (showSaveArticle) {
         SaveArticleDialog(
             onDismiss = { showSaveArticle = false },
             onSaved = { id ->
                 showSaveArticle = false
-                navController.navigate("$ARTICLE_ROUTE/$id")
+                openPage("$ARTICLE_ROUTE/$id")
             },
         )
     }
@@ -291,11 +305,13 @@ fun MerkezApp(
                 }
             },
         ) { innerPadding ->
-            // Geri düğmesine üst üste iki kez basılınca ikinci basış yığının
-            // dibindeki sayfayı da atıp boş ekran bırakıyordu; önceki sayfa
-            // yoksa geri gidilmiyor.
-            val back: () -> Unit = {
-                if (navController.previousBackStackEntry != null) navController.popBackStack()
+            // Geri yalnız düğmenin durduğu sayfa açıkken işliyor: sayfa kaybolurken
+            // gelen ikinci basış bir önceki sayfayı da atıyor, Araçlar yerine
+            // Kitaplık'a (dipte ise boş ekrana) düşülüyordu.
+            fun backFrom(entry: NavBackStackEntry): () -> Unit = {
+                if (navController.currentBackStackEntry?.id == entry.id && navController.previousBackStackEntry != null) {
+                    navController.popBackStack()
+                }
             }
             NavHost(
                 navController = navController,
@@ -309,25 +325,25 @@ fun MerkezApp(
                         BookShelfRoute(
                             onOpenBook = { id, pdf ->
                                 val prefix = if (pdf) PDF_ROUTE else BOOK_ROUTE
-                                navController.navigate("$prefix/$id")
+                                openPage("$prefix/$id")
                             },
-                            onOpenSubtitles = { navController.navigate(Route.SUBTITLES) },
+                            onOpenSubtitles = { openPage(Route.SUBTITLES) },
                         )
                     }
                     composable(
                         route = "$BOOK_ROUTE/{bookId}",
                         arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
                     ) { entry ->
-                        BookReaderRoute(bookId = entry.arguments?.getLong("bookId") ?: 0L, onBack = back)
+                        BookReaderRoute(bookId = entry.arguments?.getLong("bookId") ?: 0L, onBack = backFrom(entry))
                     }
                     composable(
                         route = "$PDF_ROUTE/{bookId}",
                         arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
                     ) { entry ->
-                        PdfReaderRoute(bookId = entry.arguments?.getLong("bookId") ?: 0L, onBack = back)
+                        PdfReaderRoute(bookId = entry.arguments?.getLong("bookId") ?: 0L, onBack = backFrom(entry))
                     }
-                    composable(Route.SUBTITLES) {
-                        SubtitleRoute(onBack = back)
+                    composable(Route.SUBTITLES) { entry ->
+                        SubtitleRoute(onBack = backFrom(entry))
                     }
                 }
 
@@ -340,7 +356,7 @@ fun MerkezApp(
                 navigation(route = TopLevelDestination.POCKET.graph, startDestination = Route.POCKET) {
                     composable(Route.POCKET) {
                         PocketRoute(
-                            onOpenArticle = { navController.navigate("$ARTICLE_ROUTE/$it") },
+                            onOpenArticle = { openPage("$ARTICLE_ROUTE/$it") },
                             onAddArticle = { showSaveArticle = true },
                         )
                     }
@@ -348,7 +364,7 @@ fun MerkezApp(
                         route = "$ARTICLE_ROUTE/{articleId}",
                         arguments = listOf(navArgument("articleId") { type = NavType.LongType }),
                     ) { entry ->
-                        ArticleRoute(entryId = entry.arguments?.getLong("articleId") ?: 0L, onBack = back)
+                        ArticleRoute(entryId = entry.arguments?.getLong("articleId") ?: 0L, onBack = backFrom(entry))
                     }
                 }
 
@@ -361,53 +377,53 @@ fun MerkezApp(
                         MoreScreen(
                             updateState = updateState,
                             onOpenUpdate = { showUpdate = true },
-                            onNavigate = { navController.navigate(it) },
+                            onNavigate = openPage,
                         )
                     }
-                    composable(Route.PERMISSIONS) { PermissionsScreen(onBack = back) }
-                    composable(Route.SYNC) { SyncScreen(onBack = back) }
-                    composable(Route.AI_KEYS) { AiSettingsScreen(onBack = back) }
-                    composable(Route.SCREEN_ASK) { ScreenAskSettingsScreen(onBack = back) }
-                    composable(Route.APPEARANCE) { AppearanceScreen(onBack = back) }
-                    composable(Route.AGENT) {
+                    composable(Route.PERMISSIONS) { entry -> PermissionsScreen(onBack = backFrom(entry)) }
+                    composable(Route.SYNC) { entry -> SyncScreen(onBack = backFrom(entry)) }
+                    composable(Route.AI_KEYS) { entry -> AiSettingsScreen(onBack = backFrom(entry)) }
+                    composable(Route.SCREEN_ASK) { entry -> ScreenAskSettingsScreen(onBack = backFrom(entry)) }
+                    composable(Route.APPEARANCE) { entry -> AppearanceScreen(onBack = backFrom(entry)) }
+                    composable(Route.AGENT) { entry ->
                         AgentSettingsScreen(
-                            onBack = back,
-                            onOpenKeys = { navController.navigate(Route.AI_KEYS) },
-                            onOpenNotes = { navController.navigate(Route.AGENT_NOTES) },
+                            onBack = backFrom(entry),
+                            onOpenKeys = { openPage(Route.AI_KEYS) },
+                            onOpenNotes = { openPage(Route.AGENT_NOTES) },
                         )
                     }
-                    composable(Route.AGENT_NOTES) { AgentNotesScreen(onBack = back) }
-                    composable(Route.GESTURES) {
+                    composable(Route.AGENT_NOTES) { entry -> AgentNotesScreen(onBack = backFrom(entry)) }
+                    composable(Route.GESTURES) { entry ->
                         GestureSettingsScreen(
-                            onBack = back,
-                            onOpenAppSwitch = { navController.navigate(Route.APP_SWITCH) },
+                            onBack = backFrom(entry),
+                            onOpenAppSwitch = { openPage(Route.APP_SWITCH) },
                         )
                     }
-                    composable(Route.CURSOR) {
+                    composable(Route.CURSOR) { entry ->
                         QuickCursorScreen(
-                            onBack = back,
-                            onOpenShortcuts = { navController.navigate(Route.SHORTCUTS) },
-                            onOpenVoice = { navController.navigate(Route.VOICE) },
-                            onOpenAppSwitch = { navController.navigate(Route.APP_SWITCH) },
+                            onBack = backFrom(entry),
+                            onOpenShortcuts = { openPage(Route.SHORTCUTS) },
+                            onOpenVoice = { openPage(Route.VOICE) },
+                            onOpenAppSwitch = { openPage(Route.APP_SWITCH) },
                         )
                     }
-                    composable(Route.SHORTCUTS) { ShortcutsScreen(onBack = back) }
-                    composable(Route.SHORTCUTS_ADD) { ShortcutsScreen(onBack = back, startAdding = true) }
-                    composable(Route.APP_SWITCH) { AppSwitchScreen(onBack = back) }
-                    composable(Route.RECENTS) { AppSwitchScreen(onBack = back, recentsOnly = true) }
-                    composable(Route.WA_CEVIRMEN) { com.ahmety.uygulama.ui.gestures.WaCevirmenScreen(onBack = back, onOpenKeys = { navController.navigate(Route.AI_KEYS) }) }
-                    composable(Route.VOICE) {
+                    composable(Route.SHORTCUTS) { entry -> ShortcutsScreen(onBack = backFrom(entry)) }
+                    composable(Route.SHORTCUTS_ADD) { entry -> ShortcutsScreen(onBack = backFrom(entry), startAdding = true) }
+                    composable(Route.APP_SWITCH) { entry -> AppSwitchScreen(onBack = backFrom(entry)) }
+                    composable(Route.RECENTS) { entry -> AppSwitchScreen(onBack = backFrom(entry), recentsOnly = true) }
+                    composable(Route.WA_CEVIRMEN) { entry -> com.ahmety.uygulama.ui.gestures.WaCevirmenScreen(onBack = backFrom(entry), onOpenKeys = { openPage(Route.AI_KEYS) }) }
+                    composable(Route.VOICE) { entry ->
                         VoiceTypingScreen(
-                            onBack = back,
-                            onOpenAiKeys = { navController.navigate(Route.AI_KEYS) },
+                            onBack = backFrom(entry),
+                            onOpenAiKeys = { openPage(Route.AI_KEYS) },
                         )
                     }
-                    composable(Route.CLIPBOARD) { ClipboardScreen(onBack = back) }
-                    composable(Route.CALLS) { CallsScreen(onBack = back) }
-                    composable(Route.ADBLOCK) { com.ahmety.uygulama.ui.more.AdBlockScreen(onBack = back) }
-                    composable(Route.FILTER) { NotificationFilterScreen(onBack = back) }
-                    composable(Route.TROUBLESHOOT) { DiagnosticsScreen(onBack = back) }
-                    composable(Route.LAUNCHER) { com.ahmety.uygulama.launcher.LauncherSettingsScreen(onBack = back) }
+                    composable(Route.CLIPBOARD) { entry -> ClipboardScreen(onBack = backFrom(entry)) }
+                    composable(Route.CALLS) { entry -> CallsScreen(onBack = backFrom(entry)) }
+                    composable(Route.ADBLOCK) { entry -> com.ahmety.uygulama.ui.more.AdBlockScreen(onBack = backFrom(entry)) }
+                    composable(Route.FILTER) { entry -> NotificationFilterScreen(onBack = backFrom(entry)) }
+                    composable(Route.TROUBLESHOOT) { entry -> DiagnosticsScreen(onBack = backFrom(entry)) }
+                    composable(Route.LAUNCHER) { entry -> com.ahmety.uygulama.launcher.LauncherSettingsScreen(onBack = backFrom(entry)) }
                 }
             }
         }

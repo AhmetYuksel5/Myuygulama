@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.gestures
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Instant
 import java.time.LocalDateTime
@@ -18,6 +19,29 @@ class AgentSchedulerTest {
         assertEquals("weekdays", AgentScheduler.normalizeRepeat("weekdays"))
         assertEquals("mon,fri", AgentScheduler.normalizeRepeat("mon, fri"))
         assertEquals("mon,wed", AgentScheduler.normalizeRepeat("pzt,çar"))
+        // Kaydedilen biçim yeniden okununca değişmesin.
+        assertEquals("mon,wed", AgentScheduler.normalizeRepeat("mon,wed"))
+    }
+
+    @Test
+    fun `tam gun adlari dogru gune gider`() {
+        assertEquals("mon", AgentScheduler.normalizeRepeat("pazartesi"))
+        assertEquals("sat", AgentScheduler.normalizeRepeat("Cumartesi"))
+        assertEquals("sun", AgentScheduler.normalizeRepeat("her pazar"))
+        assertEquals("tue,fri", AgentScheduler.normalizeRepeat("salı ve cuma"))
+        assertEquals("mon,thu", AgentScheduler.normalizeRepeat("Monday, Thursday"))
+        assertEquals("weekdays", AgentScheduler.normalizeRepeat("mon-fri"))
+        assertEquals("daily", AgentScheduler.normalizeRepeat("her gün"))
+        assertEquals("mon", AgentScheduler.normalizeRepeat("her hafta pazartesi"))
+        assertEquals("none", AgentScheduler.normalizeRepeat("tek seferlik"))
+    }
+
+    @Test
+    fun `anlasilmayan tekrar kurali bos doner`() {
+        assertNull(AgentScheduler.normalizeRepeat("monthly"))
+        assertNull(AgentScheduler.normalizeRepeat("her ay"))
+        assertNull(AgentScheduler.normalizeRepeat("hafta sonu"))
+        assertNull(AgentScheduler.normalizeRepeat("mon,ayın ilk günü"))
     }
 
     @Test

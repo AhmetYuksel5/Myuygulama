@@ -189,7 +189,7 @@ object AccessibilityGuard {
             title = "Kenar ve imleç durdu",
             text = "Yeniden açmak için dokun.",
             route = null,
-            bigText = "Kenar hareketleri, tek elle imleç ve sesli yazma şu an çalışmıyor. Açmak için dokun.",
+            bigText = "Kenar hareketleri, fare imleci ve sesli yazma şu an çalışmıyor. Açmak için dokun.",
             actions = listOf(details),
             contentIntent = open,
         )

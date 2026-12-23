@@ -97,6 +97,11 @@ fun VocabRoute(
     LaunchedEffect(viewModel) {
         viewModel.messages.collect { snackbar.show(it) }
     }
+    // Kapanan kartın bildirimi beklemede kalıyor, sonra açılan başka kartın üstünde çıkıyordu.
+    val cardShown = cardWord != null
+    LaunchedEffect(cardShown) {
+        if (!cardShown) cardHost.currentSnackbarData?.dismiss()
+    }
     LifecycleStartEffect(viewModel) {
         onStopOrDispose { viewModel.refreshWidget() }
     }

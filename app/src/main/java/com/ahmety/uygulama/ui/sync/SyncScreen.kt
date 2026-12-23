@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,17 +19,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.database.sync.SyncMode
 import com.ahmety.uygulama.core.designsystem.ActionEmphasis
 import com.ahmety.uygulama.core.designsystem.CopyableText
 import com.ahmety.uygulama.core.designsystem.CredentialCard
 import com.ahmety.uygulama.core.designsystem.CredentialField
-import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.InlineEmpty
 import com.ahmety.uygulama.core.designsystem.MerkezBottomActionBar
@@ -82,10 +84,19 @@ fun SyncScreen(
     var confirmFolderRemove by rememberSaveable { mutableStateOf(false) }
     var showErrorDetail by rememberSaveable { mutableStateOf(false) }
 
-    // Duyuru ve sunucu yalnızca bu ekran açıkken çalışıyor.
-    DisposableEffect(Unit) {
+    // Duyuru ve sunucu yalnızca bu ekran görünürken çalışıyor: ana ekrana dönünce
+    // sayfa bellekte kalıyor ve yayın saatlerce sürüyordu.
+    LifecycleStartEffect(Unit) {
         viewModel.startPeering()
-        onDispose { viewModel.stopPeering() }
+        onStopOrDispose { viewModel.stopPeering() }
+    }
+
+    // Ekran kararınca sunucu da kapanıyor; karşı telefon kitap çekerken aktarım kesilmesin.
+    val view = LocalView.current
+    val keepAwake = state.mode == SyncMode.LAN && (state.running || state.peers.isNotEmpty())
+    DisposableEffect(view, keepAwake) {
+        view.keepScreenOn = keepAwake
+        onDispose { view.keepScreenOn = false }
     }
 
     // Kısa sonuçlar snackbar'la; kalıcı durum üstteki kartta.
@@ -99,6 +110,41 @@ fun SyncScreen(
         ActivityResultContracts.OpenDocumentTree(),
     ) { uri -> uri?.let(viewModel::setFolder) }
 
+    val hasKey = state.recoveryKey != null
+    fun LazyListScope.keyGroup() {
+        settingsGroup(
+            key = "anahtar",
+            title = "Eşitleme anahtarı",
+            info = InfoSpec(
+                title = "Eşitleme anahtarı",
+                text = "Dışarı çıkan her şey bu anahtarla şifrelenir. Birinci telefonda oluştur, " +
+                    "ikinci telefona aynısını gir: birincide Anahtarı göster'den kopyala, ikincide " +
+                    "Başka telefonun anahtarını kullan'a yapıştır.",
+            ),
+        ) {
+            val key = state.recoveryKey
+            if (key == null) {
+                SettingsButtonRow(
+                    actions = listOf(
+                        RowAction("Anahtar oluştur", onClick = viewModel::generateKey, emphasis = ActionEmphasis.Tonal),
+                    ),
+                    modifier = Modifier
+                        .settingsRow()
+                        .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
+                )
+            } else {
+                SettingsNavRow(
+                    title = "Anahtarı göster",
+                    onClick = { showKey = true },
+                )
+            }
+            SettingsNavRow(
+                title = "Başka telefonun anahtarını kullan",
+                onClick = { importSheet = true },
+            )
+        }
+    }
+
     MerkezScreen(
         title = "Eşitleme",
         onBack = onBack,
@@ -107,6 +153,7 @@ fun SyncScreen(
             MerkezBottomActionBar(
                 primaryLabel = if (state.running) "Eşitleniyor…" else "Şimdi eşitle",
                 onPrimary = viewModel::syncNow,
+                primaryEnabled = hasKey,
                 busy = state.running,
             )
         },
@@ -145,6 +192,9 @@ fun SyncScreen(
             }
         }
 
+        // Anahtarsız hiçbir yol çalışmıyor: ilk kurulumda önce o isteniyor.
+        if (!hasKey) keyGroup()
+
         settingsGroup(key = "yol") {
             // Görüntü sırası yalnız burada: saklanan değer SyncMode'un kendisi.
             SettingsSegmentedRow(
@@ -168,12 +218,14 @@ fun SyncScreen(
             ) {
                 ValueRow(title = "Bu telefon", value = state.deviceName.ifBlank { "Adsız" })
                 when {
-                    !state.listening -> ErrorState(
-                        message = "Ağ dinlenemiyor. Wi-Fi'ye bağlı olduğunu kontrol et.",
+                    // Telefonlar birbirini anahtarla tanıyor; anahtar yokken aranmıyor.
+                    !hasKey -> Unit
+
+                    !state.listening -> StatusLine(
+                        text = "Ağ dinlenemiyor. Wi-Fi'ye bağlı olduğunu kontrol et.",
+                        tone = StatusTone.Error,
                         actionLabel = "Yeniden dene",
                         onAction = viewModel::startPeering,
-                        inline = true,
-                        modifier = Modifier.settingsRow(),
                     )
 
                     state.peers.isEmpty() -> InlineEmpty(
@@ -250,36 +302,7 @@ fun SyncScreen(
             }
         }
 
-        settingsGroup(
-            key = "anahtar",
-            title = "Eşitleme anahtarı",
-            info = InfoSpec(
-                title = "Eşitleme anahtarı",
-                text = "Dışarı çıkan her şey bu anahtarla şifrelenir. Birinci telefonda oluştur, " +
-                    "ikinci telefona aynısını gir.",
-            ),
-        ) {
-            val key = state.recoveryKey
-            if (key == null) {
-                SettingsButtonRow(
-                    actions = listOf(
-                        RowAction("Anahtar oluştur", onClick = viewModel::generateKey, emphasis = ActionEmphasis.Tonal),
-                    ),
-                    modifier = Modifier
-                        .settingsRow()
-                        .padding(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm),
-                )
-            } else {
-                SettingsNavRow(
-                    title = "Anahtarı göster",
-                    onClick = { showKey = true },
-                )
-            }
-            SettingsNavRow(
-                title = "Başka telefonun anahtarını kullan",
-                onClick = { importSheet = true },
-            )
-        }
+        if (hasKey) keyGroup()
     }
 
     val key = state.recoveryKey
@@ -379,11 +402,6 @@ private fun ImportKeySheet(onDismiss: () -> Unit, onUse: (String) -> Unit) {
     var input by rememberSaveable { mutableStateOf("") }
     MerkezSheet(onDismiss = onDismiss, title = "Başka telefonun anahtarı") {
         val close = rememberCloseSheet()
-        Text(
-            "Diğer telefonda Eşitleme › Anahtarı göster'den kopyala ve buraya yapıştır.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         MerkezTextField(
             value = input,
             onValueChange = { input = it },

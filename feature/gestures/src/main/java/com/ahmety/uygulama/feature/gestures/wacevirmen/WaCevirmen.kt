@@ -488,6 +488,8 @@ class WaCevirmen(private val service: AccessibilityService) {
 
     fun stop() {
         if (instance === this) instance = null
+        // Sıradaki okuma kapanmış havuza iş vermesin.
+        requestId++
         isWhatsAppForeground = false
         runCatching { service.unregisterReceiver(screenOffReceiver) }
         runCatching { clipboardManager.removePrimaryClipChangedListener(clipboardListener) }

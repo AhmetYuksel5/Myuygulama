@@ -271,6 +271,13 @@ class VocabWidget : GlanceAppWidget() {
          */
         internal val writeLock = Mutex()
 
+        /**
+         * Kararı şu an yazılan kart. Kilit değil bu soruluyor: kilit düğmeler açıldıktan sonra
+         * bırakılıyor, arada kurulan oturum kartı yeniden kilitleyip öyle bırakabiliyordu.
+         */
+        @Volatile
+        internal var writing: GlanceId? = null
+
         /** Okuma ile yazma arasına başka yenileme girmesin; geride kalanı eski kelimeyi geri yazıyordu. */
         private val refreshLock = Mutex()
 
@@ -301,7 +308,7 @@ class VocabWidget : GlanceAppWidget() {
                 prefs[COUNT] = schedule.today.size
                 prefs[REVEALED] = justRevealed
                 // Karar yazılırken kurulan oturum düğmeleri açmasın.
-                prefs[BUSY] = writeLock.isLocked
+                prefs[BUSY] = writing == id
                 prefs[REFRESHED_AT] = now
                 prefs[HAS_WORDS] = schedule.hasWords
                 prefs[TOMORROW] = schedule.tomorrow
@@ -420,9 +427,10 @@ class AnswerAction : ActionCallback {
             if (state[VocabWidget.BUSY] == true) return
             val knew = parameters[VocabWidget.KNEW] ?: true
             val word = state[VocabWidget.WORD].orEmpty()
-            updateAppWidgetState(context, glanceId) { it[VocabWidget.BUSY] = true }
-            VocabWidget().update(context, glanceId)
+            VocabWidget.writing = glanceId
             try {
+                updateAppWidgetState(context, glanceId) { it[VocabWidget.BUSY] = true }
+                VocabWidget().update(context, glanceId)
                 if (word.isNotBlank()) {
                     EntryPointAccessors
                         .fromApplication(context.applicationContext, VocabWidgetEntryPoint::class.java)
@@ -434,6 +442,7 @@ class AnswerAction : ActionCallback {
                 VocabWidget.refresh(context, glanceId)
             } finally {
                 // Yazma yarıda kalsa da düğmeler kilitli kalmasın.
+                VocabWidget.writing = null
                 updateAppWidgetState(context, glanceId) { it[VocabWidget.BUSY] = false }
                 VocabWidget().update(context, glanceId)
             }

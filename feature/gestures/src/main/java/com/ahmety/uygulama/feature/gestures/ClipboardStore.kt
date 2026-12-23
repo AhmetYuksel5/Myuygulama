@@ -1,9 +1,16 @@
 package com.ahmety.uygulama.feature.gestures
 
 import android.content.Context
+import android.util.AtomicFile
 import org.json.JSONArray
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import java.util.UUID
 
@@ -43,6 +50,7 @@ object ClipboardStore {
 
     private const val PREFS_NAME = "merkez_pano"
     private const val KEY_ENABLED = "enabled"
+    private const val KEY_LAST_CLIP = "son_kopya_ani"
     private const val STORE_FILE = "clipboard_store.json"
     private const val MAX_HISTORY = 150
     private const val MAX_TEXT_CHARS = 12_000
@@ -66,6 +74,8 @@ object ClipboardStore {
         "bulvar", "blv.", "no:", "kat:", "daire", "apt.", "sitesi", "plaza",
         "iş merkezi", "organize sanayi",
     )
+    /** "no 14", "no: 14": düz aranınca "not" kelimesi de kapı numarası sayılıyordu. */
+    private val DOOR_NO = Regex("""\bno\s*[:.]?\s*\d""")
 
     fun isEnabled(context: Context): Boolean =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -74,6 +84,18 @@ object ClipboardStore {
     fun setEnabled(context: Context, enabled: Boolean) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    /**
+     * Son işlenen kopyanın panoya konduğu an. Panel her açılışta panoyu okuyor; bu
+     * tutulmayınca silinen kayıt geri geliyor, kart numarasının süresi baştan başlıyordu.
+     */
+    internal fun lastClipAt(context: Context): Long =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).getLong(KEY_LAST_CLIP, 0L)
+
+    internal fun setLastClipAt(context: Context, atMs: Long) {
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putLong(KEY_LAST_CLIP, atMs).apply()
     }
 
     /**
@@ -104,7 +126,8 @@ object ClipboardStore {
 
     /** 16 haneli ödeme kartı numarası içeriyorsa 5 dakika sonra kendiliğinden silinir. */
     fun isEphemeralSecret(text: String): Boolean {
-        return CARD_REGEX.findAll(text).any { match ->
+        // IBAN'ın dörtlü grupları on IBAN'dan birinde kart denetiminden de geçiyor.
+        return CARD_REGEX.findAll(IBAN_REGEX.replace(text, " ")).any { match ->
             val digits = match.value.filter { it.isDigit() }
             digits.length == 16 && luhnValid(digits)
         }
@@ -194,8 +217,25 @@ object ClipboardStore {
         if (text.length < 12 || text.length > 320) return false
         if (URL_REGEX.containsMatchIn(text)) return false
         val lower = text.lowercase(TR)
-        val hits = ADDRESS_HINTS.count { lower.contains(it) }
-        return hits >= 2 || (hits >= 1 && lower.contains("no"))
+        val hits = ADDRESS_HINTS.filter { lower.contains(it) }
+        // "Fatura no: 12345" tek başına adres değil; kapı numarasının yanında yer adı da olmalı.
+        return hits.size >= 2 || (hits.any { it != "no:" } && DOOR_NO.containsMatchIn(lower))
+    }
+
+    /** Kopyanın yaşı: "şimdi", "5 dk", "3 sa", "dün", "4 gün". Bir günden eskiler takvim gününe göre. */
+    internal fun agoText(
+        atMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): String {
+        if (atMs <= 0L) return ""
+        val sec = ((nowMs - atMs) / 1_000L).coerceAtLeast(0L)
+        if (sec < 60L) return "şimdi"
+        if (sec < 3_600L) return "${sec / 60L} dk"
+        if (sec < 86_400L) return "${sec / 3_600L} sa"
+        fun day(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+        val days = ChronoUnit.DAYS.between(day(atMs), day(nowMs))
+        return if (days <= 1L) "dün" else "$days gün"
     }
 
     /** Hazır metindeki `{Alan}` boşluk adlarını sırayla ve tekrarsız döndürür. */
@@ -239,6 +279,8 @@ object ClipboardStore {
         isPasswordField: Boolean = false,
         isSensitiveExtra: Boolean = false,
         nowMs: Long = System.currentTimeMillis(),
+        /** Panoya konduğu an; panel açılınca okunan eski kopya "şimdi" görünmesin. */
+        copiedAtMs: Long = nowMs,
     ): Boolean = synchronized(lock) {
         if (!isEnabled(context)) return false
         // IBAN paylaşılmak için kopyalanıyor: bankadan ya da "hassas" işaretiyle gelse de
@@ -250,19 +292,22 @@ object ClipboardStore {
         val text = rawText.trim().take(MAX_TEXT_CHARS)
         if (text.isEmpty()) return false
         if (looksLikeBinaryJunk(text)) return false
+        val secretUntil = if (isEphemeralSecret(text)) copiedAtMs + EPHEMERAL_TTL_MS else 0L
 
         val state = readState(context)
         val active = state.items.filter { it.expiresAt == 0L || it.expiresAt > nowMs }.toMutableList()
         val existingIdx = active.indexOfFirst { it.text == text }
         val wasPinned = if (existingIdx >= 0) active.removeAt(existingIdx).pinned else false
 
-        val expiresAt = if (!wasPinned && isEphemeralSecret(text)) nowMs + EPHEMERAL_TTL_MS else 0L
+        val expiresAt = if (wasPinned) 0L else secretUntil
+        // Süresi çoktan dolmuş kart numarası yeniden kaydedilmesin.
+        if (expiresAt in 1L..nowMs) return false
         active.add(
             0,
             ClipboardItem(
                 id = UUID.randomUUID().toString(),
                 text = text,
-                timestamp = nowMs,
+                timestamp = copiedAtMs,
                 pinned = wasPinned,
                 sourcePkg = sourcePkg,
                 expiresAt = expiresAt,
@@ -281,7 +326,13 @@ object ClipboardStore {
         val updated = state.items.map { item ->
             if (item.id == id) {
                 val nextPinned = !item.pinned
-                item.copy(pinned = nextPinned, expiresAt = if (nextPinned) 0L else item.expiresAt)
+                // Sabitlerken süre siliniyor; sabiti kalkan kart numarası yeniden süreli olmalı.
+                val until = if (!nextPinned && isEphemeralSecret(item.text)) {
+                    System.currentTimeMillis() + EPHEMERAL_TTL_MS
+                } else {
+                    0L
+                }
+                item.copy(pinned = nextPinned, expiresAt = until)
             } else {
                 item
             }
@@ -302,9 +353,19 @@ object ClipboardStore {
         writeState(context, state.copy(items = state.items.map { if (it.id == id) it.copy(text = text) else it }))
     }
 
-    fun clearUnpinned(context: Context) = synchronized(lock) {
+    /** Sabitlenmemişleri siler; silinenleri döndürür ki "Geri al" yerine koyabilsin. */
+    fun clearUnpinned(context: Context): List<ClipboardItem> = synchronized(lock) {
         val state = readState(context)
-        writeState(context, state.copy(items = state.items.filter { it.pinned }))
+        val (kept, gone) = state.items.partition { it.pinned }
+        writeState(context, state.copy(items = kept))
+        gone
+    }
+
+    /** [clearUnpinned] ile silinenleri geri koyar; bu arada yeniden kopyalanmış olan iki kez girmesin. */
+    internal fun restore(context: Context, gone: List<ClipboardItem>) = synchronized(lock) {
+        val state = readState(context)
+        val known = state.items.mapTo(HashSet()) { it.text }
+        writeState(context, state.copy(items = state.items + gone.filter { it.text !in known }))
     }
 
     fun saveSnippet(context: Context, title: String, body: String, id: String? = null) = synchronized(lock) {
@@ -331,11 +392,24 @@ object ClipboardStore {
 
     private fun storeFile(context: Context): File = File(context.applicationContext.filesDir, STORE_FILE)
 
+    /** Dosya var ama okunamadı (ör. telefon meşgul): boş sayılıp üstüne yazılmasın. */
+    private var unreadable = false
+
     private fun readState(context: Context): StoreState {
         val file = storeFile(context)
-        if (!file.exists()) return StoreState()
+        unreadable = false
+        // Önce dosyanın varlığına bakılmıyor: yarım kalan yazmanın yedeğini AtomicFile okurken geri getiriyor.
+        val raw = try {
+            AtomicFile(file).readFully().toString(Charsets.UTF_8)
+        } catch (_: FileNotFoundException) {
+            unreadable = file.exists()
+            return StoreState()
+        } catch (_: IOException) {
+            unreadable = true
+            return StoreState()
+        }
         return runCatching {
-            val root = JSONObject(file.readText())
+            val root = JSONObject(raw)
             val itemsArr = root.optJSONArray("items") ?: JSONArray()
             val items = (0 until itemsArr.length()).mapNotNull { i ->
                 val o = itemsArr.optJSONObject(i) ?: return@mapNotNull null
@@ -363,10 +437,20 @@ object ClipboardStore {
                 )
             }
             StoreState(items, snippets)
-        }.getOrDefault(StoreState())
+        }.getOrElse { error ->
+            // Bozuk dosya kenara alınıyor; sıradaki kopya üstüne yazınca sabitlenenler kurtarılamazdı.
+            // Başka bir hata (bellek yetmedi) dosyanın bozuk olduğunu göstermiyor.
+            if (error is JSONException) {
+                runCatching { file.renameTo(File(file.path + ".bad")) }
+            } else {
+                unreadable = true
+            }
+            StoreState()
+        }
     }
 
     private fun writeState(context: Context, state: StoreState) {
+        if (unreadable) return
         val root = JSONObject()
         val itemsArr = JSONArray()
         state.items.forEach { item ->
@@ -391,6 +475,14 @@ object ClipboardStore {
         }
         root.put("items", itemsArr)
         root.put("snippets", snipsArr)
-        runCatching { storeFile(context).writeText(root.toString()) }
+        // Doğrudan üstüne yazılırken süreç ölürse dosya yarım kalıyor, bütün kayıtlar gidiyordu.
+        val file = AtomicFile(storeFile(context))
+        val out = runCatching { file.startWrite() }.getOrNull() ?: return
+        try {
+            out.write(root.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(out)
+        } catch (_: IOException) {
+            file.failWrite(out)
+        }
     }
 }

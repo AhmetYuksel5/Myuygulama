@@ -129,6 +129,19 @@ class EpubParserTest {
         )
     }
 
+    /** Boş sayfa işareti çoğu kitapta kendi kapanıyor; ardındaki kısa söz gitmesin. */
+    @Test
+    fun kendiKapananSayfaIsaretiMetniGoturmez() {
+        assertEquals(
+            listOf("Evet.", "Dedi ki gel.", "Son cümle"),
+            paragraphs(
+                "<p><span epub:type=\"pagebreak\" id=\"p1\"/>Evet.</p>" +
+                    "<p>Dedi ki <span role=\"doc-pagebreak\" id=\"p2\"/>gel.</p>" +
+                    "<div epub:type=\"pagebreak\" id=\"p3\"/><p>Son <a id=\"x\"/>cümle</p>",
+            ),
+        )
+    }
+
     @Test
     fun resimYerindeVeYoluDogru() {
         val found = paragraphs(

@@ -39,6 +39,8 @@ class WaCevirmenLogicTest {
         assertEquals("Hello there", ReplyBox.merge("Hello", "Hello", "Hello there"))
         assertEquals("Merhaba\nHi", ReplyBox.merge("Merhaba\nHello", "Hello", "Hi"))
         assertEquals("New text", ReplyBox.merge("Hello my dear", "Hello my friend", "New text"))
+        // Kısa eski taslakla aynı başlayan kendi mesajı.
+        assertEquals("Hello Ali, can we meet?\nYes", ReplyBox.merge("Hello Ali, can we meet?", "Hello!", "Yes"))
     }
 
     @Test

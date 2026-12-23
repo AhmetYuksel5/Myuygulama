@@ -71,3 +71,12 @@ internal fun planExport(
  */
 internal fun coveredByOther(range: Pair<Long, Long>, all: List<Pair<Long, Long>>): Boolean =
     all.any { it != range && it.first <= range.first && it.second >= range.second }
+
+/**
+ * Önceki dosya ([afterSeq] ile biten) daha gelmedi mi. Bir haftadır gelmeyen dosya artık
+ * gelmeyecek (elle silinmiş) sayılıyor: eşitleme onun yüzünden temelli durmasın.
+ */
+internal fun waitsForEarlier(afterSeq: Long?, applied: Long, createdAt: Long, now: Long): Boolean =
+    afterSeq != null && afterSeq > applied && now - createdAt < MISSING_FILE_WAIT_MS
+
+private const val MISSING_FILE_WAIT_MS = 7L * 24 * 60 * 60 * 1000

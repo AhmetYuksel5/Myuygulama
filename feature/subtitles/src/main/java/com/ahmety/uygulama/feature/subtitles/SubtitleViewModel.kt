@@ -3,6 +3,7 @@ package com.ahmety.uygulama.feature.subtitles
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,14 +16,10 @@ data class SubtitleUiState(
     val busy: Boolean = false,
     val step: String = "",
     val pair: SubtitlePair? = null,
-    val picks: List<SubtitlePick> = emptyList(),
-    /** Eklenecek olanlar. Baştan hepsi seçili; istemediğini çıkarıyorsun. */
-    val chosen: Set<String> = emptySet(),
     /** Öğrenilen dil: altyazının hangi dilde indirileceği. */
     val language: SubtitleLanguage = SubtitleLanguage.ENGLISH,
-    /** Ekranda kalan kısa durum metni (hata ya da "bir şey çıkmadı"). İnsan diliyle. */
+    /** Ekranda kalan kısa hata metni, insan diliyle. */
     val message: String? = null,
-    val failed: Boolean = false,
     /**
      * Hatanın ham hâli (istisna zinciri, sunucu yanıtı). Yalnız 'Ayrıntı'
      * açılınca görünür: ilk bakışta sınıf adı okumak kullanıcıya ne
@@ -175,32 +172,11 @@ class SubtitleViewModel @Inject constructor(
         settings.language = value
         _state.value = _state.value.copy(
             language = value,
-            picks = emptyList(),
-            chosen = emptySet(),
             pair = null,
             message = null,
-            failed = false,
             detail = null,
             errorAction = null,
         )
-    }
-
-    /** Listeden çıkar / geri al. */
-    fun toggle(pick: SubtitlePick) {
-        val current = _state.value.chosen
-        _state.value = _state.value.copy(
-            chosen = if (pick.text in current) current - pick.text else current + pick.text,
-        )
-    }
-
-    /** Hepsini seç; tek tek işaretlemek kırk satırda yorucuydu. */
-    fun selectAll() {
-        _state.value = _state.value.copy(chosen = _state.value.picks.map { it.text }.toSet())
-    }
-
-    /** Hiçbirini seçme; birkaçını eklemek isteyen önce temizleyip seçiyor. */
-    fun selectNone() {
-        _state.value = _state.value.copy(chosen = emptySet())
     }
 
     /** Snackbar gösterildi; ikinci kez çıkmasın. */
@@ -215,11 +191,8 @@ class SubtitleViewModel @Inject constructor(
             busy = true,
             step = "Altyazılar aranıyor…",
             message = null,
-            failed = false,
             detail = null,
             errorAction = null,
-            picks = emptyList(),
-            chosen = emptySet(),
             pair = null,
             savedMovieId = null,
         )
@@ -228,7 +201,7 @@ class SubtitleViewModel @Inject constructor(
             // duruyoruz, kullanıcı yeniden deneyebiliyor.
             val outcome = runCatching {
                 repository.prepare(current.query, current.year.toIntOrNull(), current.language)
-            }
+            }.onFailure { if (it is CancellationException) throw it }
             val error: SubtitleError? = outcome.fold(
                 onSuccess = { result ->
                     when (result) {
@@ -243,105 +216,35 @@ class SubtitleViewModel @Inject constructor(
                     busy = false,
                     step = "",
                     message = error.message,
-                    failed = true,
                     detail = error.detail,
                     errorAction = error.action,
                 )
                 return@launch
             }
             val pair = (outcome.getOrNull() as SubtitleResult.Ok).value
-            _state.value = _state.value.copy(pair = pair)
-            extract(pair)
+            val saved = runCatching { repository.findSaved(pair) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
+            _state.value = _state.value.copy(busy = false, step = "", pair = pair, savedMovieId = saved)
         }
     }
 
-    /** Altyazıdan kelime listesini kurar. */
-    private suspend fun extract(pair: SubtitlePair) {
-        _state.value = _state.value.copy(busy = true, step = "Kelimeler çıkarılıyor…")
-        // Çıkarma patlarsa bunu "bir şey bulunamadı" diye göstermek
-        // yanıltıyordu: hata olarak gösteriyoruz, sebebi ayrıntıda.
-        val extracted = runCatching {
-            repository.extract(pair = pair, wordLimit = WORD_LIMIT)
-        }
-        val picks = extracted.getOrDefault(emptyList())
-        val failure = extracted.exceptionOrNull()
-        _state.value = _state.value.copy(
-            busy = false,
-            step = "",
-            picks = picks,
-            chosen = picks.map { it.text }.toSet(),
-            message = when {
-                failure != null -> "Kelimeler seçilemedi."
-                picks.isEmpty() -> "Bu altyazıda yeni kelime çıkmadı."
-                else -> null
-            },
-            failed = failure != null,
-            detail = failure?.let { SubtitleErrors.describe(it) },
-            errorAction = null,
-        )
-    }
-
-    /**
-     * Filmi yalnızca okumak için kitaplığa ekler.
-     *
-     * Kelime seçmeden altyazıyı okuyabilmek gerekiyordu; eskiden film ancak
-     * en az bir madde eklendiğinde kaydediliyordu.
-     */
+    /** Filmi okunmak üzere kitaplığa ekler. */
     fun saveFilm() {
         val current = _state.value
         val pair = current.pair ?: return
         if (current.busy || current.savedMovieId != null) return
         _state.value = current.copy(busy = true, step = "Kitaplığa ekleniyor…")
         viewModelScope.launch {
-            val id = runCatching { repository.saveFilm(pair) }.getOrNull()
+            val id = runCatching { repository.saveFilm(pair) }
+                .onFailure { if (it is CancellationException) throw it }
+                .getOrNull()
             _state.value = _state.value.copy(
                 busy = false,
                 step = "",
                 savedMovieId = id,
-                notice = if (id == null) {
-                    "Kitaplığa eklenemedi"
-                } else {
-                    "Kitaplığa eklendi; okurken kendin de işaretleyebilirsin"
-                },
+                notice = if (id == null) "Kitaplığa eklenemedi" else "Kitaplığa eklendi",
             )
         }
-    }
-
-    fun save() {
-        val current = _state.value
-        val pair = current.pair ?: return
-        val picks = current.picks.filter { it.text in current.chosen }
-        if (current.busy || picks.isEmpty()) return
-        _state.value = current.copy(busy = true, step = "Ekleniyor…")
-        viewModelScope.launch {
-            val result = runCatching { repository.save(pair, picks, current.savedMovieId) }.getOrNull()
-            if (result == null) {
-                // Eklenemediyse listeyi silmiyoruz: seçim kaybolmasın,
-                // yeniden denenebilsin.
-                _state.value = _state.value.copy(busy = false, step = "", notice = "Eklenemedi, yeniden dene")
-                return@launch
-            }
-            _state.value = _state.value.copy(
-                busy = false,
-                step = "",
-                picks = emptyList(),
-                chosen = emptySet(),
-                // Film bu adımda kaydedildiyse kimliğini tutuyoruz: aynı
-                // film "Kitaplığa ekle" ile ikinci kez eklenmesin.
-                savedMovieId = result.movieId ?: current.savedMovieId,
-                message = null,
-                failed = false,
-                detail = null,
-                notice = "${picks.size} kelime eklendi; film Kitaplık'ta da okunabilir",
-            )
-        }
-    }
-
-    private companion object {
-        /**
-         * Bir filmden çıkarılan en fazla kelime. Sınırsız olsaydı tek filmden
-         * üç yüz kelime düşerdi ve tekrar programı boğulurdu.
-         */
-        const val WORD_LIMIT = 40
     }
 }

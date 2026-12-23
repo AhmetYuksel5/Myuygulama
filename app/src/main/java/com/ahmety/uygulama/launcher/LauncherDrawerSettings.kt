@@ -6,11 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.ahmety.uygulama.core.designsystem.MerkezActionSheet
+import com.ahmety.uygulama.core.designsystem.MerkezConfirmDialog
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezSheet
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
@@ -19,6 +22,8 @@ import com.ahmety.uygulama.core.designsystem.SettingsGroup
 import com.ahmety.uygulama.core.designsystem.SettingsNavRow
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
+import com.ahmety.uygulama.core.designsystem.SheetAction
+import com.ahmety.uygulama.core.designsystem.SheetSection
 
 /**
  * Çekmecenin kendi ayarları; çekmecede boş yere basılı tutunca açılıyor.
@@ -35,25 +40,56 @@ internal fun DrawerSettingsSheet(onDismiss: () -> Unit) {
     var showHidden by remember { mutableStateOf(false) }
     val customs by CategoryStore.customs.collectAsState()
     val hiddenCats by CategoryStore.hidden.collectAsState()
+    val customOf by CategoryStore.customOf.collectAsState()
+    // Kalıcı değil: telefon çevrilince bu pencere kapanıyor, saklansaydı bir sonraki açılışta
+    // ad penceresi durup dururken (hem de arkada) çıkardı.
     var adding by remember { mutableStateOf(false) }
+    var acting by remember { mutableStateOf<CustomCategory?>(null) }
+    var renaming by remember { mutableStateOf<CustomCategory?>(null) }
     var removing by remember { mutableStateOf<CustomCategory?>(null) }
+    var resetting by remember { mutableStateOf(false) }
     if (adding) {
         CategoryNameDialog(
             onDone = { CategoryStore.addCustom(it); adding = false },
             onDismiss = { adding = false },
         )
     }
-    removing?.let { c ->
-        com.ahmety.uygulama.core.designsystem.MerkezAlertDialog(
-            onDismissRequest = { removing = null },
-            title = { androidx.compose.material3.Text("\"${c.name}\" kaldırılsın mı?") },
-            confirmButton = {
-                com.ahmety.uygulama.core.designsystem.MerkezTextButton(onClick = { CategoryStore.removeCustom(c.id); removing = null }) {
-                    androidx.compose.material3.Text("Kaldır")
-                }
-            },
-            dismissButton = {
-                com.ahmety.uygulama.core.designsystem.MerkezTextButton(onClick = { removing = null }) { androidx.compose.material3.Text("Vazgeç") }
+    acting?.let { c ->
+        MerkezActionSheet(
+            onDismiss = { acting = null },
+            title = c.name,
+            sections = listOf(
+                SheetSection(
+                    actions = listOf(
+                        SheetAction("Adını değiştir", MerkezIcons.Edit, onClick = { renaming = c }),
+                        SheetAction("Kaldır", MerkezIcons.Trash, onClick = { removing = c }, destructive = true),
+                    ),
+                ),
+            ),
+        )
+    }
+    renaming?.let { c ->
+        // Yazılan ad saklanıyor; bir kategoride yarım kalan yazı öbürünün kutusunda çıkmasın.
+        key(c.id) {
+            CategoryNameDialog(
+                onDone = { CategoryStore.renameCustom(c.id, it); renaming = null },
+                onDismiss = { renaming = null },
+                title = "Adını değiştir",
+                confirmLabel = "Kaydet",
+                initial = c.name,
+            )
+        }
+    }
+    removing?.let { c -> RemoveCategoryDialog(c, onDismiss = { removing = null }) }
+    if (resetting) {
+        MerkezConfirmDialog(
+            title = "Elle verilen kategoriler sıfırlansın mı?",
+            confirmLabel = "Sıfırla",
+            destructive = true,
+            onDismiss = { resetting = false },
+            onConfirm = {
+                CategoryStore.resetManual()
+                resetting = false
             },
         )
     }
@@ -89,8 +125,8 @@ internal fun DrawerSettingsSheet(onDismiss: () -> Unit) {
                     checked = railOn,
                     onCheckedChange = CategoryStore::setRail,
                 )
-                // Hazır kategoriler şeritten kaldırılıp geri konabiliyor; elle açılanlar silinebiliyor
-                // (kullanıcı 2026-12-15: "kategori ekle çıkar").
+                // Hazır kategoriler şeritten kaldırılıp geri konabiliyor; elle açılanlar aşağıda
+                // kendi kümesinde (kullanıcı 2026-12-15: "kategori ekle çıkar").
                 AppCategory.entries.filter { it != AppCategory.ALL }.forEach { cat ->
                     SettingsSwitchRow(
                         title = cat.title,
@@ -98,23 +134,25 @@ internal fun DrawerSettingsSheet(onDismiss: () -> Unit) {
                         onCheckedChange = { on -> CategoryStore.setHidden(cat, !on) },
                     )
                 }
+                SettingsActionRow(
+                    title = "Elle verilen kategorileri sıfırla",
+                    icon = MerkezIcons.Refresh,
+                    enabled = manual.isNotEmpty() || customOf.isNotEmpty(),
+                    onClick = { resetting = true },
+                )
+            }
+            SettingsGroup(title = "Kategorilerim") {
                 customs.forEach { c ->
-                    SettingsActionRow(
+                    SettingsNavRow(
                         title = c.name,
-                        icon = MerkezIcons.Trash,
-                        onClick = { removing = c },
+                        icon = MerkezIcons.Bookmark,
+                        onClick = { acting = c },
                     )
                 }
                 SettingsActionRow(
                     title = "Kategori ekle",
                     icon = MerkezIcons.Add,
                     onClick = { adding = true },
-                )
-                SettingsActionRow(
-                    title = "Elle verilen kategorileri sıfırla",
-                    icon = MerkezIcons.Refresh,
-                    enabled = manual.isNotEmpty() || CategoryStore.customOf.value.isNotEmpty(),
-                    onClick = CategoryStore::resetManual,
                 )
             }
             SettingsGroup {

@@ -1,14 +1,11 @@
 package com.ahmety.uygulama.core.lookup
 
 import androidx.compose.foundation.ScrollState
-import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -21,8 +18,6 @@ import androidx.compose.ui.window.DialogProperties
 import com.ahmety.uygulama.core.ai.WordInfo
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.LoadingState
-import com.ahmety.uygulama.core.designsystem.MerkezIcons
-import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTopBar
 import com.ahmety.uygulama.core.designsystem.WordCard
@@ -54,6 +49,7 @@ data class WordDetail(
 fun WordDetailDialog(
     detail: WordDetail,
     onMoreExamples: () -> Unit,
+    onRetry: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     Dialog(
@@ -69,17 +65,9 @@ fun WordDetailDialog(
         ) {
             Column(Modifier.fillMaxSize()) {
                 MerkezTopBar(
-                    title = detail.word,
+                    // Cümlenin kendisi kartın başında zaten yazıyor.
+                    title = if (detail.passage) "Cümle" else detail.word,
                     onBack = onDismiss,
-                    actions = {
-                        MerkezIconButton(onClick = onDismiss, tip = "Kapat") {
-                            Icon(
-                                MerkezIcons.Close,
-                                contentDescription = "Kapat",
-                                modifier = Modifier.size(MerkezSizes.iconSmall),
-                            )
-                        }
-                    },
                 )
                 Box(
                     modifier = Modifier
@@ -108,6 +96,8 @@ fun WordDetailDialog(
 
                         detail.error.isNotBlank() -> ErrorState(
                             message = detail.error,
+                            actionLabel = "Yeniden dene",
+                            onAction = onRetry,
                             modifier = Modifier.align(Alignment.Center),
                         )
 
@@ -120,6 +110,15 @@ fun WordDetailDialog(
                             modifier = Modifier.align(Alignment.Center),
                         )
                     }
+                }
+                // Kart açıkken örnekler gelmezse: halka sönüyor, neden hiç yazmıyordu.
+                if (detail.info != null && detail.error.isNotBlank()) {
+                    ErrorState(
+                        message = detail.error,
+                        actionLabel = "Yeniden dene",
+                        onAction = onMoreExamples,
+                        inline = true,
+                    )
                 }
             }
         }

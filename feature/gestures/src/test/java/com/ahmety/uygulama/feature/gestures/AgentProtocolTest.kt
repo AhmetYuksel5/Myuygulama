@@ -80,12 +80,13 @@ class AgentProtocolTest {
         assertTrue(sysWithWorkOnly.contains("calendar_list"))
         assertTrue(sysWithWorkOnly.contains("calendar_search"))
         assertTrue(sysWithWorkOnly.contains("calendar_create"))
-        assertTrue(sysWithWorkOnly.contains("yesiltemizlik@gmail.com"))
-        assertFalse(sysWithWorkOnly.contains("ahmetyuksel5@gmail.com"))
+        assertTrue(sysWithWorkOnly.contains("\"work\" (iş hesabı)"))
+        assertFalse(sysWithWorkOnly.contains("\"personal\" (kişisel hesap)"))
 
         val sysWithBothAccounts = AgentProtocol.systemPrompt(driveEnabled = true, personalGmailEnabled = true)
-        assertTrue(sysWithBothAccounts.contains("yesiltemizlik@gmail.com"))
-        assertTrue(sysWithBothAccounts.contains("ahmetyuksel5@gmail.com"))
+        assertTrue(sysWithBothAccounts.contains("\"work\" (iş hesabı) ve \"personal\" (kişisel hesap)"))
+        // Depo herkese açık: yönergede e-posta adresi durmasın.
+        assertFalse(sysWithBothAccounts.contains("@"))
         assertTrue(sysWithBothAccounts.contains("asla doğrudan gönderme"))
         assertTrue(sysWithBothAccounts.contains("takvimde ne var"))
 
@@ -93,8 +94,8 @@ class AgentProtocolTest {
         assertTrue(sysPersonalOnly.contains("drive_search"))
         assertTrue(sysPersonalOnly.contains("gmail_search"))
         assertTrue(sysPersonalOnly.contains("calendar_list"))
-        assertTrue(sysPersonalOnly.contains("ahmetyuksel5@gmail.com"))
-        assertFalse(sysPersonalOnly.contains("yesiltemizlik@gmail.com"))
+        assertTrue(sysPersonalOnly.contains("\"personal\" (kişisel hesap)"))
+        assertFalse(sysPersonalOnly.contains("\"work\" (iş hesabı)"))
     }
 
     @Test
@@ -121,6 +122,53 @@ class AgentProtocolTest {
         assertTrue(prompt.contains("drive_search ile ara"))
         assertTrue(prompt.contains("Arka plan araç sonucu:"))
         assertTrue(prompt.contains("Fatura.pdf"))
+    }
+
+    @Test
+    fun buildStepPromptTellsScaledScreenshotSize() {
+        val snapshot = ScreenSnapshot(
+            width = 1200,
+            height = 2652,
+            packageName = "com.example.app",
+            keyboardOpen = false,
+            treeText = "",
+            nodeCount = 0,
+            signature = "sig3",
+            sensitive = false,
+        )
+        fun prompt(size: Pair<Int, Int>?) = AgentProtocol.buildStepPrompt(
+            goal = "Haritada ara",
+            step = 1,
+            maxSteps = 20,
+            snapshot = snapshot,
+            hasScreenshot = true,
+            screenshotSize = size,
+        )
+        assertTrue(prompt(488 to 1080).contains("Ekran görüntüsü ekli (488x1080 küçültülmüş"))
+        assertFalse(prompt(1200 to 2652).contains("küçültülmüş"))
+        assertFalse(prompt(null).contains("küçültülmüş"))
+    }
+
+    @Test
+    fun mergeMemoryKeepsUnsentNotesAndRemoteAdditions() {
+        val base = "# Notlar\n- eski\n- silinecek\n"
+        val local = "# Notlar\n- eski\n- telefonda eklendi\n"
+        val remote = "# Notlar\n- eski\n- silinecek\n- bilgisayarda eklendi"
+        assertEquals(
+            "# Notlar\n- eski\n- telefonda eklendi\n- bilgisayarda eklendi\n",
+            ScreenAgentStorage.mergeMemory(base, local, remote),
+        )
+        // Drive'da yeni bir şey yoksa telefondaki hâl olduğu gibi kalıyor.
+        assertEquals(local, ScreenAgentStorage.mergeMemory(base, local, base))
+        // Bilgisayarda silinen ya da düzeltilen satırın eski hâli geri yazılmıyor.
+        assertEquals(
+            "- eski\n- yeni not\n- düzeltildi\n",
+            ScreenAgentStorage.mergeMemory("- eski\n- yanlış\n", "- eski\n- yanlış\n- yeni not\n", "- eski\n- düzeltildi"),
+        )
+        // Drive dosyası boşsa telefondaki notlar silinmiyor.
+        assertEquals(local, ScreenAgentStorage.mergeMemory(base, local, ""))
+        // Hiç eşitlenmemişse Drive'daki hiçbir satır atılmıyor.
+        assertEquals("- yeni\n- a\n- b\n", ScreenAgentStorage.mergeMemory("", "- yeni\n", "- a\n- b"))
     }
 
     @Test

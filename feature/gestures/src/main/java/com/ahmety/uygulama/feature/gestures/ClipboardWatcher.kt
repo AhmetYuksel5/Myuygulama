@@ -6,6 +6,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.view.accessibility.AccessibilityEvent
 import java.util.Locale
 
@@ -27,17 +29,22 @@ internal object ClipboardWatcher {
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var appContext: Context? = null
 
-    @Volatile
-    private var lastForegroundPkg: String = ""
-
-    @Volatile
-    private var lastFocusedPassword: Boolean = false
+    /** Hangi an hangi uygulama öndeydi; yalnız ana iş parçacığında. */
+    private val sources = CopySources()
 
     @Volatile
     private var suppressUntilMs: Long = 0L
 
     @Volatile
     private var lastSuppressedText: String = ""
+
+    /** Panonun kendi kopyalarının etiketi: süre sınırı dolduktan sonra okunsa da geçmişe girmesin. */
+    const val OWN_LABEL = "MyUygulama Pano"
+
+    private const val SYSTEM_UI = "com.android.systemui"
+    private const val IME_CACHE_MS = 30_000L
+    private var imePkg = ""
+    private var imeReadAt = 0L
 
     private val COPY_LABELS = setOf(
         "kopyala", "copy", "tümünü kopyala", "copy all", "bağlantıyı kopyala", "copy link",
@@ -87,15 +94,16 @@ internal object ClipboardWatcher {
         if (event == null) return
         val pkg = event.packageName?.toString().orEmpty()
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            pkg.isNotEmpty() && pkg != context.packageName
+            pkg.isNotEmpty() && isAppWindow(context, pkg, event.className)
         ) {
-            lastForegroundPkg = pkg
-            lastFocusedPassword = false
+            sources.note(System.currentTimeMillis(), pkg, password = false)
         }
-        if (event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
-            event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED
+        if ((event.eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+                event.eventType == AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED) &&
+            pkg != SYSTEM_UI && !isKeyboard(context, pkg)
         ) {
-            lastFocusedPassword = event.isPassword || (runCatching { event.source?.isPassword }.getOrDefault(false) == true)
+            val password = event.isPassword || (runCatching { event.source?.isPassword }.getOrDefault(false) == true)
+            sources.notePassword(System.currentTimeMillis(), password)
         }
         // Kendi kartlarımızdaki "Kopyala" düğmesi kopya yakalatmasın: odak
         // alan görünmez pencere kartın odağını çalıp yazı kutusunu bir anlığına
@@ -117,7 +125,7 @@ internal object ClipboardWatcher {
                 (COPY_LABELS.any { clicked == it || clicked.startsWith(it) } ||
                     (clicked.length <= COPY_LABEL_MAX && COPY_WORD.containsMatchIn(clicked)))
             if (copyButton || viewId.substringAfter('/').contains("copy")) {
-                scheduleRead(context, 250L)
+                scheduleRead(context, 250L, clicked = true)
             }
         }
         // Birçok uygulama (WhatsApp, Chrome, Telegram) kopyalayınca
@@ -135,7 +143,7 @@ internal object ClipboardWatcher {
         // Android 13+ kopyalayınca sol altta kendi pano balonunu açıyor.
         if ((event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
                 event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) &&
-            pkg == "com.android.systemui" &&
+            pkg == SYSTEM_UI &&
             event.className?.toString()?.contains("clipboard", ignoreCase = true) == true
         ) {
             scheduleRead(context, 100L)
@@ -148,12 +156,40 @@ internal object ClipboardWatcher {
      * pencerenin sahibi. Bu yüzden kopya anında görünmez, 1 piksellik bir
      * pencere bir anlığına odak alıyor, panoyu okuyup kapanıyor.
      * FLAG_ALT_FOCUSABLE_IM: açık klavye kapanmasın, yazı kutusu yerinde kalsın.
+     *
+     * Okumadan sonraki sessiz süre yalnız "kopyalandı" yazıları için: kendi okumamızın
+     * bildirimi döngü kurmasın. [clicked] gerçek bir düğme; o sırada da okunuyor, yoksa
+     * arka arkaya iki kopyanın ikincisi kaçıyordu.
      */
-    private fun scheduleRead(context: Context, delayMs: Long) {
+    private fun scheduleRead(context: Context, delayMs: Long, clicked: Boolean = false) {
         val now = System.currentTimeMillis()
-        if (now - lastGrabMs < GRAB_GAP_MS || now - lastReadDoneMs < AFTER_READ_QUIET_MS) return
+        if (now - lastGrabMs < GRAB_GAP_MS) return
+        if (!clicked && now - lastReadDoneMs < AFTER_READ_QUIET_MS) return
         lastGrabMs = now
         handler.postDelayed({ readWithFocus(context) }, delayMs)
+    }
+
+    /**
+     * Pencerenin sahibi bir uygulama mı. Sistemin pano balonu ve klavye kopyanın hemen
+     * ardından geliyor; onlar "kaynak" sayılınca bankadan yapılan kopya süzgeçten
+     * geçiyordu. Bizim de yalnız ekranlarımız sayılıyor, üstte çizdiğimiz kartlar değil.
+     */
+    internal fun isAppWindow(context: Context, pkg: String, className: CharSequence?): Boolean = when {
+        pkg == SYSTEM_UI -> false
+        pkg == context.packageName -> className?.endsWith("Activity") == true
+        else -> !isKeyboard(context, pkg)
+    }
+
+    /** Seçili klavye uygulaması mı; ayar her olayda sorulmasın diye kısa süre tutuluyor. */
+    internal fun isKeyboard(context: Context, pkg: String): Boolean {
+        val now = SystemClock.elapsedRealtime()
+        if (imeReadAt == 0L || now - imeReadAt > IME_CACHE_MS) {
+            imeReadAt = now
+            imePkg = runCatching {
+                Settings.Secure.getString(context.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            }.getOrNull().orEmpty().substringBefore('/')
+        }
+        return pkg.isNotEmpty() && pkg == imePkg
     }
 
     fun readWithFocus(context: Context, then: (() -> Unit)? = null) {
@@ -175,7 +211,8 @@ internal object ClipboardWatcher {
             captureNow(app)
             lastReadDoneMs = System.currentTimeMillis()
             runCatching { wm.removeView(view) }
-            then?.invoke()
+            // Kayıt arka planda yazılıyor; panel ondan sonra açılsın ki yeni kopya listede olsun.
+            if (then != null) writer.execute { handler.post { then() } }
         }
         view.viewTreeObserver.addOnWindowFocusChangeListener { focused ->
             // Odak geldiği an pano okunabilir; biraz bekleyince sistem de
@@ -230,10 +267,19 @@ internal object ClipboardWatcher {
         if (text.isEmpty()) return
 
         val now = System.currentTimeMillis()
-        if (now <= suppressUntilMs && text == lastSuppressedText) return
+        // Kopyanın kendi anı. Bir kez işlenen kopya (kaydedilmeyen de) bir daha işlenmiyor:
+        // panel her açılışta okuduğu için silinen kayıt geri geliyordu. Anı bildirmeyen
+        // telefonda (0) eskisi gibi şimdiki an sayılıyor.
+        val stamp = clip.description?.timestamp ?: 0L
+        if (stamp > 0L) {
+            if (stamp == ClipboardStore.lastClipAt(context)) return
+            ClipboardStore.setLastClipAt(context, stamp)
+        }
+        val copiedAt = if (stamp > 0L) minOf(stamp, now) else now
+        if (clip.description?.label?.toString() == OWN_LABEL) return
+        if (copiedAt <= suppressUntilMs && text == lastSuppressedText) return
 
-        val source = lastForegroundPkg
-        val password = lastFocusedPassword
+        val (source, password) = sources.at(copiedAt)
         // Geçmiş dosyası okunup yazılıyor; ana iş parçacığında yapılınca
         // kopyalama / kesme anında yazı kutusu takılıyordu.
         writer.execute {
@@ -245,6 +291,7 @@ internal object ClipboardWatcher {
                     isPasswordField = password,
                     isSensitiveExtra = sensitiveExtra,
                     nowMs = now,
+                    copiedAtMs = copiedAt,
                 )
             }
         }
@@ -269,4 +316,33 @@ internal object ClipboardWatcher {
     }
 
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+}
+
+/**
+ * Kopyanın hangi uygulamada yapıldığı. Pano çoğu zaman kopyadan sonra, başka bir uygulamada
+ * okunuyor; o an öndekine bakınca bankadan yapılan kopya tarayıcıdan gelmiş gibi
+ * kaydediliyor, bankaya geçmeden önceki kopya da banka sanılıp atılıyordu.
+ */
+internal class CopySources {
+
+    data class Source(val pkg: String, val password: Boolean)
+
+    private val seen = ArrayDeque<Pair<Long, Source>>()
+
+    fun note(atMs: Long, pkg: String, password: Boolean) {
+        val next = Source(pkg, password)
+        if (seen.lastOrNull()?.second == next) return
+        seen.addLast(atMs to next)
+        while (seen.size > LIMIT) seen.removeFirst()
+    }
+
+    /** Aynı uygulamada odak bir şifre kutusuna geldi ya da ondan çıktı. */
+    fun notePassword(atMs: Long, password: Boolean) = note(atMs, seen.lastOrNull()?.second?.pkg.orEmpty(), password)
+
+    /** [atMs] anında önde olan uygulama; bilinmiyorsa boş. */
+    fun at(atMs: Long): Source = seen.lastOrNull { it.first <= atMs }?.second ?: Source("", false)
+
+    private companion object {
+        const val LIMIT = 80
+    }
 }

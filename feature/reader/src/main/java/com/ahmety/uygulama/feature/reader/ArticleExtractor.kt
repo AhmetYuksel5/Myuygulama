@@ -142,7 +142,15 @@ object ArticleExtractor {
         "İLGİLİ VİDEO", "ÖNERİLEN VİDEO",
     )
 
+    /** Paragrafları bundan uzun olan form, giriş kutusu değil sayfanın kendisidir. */
+    private const val FORM_TEXT_LENGTH = 500
+
     private fun preClean(doc: Document) {
+        // Bazı kurumsal siteler sayfanın bütün gövdesini tek bir forma sarıyor;
+        // form atılınca yazı da gidiyor, bırakılınca da Readability onu atıyor.
+        doc.select("form")
+            .filter { form -> form.select("p").sumOf { it.text().length } > FORM_TEXT_LENGTH }
+            .forEach { it.unwrap() }
         doc.select(NOISE_SELECTORS).remove()
         doc.allElements
             .filter { element ->
@@ -176,12 +184,26 @@ object ArticleExtractor {
         return emptyList()
     }
 
+    private const val BLOCK_SELECTORS = "p, h2, h3, h4, li, pre, blockquote"
+
+    /**
+     * Bloğun, içindeki öteki bloklar çıkarılmış metni. İç bloklar listede ayrıca
+     * var: iki paragraflık alıntı önce bütün, sonra paragraf paragraf yazılıyordu.
+     */
+    private fun ownBlockText(block: Element): String {
+        if (block.tagName() != "li" && block.tagName() != "blockquote") return block.text().trim()
+        if (block.select(BLOCK_SELECTORS).size == 1) return block.text().trim()
+        val own = block.clone()
+        own.select(BLOCK_SELECTORS).forEach { inner -> if (inner !== own) inner.remove() }
+        return own.text().trim()
+    }
+
     /**
      * Bir elemandan okunabilir blokları toplar. Kod blokları satır sonlarını
      * koruyarak alınır (Jsoup'un text()'i onları tek satıra yapıştırır).
      */
     private fun paragraphsOf(root: Element): List<String> {
-        val blocks = root.select("p, h2, h3, h4, li, pre, blockquote")
+        val blocks = root.select(BLOCK_SELECTORS)
         val seen = LinkedHashSet<String>()
 
         val result = mutableListOf<String>()
@@ -192,7 +214,7 @@ object ArticleExtractor {
             val text = if (block.tagName() == "pre") {
                 block.wholeText().trimEnd()
             } else {
-                block.text().trim()
+                ownBlockText(block)
             }
             if (text.length < 2) continue
             if (!seen.add(text)) continue

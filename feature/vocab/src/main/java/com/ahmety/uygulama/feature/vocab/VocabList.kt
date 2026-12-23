@@ -79,7 +79,6 @@ internal fun WordList(
             state.list.isEmpty() -> EmptyList(state, onResetFilter, onShowBothPens)
             sections.isEmpty() -> MerkezEmptyState(
                 title = "Sonuç yok",
-                description = "“${query.trim()}” ile eşleşen kelime bulunamadı.",
                 glyph = { MerkezGlyphs.NoResults() },
                 actionLabel = "Aramayı temizle",
                 onAction = { onQueryChange("") },
@@ -207,7 +206,6 @@ private fun EmptyList(
         )
         !state.filter.isDefault -> MerkezEmptyState(
             title = "Bu süzgeçte kelime yok",
-            description = "Süzgeci kaldırınca bütün kelimeler görünür.",
             glyph = { MerkezGlyphs.NoResults() },
             actionLabel = "Süzgeci kaldır",
             onAction = onResetFilter,
@@ -215,7 +213,6 @@ private fun EmptyList(
         )
         else -> MerkezEmptyState(
             title = "Bu bölmede kelime yok",
-            description = "Başka bir bölme seç ya da yeni kelime işaretle.",
             glyph = { MerkezGlyphs.NoResults() },
             modifier = modifier,
         )

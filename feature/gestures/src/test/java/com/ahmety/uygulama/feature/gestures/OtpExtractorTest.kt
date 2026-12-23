@@ -85,4 +85,33 @@ class OtpExtractorTest {
             OtpExtractor.extract("Tebrikler! Payfour ile CarrefourSA larda yapacagin 1.500 TL ve uzeri alisverislerde gecerli 200 TL Puan kodunu hemen kullan: 473631405435 Son kullanim tarihi 31.12.2026 Bilgi 4442400 B001"),
         )
     }
+
+    @Test
+    fun teslimatVeIndirimKoduDogrulamaKoduDegil() {
+        assertNull(OtpExtractor.extract("Teslimat kodunuz: 4821. Kurye 14:00-18:00 arası gelecek."))
+        assertNull(OtpExtractor.extract("İndirim kodunuz: 50505"))
+        assertNull(OtpExtractor.extract("INDIRIM KODUNUZ: 50505"))
+        assertNull(OtpExtractor.extract("Randevu kodunuz 123456"))
+        assertNull(OtpExtractor.extract("MÜŞTERİ KODUNUZ: 445566"))
+        assertEquals("123456", OtpExtractor.extract("Kodunuz: 123456"))
+        assertEquals("778899", OtpExtractor.extract("Müşteri kodunuz: 445566, doğrulama kodunuz: 778899"))
+    }
+
+    private fun code(title: String, text: String, messages: List<String> = emptyList(), lines: List<String> = emptyList(), ticker: String = "") =
+        OtpExtractor.newestTexts(title, text, messages, lines, ticker).firstNotNullOfOrNull(OtpExtractor::extract)
+
+    @Test
+    fun kodYalnizEnYeniMesajdaAraniyor() {
+        val otp = "763798 doğrulama kodunuz. B305"
+        val spent = "Kartınızla 250,00 TL harcama yapıldı."
+        // Gönderici kısa numara: kod sanılmamalı.
+        assertEquals("763798", code("3422", otp))
+        assertEquals("763798", code("3422", "", ticker = "3422: $otp"))
+        // Bildirimde duran eski kod yeni mesajı gizletmemeli.
+        assertNull(code("BANKA", spent, messages = listOf(otp, spent)))
+        assertNull(code("BANKA", spent, lines = listOf(spent, otp)))
+        // Asıl mesaj yalnız listede.
+        assertEquals("763798", code("BANKA", "2 yeni mesaj", messages = listOf(spent, otp)))
+        assertEquals("763798", code("BANKA", "", lines = listOf(spent, otp)))
+    }
 }

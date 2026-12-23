@@ -41,6 +41,21 @@ class SubtitleSettingsViewModel @Inject constructor(
     private val _check = MutableStateFlow<CheckState>(CheckState.Idle)
     val check: StateFlow<CheckState> = _check.asStateFlow()
 
+    /**
+     * Kaç kez kaydedildi ya da kaldırıldı. Deneme sürerken biri olduysa deneme
+     * bitince eski değerler geri yazılmıyor: "Kaydedildi" denen anahtar
+     * siliniyor, kaldırılan hesap geri geliyordu.
+     */
+    private var edits = 0
+
+    private fun credentials() = Triple(settings.apiKey, settings.username, settings.password)
+
+    /** Oturum ve sunucu adresi hesaba ait; hesap değişince sonraki aramada yeniden giriş yapılıyor. */
+    private fun forgetSession() {
+        settings.token = ""
+        settings.baseUrl = ""
+    }
+
     private fun read() = SubtitleAccount(
         savedHint = settings.maskedKey().takeIf { it.isNotBlank() },
         apiKey = settings.apiKey,
@@ -58,14 +73,18 @@ class SubtitleSettingsViewModel @Inject constructor(
      * parola bilerek silinmiş demek (alanlar kayıtlı değerle dolu açılıyor).
      */
     fun save(values: Map<String, String>) {
+        edits++
+        val before = credentials()
         values[FIELD_API]?.let { settings.apiKey = it }
         settings.username = values[FIELD_USER].orEmpty()
         settings.password = values[FIELD_PASS].orEmpty()
+        if (credentials() != before) forgetSession()
         _check.value = CheckState.Idle
         refresh()
     }
 
     fun remove() {
+        edits++
         settings.clear()
         _check.value = CheckState.Idle
         refresh()
@@ -96,23 +115,29 @@ class SubtitleSettingsViewModel @Inject constructor(
         val username = if (trial) values[FIELD_USER].orEmpty() else settings.username
         val password = if (trial) values[FIELD_PASS].orEmpty() else settings.password
         _check.value = CheckState.Running
+        val startedAt = edits
         viewModelScope.launch {
             val saved = Snapshot(settings)
+            val before = credentials()
             if (trial) {
                 settings.apiKey = apiKey
                 settings.username = username
                 settings.password = password
                 // Başka hesabın jetonuyla denemek yanıltır.
-                if (apiKey != saved.apiKey || username != saved.username || password != saved.password) {
-                    settings.token = ""
-                }
+                if (credentials() != before) settings.token = ""
             }
+            val tried = credentials()
             val result = try {
                 run()
             } finally {
-                if (trial) saved.restore(settings)
+                when {
+                    // Denenen hesap kaydedilenden başkaysa onun jetonu kalmasın.
+                    edits != startedAt -> if (credentials() != tried) forgetSession()
+                    // Aynı hesap denendiyse denemenin aldığı yeni jeton duruyor.
+                    tried != before -> saved.restore(settings)
+                }
             }
-            _check.value = result
+            if (edits == startedAt) _check.value = result
         }
     }
 

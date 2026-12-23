@@ -6,7 +6,6 @@ import android.content.pm.LauncherApps
 import android.content.pm.ShortcutInfo
 import android.os.Process
 import android.provider.Settings
-import android.util.DisplayMetrics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.DropdownMenuItem
@@ -20,6 +19,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -59,11 +59,14 @@ private fun loadShortcuts(context: Context, pkg: String, max: Int = LauncherShor
     val infos = runCatching { la.getShortcuts(query, Process.myUserHandle()) }.getOrNull().orEmpty()
         .filter { it.isEnabled }
     val byId = infos.associateBy { it.id }
+    // Listelerde en büyük 32 dp çiziliyor; 48 pikselden büyütülünce bulanık duruyordu.
+    val metrics = context.resources.displayMetrics
+    val side = (32 * metrics.density).roundToInt().coerceAtLeast(1)
     val refs = infos.map { ShortcutRef(it.id, (it.shortLabel ?: it.longLabel ?: "").toString(), it.rank) }
     return LauncherShortcutModel.pick(refs, max).mapNotNull { ref ->
         val info = byId[ref.id] ?: return@mapNotNull null
         val icon = runCatching {
-            la.getShortcutIconDrawable(info, DisplayMetrics.DENSITY_DEFAULT)?.toBitmap(48, 48)?.asImageBitmap()
+            la.getShortcutIconDrawable(info, metrics.densityDpi)?.toBitmap(side, side)?.asImageBitmap()
         }.getOrNull()
         LoadedShortcut(info, ref.label, icon)
     }
@@ -105,7 +108,8 @@ private val WHATSAPPS = listOf("com.whatsapp", "com.whatsapp.w4b")
  */
 internal fun gestureShortcuts(context: Context, apps: List<LauncherApp>): List<GestureShortcut> {
     if (!hasHostPermission(context)) return emptyList()
-    val ordered = apps.sortedWith(compareBy({ it.pkg !in WHATSAPPS }, { it.label.lowercase() }))
+    // Uygulamalar Türkçe sırada geliyor; bu sıralama sırayı bozmadan yalnız WhatsApp'ı öne alıyor.
+    val ordered = apps.sortedBy { it.pkg !in WHATSAPPS }
     return ordered.flatMap { app ->
         loadShortcuts(context, app.pkg, max = if (app.pkg in WHATSAPPS) 40 else LauncherShortcutModel.MAX)
             .map { GestureShortcut(it.label, app.label, it) }
@@ -150,12 +154,12 @@ internal fun openHomeSettings(context: Context) {
 }
 
 /**
- * Kısayolu olan bütün uygulamalar, ad sırasıyla ("Ekle › Kısayol" listesi).
+ * Kısayolu olan bütün uygulamalar, [apps] sırasıyla ("Ekle › Kısayol" listesi).
  * Yetki yoksa (varsayılan ana ekran değiliz) boş.
  */
 internal fun allShortcuts(context: Context, apps: List<LauncherApp>): List<Pair<LauncherApp, List<LoadedShortcut>>> {
     if (!hasHostPermission(context)) return emptyList()
-    return apps.sortedBy { it.label.lowercase() }.mapNotNull { app ->
+    return apps.mapNotNull { app ->
         loadShortcuts(context, app.pkg).takeIf { it.isNotEmpty() }?.let { app to it }
     }
 }
@@ -176,12 +180,30 @@ internal fun pinToHome(context: Context, s: LoadedShortcut, page: Int): Boolean 
     }.getOrNull().orEmpty().map { it.id }
     runCatching { la.pinShortcuts(pkg, (pinned + s.info.id).distinct(), Process.myUserHandle()) }
     val id = PinnedShortcuts.itemId(pkg, s.info.id)
-    val bitmap = runCatching {
-        la.getShortcutIconDrawable(s.info, context.resources.displayMetrics.densityDpi)
-            ?.toBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888)
-    }.getOrNull()
-    bitmap?.let { LauncherIconFiles.saveBitmap(context, id, it) }?.let { LauncherStore.setCustomIcon(id, it) }
+    saveShortcutIcon(context, la, s.info, id)?.let { LauncherStore.setCustomIcon(id, it) }
     return LauncherStore.addShortcut(id, s.label, page)
+}
+
+private fun saveShortcutIcon(context: Context, la: LauncherApps, info: ShortcutInfo, id: String): CustomIcon.Image? = runCatching {
+    la.getShortcutIconDrawable(info, context.resources.displayMetrics.densityDpi)
+        ?.toBitmap(192, 192, android.graphics.Bitmap.Config.ARGB_8888)
+}.getOrNull()?.let { LauncherIconFiles.saveBitmap(context, id, it) }
+
+/**
+ * Sabitlenmiş kısayolun kendi simgesini sistemden yeniden okuyup dosyaya yazar; okunamazsa
+ * (varsayılan ana ekran değiliz, kısayol silinmiş) null. Diske yazıyor: ana iş parçacığında çağrılmaz.
+ */
+internal fun reloadShortcutIcon(context: Context, itemId: String): CustomIcon.Image? {
+    val (pkg, shortcutId) = PinnedShortcuts.parse(itemId) ?: return null
+    val la = launcherApps(context) ?: return null
+    val info = runCatching {
+        la.getShortcuts(
+            LauncherApps.ShortcutQuery().setPackage(pkg).setShortcutIds(listOf(shortcutId))
+                .setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED),
+            Process.myUserHandle(),
+        )
+    }.getOrNull()?.firstOrNull() ?: return null
+    return saveShortcutIcon(context, la, info, itemId)
 }
 
 /**

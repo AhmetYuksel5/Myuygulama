@@ -264,6 +264,16 @@ object LauncherWidgets {
     private fun installed(pm: PackageManager, pkg: String): Boolean =
         pkg.isNotEmpty() && runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess
 
+    /** Seçicide yazan boy, hücre olarak. Android 12 öncesi hücre bildirmiyor, en küçük boydan hesaplanıyor. */
+    fun cells(context: Context, info: AppWidgetProviderInfo): Pair<Int, Int> {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && info.targetCellWidth > 0 && info.targetCellHeight > 0) {
+            return info.targetCellWidth to info.targetCellHeight
+        }
+        val d = context.resources.displayMetrics.density
+        fun of(px: Int) = kotlin.math.ceil((px / d + 30f) / 70f).toInt().coerceAtLeast(1)
+        return of(info.minWidth) to of(info.minHeight)
+    }
+
     /** Sağlayıcının boyutlandırma sınırları, dp. */
     fun limits(context: Context, info: AppWidgetProviderInfo): WidgetSizing.Limits {
         val d = context.resources.displayMetrics.density
@@ -437,6 +447,16 @@ fun WidgetPicker(onClose: () -> Unit, onPick: (AppWidgetProviderInfo) -> Unit) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 return@Column
             }
+            if (query.isNotBlank() && shown.isEmpty()) {
+                Text(
+                    "Sonuç yok",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(MerkezSpacing.lg),
+                )
+                return@Column
+            }
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = MerkezSpacing.lg)) {
                 items(shown, key = { it.pkg }) { group ->
                     Column(Modifier.padding(vertical = MerkezSpacing.xs)) {
@@ -466,7 +486,9 @@ fun WidgetPicker(onClose: () -> Unit, onPick: (AppWidgetProviderInfo) -> Unit) {
 
 @Composable
 private fun WidgetCard(p: LauncherWidgets.Provider, onClick: () -> Unit) {
+    val context = LocalContext.current
     val preview = LauncherWidgets.rememberPreview(p.info)
+    val (cols, rows) = remember(p.info) { LauncherWidgets.cells(context, p.info) }
     Column(
         Modifier
             .width(148.dp)
@@ -501,6 +523,12 @@ private fun WidgetCard(p: LauncherWidgets.Provider, onClick: () -> Unit) {
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = MerkezSpacing.xxs),
+        )
+        // Boyu görünmeden seçilen widget sayfaya sığmayabiliyor.
+        Text(
+            "$cols × $rows",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -57,6 +57,7 @@ import androidx.lifecycle.viewModelScope
 import com.ahmety.uygulama.core.ai.OpenAiClient
 import com.ahmety.uygulama.core.ai.WorkBriefStore
 import com.ahmety.uygulama.core.database.repository.EntryRepository
+import com.ahmety.uygulama.core.database.repository.VocabProgressRepository
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
 import com.ahmety.uygulama.core.designsystem.highlightKey
@@ -109,8 +110,8 @@ import javax.inject.Inject
 
 data class SaveArticleUiState(
     val saving: Boolean = false,
-    /** Kayıt olmadıysa deponun verdiği ham neden; yalnız 'Ayrıntı'da. */
-    val failure: String? = null,
+    /** Kayıt olmadıysa nedeni. */
+    val failure: SaveArticleResult.Failed? = null,
     val savedEntryId: Long? = null,
 )
 
@@ -147,9 +148,9 @@ class SaveArticleViewModel @Inject constructor(
 
                 is SaveArticleResult.Failed -> if (background != null) {
                     _uiState.value = SaveArticleUiState()
-                    background.second(result.reason)
+                    background.second(result.message)
                 } else {
-                    _uiState.value = SaveArticleUiState(failure = result.reason)
+                    _uiState.value = SaveArticleUiState(failure = result)
                 }
             }
         }
@@ -177,6 +178,10 @@ class SaveArticleViewModel @Inject constructor(
         _uiState.value = SaveArticleUiState()
     }
 }
+
+/** Metin çıkmadıysa gerekçe teknik ve uzun; ekranda kısa hâli duruyor. */
+private val SaveArticleResult.Failed.message: String
+    get() = if (noText) "Bu sayfa okunamadı" else reason
 
 /** URL yapıştırıp makale kaydetme penceresi. */
 @Composable
@@ -215,7 +220,7 @@ fun SaveArticleDialog(
                 onSaved = { id ->
                     snackbar.show("Pocket'a kaydedildi", actionLabel = "Aç", onAction = { onSaved(id) })
                 },
-                onFailed = { snackbar.show("Bu sayfa okunamadı") },
+                onFailed = { snackbar.show(it) },
             )
         } else {
             viewModel.reset()
@@ -232,11 +237,6 @@ fun SaveArticleDialog(
         onDismiss = dismiss,
         confirmEnabled = canSave,
     ) {
-        Text(
-            text = "Sayfa indirilir, okunur hâle getirilir ve internetsiz de açılır.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         MerkezTextField(
             value = url,
             onValueChange = { url = it },
@@ -252,10 +252,10 @@ fun SaveArticleDialog(
         if (state.saving) {
             InlineProgress("Sayfa indiriliyor…")
         }
-        state.failure?.let { reason ->
+        state.failure?.let { failure ->
             ErrorState(
-                message = "Bu sayfa okunamadı. Bazı siteler yazıyı yalnız tarayıcıda gösteriyor.",
-                detail = reason,
+                message = failure.message,
+                detail = failure.reason.takeIf { failure.noText },
                 inline = true,
             )
         }
@@ -266,6 +266,7 @@ fun SaveArticleDialog(
 class ArticleViewModel @Inject constructor(
     private val entryRepository: EntryRepository,
     private val readerRepository: ReaderRepository,
+    private val progressStore: VocabProgressRepository,
     openAi: OpenAiClient,
     briefs: WorkBriefStore,
 ) : ViewModel() {
@@ -309,16 +310,19 @@ class ArticleViewModel @Inject constructor(
             // yok; metin zaten bellekte ve ilk birkaç bin harfe bakmak
             // açılış başına bir kez, seçim başına değil.
             words.autoGloss = !TextLanguage.looksTurkish(loadedEntry?.body.orEmpty())
+            // Kapak yazıdan önce hazır olmalı: kaldığın yer kapakla ölçülmüş,
+            // kapaksız listede daha aşağıya denk geliyordu. Dosyadan okuma ana
+            // iş parçacığında yapılmıyor, kaydırmayı takıyor.
+            _cover.value = withContext(Dispatchers.IO) {
+                runCatching {
+                    readerRepository.previewImage(id)
+                        ?.let { BitmapFactory.decodeFile(it.absolutePath) }
+                        ?.asImageBitmap()
+                }.getOrNull()
+            }
             _entry.value = loadedEntry
             _loaded.value = true
             refresh()
-            // Dosyadan okuma ana iş parçacığında yapılmıyor: küçük bir JPEG
-            // bile açılırken kaydırmayı takıyor.
-            _cover.value = withContext(Dispatchers.IO) {
-                readerRepository.previewImage(id)
-                    ?.let { BitmapFactory.decodeFile(it.absolutePath) }
-                    ?.asImageBitmap()
-            }
         }
     }
 
@@ -379,13 +383,30 @@ class ArticleViewModel @Inject constructor(
                 // Kayıtlı yerlerde olmayan bir yer (aynı kelimenin işaretsiz
                 // geçişi) hiçbir şeyi silmiyor.
                 when (val next = HighlightRef.sourceAfterRemoving(existing.source, place)) {
-                    null -> entryRepository.deleteEntry(existing.id)
+                    null -> {
+                        entryRepository.deleteEntry(existing.id)
+                        forgetIfUnmarked(existing)
+                    }
                     existing.source -> Unit
                     else -> entryRepository.updateSource(existing.id, next)
                 }
             }
             refresh()
         }
+    }
+
+    /**
+     * Silinen işaretin tekrar satırı da gidiyor (kitaptakiyle aynı kural);
+     * kalırsa kelime yeniden işaretlenince eski "öğrendim" damgasıyla geliyor
+     * ve destede görünmüyor. Aynı kelime başka yerde işaretliyse kart sürüyor.
+     */
+    private suspend fun forgetIfUnmarked(removed: Entry) {
+        fun studied(entry: Entry) = HighlightRef.color(entry.source) in HighlightRef.STUDIED_COLORS
+        if (!studied(removed)) return
+        val key = highlightKey(removed.title)
+        val alive = entryRepository.listByType(EntryType.HIGHLIGHT)
+            .any { studied(it) && highlightKey(it.title) == key }
+        if (!alive) progressStore.forget(removed.title)
     }
 
     /**
@@ -514,7 +535,7 @@ fun ArticleRoute(
             visible = chromeVisible || entry == null,
             top = {
                 ReaderTopBar(
-                    title = site ?: entry?.title.orEmpty(),
+                    title = entry?.let { it.title.ifBlank { site ?: "Adsız" } }.orEmpty(),
                     onBack = onBack,
                     actions = {
                         if (entry != null) {

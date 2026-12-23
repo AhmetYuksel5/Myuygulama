@@ -2,6 +2,7 @@ package com.ahmety.uygulama.ui.sync
 
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ahmety.uygulama.core.database.sync.ActiveTransport
@@ -15,10 +16,12 @@ import com.ahmety.uygulama.core.database.sync.SyncError
 import com.ahmety.uygulama.core.database.sync.SyncOutcome
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SyncUiState(
@@ -55,7 +58,7 @@ data class SyncProblem(val message: String, val detail: String)
 
 @HiltViewModel
 class SyncViewModel @Inject constructor(
-    @ApplicationContext context: Context,
+    @ApplicationContext private val context: Context,
     private val engine: SyncEngine,
     private val transport: DocumentTreeTransport,
     private val active: ActiveTransport,
@@ -99,10 +102,39 @@ class SyncViewModel @Inject constructor(
      * ekrandayken zaten yetiyor.
      */
     fun startPeering() {
+        stopAfterSync = false
         if (active.mode == SyncMode.LAN) peer.start()
     }
 
-    fun stopPeering() = peer.stop()
+    /** Süren eşitleme ağa muhtaç: ortasında kapatılırsa kitap yarım kalır, bitince kapanıyor. */
+    fun stopPeering() {
+        if (syncing) stopAfterSync = true else peer.stop()
+    }
+
+    private var syncing = false
+    private var stopAfterSync = false
+
+    /**
+     * Sayfadan çıkıldı, eşitleme de iptal edildi. Kapatma onun bitmesine kalırsa
+     * hemen yeniden açılan sayfanın ağını kapatırdı.
+     */
+    override fun onCleared() {
+        syncing = false
+        if (stopAfterSync) {
+            stopAfterSync = false
+            peer.stop()
+        }
+    }
+
+    /**
+     * Duyuru, başlarken okunan anahtarın etiketini taşıyor. Anahtar sonradan
+     * oluşturulunca ya da değişince telefonlar birbirini görmüyordu.
+     */
+    private fun restartPeering() {
+        if (active.mode != SyncMode.LAN) return
+        peer.stop()
+        peer.start()
+    }
 
     fun setMode(mode: SyncMode) {
         active.mode = mode
@@ -121,13 +153,39 @@ class SyncViewModel @Inject constructor(
 
     private fun refresh() {
         _uiState.value = _uiState.value.copy(
-            folderLabel = transport.folderUri()?.lastPathSegment,
+            folderLabel = transport.folderUri()?.let { folderName(it.lastPathSegment.orEmpty()) },
             recoveryKey = crypto.currentKey(),
             mode = active.mode,
             deviceName = peer.deviceName,
             repository = github.repository,
             maskedToken = github.maskedToken(),
         )
+        nameFolder()
+    }
+
+    /**
+     * İndirilenler gibi yerler klasörü yalnız bir numarayla veriyor; adı
+     * sağlayıcıya sorulmadan bilinmiyor.
+     */
+    private fun nameFolder() {
+        val uri = transport.folderUri() ?: return
+        if (uri.authority == EXTERNAL_STORAGE) return
+        viewModelScope.launch {
+            val name = withContext(Dispatchers.IO) {
+                runCatching {
+                    val document = DocumentsContract.buildDocumentUriUsingTree(
+                        uri,
+                        DocumentsContract.getTreeDocumentId(uri),
+                    )
+                    val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    context.contentResolver.query(document, columns, null, null, null)
+                        ?.use { if (it.moveToFirst()) it.getString(0) else null }
+                }.getOrNull()
+            }
+            if (!name.isNullOrBlank() && transport.folderUri() == uri) {
+                _uiState.value = _uiState.value.copy(folderLabel = name)
+            }
+        }
     }
 
     /**
@@ -170,6 +228,7 @@ class SyncViewModel @Inject constructor(
     /** İlk cihazda anahtarı üretir; ikinci cihaza elle taşınacak. */
     fun generateKey() {
         crypto.ensureKey()
+        restartPeering()
         refresh()
     }
 
@@ -180,6 +239,7 @@ class SyncViewModel @Inject constructor(
      */
     fun importKey(value: String) {
         val ok = crypto.importKey(value.filterNot { it.isWhitespace() })
+        if (ok) restartPeering()
         _uiState.value = _uiState.value.copy(
             message = if (ok) "Anahtar değişti" else "Anahtar geçersiz görünüyor",
         )
@@ -189,8 +249,17 @@ class SyncViewModel @Inject constructor(
     fun syncNow() {
         if (_uiState.value.running) return
         _uiState.value = _uiState.value.copy(running = true, message = null)
+        syncing = true
         viewModelScope.launch {
-            val outcome = engine.sync()
+            val outcome = try {
+                engine.sync()
+            } finally {
+                syncing = false
+                if (stopAfterSync) {
+                    stopAfterSync = false
+                    peer.stop()
+                }
+            }
             val error = outcome.error
             _uiState.value = if (error == null) {
                 val now = System.currentTimeMillis()
@@ -208,7 +277,11 @@ class SyncViewModel @Inject constructor(
                     error == SyncError.NO_FOLDER -> notReady()
                     // Yazmak değil okumak başarısız olduysa "Yazılamadı" demek yanlış yere baktırıyordu.
                     outcome.readFailed && error == SyncError.WRITE_FAILED ->
-                        "Diğer telefonun verisi alınamadı. İnternet bağlantısını ve erişim jetonunu kontrol et."
+                        if (active.mode == SyncMode.FOLDER) {
+                            "Diğer telefonun verisi alınamadı. Klasör izninin hâlâ geçerli olduğunu kontrol et."
+                        } else {
+                            "Diğer telefonun verisi alınamadı. İnternet bağlantısını ve erişim jetonunu kontrol et."
+                        }
                     else -> problem(error)
                 }
                 _uiState.value.copy(
@@ -225,9 +298,23 @@ class SyncViewModel @Inject constructor(
     }
 
     private companion object {
+        const val EXTERNAL_STORAGE = "com.android.externalstorage.documents"
         const val HISTORY_PREFS = "esitleme_gecmisi"
         const val KEY_LAST_AT = "son_zaman"
         const val KEY_LAST_SUMMARY = "son_ozet"
+    }
+}
+
+/**
+ * Seçilen klasörün görünen adı. Android klasörü "primary:Belgeler/Eşitleme"
+ * gibi bir kimlikle veriyor; satırda yalnız son klasör okunuyor.
+ */
+internal fun folderName(documentId: String): String {
+    val path = documentId.substringAfter(':').trimEnd('/')
+    return when {
+        path.isNotBlank() -> path.substringAfterLast('/')
+        documentId.startsWith("primary") -> "Telefon belleği"
+        else -> "SD kart"
     }
 }
 

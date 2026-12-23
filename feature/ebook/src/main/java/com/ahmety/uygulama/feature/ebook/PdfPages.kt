@@ -100,6 +100,9 @@ data class PdfBand(
  * aradaki satırlar baştan sona, son satır satır başından bırakılan yere
  * kadar. Kitaptaki seçimin biçimi bu; PDF'te de aynısı çizilsin diye
  * burada hesaplanıyor.
+ *
+ * [lines] okuma sırasında gelmeli. Burada yukarıdan aşağı yeniden
+ * sıralanınca iki sütunlu sayfada iki sütun birden boyanıyordu.
  */
 fun selectionBands(
     lines: List<PdfBand>,
@@ -110,9 +113,8 @@ fun selectionBands(
     edges: ClosedFloatingPointRange<Float> = 0.04f..0.96f,
 ): List<PdfBand> {
     if (lines.isEmpty()) return guessedBands(startX, startY, endX, endY, edges)
-    val ordered = lines.sortedWith(compareBy({ it.top }, { it.left }))
-    val first = lineIndexAt(ordered, startX, startY)
-    val last = lineIndexAt(ordered, endX, endY)
+    val first = lineIndexAt(lines, startX, startY)
+    val last = lineIndexAt(lines, endX, endY)
 
     // Parmağın hangi sırayla gittiği önemli değil; seçim yukarıdan aşağı.
     val forward = first <= last
@@ -122,7 +124,7 @@ fun selectionBands(
     val toX = if (forward) endX else startX
 
     if (from == to) {
-        val line = ordered[from]
+        val line = lines[from]
         return listOf(
             line.copy(
                 left = minOf(fromX, toX).coerceIn(line.left, line.right),
@@ -131,9 +133,9 @@ fun selectionBands(
         )
     }
     return buildList {
-        add(ordered[from].let { it.copy(left = fromX.coerceIn(it.left, it.right)) })
-        for (i in from + 1 until to) add(ordered[i])
-        add(ordered[to].let { it.copy(right = toX.coerceIn(it.left, it.right)) })
+        add(lines[from].let { it.copy(left = fromX.coerceIn(it.left, it.right)) })
+        for (i in from + 1 until to) add(lines[i])
+        add(lines[to].let { it.copy(right = toX.coerceIn(it.left, it.right)) })
     }
 }
 
@@ -190,7 +192,7 @@ private fun guessedBands(
 private const val GUESSED_LINE = 0.024f
 
 /** Noktanın düştüğü satır; hiçbirinin içinde değilse en yakını. */
-private fun lineIndexAt(ordered: List<PdfBand>, x: Float, y: Float): Int {
+internal fun lineIndexAt(ordered: List<PdfBand>, x: Float, y: Float): Int {
     val inside = ordered.indexOfFirst { y >= it.top && y <= it.bottom }
     if (inside >= 0) {
         // Aynı hizada birden çok şerit olabilir (iki sütun); yataya da bak.
@@ -255,9 +257,20 @@ class PdfPages private constructor(
     private val bandMutex = Mutex()
 
     /** Sayfaların satır çerçeveleri; seçimi çizerken kullanılıyor. */
-    private val bandCache = LinkedHashMap<Int, List<PdfBand>>()
+    private val bandCache = LinkedHashMap<Int, PageBands>()
 
-    val pageCount: Int get() = renderer.pageCount
+    /** Satır çerçeveleri; [fromText]: PDF'in kendi metninden (yazı tanımadan değil). */
+    private class PageBands(val bands: List<PdfBand>, val fromText: Boolean)
+
+    /** Bir kez okunuyor: kapanmış belgeye sormak hata fırlatıyor. */
+    val pageCount: Int = renderer.pageCount
+
+    /** Dosyanın kaba kimliği; saklı çerçeve başka bir belgeye uygulanmasın. */
+    val fingerprint: String = "${descriptor.statSize}_$pageCount"
+
+    /** Okuyucudan çıkıldı: sıradaki sayfa işleri bırakılıyor, kilit hemen boşalsın. */
+    @Volatile
+    private var closed = false
 
     /**
      * Sayfa ölçüleri. Bir kez okunuyor: yerleşim, sayfa çizilmeden önce
@@ -265,12 +278,12 @@ class PdfPages private constructor(
      */
     suspend fun sizes(): List<PdfPageSize> = mutex.withLock {
         withContext(Dispatchers.IO) {
-            val count = runCatching { renderer.pageCount }.getOrDefault(0)
             var last = PdfPageSize(595, 842)
             // Sayfa sayfa: bozuk tek bir sayfa eskiden bütün listeyi boşaltıyor,
             // belge hiç sayfası yokmuş gibi açılıyordu. Açılamayan sayfa
             // önceki sayfanın ölçüsünü alıyor.
-            (0 until count).map { index ->
+            (0 until pageCount).map { index ->
+                if (closed) return@map last
                 runCatching {
                     renderer.openPage(index).use { page -> PdfPageSize(page.width, page.height) }
                 }.getOrNull()
@@ -318,6 +331,7 @@ class PdfPages private constructor(
     ): PdfWord? {
         if (!textSupported) return null
         return mutex.withLock {
+            if (closed) return null
             withContext(Dispatchers.IO) {
                 runCatching { readSelection(index, startX, startY, endX, endY) }.getOrNull()
             }
@@ -416,22 +430,42 @@ class PdfPages private constructor(
      * Seçim başlarken gerekiyor: kelimenin ortasından tutulsa bile seçim
      * kelimenin başından başlamalı. Bırakırken böyle bir zorunluluk yok —
      * nerede bırakıldıysa orası.
+     *
+     * [held]: parmağın ilk değdiği yer. Orada kelime yakında olmalı; boş
+     * kenara ya da resme basınca sayfanın öbür ucundaki kelime seçiliyordu.
+     * Sürüklerken sınır yok: parmak satır dışına taşınca en yakın kelime.
      */
-    suspend fun wordBoxAt(index: Int, x: Float, y: Float): PdfBand? {
+    suspend fun wordBoxAt(index: Int, x: Float, y: Float, held: Boolean = false): PdfBand? {
         if (textSupported) {
             textWordBox(index, x, y)?.let { return it }
+            val page = pageBands(index)
+            if (page.fromText) {
+                // Sayfanın kendi metni var, nokta boşluğa düşmüş: en yakın
+                // satırın o hizadaki kelimesi. Yazı tanımaya gerek yok.
+                val line = page.bands.getOrNull(lineIndexAt(page.bands, x, y)) ?: return null
+                val dx = maxOf(line.left - x, 0f, x - line.right)
+                val dy = maxOf(line.top - y, 0f, y - line.bottom)
+                if (held && kotlin.math.hypot(dx, dy) > OCR_NEAR) return null
+                val inset = (line.right - line.left) * 0.01f
+                return textWordBox(
+                    index,
+                    x.coerceIn(line.left + inset, line.right - inset),
+                    (line.top + line.bottom) / 2f,
+                )
+            }
         }
         // Metinden gelmediyse sayfa taranmış demektir. Tanıma seçim için
         // zaten gerekiyor, burada yapılması boşa gitmiyor.
-        val ordered = groupLines(ocrWords(index).getOrDefault(emptyList())).flatten()
-        val nearest = indexNear(ordered, x, y) ?: return null
-        val word = ordered[nearest]
+        val ordered = readingRows(ocrWords(index).getOrDefault(emptyList())).flatten()
+        val word = ordered.getOrNull(ocrIndexNear(ordered, x, y) ?: return null) ?: return null
+        if (held && ocrGap(word, x, y) > OCR_NEAR) return null
         return PdfBand(word.left, word.top, word.right, word.bottom)
     }
 
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     private suspend fun textWordBox(index: Int, x: Float, y: Float): PdfBand? =
         mutex.withLock {
+            if (closed) return null
             withContext(Dispatchers.IO) {
                 runCatching {
                     renderer.openPage(index).use { page ->
@@ -534,17 +568,26 @@ class PdfPages private constructor(
      * yerleşimi deneniyor — anında geliyor; yoksa tanınan kelimeler
      * satırlara toplanıyor.
      */
-    suspend fun lines(index: Int): List<PdfBand> = bandMutex.withLock {
+    suspend fun lines(index: Int): List<PdfBand> = pageBands(index).bands
+
+    private suspend fun pageBands(index: Int): PageBands = bandMutex.withLock {
         bandCache[index]?.let { return@withLock it }
 
         val fromText = if (textSupported) textBands(index) else emptyList()
-        val bands = fromText.ifEmpty { ocrBands(index) }
+        val page = if (fromText.isNotEmpty()) {
+            PageBands(fromText, fromText = true)
+        } else {
+            // Tanıma çalışmadıysa saklanmıyor: model indikten sonra da bu
+            // sayfada seçim tahmini şeritlerle çiziliyordu.
+            val words = ocrWords(index).getOrElse { return@withLock PageBands(emptyList(), fromText = false) }
+            PageBands(ocrBands(words), fromText = false)
+        }
 
-        bandCache[index] = bands
+        bandCache[index] = page
         while (bandCache.size > BAND_CACHE) {
             bandCache.remove(bandCache.keys.first())
         }
-        bands
+        page
     }
 
     /**
@@ -562,7 +605,8 @@ class PdfPages private constructor(
         return mutex.withLock {
             withContext(Dispatchers.IO) {
                 buildString {
-                    for (index in 0 until minOf(maxPages, renderer.pageCount)) {
+                    for (index in 0 until minOf(maxPages, pageCount)) {
+                        if (closed) break
                         runCatching {
                             renderer.openPage(index).use { page ->
                                 append(flowPieces(page.textContents.map { it.asPiece() })).append(' ')
@@ -577,6 +621,7 @@ class PdfPages private constructor(
 
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
     private suspend fun textBands(index: Int): List<PdfBand> = mutex.withLock {
+        if (closed) return emptyList()
         withContext(Dispatchers.IO) {
             runCatching {
                 renderer.openPage(index).use { page ->
@@ -593,6 +638,7 @@ class PdfPages private constructor(
                             )
                         }
                         .filter { it.right > it.left && it.bottom > it.top }
+                        .sortedWith(compareBy({ it.top }, { it.left }))
                 }
             }.getOrDefault(emptyList())
         }
@@ -616,7 +662,7 @@ class PdfPages private constructor(
      * yeniden denenebiliyor.
      */
     suspend fun pageText(index: Int): PdfPageText {
-        synchronized(textCache) { textCache[index] }?.let { return it }
+        cachedText(index)?.let { return it }
         // Son güvence: bozuk bir sayfa ya da kapanmış belge (okuyucudan
         // çıkılırken) uygulamayı düşürmesin, sayfa "okunamadı" olsun.
         // Paragraf kurmak ana iş parçacığında yapılmıyor: çağıran (metin
@@ -637,6 +683,9 @@ class PdfPages private constructor(
         }
         return result
     }
+
+    /** Daha önce okunmuş sayfa, beklemeden; okunmadıysa null. */
+    fun cachedText(index: Int): PdfPageText? = synchronized(textCache) { textCache[index] }
 
     private suspend fun readPageText(index: Int): PdfPageText {
         if (index !in 0 until pageCount) return PdfPageText(emptyList())
@@ -666,6 +715,7 @@ class PdfPages private constructor(
     private suspend fun textLines(index: Int): List<PdfLine> {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return emptyList()
         return mutex.withLock {
+            if (closed) return emptyList()
             withContext(Dispatchers.IO) {
                 runCatching {
                     renderer.openPage(index).use { page ->
@@ -696,40 +746,6 @@ class PdfPages private constructor(
         }
     }
 
-    private suspend fun ocrBands(index: Int): List<PdfBand> =
-        groupLines(ocrWords(index).getOrDefault(emptyList())).map { line ->
-            PdfBand(
-                left = line.minOf { it.left },
-                top = line.minOf { it.top },
-                right = line.maxOf { it.right },
-                bottom = line.maxOf { it.bottom },
-            )
-        }
-
-    /**
-     * Tanınan kelimeleri satırlara toplar; her satır soldan sağa sıralı.
-     *
-     * Aynı satır sayılmak için dikey olarak örtüşmek yetiyor: tanıma
-     * kutuları harflere tam oturmuyor ve tepe noktalarını karşılaştırmak
-     * aynı satırdaki kelimeleri ayırıyordu.
-     */
-    private fun groupLines(words: List<OcrWord>): List<List<OcrWord>> {
-        if (words.isEmpty()) return emptyList()
-        val rows = mutableListOf<MutableList<OcrWord>>()
-        words.sortedBy { it.top }.forEach { word ->
-            val middle = (word.top + word.bottom) / 2
-            val row = rows.lastOrNull { existing ->
-                val top = existing.minOf { it.top }
-                val bottom = existing.maxOf { it.bottom }
-                middle in top..bottom
-            }
-            if (row == null) rows.add(mutableListOf(word)) else row.add(word)
-        }
-        return rows
-            .map { row -> row.sortedBy { it.left } }
-            .sortedBy { row -> row.minOf { it.top } }
-    }
-
     /**
      * Taranmış sayfada iki nokta arasındaki metin.
      *
@@ -751,7 +767,7 @@ class PdfPages private constructor(
             )
         }
         if (words.isEmpty()) return OcrOutcome.Empty
-        return pick(words, startX, startY, endX, endY)
+        return ocrPick(words, startX, startY, endX, endY)
             ?.let { OcrOutcome.Word(it) }
             ?: OcrOutcome.Empty
     }
@@ -789,84 +805,6 @@ class PdfPages private constructor(
             }
         }
         found
-    }
-
-    /**
-     * Seçilen kelimeler; **okuma sırasına göre**.
-     *
-     * Aradaki her şey değil de iki noktanın çevrelediği dikdörtgene düşen
-     * kelimeler alınsaydı seçim metin gibi değil, kutu gibi davranırdı:
-     * satır ortasından başlayıp aşağı sürüklerken satırların baş tarafı
-     * dışarıda kalırdı. Kitapta seçim nasılsa burada da öyle — tutulan
-     * kelimeden bırakılan kelimeye kadar aradaki her kelime.
-     *
-     * Parmak sürüklenmeden kaldırılmışsa tek kelime seçiliyor; noktanın
-     * içine düştüğü kelime, yoksa en yakını — tanıma kutuları harflere tam
-     * oturmuyor ve tam isabet beklemek seçimi çoğu zaman boş bırakırdı.
-     */
-    private fun pick(
-        words: List<OcrWord>,
-        startX: Float,
-        startY: Float,
-        endX: Float,
-        endY: Float,
-    ): PdfWord? {
-        val ordered = groupLines(words).flatten()
-        if (ordered.isEmpty()) return null
-
-        val tap = kotlin.math.abs(endX - startX) < POINT_SIZE &&
-            kotlin.math.abs(endY - startY) < POINT_SIZE
-
-        val chosen = if (tap) {
-            val nearest = ordered.minByOrNull { gap(it, startX, startY) } ?: return null
-            if (gap(nearest, startX, startY) > NEAR) return null
-            listOf(nearest)
-        } else {
-            val a = indexNear(ordered, startX, startY) ?: return null
-            val b = indexNear(ordered, endX, endY) ?: return null
-            ordered.subList(minOf(a, b), maxOf(a, b) + 1)
-        }
-        if (chosen.isEmpty()) return null
-
-        // Tanınan kelimelerde satır sonu yok ama boşluk olabiliyor;
-        // tirelemeyi burada birleştirmiyoruz, OCR'da tire gerçek tiredir.
-        val text = chosen.joinToString(" ") { it.text }
-            .replace(Regex("\\s+"), " ")
-            .trim()
-        if (text.isBlank()) return null
-
-        return PdfWord(
-            text = text,
-            left = chosen.minOf { it.left },
-            top = chosen.minOf { it.top },
-            right = chosen.maxOf { it.right },
-            bottom = chosen.maxOf { it.bottom },
-            // Bağlam yalnız seçilen satırlardan değil sayfanın tamamından
-            // çıkarılıyor: cümle satır sonunda bitmiyor.
-            context = readingContext(
-                flowText(groupLines(words).map { row -> row.joinToString(" ") { it.text } }),
-                text,
-            ).take(MAX_CONTEXT),
-        )
-    }
-
-    /**
-     * Noktaya karşılık gelen kelimenin sırası.
-     *
-     * Satır önce geliyor: parmak satırın sağ ucunu geçtiğinde bir alttaki
-     * satırın başındaki kelime değil, o satırın son kelimesi seçilmeli.
-     */
-    private fun indexNear(ordered: List<OcrWord>, x: Float, y: Float): Int? {
-        val onRow = ordered.withIndex().filter { y >= it.value.top && y <= it.value.bottom }
-        if (onRow.isNotEmpty()) {
-            return onRow.minByOrNull { maxOf(it.value.left - x, 0f, x - it.value.right) }?.index
-        }
-        return ordered.indices.minByOrNull { i ->
-            val word = ordered[i]
-            val dy = maxOf(word.top - y, 0f, y - word.bottom)
-            val dx = maxOf(word.left - x, 0f, x - word.right)
-            dy * 4f + dx
-        }
     }
 
     /**
@@ -922,42 +860,10 @@ class PdfPages private constructor(
         return gap < lineHeight * TOUCHING
     }
 
-    /**
-     * Satırları akan bir metne çevirir.
-     *
-     * PDF'te her satır ayrı bir parça olarak geliyor; olduğu gibi
-     * birleştirilirse cümle satır sonunda kesiliyor. Satır sonu paragraf
-     * sonu değil — nokta yoksa cümle devam ediyor.
-     *
-     * Satır sonundaki tire de birleştiriliyor: bir kelime satır sonunda
-     * "keli-" ve "me" diye ikiye bölünmüş olabiliyor.
-     */
-    private fun flowText(parts: List<String>): String = buildString {
-        parts.flatMap { it.split('\n') }.forEach { raw ->
-            val piece = raw.replace(Regex("\\s+"), " ").trim()
-            if (piece.isEmpty()) return@forEach
-            when {
-                isEmpty() -> append(piece)
-                endsWith("-") -> {
-                    setLength(length - 1)
-                    append(piece)
-                }
-
-                else -> append(' ').append(piece)
-            }
-        }
-    }
-
-    /** Noktanın kelime kutusuna uzaklığı; kutunun içindeyse sıfır. */
-    private fun gap(word: OcrWord, x: Float, y: Float): Float {
-        val dx = maxOf(word.left - x, 0f, x - word.right)
-        val dy = maxOf(word.top - y, 0f, y - word.bottom)
-        return kotlin.math.hypot(dx, dy)
-    }
-
     /** Sayfayı verilen genişlikte çizer; [crop] verilirse o çerçeveye. */
     suspend fun render(index: Int, widthPx: Int, crop: PdfCrop = PdfCrop.FULL): Bitmap? =
         mutex.withLock {
+            if (closed) return null
             withContext(Dispatchers.IO) {
                 runCatching {
                     renderer.openPage(index).use { page ->
@@ -1017,33 +923,38 @@ class PdfPages private constructor(
      * 2. Her sayfanın kendi üst bilgisi ve sayfa numarası kutunun dışında
      *    bırakılıyor: gövdeden hep beyaz bir şeritle ayrıldıkları için
      *    bulunabiliyorlar. Her sayfada aynı satırı okumanın anlamı yok.
+     *
+     * Okuyucudan çıkıldıysa null: yarım sonuç saklanmasın.
      */
-    suspend fun contentBox(): PdfCrop = mutex.withLock {
-        withContext(Dispatchers.IO) {
-            runCatching {
-                val total = renderer.pageCount
-                if (total == 0) return@runCatching PdfCrop.FULL
-                val step = (total / SAMPLE_PAGES).coerceAtLeast(1)
-                val boxes = (0 until total step step)
-                    .take(SAMPLE_PAGES)
-                    .mapNotNull { index ->
+    suspend fun contentBox(): PdfCrop? {
+        if (pageCount == 0) return PdfCrop.FULL
+        val step = (pageCount / SAMPLE_PAGES).coerceAtLeast(1)
+        val boxes = mutableListOf<PdfCrop>()
+        for (index in (0 until pageCount step step).take(SAMPLE_PAGES)) {
+            // Kilit sayfa sayfa alınıyor: örneklerin hepsi tek kilitte
+            // çizilince okunacak sayfa onların bitmesini bekliyordu.
+            val box = mutex.withLock {
+                if (closed) return null
+                withContext(Dispatchers.IO) {
+                    runCatching {
                         renderer.openPage(index).use { page -> inkBox(page) }
-                    }
-                    // Neredeyse tam sayfa kaplayan örnekler (tam sayfa
-                    // görsel, kapak) birleşimi anlamsız kılıyor.
-                    .filter { it.width < 0.95f || it.height < 0.95f }
-                if (boxes.isEmpty()) return@runCatching PdfCrop.FULL
-
-                val box = PdfCrop(
-                    left = (boxes.minOf { it.left } - PADDING).coerceAtLeast(0f),
-                    top = (boxes.minOf { it.top } - PADDING).coerceAtLeast(0f),
-                    right = (boxes.maxOf { it.right } + PADDING).coerceAtMost(1f),
-                    bottom = (boxes.maxOf { it.bottom } + PADDING).coerceAtMost(1f),
-                )
-                // Kazanç yoksa hiç uğraşma.
-                if (box.width > 0.96f && box.height > 0.96f) PdfCrop.FULL else box
-            }.getOrDefault(PdfCrop.FULL)
+                    }.getOrNull()
+                }
+            }
+            // Neredeyse tam sayfa kaplayan örnekler (tam sayfa görsel,
+            // kapak) birleşimi anlamsız kılıyor.
+            if (box != null && (box.width < 0.95f || box.height < 0.95f)) boxes += box
         }
+        if (boxes.isEmpty()) return PdfCrop.FULL
+
+        val box = PdfCrop(
+            left = (boxes.minOf { it.left } - PADDING).coerceAtLeast(0f),
+            top = (boxes.minOf { it.top } - PADDING).coerceAtLeast(0f),
+            right = (boxes.maxOf { it.right } + PADDING).coerceAtMost(1f),
+            bottom = (boxes.maxOf { it.bottom } + PADDING).coerceAtMost(1f),
+        )
+        // Kazanç yoksa hiç uğraşma.
+        return if (box.width > 0.96f && box.height > 0.96f) PdfCrop.FULL else box
     }
 
     /**
@@ -1077,33 +988,15 @@ class PdfPages private constructor(
             rowInk[y] = count
         }
 
-        var first = rowInk.indexOfFirst { it > 0 }
-        var last = rowInk.indexOfLast { it > 0 }
-        if (first < 0 || last < 0) return@runCatching null
-
-        val gap = (height * GAP_RATIO).toInt().coerceAtLeast(2)
-        val headerZone = (height * EDGE_ZONE).toInt()
-
-        // Üst bilgi: ilk bloğun ardından yeterince geniş bir beyaz şerit
-        // varsa ve blok sayfanın tepesine yakınsa, gövde şeritten sonra
-        // başlıyor demektir.
-        var y = first
-        while (y <= last && rowInk[y] > 0) y++
-        var blank = y
-        while (blank <= last && rowInk[blank] == 0) blank++
-        if (y - first < headerZone && blank - y >= gap && blank <= last) first = blank
-
-        // Sayfa numarası: aynısı alttan.
-        y = last
-        while (y >= first && rowInk[y] > 0) y--
-        blank = y
-        while (blank >= first && rowInk[blank] == 0) blank--
-        if (last - y < headerZone && y - blank >= gap && blank >= first) last = blank
+        // Kısa belgede (mektup, fatura) ve yatay sayfada (slayt) en üstteki
+        // satır üst bilgi değil başlık; orada hiçbir satır atılmıyor.
+        val rows = bodyRows(rowInk, trim = pageCount >= SHORT_DOCUMENT && page.height >= page.width)
+            ?: return@runCatching null
 
         // Sol ve sağ, yalnız gövde satırlarına bakarak.
         var minX = width
         var maxX = -1
-        for (row in first..last) {
+        for (row in rows) {
             val base = row * width
             for (x in 0 until width) {
                 if (isInk(pixels[base + x])) {
@@ -1116,9 +1009,9 @@ class PdfPages private constructor(
 
         PdfCrop(
             left = minX.toFloat() / width,
-            top = first.toFloat() / height,
+            top = rows.first.toFloat() / height,
             right = (maxX + 1).toFloat() / width,
-            bottom = (last + 1).toFloat() / height,
+            bottom = (rows.last + 1).toFloat() / height,
         )
     }.getOrNull()
 
@@ -1130,10 +1023,23 @@ class PdfPages private constructor(
         return luminance < INK_THRESHOLD
     }
 
+    /**
+     * Belgeyi kapatır; asıl kapanış arka planda, sayfa kilidinin arkasında.
+     *
+     * Ana iş parçacığında kilitsiz kapatılınca belge, başka iş parçacığı bir
+     * sayfasını açarken bellekten gidiyordu; yerel kütüphanedeki böyle bir
+     * çökme erişilebilirlik servisini de götürür.
+     */
     override fun close() {
-        runCatching { ocr.close() }
-        runCatching { renderer.close() }
-        runCatching { descriptor.close() }
+        if (closed) return
+        closed = true
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            mutex.withLock {
+                runCatching { ocr.close() }
+                runCatching { renderer.close() }
+                runCatching { descriptor.close() }
+            }
+        }
     }
 
     companion object {
@@ -1162,14 +1068,11 @@ class PdfPages private constructor(
         /** Çerçevenin etrafında bırakılan pay; harfler kenara yapışmasın. */
         private const val PADDING = 0.012f
 
-        /** Üst bilgiyi gövdeden ayıran beyaz şeridin en az yüksekliği. */
-        private const val GAP_RATIO = 0.018f
-
-        /** Üst bilgi aranan bölge: sayfanın tepesinden bu kadarı. */
-        private const val EDGE_ZONE = 0.10f
+        /** Bundan az sayfalı belgede üst bilgi ve sayfa numarası aranmıyor. */
+        private const val SHORT_DOCUMENT = 5
 
         /** Karta yazılacak bağlamın üst sınırı. */
-        private const val MAX_CONTEXT = 400
+        internal const val MAX_CONTEXT = 400
 
         /**
          * Tanıma için sayfanın çizileceği genişlik.
@@ -1196,12 +1099,6 @@ class PdfPages private constructor(
 
         /** Bellekte tutulacak satır çerçevesi sayfası. */
         private const val BAND_CACHE = 8
-
-        /** Bundan küçük bir aralık sürükleme değil, tek dokunuş sayılıyor. */
-        private const val POINT_SIZE = 0.01f
-
-        /** Tek dokunuşta kelimenin bu kadar yakınına düşmek yetiyor. */
-        private const val NEAR = 0.05f
 
         /**
          * İki parçanın bitişik sayılması için aralarındaki en büyük açıklık;
@@ -1267,4 +1164,62 @@ fun groupIntoLines(rects: List<PdfRect>): List<PdfRect> {
             }
         }
     return lines
+}
+
+/**
+ * Gövde metninin kapladığı satırlar; sayfada hiç mürekkep yoksa null.
+ *
+ * [trim] açıkken üstte ve altta gövdeden beyaz bir şeritle ayrılmış kısa
+ * blok (üst bilgi, sayfa numarası) dışarıda bırakılıyor; ama yalnız blok
+ * sayfanın en kenarındaysa. Yere bakılmadan boyuna bakılınca sayfanın
+ * ortasına yakın başlıklar da kesiliyordu ve kesilen yere kaydırılamıyor.
+ */
+internal fun bodyRows(rowInk: IntArray, trim: Boolean): IntRange? {
+    var first = rowInk.indexOfFirst { it > 0 }
+    var last = rowInk.indexOfLast { it > 0 }
+    if (first < 0 || last < 0) return null
+    if (!trim) return first..last
+
+    val height = rowInk.size
+    val gap = (height * GAP_RATIO).toInt().coerceAtLeast(2)
+    val zone = (height * EDGE_ZONE_ROWS).toInt()
+
+    // Üst bilgi: ilk bloğun ardından yeterince geniş bir beyaz şerit varsa
+    // gövde şeritten sonra başlıyor demektir.
+    var y = first
+    while (y <= last && rowInk[y] > 0) y++
+    var blank = y
+    while (blank <= last && rowInk[blank] == 0) blank++
+    if (y <= zone && blank - y >= gap && blank <= last) first = blank
+
+    // Sayfa numarası: aynısı alttan.
+    y = last
+    while (y >= first && rowInk[y] > 0) y--
+    blank = y
+    while (blank >= first && rowInk[blank] == 0) blank--
+    if (y + 1 >= height - zone && y - blank >= gap && blank >= first) last = blank
+
+    return first..last
+}
+
+/** Üst bilgiyi gövdeden ayıran beyaz şeridin en az yüksekliği. */
+private const val GAP_RATIO = 0.018f
+
+/** Üst bilgi aranan bölge: sayfanın tepesinden (ve dibinden) bu kadarı. */
+private const val EDGE_ZONE_ROWS = 0.10f
+
+/** Çerçeve kuralı değişince artıyor; eski kuralla saklanan çerçeve kullanılmasın. */
+private const val CROP_RULE = 1
+
+/** Belgenin çerçevesinin saklanan hâli; [fingerprint] dosyanın kimliği. */
+internal fun storedCrop(crop: PdfCrop, fingerprint: String): String =
+    "$CROP_RULE|$fingerprint|${crop.left}|${crop.top}|${crop.right}|${crop.bottom}"
+
+/** Saklı çerçeve; kayıt yoksa, bozuksa ya da başka bir dosyanınsa null. */
+internal fun cropFromStored(stored: String?, fingerprint: String): PdfCrop? {
+    val parts = stored?.split('|') ?: return null
+    if (parts.size != 6 || parts[0] != "$CROP_RULE" || parts[1] != fingerprint) return null
+    val (left, top, right, bottom) = parts.drop(2).map { it.toFloatOrNull() ?: return null }
+    val valid = left in 0f..1f && top in 0f..1f && right in 0f..1f && bottom in 0f..1f && right > left && bottom > top
+    return if (valid) PdfCrop(left, top, right, bottom) else null
 }

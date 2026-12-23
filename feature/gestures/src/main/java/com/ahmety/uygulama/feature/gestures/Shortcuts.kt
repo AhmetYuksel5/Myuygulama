@@ -182,6 +182,13 @@ internal fun runShortcut(service: AccessibilityService, item: Shortcut): Boolean
     return runShortcutItem(service, item)
 }
 
+/**
+ * wa.me WhatsApp'ın kendi adresi; numarayı ülke koduyla, artısız ve boşluksuz istiyor.
+ * Rehberdeki "0532 …" olduğu gibi gidince WhatsApp numarayı geçersiz sayıyordu.
+ */
+internal fun whatsAppDigits(raw: String): String =
+    ScreenNumbers.normalize(raw)?.let(ScreenNumbers::forWhatsApp) ?: raw.filter { it.isDigit() }
+
 private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Boolean = when (item.kind) {
     ShortcutKind.APP -> {
         val ok = launchPackage(service, item.value)
@@ -201,12 +208,7 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
 
     ShortcutKind.WHATSAPP -> start(
         service,
-        // wa.me WhatsApp'ın kendi adresi; numara başındaki artı ve
-        // boşluklar olmadan isteniyor.
-        Intent(
-            Intent.ACTION_VIEW,
-            Uri.parse("https://wa.me/${item.value.filter { it.isDigit() }}"),
-        ),
+        Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${whatsAppDigits(item.value)}")),
     )
 
     // Önceki uygulama bir sistem eylemi değil, bizim tuttuğumuz sıradan

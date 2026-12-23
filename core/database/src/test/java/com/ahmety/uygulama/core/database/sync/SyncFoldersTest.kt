@@ -77,4 +77,15 @@ class SyncFoldersTest {
         assertEquals("kitap_12", assetBase("kitap_12.epub"))
         assertEquals("film", assetBase("film"))
     }
+
+    @Test
+    fun `önceki dosya gelmediyse beklenir, bir hafta sonra vazgeçilir`() {
+        val day = 24L * 60 * 60 * 1000
+        assertTrue(waitsForEarlier(afterSeq = 500, applied = 0, createdAt = 0, now = day))
+        assertFalse(waitsForEarlier(afterSeq = 500, applied = 500, createdAt = 0, now = day))
+        assertFalse(waitsForEarlier(afterSeq = 0, applied = 0, createdAt = 0, now = day))
+        // Eski sürümün dosyasında alan yok.
+        assertFalse(waitsForEarlier(afterSeq = null, applied = 0, createdAt = 0, now = day))
+        assertFalse(waitsForEarlier(afterSeq = 500, applied = 0, createdAt = 0, now = 8 * day))
+    }
 }

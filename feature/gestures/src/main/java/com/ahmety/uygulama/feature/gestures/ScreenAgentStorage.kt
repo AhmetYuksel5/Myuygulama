@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.feature.gestures
 
 import android.content.Context
+import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,14 +27,30 @@ object ScreenAgentStorage {
     private const val KEY_PERSONAL_GMAIL_TOKEN = "personal_gmail_bridge_token"
 
     private const val MEMORY_FILE = "screen_agent_memory.md"
-    private const val LOG_FILE = "screen_agent_log.md"
-    private const val MAX_LOCAL_LOG_CHARS = 50_000
+    /** Drive ile son eşitlenen hâl: yereldeki farkın gönderilmemiş olduğu buradan anlaşılıyor. */
+    private const val MEMORY_BASE_FILE = "screen_agent_memory_base.md"
     private const val MEMORY_REFRESH_MS = 2 * 60 * 1_000L
 
     private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
     @Volatile
     private var lastMemoryPullMs = 0L
+
+    /** Not dosyası hem ana iş parçacığından hem arka plandan okunup yazılıyor; yarım metin okunmasın. */
+    private val memoryLock = Any()
+
+    /** Aynı anda iki eşitleme birbirinin üstüne yazmasın. */
+    private val syncLock = Any()
+
+    /** Ajanın o an beklediği köprü isteği; "Durdur" bunu da kesiyor. */
+    @Volatile
+    private var toolCall: Call? = null
+
+    /** Ajan durdurulunca beklenen Drive/Gmail/Takvim isteğini keser. Arka plan eşitlemesine dokunmaz. */
+    internal fun cancelTool() {
+        runCatching { toolCall?.cancel() }
+        toolCall = null
+    }
 
     private val http: OkHttpClient by lazy {
         // Apps Script web uygulamaları POST sonrası JSON gövdesini 302 yönlendirmesiyle
@@ -71,16 +88,19 @@ object ScreenAgentStorage {
 
     // ---- Yerel hafıza (MyUygulama_Ajan_Hafiza.md önbelleği) ----
 
-    fun readLocalMemory(context: Context): String {
-        val file = File(context.applicationContext.filesDir, MEMORY_FILE)
-        val text = runCatching { if (file.exists()) file.readText() else "" }.getOrDefault("")
-        return text.ifBlank { DEFAULT_MEMORY }
+    fun readLocalMemory(context: Context): String = savedMemory(context, MEMORY_FILE).ifBlank { DEFAULT_MEMORY }
+
+    fun writeLocalMemory(context: Context, content: String) = saveMemoryFile(context, MEMORY_FILE, content.ifBlank { DEFAULT_MEMORY })
+
+    private fun savedMemory(context: Context, name: String): String = synchronized(memoryLock) {
+        val file = File(context.applicationContext.filesDir, name)
+        runCatching { if (file.exists()) file.readText() else "" }.getOrDefault("")
     }
 
-    fun writeLocalMemory(context: Context, content: String) {
-        val file = File(context.applicationContext.filesDir, MEMORY_FILE)
-        val clean = content.ifBlank { DEFAULT_MEMORY }
-        runCatching { file.writeText(clean) }
+    private fun saveMemoryFile(context: Context, name: String, content: String) {
+        synchronized(memoryLock) {
+            runCatching { File(context.applicationContext.filesDir, name).writeText(content) }
+        }
     }
 
     /**
@@ -91,29 +111,17 @@ object ScreenAgentStorage {
         val clean = note.trim()
         if (clean.isEmpty()) return readLocalMemory(context)
         val line = if (clean.startsWith("- ")) clean else "- $clean"
-        val current = readLocalMemory(context)
-        val updated = if (current.contains(line)) {
-            current
-        } else {
-            current.trimEnd() + "\n" + line + "\n"
+        val updated = synchronized(memoryLock) {
+            val current = readLocalMemory(context)
+            if (current.contains(line)) {
+                current
+            } else {
+                (current.trimEnd() + "\n" + line + "\n").also { writeLocalMemory(context, it) }
+            }
         }
-        writeLocalMemory(context, updated)
+        // Gönderilemezse not telefonda kalıyor ve sonraki eşitlemede yeniden gönderiliyor.
         if (syncDrive && isBridgeConfigured(context)) {
-            Thread {
-                runCatching {
-                    val res = callBridge(
-                        context,
-                        JSONObject()
-                            .put("action", "append_memory")
-                            .put("note", line),
-                    )
-                    val remote = res.optString("content").trim()
-                    if (remote.isNotEmpty()) {
-                        writeLocalMemory(context, remote + "\n")
-                        lastMemoryPullMs = System.currentTimeMillis()
-                    }
-                }
-            }.start()
+            Thread { runCatching { reconcileMemory(context) } }.start()
         }
         return updated
     }
@@ -124,67 +132,112 @@ object ScreenAgentStorage {
         writeLocalMemory(context, clean)
         if (!isBridgeConfigured(context)) return Result.success("Cihaza kaydedildi.")
         return runCatching {
-            val res = callBridge(
-                context,
-                JSONObject()
-                    .put("action", "write_memory")
-                    .put("content", clean),
-            )
-            if (!res.optBoolean("ok", false)) {
-                error(res.optString("error").ifBlank { "Drive hafızası güncellenemedi." })
-            }
-            lastMemoryPullMs = System.currentTimeMillis()
+            synchronized(syncLock) { pushMemory(context, clean) }
             "Cihaza ve Google Drive'a kaydedildi."
         }
     }
 
-    /** Drive'daki `MyUygulama_Ajan_Hafiza.md` dosyasını çeker (sık çağrılmasın diye 2 dk önbellekli). */
+    /**
+     * Drive'daki `MyUygulama_Ajan_Hafiza.md` ile eşitler (sık çağrılmasın diye 2 dk önbellekli).
+     * [force]: kullanıcı "Drive'dan yenile" dedi, telefondaki hâl Drive'dakiyle değişir.
+     */
     fun syncMemoryFromDrive(context: Context, force: Boolean = false): Result<String> {
         if (!isBridgeConfigured(context)) return Result.success(readLocalMemory(context))
-        val now = System.currentTimeMillis()
-        if (!force && now - lastMemoryPullMs < MEMORY_REFRESH_MS) {
+        if (!force && !memoryUnsent(context) && System.currentTimeMillis() - lastMemoryPullMs < MEMORY_REFRESH_MS) {
             return Result.success(readLocalMemory(context))
         }
         return runCatching {
-            val res = callBridge(context, JSONObject().put("action", "read_memory"))
-            if (!res.optBoolean("ok", false)) {
-                error(res.optString("error").ifBlank { "Drive hafızası okunamadı." })
-            }
-            val remote = res.optString("content").trim()
-            if (remote.isNotEmpty()) {
-                writeLocalMemory(context, remote + "\n")
-                lastMemoryPullMs = now
-                remote + "\n"
+            if (force) {
+                synchronized(syncLock) {
+                    val remote = pullMemory(context)
+                    if (remote.isNotEmpty()) adoptMemory(context, remote + "\n")
+                }
             } else {
-                readLocalMemory(context)
+                reconcileMemory(context)
             }
+            readLocalMemory(context)
         }
     }
 
-    // ---- Çalışma günlüğü (yerel + otomatik Drive yükleme) ----
-
-    fun readLocalLog(context: Context): String {
-        val file = File(context.applicationContext.filesDir, LOG_FILE)
-        return runCatching { if (file.exists()) file.readText() else "" }.getOrDefault("")
+    /** Telefondaki notlar Drive'a henüz gitmemiş bir değişiklik taşıyor mu. */
+    private fun memoryUnsent(context: Context): Boolean {
+        val local = savedMemory(context, MEMORY_FILE).trim()
+        return local.isNotEmpty() && local != savedMemory(context, MEMORY_BASE_FILE).trim()
     }
 
-    fun clearLocalLog(context: Context) {
-        val file = File(context.applicationContext.filesDir, LOG_FILE)
-        runCatching { if (file.exists()) file.delete() }
-    }
-
-    /** En yeni görev günlüğünü en üste yazar ve köprü açıksa Drive'a da yollar. */
-    fun recordRunLog(context: Context, entry: String) {
-        val clean = entry.trim()
-        if (clean.isEmpty()) return
-        val file = File(context.applicationContext.filesDir, LOG_FILE)
-        runCatching {
-            val existing = if (file.exists()) file.readText() else ""
-            val combined = (clean + "\n\n---\n\n" + existing).take(MAX_LOCAL_LOG_CHARS)
-            file.writeText(combined)
+    /**
+     * Drive'daki notları telefondakilerle birleştirir. Önceden Drive'daki hâl
+     * koşulsuz üste yazılıyordu: çevrimdışıyken kaydedilen ya da gönderilemeyen
+     * notlar bir sonraki görevde sessizce siliniyordu.
+     */
+    private fun reconcileMemory(context: Context) = synchronized(syncLock) {
+        val before = savedMemory(context, MEMORY_FILE)
+        val unsent = memoryUnsent(context)
+        val remote = pullMemory(context)
+        val next = when {
+            !unsent && remote.isEmpty() -> return@synchronized
+            !unsent -> remote + "\n"
+            else -> mergeMemory(savedMemory(context, MEMORY_BASE_FILE), before, remote)
         }
-        uploadLogChunk(context, clean)
+        if (unsent && next.trim() != remote) pushMemory(context, next, adopt = false)
+        synchronized(memoryLock) {
+            // İstek sürerken not eklendiyse telefondaki hâl kalıyor; sonraki eşitleme onu da gönderir.
+            if (savedMemory(context, MEMORY_FILE) == before) adoptMemory(context, next)
+        }
     }
+
+    /** Telefondaki not dosyasını ve eşitlenen son hâli birlikte [text] yapar. */
+    private fun adoptMemory(context: Context, text: String) = synchronized(memoryLock) {
+        writeLocalMemory(context, text)
+        saveMemoryFile(context, MEMORY_BASE_FILE, text)
+    }
+
+    private fun pullMemory(context: Context): String {
+        val res = callBridge(context, JSONObject().put("action", "read_memory"))
+        if (!res.optBoolean("ok", false)) {
+            error(res.optString("error").ifBlank { "Drive hafızası okunamadı." })
+        }
+        lastMemoryPullMs = System.currentTimeMillis()
+        return res.optString("content").trim()
+    }
+
+    /** [adopt]: gönderilen metin eşitlenmiş hâl sayılsın mı. */
+    private fun pushMemory(context: Context, text: String, adopt: Boolean = true) {
+        val res = callBridge(
+            context,
+            JSONObject()
+                .put("action", "write_memory")
+                .put("content", text),
+        )
+        if (!res.optBoolean("ok", false)) {
+            error(res.optString("error").ifBlank { "Drive hafızası güncellenemedi." })
+        }
+        lastMemoryPullMs = System.currentTimeMillis()
+        if (adopt) saveMemoryFile(context, MEMORY_BASE_FILE, text)
+    }
+
+    /**
+     * Telefondaki notlar esas; Drive'a sonradan eklenmiş satırlar sona katılıyor.
+     * [base] son eşitlenen hâl: onda olup telefonda olmayan satır bilerek
+     * silinmiştir, geri gelmiyor. Onda olup Drive'da olmayan satır da bilgisayarda
+     * silinmiş ya da düzeltilmiştir; eski hâli Drive'a geri yazılmıyor.
+     * Hiç eşitlenmemişse ([base] boş) hiçbir satır atılmıyor.
+     */
+    internal fun mergeMemory(base: String, local: String, remote: String): String {
+        val known = (base.lines() + local.lines()).mapTo(HashSet()) { it.trim() }
+        val added = remote.lines().filter { it.isNotBlank() && it.trim() !in known }
+        val onDrive = remote.lines().mapTo(HashSet()) { it.trim() }
+        val gone = if (remote.isBlank()) {
+            emptySet()
+        } else {
+            base.lines().map { it.trim() }.filter { it.isNotEmpty() && it !in onDrive }.toSet()
+        }
+        val kept = if (gone.isEmpty()) local else local.lines().filterNot { it.trim() in gone }.joinToString("\n")
+        if (added.isEmpty()) return kept
+        return kept.trimEnd() + "\n" + added.joinToString("\n") + "\n"
+    }
+
+    // ---- Çalışma günlüğünün Drive yüklemesi ----
 
     /** Yeni eklenen günlük satırlarını arka planda Drive'daki MyUygulama_Ajan_Log.md dosyasına yollar. */
     fun uploadLogChunk(context: Context, chunk: String) {
@@ -225,7 +278,7 @@ object ScreenAgentStorage {
         }
         return runCatching {
             val (url, token) = personalGmailCreds(context)
-            val res = callEndpoint(url, token, JSONObject().put("action", "gmail_ping"))
+            val res = callEndpoint(url, token, JSONObject().put("action", "gmail_ping"), fromAgent = false)
             if (!res.optBoolean("ok", false)) {
                 error(res.optString("error").ifBlank { "Kişisel köprü yanıt vermedi." })
             }
@@ -560,11 +613,11 @@ object ScreenAgentStorage {
         val list = mutableListOf<ResolvedBridge>()
         if (isBridgeConfigured(context)) {
             val (u, t) = bridgeCreds(context)
-            list += ResolvedBridge(u, t, "İş (yesiltemizlik)")
+            list += ResolvedBridge(u, t, "İş")
         }
         if (isPersonalGmailConfigured(context)) {
             val (u, t) = personalGmailCreds(context)
-            list += ResolvedBridge(u, t, "Kişisel (ahmetyuksel5)")
+            list += ResolvedBridge(u, t, "Kişisel")
         }
         require(list.isNotEmpty()) { "Hiçbir Google Apps Script köprüsü kayıtlı değil: MyUygulama → Yapay zekâ." }
         return list
@@ -575,29 +628,32 @@ object ScreenAgentStorage {
             val (url, token) = personalGmailCreds(context)
             require(url.isNotBlank()) { "Kişisel köprü kayıtlı değil: MyUygulama → Yapay zekâ." }
             require(token.isNotBlank()) { "Kişisel köprü için jeton kayıtlı değil." }
-            ResolvedBridge(url, token, "Kişisel (ahmetyuksel5)")
+            ResolvedBridge(url, token, "Kişisel")
         } else {
             val (url, token) = bridgeCreds(context)
             require(url.isNotBlank() && token.isNotBlank()) {
-                "İş köprüsü (yesiltemizlik) kayıtlı değil: MyUygulama → Yapay zekâ."
+                "İş köprüsü kayıtlı değil: MyUygulama → Yapay zekâ."
             }
-            ResolvedBridge(url, token, "İş (yesiltemizlik)")
+            ResolvedBridge(url, token, "İş")
         }
     }
 
     private fun callBridge(context: Context, payload: JSONObject): JSONObject {
         val (url, token) = bridgeCreds(context)
-        return callEndpoint(url, token, payload)
+        return callEndpoint(url, token, payload, fromAgent = false)
     }
 
-    private fun callEndpoint(url: String, token: String, payload: JSONObject): JSONObject {
+    /** [fromAgent]: ajan bu cevabı bekliyor; "Durdur" isteği kesebilsin. */
+    private fun callEndpoint(url: String, token: String, payload: JSONObject, fromAgent: Boolean = true): JSONObject {
         require(url.startsWith("https://")) { "Köprü URL'si https:// ile başlamalı." }
         payload.put("token", token)
         val request = Request.Builder()
             .url(url)
             .post(payload.toString().toRequestBody(JSON_MEDIA))
             .build()
-        http.newCall(request).execute().use { response ->
+        val call = http.newCall(request)
+        if (fromAgent) toolCall = call
+        call.execute().use { response ->
             val body = response.body?.string().orEmpty().trim()
             check(response.isSuccessful) { "HTTP ${response.code}" }
             // Apps Script yetki vermemişse HTML giriş sayfası döndürüyor; bunu anlaşılır bildir.

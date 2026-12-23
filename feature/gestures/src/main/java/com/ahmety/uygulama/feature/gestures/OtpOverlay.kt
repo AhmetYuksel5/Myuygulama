@@ -7,6 +7,7 @@ import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -14,10 +15,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import com.ahmety.uygulama.core.designsystem.R
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 
 /**
@@ -33,6 +32,14 @@ object OtpOverlay {
     private const val KEY_ON = "acik"
     private const val TIMEOUT_MS = 25_000L
     private const val DEDUP_MS = 10_000L
+    private const val CODE_MAX_SP = 40f
+
+    /** 8 haneli kod olağan yazı boyunda 24'ün altına inmiyor; çok büyük yazıda kesilmesin diye daha küçüğü de var. */
+    private const val CODE_MIN_SP = 14f
+    private const val WINDOW_SIDE_PAD = 16f
+
+    /** Sistemin "hassas kopya" işareti; hazır sabiti ancak Android 13'te geldi. */
+    private const val EXTRA_SENSITIVE = "android.content.extra.IS_SENSITIVE"
 
     private val handler = Handler(Looper.getMainLooper())
     private var root: View? = null
@@ -52,17 +59,17 @@ object OtpOverlay {
     internal fun isSmsPackage(pkg: String): Boolean =
         pkg in SMS_PACKAGES || pkg.endsWith(".mms") || pkg.endsWith(".messaging")
 
-    /** Bildirim dinleyicisinden çağrılır; kodu ekranda büyük gösterir. */
-    internal fun show(context: Context, code: String) {
+    /** Bildirim dinleyicisinden çağrılır; kodu ve üstünde göndericiyi gösterir. */
+    internal fun show(context: Context, code: String, sender: String) {
         val now = System.currentTimeMillis()
         // Mesaj uygulaması aynı SMS için bildirimi milisaniyeler sonra güncelleyebiliyor.
         if (code == lastCode && now - lastShownAt < DEDUP_MS && root != null) return
         lastCode = code
         lastShownAt = now
-        handler.post { showOnMain(context.applicationContext ?: context, code) }
+        handler.post { showOnMain(context.applicationContext ?: context, code, sender.trim()) }
     }
 
-    private fun showOnMain(appContext: Context, code: String) {
+    private fun showOnMain(appContext: Context, code: String, sender: String) {
         val service = QuickCursorService.current() ?: return
         hide()
         val manager = service.getSystemService(WindowManager::class.java) ?: return
@@ -79,17 +86,47 @@ object OtpOverlay {
             isClickable = true
         }
 
+        // İki yandaki pay ✕ kadar: kod ortada dursun, altına girmesin.
+        val side = dp(OverlayStyle.Size.TOUCH.toFloat())
+        val room = OverlayStyle.screenSize(service).first - 2 * (dp(WINDOW_SIDE_PAD) + side)
         val codeView = TextView(service).apply {
             text = formatCode(code)
             setTextColor(p.onSurface)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 40f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, CODE_MAX_SP)
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
             letterSpacing = 0.14f
             gravity = Gravity.CENTER
-            setPadding(dp(36f), dp(22f), dp(44f), dp(22f))
+            maxLines = 1
+            // Uzun kod ya da büyük yazı ayarı satırı bölmesin: sığana kadar küçülüyor.
+            var sp = CODE_MAX_SP
+            while (sp > CODE_MIN_SP && paint.measureText(text.toString()) > room) {
+                sp -= 1f
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, sp)
+            }
         }
-        card.addView(
+        val content = LinearLayout(service).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(side, dp(16f), side, dp(16f))
+        }
+        if (sender.isNotEmpty()) {
+            content.addView(
+                OverlayStyle.text(service, p, OverlayStyle.TextRole.CAPTION, sender, color = p.muted, maxLines = 1).apply {
+                    maxWidth = room
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(4f)
+                },
+            )
+        }
+        // Ölçü açıkça veriliyor: dikey dizide varsayılan "üst kadar geniş", o da gönderenin adı
+        // kadar demek; "482 913" yerine "48" görünüyordu.
+        content.addView(
             codeView,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        card.addView(
+            content,
             FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -97,27 +134,21 @@ object OtpOverlay {
             ),
         )
 
-        val closeBtn = ImageView(service).apply {
-            setImageResource(R.drawable.mz_ic_close)
-            setColorFilter(p.muted)
-            contentDescription = "Kapat"
-            val pad = dp(8f)
-            setPadding(pad, pad, pad, pad)
-            setOnClickListener { hide() }
-        }
         card.addView(
-            closeBtn,
-            FrameLayout.LayoutParams(dp(34f), dp(34f), Gravity.TOP or Gravity.END).apply {
-                setMargins(0, dp(4f), dp(4f), 0)
-            },
+            OverlayStyle.closeButton(service, p) { hide() },
+            FrameLayout.LayoutParams(side, side, Gravity.TOP or Gravity.END),
         )
 
         card.setOnClickListener {
             runCatching {
                 val cm = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("OTP", code))
+                val clip = ClipData.newPlainText("OTP", code)
+                // Hassas işaretli: sistemin balonu kodu açık yazmasın, Pano geçmişine de girmesin.
+                clip.description.extras = PersistableBundle().apply { putBoolean(EXTRA_SENSITIVE, true) }
+                cm?.setPrimaryClip(clip)
             }
             GestureFeedback.tick(service)
+            codeView.minWidth = codeView.width
             codeView.text = "✓"
             handler.postDelayed({ hide() }, 450L)
         }
@@ -158,7 +189,7 @@ object OtpOverlay {
         val wrapper = LinearLayout(service).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16f), dp(8f), dp(16f), dp(12f))
+            setPadding(dp(WINDOW_SIDE_PAD), dp(8f), dp(WINDOW_SIDE_PAD), dp(12f))
             clipToPadding = false
             clipChildren = false
             addView(
@@ -205,9 +236,9 @@ object OtpOverlay {
         runCatching { manager.removeView(view) }
     }
 
-    /** 6 haneli kodu "123 456" gibi okunaklı gruplar; diğer uzunlukları olduğu gibi bırakır. */
+    /** 6 ve 8 haneli kodu "123 456", "1234 5678" gibi okunaklı gruplar; ötekileri olduğu gibi bırakır. */
     private fun formatCode(code: String): String = when (code.length) {
-        6 -> "${code.substring(0, 3)} ${code.substring(3)}"
+        6, 8 -> "${code.substring(0, code.length / 2)} ${code.substring(code.length / 2)}"
         else -> code
     }
 

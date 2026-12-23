@@ -88,6 +88,48 @@ class ArticleExtractorTest {
     }
 
     @Test
+    fun `butun sayfa bir formun icindeyse yazi kaybolmaz`() {
+        val html = page(
+            "<form id=\"form1\" method=\"post\"><div>" +
+                (1..5).joinToString("") { "<p>$longParagraph $it</p>" } + "</div></form>",
+        )
+
+        val result = ArticleExtractor.extract("https://kurum.gov.tr/x.aspx", html)
+
+        assertNotNull(result)
+        assertEquals(5, result!!.paragraphs.size)
+    }
+
+    @Test
+    fun `kisa form yine atilir`() {
+        val html = page(
+            "<article>" + (1..5).joinToString("") { "<p>$longParagraph $it</p>" } +
+                "<form><p>Bültene abone ol</p></form></article>",
+        )
+
+        val result = ArticleExtractor.extract("https://ornek.com/x", html)
+
+        assertFalse(result!!.body.contains("Bültene"))
+    }
+
+    @Test
+    fun `cok paragrafli alinti ve ic ice liste iki kez yazilmaz`() {
+        val html = page(
+            "<main>" + (1..4).joinToString("") { "<p>$longParagraph $it</p>" } +
+                "<blockquote><p>Birinci söz.</p><p>İkinci söz.</p></blockquote>" +
+                "<ul><li><b>Dış</b> madde<ul><li>İç madde</li></ul></li></ul></main>",
+        )
+
+        val paragraphs = ArticleExtractor.extract("https://ornek.com/x", html)!!.paragraphs
+
+        assertEquals(
+            listOf("Birinci söz.", "İkinci söz.", "Dış madde", "İç madde"),
+            paragraphs.takeLast(4),
+        )
+        assertTrue(paragraphs.none { it.contains("Birinci söz. İkinci") })
+    }
+
+    @Test
     fun `ayni metin iki kez alinmaz`() {
         // li > p gibi iç içe eşleşmeler aynı paragrafı iki kez üretebilir.
         val html = page(

@@ -154,9 +154,10 @@ fun MoreScreen(
         }
     }
 
-    // Hizmet de izin listesinde sayılıyor ama kendi satırı var; burada düşülüyor
-    // ki karttaki sayı ile İzinler satırındaki aynı olsun.
-    val otherMissing = attention.missingPermissions - (if (attention.serviceOff) 1 else 0)
+    // Hizmet de izin listesinde sayılıyor ve kendi satırı var; başka eksik yoksa aynı
+    // konu iki satır olmasın. Yazan sayı hep toplam: İzinler sayfasındakiyle aynı.
+    val missing = attention.missingPermissions
+    val otherMissing = missing - (if (attention.serviceOff) 1 else 0)
     val available = updateState.available
     val version = updateState.currentVersion
 
@@ -172,7 +173,7 @@ fun MoreScreen(
                 if (otherMissing > 0) {
                     add(
                         StatusLineSpec(
-                            "$otherMissing izin eksik",
+                            "$missing izin eksik",
                             StatusTone.Warning,
                             "Gör",
                         ) { onNavigate(Route.PERMISSIONS) },
@@ -204,19 +205,6 @@ fun MoreScreen(
                     title = "${lines.size} konu dikkat istiyor",
                     tone = StatusTone.Warning,
                     lines = lines,
-                )
-            }
-        }
-
-        if (otherMissing > 0) {
-            settingsGroup(key = "izinler_ust") {
-                SettingsNavRow(
-                    title = "İzinler",
-                    icon = MerkezIcons.Shield,
-                    iconTone = IconTone.Warning,
-                    value = "$otherMissing eksik",
-                    status = StatusTone.Warning,
-                    onClick = { onNavigate(Route.PERMISSIONS) },
                 )
             }
         }
@@ -343,14 +331,14 @@ fun MoreScreen(
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.SYNC) },
             )
-            if (otherMissing <= 0) {
-                SettingsNavRow(
-                    title = "İzinler",
-                    icon = MerkezIcons.Shield,
-                    iconTone = IconTone.Neutral,
-                    onClick = { onNavigate(Route.PERMISSIONS) },
-                )
-            }
+            SettingsNavRow(
+                title = "İzinler",
+                icon = MerkezIcons.Shield,
+                iconTone = if (missing > 0) IconTone.Warning else IconTone.Neutral,
+                value = if (missing > 0) "$missing eksik" else null,
+                status = if (missing > 0) StatusTone.Warning else null,
+                onClick = { onNavigate(Route.PERMISSIONS) },
+            )
             SettingsNavRow(
                 title = "Sorun giderme",
                 icon = MerkezIcons.Wrench,

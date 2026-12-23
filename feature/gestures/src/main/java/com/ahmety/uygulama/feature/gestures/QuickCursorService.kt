@@ -157,6 +157,10 @@ class QuickCursorService : EdgeGestureService() {
         // kaydetmek her pencere değişiminde aynı işi iki kez yapıyordu.
         super.onAccessibilityEvent(event)
         voice.onEvent(event)
+        // Paneldeki widget'tan açılan uygulama panelin altında kalmasın.
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            shortcuts.onWindowChanged(event.packageName?.toString(), event.className)
+        }
         if (!::settings.isInitialized) return
         if (handle == null && settings.enabled && !SystemUi.covering) rebuild()
     }

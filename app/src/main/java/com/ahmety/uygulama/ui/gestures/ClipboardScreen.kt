@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +19,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -306,6 +308,9 @@ private const val PAGE = 80
 
 private val RowPadding = PaddingValues(horizontal = MerkezSpacing.md, vertical = MerkezSpacing.sm)
 
+/** Kopya binlerce harf olabiliyor; kutu kendi içinde kaysın ki Kaydet ekranda kalsın. */
+private val MaxTextHeight = 240.dp
+
 /** Uzun kopyanın eylem penceresi başlığı: ilk satırın başı. */
 private fun preview(text: String): String {
     val line = text.trim().lineSequence().first()
@@ -314,10 +319,19 @@ private fun preview(text: String): String {
 
 @Composable
 private fun ClipEditSheet(initial: String, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var text by rememberSaveable { mutableStateOf(initial) }
+    // Bilerek kalıcı değil: telefon çevrilince pencere kapanıyor, saklanan yazı sonra
+    // düzenlenen başka bir kopyanın kutusuna gelip onun üstüne kaydedilirdi.
+    var text by remember { mutableStateOf(initial) }
     MerkezSheet(onDismiss = onDismiss, title = "Kopyayı düzenle") {
         val close = rememberCloseSheet()
-        MerkezTextField(value = text, onValueChange = { text = it }, label = "Metin", singleLine = false, minLines = 3)
+        MerkezTextField(
+            value = text,
+            onValueChange = { text = it },
+            label = "Metin",
+            singleLine = false,
+            minLines = 3,
+            modifier = Modifier.heightIn(max = MaxTextHeight),
+        )
         SaveRow(enabled = text.isNotBlank(), onCancel = { close {} }, onSave = { close { onSave(text) } })
     }
 }
@@ -328,12 +342,19 @@ private fun SnippetEditorSheet(
     onDismiss: () -> Unit,
     onSave: (String, String) -> Unit,
 ) {
-    var title by rememberSaveable { mutableStateOf(initial?.title.orEmpty()) }
-    var body by rememberSaveable { mutableStateOf(initial?.body.orEmpty()) }
+    var title by remember { mutableStateOf(initial?.title.orEmpty()) }
+    var body by remember { mutableStateOf(initial?.body.orEmpty()) }
     MerkezSheet(onDismiss = onDismiss, title = if (initial == null) "Hazır metin ekle" else "Hazır metni düzenle") {
         val close = rememberCloseSheet()
         MerkezTextField(value = title, onValueChange = { title = it }, label = "Başlık")
-        MerkezTextField(value = body, onValueChange = { body = it }, label = "Metin", singleLine = false, minLines = 3)
+        MerkezTextField(
+            value = body,
+            onValueChange = { body = it },
+            label = "Metin",
+            singleLine = false,
+            minLines = 3,
+            modifier = Modifier.heightIn(max = MaxTextHeight),
+        )
         SaveRow(
             enabled = title.isNotBlank() && body.isNotBlank(),
             onCancel = { close {} },
