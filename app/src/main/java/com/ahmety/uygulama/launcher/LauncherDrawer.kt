@@ -80,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -248,72 +249,37 @@ internal fun SearchBox(
     }
 }
 
+/** Çekmecenin üst çubuğu: solda kategori ya da seçilen harf, sağda büyüteç, Play Store, telefon ayarları, üç nokta. */
 @Composable
 private fun DrawerTopBar(
     title: String,
-    searching: Boolean,
-    query: String,
-    onQuery: (String) -> Unit,
-    onGo: () -> Unit,
-    onSearch: () -> Unit,
     onLetters: () -> Unit,
     onStore: (() -> Unit)?,
+    onPhoneSettings: () -> Unit,
     onMenu: () -> Unit,
 ) {
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(searching) {
-        if (searching) {
-            runCatching { focus.requestFocus() }
-            keyboard?.show()
-        }
-    }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
     ) {
-        if (searching) {
-            Row(
-                Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Kart)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(MerkezIcons.Search, contentDescription = null, tint = SolukYazi, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(10.dp))
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQuery,
-                    singleLine = true,
-                    textStyle = TextStyle(color = Yazi, fontSize = 17.sp),
-                    cursorBrush = SolidColor(Vurgu),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { onGo() }),
-                    modifier = Modifier.weight(1f).focusRequester(focus),
-                )
-            }
-        } else {
-            Text(
-                title,
-                color = Yazi,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            MerkezIconButton(onClick = onSearch, modifier = Modifier.size(40.dp), tip = "Ara") {
-                Icon(MerkezIcons.Search, contentDescription = "Ara", tint = Yazi)
-            }
-        }
+        Text(
+            title,
+            color = Yazi,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
         MerkezIconButton(onClick = onLetters, modifier = Modifier.size(40.dp), tip = "Harfle ara") {
-            Text("A–Z", color = Yazi, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Icon(MerkezIcons.Search, contentDescription = "Harfle ara", tint = Yazi)
         }
         if (onStore != null) {
             MerkezIconButton(onClick = onStore, modifier = Modifier.size(40.dp), tip = "Play Store") {
                 Icon(StoreIcon, contentDescription = "Play Store", tint = Yazi)
             }
+        }
+        MerkezIconButton(onClick = onPhoneSettings, modifier = Modifier.size(40.dp), tip = "Telefon ayarları") {
+            Icon(MerkezIcons.Settings, contentDescription = "Telefon ayarları", tint = Yazi)
         }
         MerkezIconButton(onClick = onMenu, modifier = Modifier.size(40.dp), tip = "Çekmece menüsü") {
             Icon(MerkezIcons.MoreVert, contentDescription = "Çekmece menüsü", tint = Yazi)
@@ -356,20 +322,13 @@ internal fun AppDrawerCards(
     val context = LocalContext.current
     // Seçim kipi ("Uygulama ekle"den gelindi): dokunuş açmıyor, işaretliyor; seçim sırası korunuyor ki simgeler o sırayla dizilsin.
     var chosen by rememberSaveable { mutableStateOf(listOf<String>()) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var searching by rememberSaveable { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var lettersOpen by rememberSaveable { mutableStateOf(false) }
     var railLetter by remember { mutableStateOf<String?>(null) }
     var picked by rememberSaveable { mutableStateOf<String?>(null) }
-    // İlk geri harfin listesini kapatıp ızgaraya döner, ikincisi ızgarayı kapatır;
+    // İlk geri sonuçlardan harflere döner, ikincisi harfleri kapatır;
     // çekmecenin kendi geri işleyicisinden sonra kurulduğu için önce bu çalışıyor.
     BackHandler(enabled = lettersOpen) { if (picked != null) picked = null else lettersOpen = false }
-    // Arama açıkken ilk geri aramayı kapatıyor, çekmeceyi değil.
-    BackHandler(enabled = searching && !lettersOpen) {
-        query = ""
-        searching = false
-    }
     val categories = rememberAppCategories(apps)
     val selectedCategory by CategoryStore.selected.collectAsState()
     var categoryFor by remember { mutableStateOf<String?>(null) }
@@ -400,10 +359,12 @@ internal fun AppDrawerCards(
     var gridSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var drawerSettings by remember { mutableStateOf(false) }
     if (drawerSettings) DrawerSettingsSheet(onDismiss = { drawerSettings = false })
-    val sections = remember(apps, query, categoryKey, categories, customOf) {
+    val sections = remember(apps, picked, categoryKey, categories, customOf) {
         val all = apps.orEmpty()
+        val letterPicked = picked
         when {
-            query.isNotBlank() -> listOf("" to LauncherSearch.rank(all, query) { it.label })
+            // Harf seçilince bütün uygulamalar içinden yalnız o harfinkiler.
+            letterPicked != null -> listOf("" to AppIndex.startingWith(all, letterPicked) { it.label })
             category == AppCategory.ALL -> AppIndex.sections(all) { it.label }
             // Kategoride harf başlığı yok: liste zaten kısa, başlıklar yalnız yer kaplıyor.
             // Gelen liste zaten Türkçe sırada; burada yeniden sıralamak Ç, Ö, Ş'yi sona atıyordu.
@@ -420,9 +381,9 @@ internal fun AppDrawerCards(
         sections.associate { (letter, list) -> (letter to i).also { i += 1 + list.size } }
     }
     val grid = rememberLazyGridState()
-    // Izgara tek durum tutuyor: kaydırılmışken arama yazılınca ya da kategori değişince
-    // yeni liste ortasından açılıyor, en iyi sonuçlar yukarıda gizli kalıyordu.
-    val gridContent = query to categoryKey
+    // Izgara tek durum tutuyor: kaydırılmışken harf seçilince ya da kategori değişince
+    // yeni liste ortasından açılıyordu.
+    val gridContent = picked to categoryKey
     val shownContent = remember { arrayOf(gridContent) }
     LaunchedEffect(gridContent) {
         if (shownContent[0] != gridContent) {
@@ -431,7 +392,6 @@ internal fun AppDrawerCards(
         }
     }
     val scope = rememberCoroutineScope()
-    val keyboard = LocalSoftwareKeyboardController.current
     val look by LauncherStore.state.collectAsState()
     val open = { pkg: String ->
         LauncherPlatform.run(context, IconAction.App(pkg))
@@ -445,35 +405,51 @@ internal fun AppDrawerCards(
     }
     // Zemin şeffaf: arkada siyah perde değil, pencere bulanıklığı var (ArkaBulaniklik); yazı gölgesi okunurluğu taşıyor.
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+        if (lettersOpen) {
+            // Düz tek renk zemin: arkadaki simgeler harflerin arasından görünüp karışıyordu
+            // (kullanıcı 2026-12-15). Boş yere dokunuş sonuçlardan harflere, harflerden çekmeceye döner.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0xFF14161A))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                        if (picked != null) picked = null else lettersOpen = false
+                    },
+            )
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
         // Simgeler alttan diziliyor, en çok ekranın ortasının biraz üstüne kadar çıkıyor; üst
         // çubuk simgelerin hemen üstünde, fazlası bu alanın içinde kayıyor (kullanıcı 2026-12-19).
-        // Ararken klavye alanı zaten küçültüyor, yarısı iki satıra iniyordu: o sırada %85.
-        val gridMax = maxHeight * if (query.isNotBlank()) 0.85f else 0.5f
+        val gridMax = maxHeight * 0.5f
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Bottom) {
-            // Smart Launcher'daki gibi üst çubuk (kullanıcı 2026-12-18): solda kategori adı,
-            // sağda arama, A–Z, Play Store, üç nokta. Alttaki arama kutusu ve × kalktı;
-            // çekmece geri hareketiyle ya da aşağı çekilerek kapanıyor.
+            // Smart Launcher'daki gibi üst çubuk; yazıyla arama kalktı, harfler büyüteçte ve
+            // çubuk harfler açıkken de duruyor (kullanıcı 2026-12-23). Çekmece geri
+            // hareketiyle ya da aşağı çekilerek kapanıyor.
             val store = remember { storeIntent(context) }
             DrawerTopBar(
-                title = if (category != AppCategory.ALL) categoryTitle else "",
-                searching = searching,
-                query = query,
-                onQuery = { query = it },
-                onGo = {
-                    val first = if (query.isBlank()) null else sections.firstOrNull()?.second?.firstOrNull()
-                    // Açılacak bir şey yoksa tuş boşa gitmesin, eskisi gibi klavyeyi kapatsın.
-                    if (first != null) tap(first.pkg) else keyboard?.hide()
+                title = picked ?: if (category != AppCategory.ALL && !lettersOpen) categoryTitle else "",
+                onLetters = {
+                    lettersOpen = picked != null || !lettersOpen
+                    picked = null
                 },
-                onSearch = { searching = true },
-                onLetters = { lettersOpen = true; picked = null },
                 onStore = store?.let { intent -> { runCatching { context.startActivity(intent) }; onClose() } },
+                onPhoneSettings = {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_SETTINGS)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    onClose()
+                },
                 // Menü ızgaranın sağ üstünde, düğmenin hemen altında açılıyor.
                 onMenu = { drawerMenuAt = Offset(gridSize.width.toFloat(), 0f) },
             )
             // Ağırlık: alttaki şerit ve "Ekle" düğmesi yerini önce alsın, ızgara kalanla yetinsin.
             Box(Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = gridMax).onSizeChanged { gridSize = it }) {
-            LazyVerticalGrid(
+            if (lettersOpen && picked == null) {
+                LetterPad(apps = apps.orEmpty(), maxHeight = gridMax, onPick = { picked = it })
+            } else LazyVerticalGrid(
                 columns = GridCells.Fixed(look.drawerColumns),
                 state = grid,
                 // Liste ekrandan kısaysa (kategoride çoğu zaman) uygulamalar alta, başparmağın
@@ -488,7 +464,7 @@ internal fun AppDrawerCards(
                 // Sağda harf çubuğuna yer.
                 contentPadding = PaddingValues(start = 10.dp, end = 34.dp, bottom = 24.dp),
             ) {
-                if (query.isNotBlank() && apps != null && sections.all { it.second.isEmpty() }) {
+                if (picked != null && apps != null && sections.all { it.second.isEmpty() }) {
                     item(key = "yok", span = { GridItemSpan(maxLineSpan) }) { NoResult() }
                 }
                 sections.forEach { (letter, list) ->
@@ -600,7 +576,7 @@ internal fun AppDrawerCards(
                     }
                 }
             }
-            if (query.isBlank() && railCategories.size >= 2) {
+            if (!lettersOpen && railCategories.size >= 2) {
                 CategoryRail(railCategories, categoryKey) { e ->
                     if (e.key.startsWith(CustomCategories.KEY_PREFIX)) {
                         CategoryStore.selectCustom(e.key.removePrefix(CustomCategories.KEY_PREFIX))
@@ -659,7 +635,7 @@ internal fun AppDrawerCards(
         val railBottom = if (railCategories.size >= 2) 72.dp else 16.dp
         LaunchedEffect(grid.isScrollInProgress) { if (grid.isScrollInProgress) railShown = true }
         androidx.compose.animation.AnimatedVisibility(
-            visible = railShown && query.isBlank() && sections.size > 1,
+            visible = railShown && !lettersOpen && sections.size > 1,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -694,96 +670,41 @@ internal fun AppDrawerCards(
                 Text(shown, color = Vurgu, fontSize = 38.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-        if (lettersOpen) {
-            LetterPad(
-                apps = apps.orEmpty(),
-                picked = picked,
-                onPick = { picked = if (picked == it) null else it },
-                onEmpty = { if (picked != null) picked = null else lettersOpen = false },
-                onOpen = tap,
-                chosen = chosen,
-            )
-        }
     }
 }
 
 /**
- * Harfle arama: ekranın altında klavye yerinde harf kutuları; yalnız uygulaması
- * olan harfler var, boş kutuya basıp hiçbir şey çıkmaması olmasın diye.
- * Seçilen harfin uygulamaları ızgaranın hemen üstünde, başparmağın yetiştiği yerde.
+ * Harf kutuları: yalnız uygulaması olan harfler var, boş kutuya basıp hiçbir şey
+ * çıkmaması olmasın diye. Harfe basınca kutular gidiyor, yerine sonuçlar geliyor
+ * (kullanıcı 2026-12-23: "harflerin tekrar gözükmesine gerek yok").
  */
 @Composable
-private fun LetterPad(
-    apps: List<LauncherApp>,
-    picked: String?,
-    onPick: (String) -> Unit,
-    onEmpty: () -> Unit,
-    onOpen: (String) -> Unit,
-    /** Seçim kipinde işaretlenenler; öbür kipte boş. */
-    chosen: List<String> = emptyList(),
-) {
+private fun LetterPad(apps: List<LauncherApp>, maxHeight: Dp, onPick: (String) -> Unit) {
     val letters = remember(apps) { AppIndex.sections(apps) { it.label }.map { it.first } }
-    val shown = remember(apps, picked) { picked?.let { AppIndex.startingWith(apps, it) { a -> a.label } }.orEmpty() }
-    val none = remember { MutableInteractionSource() }
-    val look by LauncherStore.state.collectAsState()
-    BoxWithConstraints(
-        Modifier
-            .fillMaxSize()
-            // Düz tek renk zemin: arkadaki simgeler harflerin arasından görünüp karışıyordu
-            // (kullanıcı 2026-12-15: "arka plan tamamen tek renk gözüksün").
-            .background(Color(0xFF14161A))
-            // Boş yere dokunuş alttaki çekmeceye geçmesin; listeyi ya da ızgarayı kapatsın.
-            .clickable(interactionSource = none, indication = null, onClick = onEmpty),
+    val cols = 6
+    val rows = ((letters.size + cols - 1) / cols).coerceAtLeast(1)
+    val gap = 8.dp
+    val keyH = minOf(56.dp, (maxHeight - gap * (rows + 1)) / rows)
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = gap),
+        verticalArrangement = Arrangement.spacedBy(gap),
     ) {
-        // Ekranın yarısını geçmiyor (kullanıcı 2026-12-18, Smart Launcher örneği): harf kutuları
-        // altıda bir sütun, boyları satır sayısına göre; seçilen harfin uygulamaları üstünde.
-        val padHeight = maxHeight * 0.5f
-        val listMax = maxHeight * 0.35f
-        val cols = 6
-        val rows = ((letters.size + cols - 1) / cols).coerceAtLeast(1)
-        val gap = 8.dp
-        val keyH = minOf(56.dp, (padHeight - gap * (rows + 1)) / rows)
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-        ) {
-            if (shown.isNotEmpty()) {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(look.drawerColumns),
-                    modifier = Modifier.fillMaxWidth().heightIn(max = listMax),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                ) {
-                    shown.forEach { app ->
-                        item(key = app.pkg) {
-                            AppCard(app, onOpen = { onOpen(app.pkg) }, onLong = null, selected = app.pkg in chosen, iconDp = look.drawerIconDp)
-                        }
+        letters.chunked(cols).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                row.forEach { letter ->
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(keyH)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White.copy(alpha = 0.12f))
+                            .clickable { onPick(letter) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(letter, color = Yazi, fontSize = 20.sp)
                     }
                 }
-            }
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = gap),
-                verticalArrangement = Arrangement.spacedBy(gap),
-            ) {
-                letters.chunked(cols).forEach { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                        row.forEach { letter ->
-                            Box(
-                                Modifier
-                                    .weight(1f)
-                                    .height(keyH)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(if (letter == picked) Vurgu.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.12f))
-                                    .clickable { onPick(letter) },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(letter, color = Yazi, fontSize = 20.sp)
-                            }
-                        }
-                        repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
-                    }
-                }
+                repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

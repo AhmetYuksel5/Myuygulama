@@ -120,7 +120,7 @@ object WhatsAppMessageBar {
         // Çevir yalnız WhatsApp çevirmeni açıksa ve gelen mesajda (kullanıcı 2026-12-18:
         // "çevirmen aktifse aktif olan kişilerde gözüksün"). Basınca çevirmen o mesajda çalışıyor.
         val translate = if (!mine && translatorOn(service)) {
-            { com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen.translate(text, bounds); Unit }
+            { com.ahmety.uygulama.feature.gestures.wacevirmen.WaCevirmen.translate(text); Unit }
         } else {
             null
         }

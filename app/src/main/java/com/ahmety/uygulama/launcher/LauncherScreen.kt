@@ -12,9 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
@@ -225,6 +222,7 @@ fun LauncherScreen(homeTick: Int) {
     LifecycleResumeEffect(Unit) {
         refresh++
         isHome = isDefaultHome(context)
+        if (isHome) HomePrompt.markHome(context)
         ContactLinks.refreshPhotos(context)
         onPauseOrDispose { }
     }
@@ -1110,6 +1108,7 @@ private fun HomePage(
                     onDoubleTap = onDoubleTapEmpty,
                 ),
         )
+        if (nudging != null) NudgeGrid()
         LaunchedEffect(widthDp, heightDp) {
             LauncherWidgets.areaW = widthDp
             LauncherWidgets.areaH = heightDp
@@ -1456,9 +1455,17 @@ private fun HomePage(
             if (index < 0 || spot == null) {
                 SideEffect { nudging = null }
             } else {
+                // Yer açılışta bir kez: simge kaydıkça pencere altından kaçmasın.
+                val start = remember(nudged) {
+                    NudgePlace.start(
+                        widthDp, heightDp,
+                        left = widthDp - spot.right - cellW, top = heightDp - spot.bottom - cellH, w = cellW, h = cellH,
+                    )
+                }
                 NudgePad(
-                    // Simge alt yarıdaysa pencere üstte açılıyor: simgenin üstüne denk gelmesin.
-                    modifier = Modifier.align(if (spot.bottom < heightDp / 2) Alignment.TopCenter else Alignment.BottomCenter),
+                    start = start,
+                    areaW = widthDp,
+                    areaH = heightDp,
                     onMove = { dx, dy ->
                         // Yer sağ alt köşeye göre: sağa gitmek sağ boşluğu azaltıyor, aşağı alt boşluğu.
                         val now = spots.getOrNull(items.indexOfFirst { it.pkg == nudged }) ?: return@NudgePad
@@ -2102,100 +2109,3 @@ private fun DragGhostView(
 
 /** Sağdaki sayfaların bulanıklığı, çekmecenin tam bulanıklığına göre oran. */
 private const val SAYFA_BULANIKLIK = 0.6f
-
-/**
- * Hassas taşıma tuşları: her basış 1 dp, basılı tutunca hızlanarak sürüyor.
- * Parmakla taşımada simge parmağın altında kalıyor, son milimetre tutmuyordu.
- */
-@Composable
-private fun NudgePad(modifier: Modifier, onMove: (dx: Int, dy: Int) -> Unit, onDone: () -> Unit) {
-    BackHandler { onDone() }
-    val move by rememberUpdatedState(onMove)
-    @Composable
-    fun Key(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, dx: Int, dy: Int) {
-        Box(
-            Modifier
-                .size(56.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(Color.White.copy(alpha = 0.18f))
-                // Basılı tutmayı kendisi dinlediği için ekran okuyucuya düğme olduğu ayrıca söyleniyor.
-                .semantics {
-                    role = Role.Button
-                    contentDescription = label
-                    onClick {
-                        move(dx, dy)
-                        true
-                    }
-                }
-                .pointerInput(dx, dy) {
-                    awaitEachGesture {
-                        awaitFirstDown()
-                        move(dx, dy)
-                        // Basılı tutunca önce kısa bekleme, sonra gittikçe hızlanan tekrar.
-                        var wait = 350L
-                        var held = true
-                        while (held) {
-                            held = withTimeoutOrNull(wait) {
-                                while (true) {
-                                    val e = awaitPointerEvent()
-                                    if (e.changes.none { it.pressed }) return@withTimeoutOrNull false
-                                }
-                                @Suppress("UNREACHABLE_CODE")
-                                false
-                            } ?: true
-                            if (held) {
-                                move(dx, dy)
-                                wait = (wait * 0.7f).toLong().coerceAtLeast(40L)
-                            }
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, null, tint = Color.White, modifier = Modifier.size(28.dp))
-        }
-    }
-    // Pencere tutamağından sürükleniyor (kullanıcı 2026-12-15: "taşıyacağım simgenin üzerine
-    // denk geldi, göremiyorum").
-    var shift by remember { mutableStateOf(Offset.Zero) }
-    Column(
-        modifier
-            .offset { IntOffset(shift.x.roundToInt(), shift.y.roundToInt()) }
-            .padding(vertical = 24.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .background(Color(0xE626282D))
-            .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            Modifier
-                .size(width = 120.dp, height = 28.dp)
-                .pointerInput(Unit) {
-                    detectDragGestures { change, amount ->
-                        change.consume()
-                        shift += amount
-                    }
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(Modifier.size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = 0.5f)))
-        }
-        Key(MerkezIcons.ArrowUp, "Yukarı", 0, -1)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Key(MerkezIcons.ArrowLeft, "Sola", -1, 0)
-            Box(
-                Modifier
-                    .size(56.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(Color.White)
-                    .clickable { onDone() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(MerkezIcons.Check, "Tamam", tint = Color.Black, modifier = Modifier.size(28.dp))
-            }
-            Key(MerkezIcons.ArrowRight, "Sağa", 1, 0)
-        }
-        Key(MerkezIcons.ArrowDown, "Aşağı", 0, 1)
-    }
-}

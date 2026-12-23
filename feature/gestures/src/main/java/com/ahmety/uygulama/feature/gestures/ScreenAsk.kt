@@ -963,6 +963,7 @@ internal object ScreenAsk {
         // kapatabiliyor; başlıktan tutup her yöne, ekran dışına doğru da çekiliyor.
         header.setOnTouchListener(OverlayStyle.dragHandler(manager, frame, params))
         bottomHandle?.setOnTouchListener(resizeHandler(service, manager, frame, params))
+        OverlayStyle.dragFromAnywhere(frame, manager, params, listOfNotNull(bottomHandle))
         // İmleç kartın altında kalmasın: kartı imleçle de kullanmak gerekiyor.
         QuickCursorService.raise()
         OverlayStyle.animateIn(card, OverlayStyle.Position.BOTTOM)

@@ -3,7 +3,6 @@ package com.ahmety.uygulama.feature.gestures.wacevirmen
 import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -26,7 +25,6 @@ class WaCevirmen(private val service: AccessibilityService) {
     private lateinit var settingsRepo: SettingsRepository
     private lateinit var coordinator: TranslationCoordinator
     private lateinit var overlay: OverlayController
-    private lateinit var clipboardManager: ClipboardManager
     private lateinit var keyguardManager: KeyguardManager
 
     // Tek iş parçacığı olunca zayıf ağda takılan bir çeviri sonrakileri de bekletiyordu.
@@ -50,9 +48,6 @@ class WaCevirmen(private val service: AccessibilityService) {
     private var lastInserted = ""
 
     private var isWhatsAppForeground = false
-    private var lastClipboardText = ""
-    private var isMultiSelectTracking = false
-    private val selectedIncomingBubbles = mutableListOf<WhatsAppNodeHelper.TappedMessage>()
 
     private val screenWidth: Int
         get() = service.resources.displayMetrics.widthPixels
@@ -69,49 +64,14 @@ class WaCevirmen(private val service: AccessibilityService) {
         }
     }
 
-    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
-        if (!settingsRepo.isAssistantActive()) {
-            overlay.hideAllOverlays()
-            return@OnPrimaryClipChangedListener
-        }
-        if (!isWhatsAppForeground) return@OnPrimaryClipChangedListener
-        val waRoot = findWhatsAppRoot() ?: return@OnPrimaryClipChangedListener
-        if (!WhatsAppNodeHelper.isInChatScreen(waRoot, screenHeight, screenWidth)) return@OnPrimaryClipChangedListener
-
-        val clipText = runCatching {
-            clipboardManager.primaryClip?.getItemAt(0)?.coerceToText(service)?.toString()?.trim().orEmpty()
-        }.getOrDefault("")
-        if (clipText.length < 2 || clipText == lastClipboardText) return@OnPrimaryClipChangedListener
-        if (clipText == activeForeignReply || clipText == activeTurkishTranslation) return@OnPrimaryClipChangedListener
-        lastClipboardText = clipText
-
-        val selectedCombined = if (selectedIncomingBubbles.isNotEmpty()) {
-            WhatsAppNodeHelper.formatSelectedMessages(selectedIncomingBubbles)
-        } else {
-            WhatsAppNodeHelper.cleanWhatsAppCopiedText(clipText)
-        }
-        val finalMsg = selectedCombined.ifBlank { clipText }
-        clearSelectionTracking()
-
-        val settings = settingsRepo.load()
-        if (settings.instantClickTranslate || selectedCombined.contains('\n')) {
-            overlay.hideFloatTranslateButton()
-            handleTranslate(finalMsg, null)
-        } else {
-            overlay.showFloatTranslateButton(finalMsg, null)
-        }
-    }
-
     fun start() {
         instance = this
         settingsRepo = SettingsRepository(service)
         coordinator = TranslationCoordinator()
-        clipboardManager = service.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         keyguardManager = service.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
 
         overlay = OverlayController(
             context = service,
-            onTranslateRequested = { msg, bounds -> handleTranslate(msg, bounds) },
             onInstructionSubmitted = { inst -> handleInstruction(inst) },
             onDirectTranslateSubmitted = { customText -> handleDirectTranslateOnly(customText) },
             onInsertReplyRequested = { reply -> writeReplyToWhatsApp(reply) },
@@ -128,7 +88,6 @@ class WaCevirmen(private val service: AccessibilityService) {
                 service.registerReceiver(screenOffReceiver, filter)
             }
         }
-        runCatching { clipboardManager.addPrimaryClipChangedListener(clipboardListener) }
     }
 
     fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -152,8 +111,7 @@ class WaCevirmen(private val service: AccessibilityService) {
 
         // Avoid repeated cross-process Binder IPC traversals on noisy content-changed bursts when already active in chat
         if (eventType == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED &&
-            isWhatsAppForeground &&
-            !isMultiSelectTracking
+            isWhatsAppForeground
         ) {
             return
         }
@@ -173,84 +131,9 @@ class WaCevirmen(private val service: AccessibilityService) {
 
         isWhatsAppForeground = true
 
-        val inChat = WhatsAppNodeHelper.isInChatScreen(waRoot, screenHeight, screenWidth)
-        if (!inChat) {
-            clearSelectionTracking()
-            overlay.hideAllOverlays()
-            return
-        }
-
-        val shouldCheckSelection = isMultiSelectTracking ||
-            eventType == AccessibilityEvent.TYPE_VIEW_LONG_CLICKED ||
-            eventType == AccessibilityEvent.TYPE_VIEW_CLICKED ||
-            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        val selectionModeNow = if (shouldCheckSelection) {
-            WhatsAppNodeHelper.isSelectionModeActive(waRoot, screenHeight)
-        } else {
-            false
-        }
-        if (!selectionModeNow && isMultiSelectTracking) {
-            clearSelectionTracking()
-            overlay.hideFloatTranslateButton()
-        }
-
-        // Sağ üstteki ayrı çevirmen simgesi kalktı (kullanıcı 2026-12-18): mesaja dokununca
-        // çıkan çubukta "Çevir" var, ikinci bir giriş gereksiz.
-
-        when (event.eventType) {
-            AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
-                if (!isMultiSelectTracking) {
-                    overlay.hideFloatTranslateButton()
-                }
-            }
-            AccessibilityEvent.TYPE_VIEW_LONG_CLICKED -> {
-                val tapped = WhatsAppNodeHelper.extractTappedMessage(event.source, waRoot, screenHeight, screenWidth)
-                if (tapped != null && !tapped.isOutgoing) {
-                    isMultiSelectTracking = true
-                    selectedIncomingBubbles.clear()
-                    selectedIncomingBubbles.add(tapped)
-                    syncSelectedAndShowMultiButton(waRoot, anchorBounds = tapped.bounds)
-                }
-            }
-            AccessibilityEvent.TYPE_VIEW_CLICKED,
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
-                val tapped = WhatsAppNodeHelper.extractTappedMessage(event.source, waRoot, screenHeight, screenWidth)
-                if (tapped != null) {
-                    if (selectionModeNow || isMultiSelectTracking) {
-                        if (!tapped.isOutgoing) {
-                            isMultiSelectTracking = true
-                            toggleSelectionBubble(tapped)
-                            syncSelectedAndShowMultiButton(waRoot, anchorBounds = tapped.bounds)
-                        }
-                    } else if (!tapped.isOutgoing && com.ahmety.uygulama.feature.gestures.WhatsAppMessageBar.isEnabled(service)) {
-                        // Mesaja dokununca çıkan çubukta "Çevir" var; çeviri ona basınca başlıyor,
-                        // dokunur dokunmaz değil (kullanıcı 2026-12-18). Çevirmen açıkken çubuk hep var.
-                        Unit
-                    } else if (!tapped.isOutgoing) {
-                        val settings = settingsRepo.load()
-                        if (settings.instantClickTranslate) {
-                            overlay.hideFloatTranslateButton()
-                            handleTranslate(tapped.text, tapped.bounds)
-                        } else {
-                            overlay.showFloatTranslateButton(tapped.text, tapped.bounds)
-                        }
-                    }
-                } else if (selectionModeNow && isMultiSelectTracking) {
-                    syncSelectedAndShowMultiButton(waRoot, anchorBounds = null)
-                }
-            }
-            AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                if (selectionModeNow && isMultiSelectTracking) {
-                    val onScreen = WhatsAppNodeHelper.extractSelectedIncomingMessages(waRoot, screenHeight, screenWidth)
-                    if (onScreen.isNotEmpty() && onScreen.size != selectedIncomingBubbles.size) {
-                        selectedIncomingBubbles.clear()
-                        selectedIncomingBubbles.addAll(onScreen)
-                        showMultiTranslateButton(anchorBounds = onScreen.lastOrNull()?.bounds)
-                    }
-                }
-            }
-        }
+        // Çevirinin tek girişi mesaja dokununca çıkan çubuktaki "Çevir". Seçim kipinde ve
+        // kopyalayınca solda beliren "Seçileni çevir" balonu kalktı (kullanıcı 2026-12-23).
+        if (!WhatsAppNodeHelper.isInChatScreen(waRoot, screenHeight, screenWidth)) overlay.hideAllOverlays()
     }
 
     private fun findWhatsAppRoot(): AccessibilityNodeInfo? {
@@ -287,65 +170,22 @@ class WaCevirmen(private val service: AccessibilityService) {
         return if (activeRootPkg == "com.whatsapp" || activeRootPkg == "com.whatsapp.w4b") activeRoot else null
     }
 
-    private fun clearSelectionTracking() {
-        isMultiSelectTracking = false
-        selectedIncomingBubbles.clear()
-    }
-
-    private fun toggleSelectionBubble(tapped: WhatsAppNodeHelper.TappedMessage) {
-        val existingIdx = selectedIncomingBubbles.indexOfFirst {
-            it.text == tapped.text && kotlin.math.abs(it.bounds.top - tapped.bounds.top) < 30
-        }
-        if (existingIdx >= 0) {
-            selectedIncomingBubbles.removeAt(existingIdx)
-        } else {
-            selectedIncomingBubbles.add(tapped)
-        }
-    }
-
-    private fun syncSelectedAndShowMultiButton(waRoot: android.view.accessibility.AccessibilityNodeInfo, anchorBounds: android.graphics.Rect?) {
-        val onScreenSelected = WhatsAppNodeHelper.extractSelectedIncomingMessages(waRoot, screenHeight, screenWidth)
-        if (onScreenSelected.isNotEmpty()) {
-            selectedIncomingBubbles.clear()
-            selectedIncomingBubbles.addAll(onScreenSelected)
-        }
-        showMultiTranslateButton(anchorBounds ?: selectedIncomingBubbles.lastOrNull()?.bounds)
-    }
-
-    private fun showMultiTranslateButton(anchorBounds: android.graphics.Rect?) {
-        val combined = WhatsAppNodeHelper.formatSelectedMessages(selectedIncomingBubbles)
-        if (combined.isBlank()) {
-            overlay.hideFloatTranslateButton()
-            return
-        }
-        val count = selectedIncomingBubbles.size.coerceAtLeast(1)
-        val label = if (count > 1) "Seçilenleri çevir ($count)" else "Seçileni çevir"
-        overlay.showFloatTranslateButton(
-            messageText = combined,
-            targetBounds = anchorBounds,
-            buttonLabel = label,
-            autoHideMs = 0L
-        )
-    }
-
     private fun handleWriteReply() {
         val message = activeOriginalMessage
         if (message.isBlank()) {
             overlay.updateStatus("Önce bir mesajı çevir", isError = true)
             return
         }
-        handleTranslate(message, null, withReply = true)
+        handleTranslate(message, withReply = true)
     }
 
     private fun handleTranslate(
         messageText: String,
-        messageBounds: android.graphics.Rect? = null,
         withReply: Boolean = false
     ) {
         val focusedMessage = messageText.trim()
         val newMessage = focusedMessage != activeOriginalMessage
 
-        clearSelectionTracking()
         activeOriginalMessage = focusedMessage
         if (newMessage) {
             // Önceki mesajın (belki başka bir müşterinin) taslağı bununkine karışmasın.
@@ -492,7 +332,6 @@ class WaCevirmen(private val service: AccessibilityService) {
         requestId++
         isWhatsAppForeground = false
         runCatching { service.unregisterReceiver(screenOffReceiver) }
-        runCatching { clipboardManager.removePrimaryClipChangedListener(clipboardListener) }
         overlay.hideAllOverlays()
         executor.shutdownNow()
     }
@@ -510,11 +349,11 @@ class WaCevirmen(private val service: AccessibilityService) {
         private var instance: WaCevirmen? = null
 
         /** WhatsApp çubuğundaki "Çevir": o mesaj çevrilip cevap taslağı hazırlanıyor. */
-        fun translate(text: String, bounds: android.graphics.Rect?) {
+        fun translate(text: String) {
             val c = instance ?: return
             c.mainHandler.post {
                 c.isWhatsAppForeground = true
-                c.handleTranslate(text, bounds)
+                c.handleTranslate(text)
             }
         }
 

@@ -1167,6 +1167,15 @@ object OverlayStyle {
         }
     }
 
+    /**
+     * Kart yalnız başlığından değil her yerinden sürüklensin (kullanıcı 2026-12-23: "herhangi bir
+     * yere basınca sürükleme yapılabilsin"). Kısa dokunuş düğmelere, dikey kaydırma uzun cevaba
+     * kalıyor. [except]: kendi sürüklemesi olan parçalar (boy çubuğu). [frame] [dismissibleWindow]'dan.
+     */
+    fun dragFromAnywhere(frame: FrameLayout, wm: WindowManager, lp: WindowManager.LayoutParams, except: List<View> = emptyList()) {
+        (frame as? DismissFrame)?.dragWith(dragHandler(wm, frame, lp), except)
+    }
+
     private fun leftOf(lp: WindowManager.LayoutParams, w: Int, screenW: Int): Int =
         when (Gravity.getAbsoluteGravity(lp.gravity, View.LAYOUT_DIRECTION_LTR) and Gravity.HORIZONTAL_GRAVITY_MASK) {
             Gravity.CENTER_HORIZONTAL -> (screenW - w) / 2 + lp.x
@@ -1410,6 +1419,63 @@ object OverlayStyle {
             }
         }
 
+        private var drag: View.OnTouchListener? = null
+        private var dragExcept: List<View> = emptyList()
+        private var downX = 0f
+        private var downY = 0f
+
+        /** Dokunuş karttan başladı ve taşımaya açık. */
+        private var draggable = false
+
+        fun dragWith(listener: View.OnTouchListener, except: List<View>) {
+            drag = listener
+            dragExcept = except
+        }
+
+        private fun contains(view: View, x: Float, y: Float): Boolean {
+            if (!view.isShown) return false
+            val at = IntArray(2)
+            view.getLocationOnScreen(at)
+            return x >= at[0] && x < at[0] + view.width && y >= at[1] && y < at[1] + view.height
+        }
+
+        private fun anyUnder(view: View, x: Float, y: Float, test: (View) -> Boolean): Boolean {
+            if (!contains(view, x, y)) return false
+            if (test(view)) return true
+            val group = view as? ViewGroup ?: return false
+            return (0 until group.childCount).any { anyUnder(group.getChildAt(it), x, y, test) }
+        }
+
+        private fun beginDrag(event: MotionEvent) {
+            downX = event.rawX
+            downY = event.rawY
+            val card = getChildAt(0)
+            // Yazılan kutuda parmak imleci taşıyor.
+            draggable = card != null && contains(card, downX, downY) &&
+                dragExcept.none { contains(it, downX, downY) } &&
+                !anyUnder(card, downX, downY) { it is EditText && it.hasFocus() }
+            if (draggable) drag?.onTouch(this, event)
+        }
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            if (drag == null) return super.onInterceptTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> beginDrag(event)
+                MotionEvent.ACTION_MOVE -> if (draggable) {
+                    val dx = abs(event.rawX - downX)
+                    val dy = abs(event.rawY - downY)
+                    val slop = ViewConfiguration.get(context).scaledTouchSlop
+                    if (dx < slop && dy < slop) return false
+                    val scrolls = dy >= dx && anyUnder(getChildAt(0), downX, downY) {
+                        it.canScrollVertically(1) || it.canScrollVertically(-1)
+                    }
+                    if (scrolls) draggable = false
+                    return draggable
+                }
+            }
+            return false
+        }
+
         override fun dispatchKeyEvent(event: KeyEvent): Boolean {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) {
                 if (event.action == KeyEvent.ACTION_UP) (onBack ?: onDismiss)()
@@ -1420,6 +1486,12 @@ object OverlayStyle {
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: MotionEvent): Boolean {
+            val dragger = drag
+            // Boş yere basıldıysa hiçbir çocuk dokunuşu almıyor, bütün hareket buraya geliyor.
+            if (dragger != null && draggable && event.actionMasked != MotionEvent.ACTION_OUTSIDE) {
+                if (event.actionMasked != MotionEvent.ACTION_DOWN) dragger.onTouch(this, event)
+                return true
+            }
             if (!closeOnOutside) return super.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_OUTSIDE -> {

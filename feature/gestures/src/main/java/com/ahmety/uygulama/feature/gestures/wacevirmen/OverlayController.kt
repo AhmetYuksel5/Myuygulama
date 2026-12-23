@@ -5,16 +5,14 @@ import com.ahmety.uygulama.feature.gestures.R
 import com.ahmety.uygulama.feature.gestures.overlay.OverlayStyle
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.ColorStateList
 import android.graphics.PixelFormat
-import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
-import android.os.Handler
-import android.os.Looper
 import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -27,14 +25,12 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.ImageButton
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 
 class OverlayController(
     private val context: Context,
-    private val onTranslateRequested: (String, Rect?) -> Unit,
     private val onInstructionSubmitted: (String) -> Unit,
     private val onDirectTranslateSubmitted: (String) -> Unit,
     private val onInsertReplyRequested: (String) -> Unit,
@@ -44,22 +40,18 @@ class OverlayController(
 ) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private var floatBtnView: View? = null
     private var panel: Panel? = null
 
     private var latestForeignReply = ""
-    private var pendingTranslateText = ""
-    private var pendingTranslateBounds: Rect? = null
 
     private var savedPanelX: Int? = null
     private var savedPanelY: Int? = null
 
     /** Metin alanının en büyük boyu; tutamakla değişiyor. */
     private var savedCardsHeightPx: Int? = null
-
-    private val autoHideFloatRunnable = Runnable { hideFloatTranslateButton() }
 
     /** Açık panelin parçaları. */
     private class Panel(
@@ -94,86 +86,6 @@ class OverlayController(
         get() = context.resources.displayMetrics.heightPixels
 
     private fun dp(value: Number): Int = OverlayStyle.dp(context, value)
-
-    fun showFloatTranslateButton(
-        messageText: String,
-        targetBounds: Rect?,
-        buttonLabel: String = "Çevir",
-        autoHideMs: Long = 12_000L
-    ) {
-        pendingTranslateText = messageText
-        pendingTranslateBounds = targetBounds
-        hideFloatTranslateButton()
-
-        val p = OverlayStyle.palette(context)
-        val view = LayoutInflater.from(context).inflate(R.layout.wac_overlay_float_button, null)
-        view.background = OverlayStyle.rippleBackground(context, p, p.accent, dp(p.corner(40)).toFloat())
-        view.findViewById<ImageView>(R.id.imgFloatBtnIcon).imageTintList = ColorStateList.valueOf(p.onAccent)
-        view.findViewById<TextView>(R.id.txtFloatBtnLabel).apply {
-            style(this, OverlayStyle.TextRole.LABEL, p.onAccent)
-            text = buttonLabel
-        }
-        view.setOnClickListener {
-            hideFloatTranslateButton()
-            if (pendingTranslateText.isNotBlank()) {
-                onTranslateRequested(pendingTranslateText, pendingTranslateBounds)
-            }
-        }
-        view.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
-
-        val statusBar = OverlayStyle.statusBarHeight(context)
-        val minY = dp(56)
-
-        var yPos = if (targetBounds != null && targetBounds.width() > 0) {
-            (targetBounds.top - statusBar - (view.measuredHeight / 2)).coerceAtLeast(minY)
-        } else {
-            minY + dp(18)
-        }
-
-        panel?.let { open ->
-            val panelLoc = IntArray(2)
-            open.root.getLocationOnScreen(panelLoc)
-            val panelBottom = (panelLoc[1] - statusBar) + open.root.height
-            if (panelBottom > 0 && yPos < panelBottom + dp(8)) {
-                yPos = panelBottom + dp(8)
-            }
-        }
-
-        val xPos = if (targetBounds != null && targetBounds.width() > 0) {
-            targetBounds.left.coerceIn(dp(10), (screenWidth - view.measuredWidth - dp(10)).coerceAtLeast(dp(10)))
-        } else {
-            dp(16)
-        }
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = xPos
-            y = yPos
-        }
-
-        runCatching {
-            windowManager.addView(view, params)
-            floatBtnView = view
-            QuickCursorService.raise()
-            mainHandler.removeCallbacks(autoHideFloatRunnable)
-            if (autoHideMs > 0L) {
-                mainHandler.postDelayed(autoHideFloatRunnable, autoHideMs)
-            }
-        }
-    }
-
-    fun hideFloatTranslateButton() {
-        mainHandler.removeCallbacks(autoHideFloatRunnable)
-        floatBtnView?.let { v -> runCatching { windowManager.removeView(v) } }
-        floatBtnView = null
-    }
 
     private fun openPanel(): Panel? {
         panel?.let { return it }
@@ -216,10 +128,7 @@ class OverlayController(
         onPanelClosed()
     }
 
-    fun hideAllOverlays() {
-        hideFloatTranslateButton()
-        closeTopPanel()
-    }
+    fun hideAllOverlays() = closeTopPanel()
 
     /** [newMessage]: başka bir mesaj çevriliyor; öncekinin çevirisi ve taslağı kalkıyor. */
     fun showLoading(statusMsg: String, newMessage: Boolean = false) {

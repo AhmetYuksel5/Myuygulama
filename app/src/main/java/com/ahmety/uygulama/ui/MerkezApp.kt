@@ -52,6 +52,7 @@ import androidx.navigation.navArgument
 import com.ahmety.uygulama.core.designsystem.LocalMerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink.Route
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
+import com.ahmety.uygulama.launcher.DefaultHomePrompt
 import com.ahmety.uygulama.core.designsystem.MerkezSnackbarHost
 import com.ahmety.uygulama.core.designsystem.rememberHostSnackbar
 import com.ahmety.uygulama.feature.ebook.BookReaderRoute
@@ -207,6 +208,8 @@ fun MerkezApp(
             viewModel = updateViewModel,
             fromLaunch = true,
         )
+    } else if (!immersive && deepLinkRoute == null) {
+        DefaultHomePrompt()
     }
 
     // Eski sayfa geçiş sürerken dokunuşu almaya devam ediyor; çift dokunuş aynı

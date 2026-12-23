@@ -98,7 +98,6 @@ data class AppSettings(
     val tone: ReplyTone = ReplyTone.WARM_PROFESSIONAL,
     val businessName: String = DEFAULT_BUSINESS_NAME,
     val businessContext: String = DEFAULT_BUSINESS_CONTEXT,
-    val instantClickTranslate: Boolean = true,
     val assistantActive: Boolean = false
 ) {
     companion object {
@@ -187,7 +186,6 @@ class SettingsRepository(context: Context) {
             // İşletme adı ve web sitesi artık kullanılmıyor (kişisel kullanım); kayıtta kalsa da okunmuyor.
             businessName = "",
             businessContext = prefs.getString("businessContext", null)?.takeIf { it.isNotBlank() } ?: AppSettings.DEFAULT_BUSINESS_CONTEXT,
-            instantClickTranslate = prefs.getBoolean("instantClickTranslate", true),
             assistantActive = prefs.getBoolean("assistantActive", false),
         )
     }
@@ -223,7 +221,6 @@ class SettingsRepository(context: Context) {
             .putString("tone", settings.tone.id)
             .putString("businessName", settings.businessName.trim())
             .putString("businessContext", settings.businessContext.trim())
-            .putBoolean("instantClickTranslate", settings.instantClickTranslate)
             .apply()
     }
 }
