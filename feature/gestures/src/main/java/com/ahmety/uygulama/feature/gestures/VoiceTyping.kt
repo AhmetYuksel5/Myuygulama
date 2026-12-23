@@ -677,7 +677,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 button?.state = MicButton.IDLE
                 bubble.hide()
                 result
-                    .onSuccess { text -> if (text.isNotBlank()) insert(text.trim()) else toast("Konuşma anlaşılamadı") }
+                    .onSuccess { text -> if (text.isNotBlank()) insert(SpokenText.tidy(text)) else toast("Konuşma anlaşılamadı") }
                     // Sunucunun İngilizce hata metni gösterilmiyor (DESIGN §7.6).
                     .onFailure {
                         if (preview.isEmpty()) {
@@ -685,7 +685,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                         } else {
                             // Söylenenler kaybolmasın: canlı önizlemenin duyduğu yazılıyor.
                             toast("Ses çevrilemedi, önizleme kullanıldı.")
-                            insert(preview)
+                            insert(SpokenText.tidy(preview))
                         }
                     }
                 handler.post(refresh)
