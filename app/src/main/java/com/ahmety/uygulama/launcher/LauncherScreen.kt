@@ -28,7 +28,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
@@ -712,7 +715,7 @@ fun LauncherScreen(homeTick: Int) {
                     Modifier
                         .align(Alignment.BottomCenter)
                         .graphicsLayer { alpha = dotsAlpha() }
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
+                        .windowInsetsPadding(fixedInsets())
                         .padding(bottom = MerkezSpacing.xs),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
@@ -1090,7 +1093,7 @@ private fun HomePage(
     BoxWithConstraints(
         Modifier
             .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .windowInsetsPadding(fixedInsets())
             .padding(horizontal = MerkezSpacing.xs)
             .onGloballyPositioned { area = it.positionInRoot() },
     ) {
@@ -1902,7 +1905,7 @@ private fun GestureEditorSheet(item: HomeItem, title: String, appLabelOf: (Strin
             kind = null
             gesture = null
         }
-        if (list != null && list.isEmpty()) {
+        if (list != null && list.isEmpty() && chatPickers(context).isEmpty()) {
             // Kısayolları yalnız varsayılan ana ekran okuyabiliyor.
             LaunchedEffect(Unit) {
                 android.widget.Toast.makeText(context, "Kısayol bulunamadı; MyUygulama varsayılan ana ekran olmalı", android.widget.Toast.LENGTH_LONG).show()
@@ -1915,6 +1918,7 @@ private fun GestureEditorSheet(item: HomeItem, title: String, appLabelOf: (Strin
                 onPick = { chosen ->
                     pinForGesture(context, chosen.shortcut)?.let { id -> LauncherStore.setAction(item.pkg, g, IconAction.App(id)) }
                 },
+                onPickChat = { id -> LauncherStore.setAction(item.pkg, g, IconAction.App(id)) },
                 onDismiss = close,
             )
         }
@@ -1984,8 +1988,13 @@ private fun GestureShortcutSheet(
     title: String,
     shortcuts: List<GestureShortcut>?,
     onPick: (GestureShortcut) -> Unit,
+    onPickChat: (itemId: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val chats = rememberChatPicker { id, _ ->
+        onPickChat(id)
+        onDismiss()
+    }
     var query by rememberSaveable { mutableStateOf("") }
     MerkezSheet(onDismiss = onDismiss, title = title, edgeToEdge = true, scrollable = false) {
         val close = rememberCloseSheet()
@@ -2007,6 +2016,7 @@ private fun GestureShortcutSheet(
                 shortcuts.filter { needle.isEmpty() || MerkezFormat.fold(it.label + " · " + it.appLabel).contains(needle) }
             }
             LazyColumn(Modifier.fillMaxWidth()) {
+                if (needle.isEmpty()) items(chats.pickers) { ChatPickerRow(it) { chats.open(it) } }
                 items(shown) { s ->
                     Row(
                         Modifier
@@ -2106,6 +2116,13 @@ private fun DragGhostView(
         IconFace(ghost.item, ghost.label, iconDp, labels, cellW, false, labelOf)
     }
 }
+
+/**
+ * Klavyesiz kenar payı. Hazır pay klavyeyi de sayıyordu: To Do widget'ının yazı penceresi
+ * klavyeyi açınca ana ekran kısalıp widget'lar yukarı zıplıyordu (kullanıcı 2026-12-25).
+ */
+@Composable
+internal fun fixedInsets(): WindowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 /** Sağdaki sayfaların bulanıklığı, çekmecenin tam bulanıklığına göre oran. */
 private const val SAYFA_BULANIKLIK = 0.6f

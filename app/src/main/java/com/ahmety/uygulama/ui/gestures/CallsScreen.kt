@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -354,9 +355,9 @@ private fun AfterCallPreview(enabled: Boolean) {
     val neutral = MaterialTheme.colorScheme.surfaceContainerHighest
     val onNeutral = MaterialTheme.colorScheme.onSurface
     PreviewFrame(enabled) {
-        PreviewPill("WhatsApp", Color(MerkezTokens.Fixed.WHATSAPP), Color.White, DsR.drawable.mz_ic_chat, 112.dp)
         PreviewPill("SMS", neutral, onNeutral, DsR.drawable.mz_ic_sms, 84.dp)
         PreviewPill("Ara", neutral, onNeutral, DsR.drawable.mz_ic_phone, 84.dp)
+        PreviewPill("WhatsApp", Color(MerkezTokens.Fixed.WHATSAPP), Color.White, DsR.drawable.mz_ic_chat, 112.dp)
     }
 }
 
@@ -408,7 +409,23 @@ private fun CallButtonsPreview(enabled: Boolean, look: CallButtons.Backdrop) {
                 Spacer(Modifier.width(20.dp))
                 PreviewCircle(Color(0xFF5F6368), DsR.drawable.mz_ic_bell_off)
                 Spacer(Modifier.width(20.dp))
-                PreviewCircle(Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone)
+                Box {
+                    PreviewCircle(Color(MerkezTokens.Fixed.CALL), DsR.drawable.mz_ic_phone)
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 5.dp, y = (-5).dp)
+                            .size(20.dp)
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Color.White),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painterResource(DsR.drawable.mz_ic_speaker), contentDescription = null,
+                            tint = Color(MerkezTokens.Fixed.CALL), modifier = Modifier.size(13.dp),
+                        )
+                    }
+                }
             }
         }
     }

@@ -45,6 +45,11 @@ object InCallBar {
     private var shownX = 0
     private var shownY = 0
 
+    /** Bu görüşmede ×'e bırakıldı; telefon durumu yeniden haber verse de geri gelmiyor. */
+    private var dismissed = false
+    private var target: ImageView? = null
+    private var overTarget = false
+
     // Adlı iş: arama 0,4 saniyeden kısa sürerse iptal edilebilsin. Edilmeyince buton
     // arama bittikten sonra çıkıp ekranda kalıyordu.
     private val showRunnable = Runnable { show() }
@@ -63,11 +68,12 @@ object InCallBar {
     /** Konuşma başlayınca (gelen açıldı ya da giden arandı) çıkıyor, bitince gidiyor. */
     internal fun onPhoneState(context: Context, state: String) {
         when (state) {
-            TelephonyManager.EXTRA_STATE_OFFHOOK -> if (isEnabled(context)) {
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> if (isEnabled(context) && !dismissed) {
                 handler.removeCallbacks(showRunnable)
                 handler.postDelayed(showRunnable, 400L)
             }
             else -> {
+                if (state == TelephonyManager.EXTRA_STATE_IDLE) dismissed = false
                 handler.removeCallbacks(showRunnable)
                 handler.post { hide() }
             }
@@ -143,8 +149,23 @@ object InCallBar {
                     v.isPressed = true
                 }
                 MotionEvent.ACTION_MOVE ->
-                    if (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop) v.isPressed = false
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.isPressed = false
+                    if (abs(e.rawX - downX) > slop || abs(e.rawY - downY) > slop) {
+                        v.isPressed = false
+                        showTarget(service, manager)
+                        aim(service, e.rawX, e.rawY)
+                    }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    val drop = overTarget && e.actionMasked == MotionEvent.ACTION_UP
+                    hideTarget(manager)
+                    if (drop) {
+                        dismissed = true
+                        // Yer kaydedilmiyor: sonraki görüşmede ×'in üstünde açılmasın.
+                        params = null
+                        hide()
+                        return@OnTouchListener true
+                    }
+                }
             }
             drag.onTouch(v, e)
         }
@@ -161,6 +182,73 @@ object InCallBar {
         OverlayStyle.animateIn(bar, OverlayStyle.Position.BOTTOM)
         QuickCursorService.raise()
     }
+
+    /** Sürüklerken altta beliren sisli ×; üstüne bırakınca buton bu görüşme için kalkıyor (kullanıcı 2026-12-25). */
+    private fun showTarget(service: QuickCursorService, manager: WindowManager) {
+        if (target != null) return
+        val size = OverlayStyle.dp(service, TARGET_DP)
+        val view = ImageView(service).apply {
+            setImageResource(R.drawable.mz_ic_close)
+            imageTintList = ColorStateList.valueOf(MIST_INK)
+            scaleType = ImageView.ScaleType.CENTER
+            contentDescription = "Kaldır"
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(MIST)
+                setStroke(maxOf(1, OverlayStyle.dp(service, 1)), 0x33000000)
+            }
+        }
+        val lp = WindowManager.LayoutParams(
+            size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            val (w, h) = OverlayStyle.screenSize(service)
+            gravity = Gravity.TOP or Gravity.START
+            x = (w - size) / 2
+            y = targetCenterY(h, service) - size / 2
+        }
+        if (runCatching { manager.addView(view, lp) }.isFailure) return
+        target = view
+        if (OverlayStyle.animationScale(service) > 0f) {
+            view.alpha = 0f
+            view.scaleX = SMALL
+            view.scaleY = SMALL
+            view.animate().alpha(1f).scaleX(SMALL).scaleY(SMALL).setDuration(140L).start()
+        }
+    }
+
+    private fun targetCenterY(screenH: Int, context: Context) = screenH - OverlayStyle.dp(context, 120)
+
+    /** Parmak ×'e yaklaşınca büyüyüp kırmızılaşıyor ve hafif titriyor: bırakırsa ne olacağı belli olsun. */
+    private fun aim(service: QuickCursorService, x: Float, y: Float) {
+        val view = target ?: return
+        val (w, h) = OverlayStyle.screenSize(service)
+        val near = nearTarget(x - w / 2f, y - targetCenterY(h, service), OverlayStyle.dp(service, REACH_DP).toFloat())
+        if (near == overTarget) return
+        overTarget = near
+        (view.background as? GradientDrawable)?.setColor(if (near) MerkezTokens.Fixed.DANGER else MIST)
+        view.imageTintList = ColorStateList.valueOf(if (near) MerkezTokens.Fixed.ON_FILL else MIST_INK)
+        root?.alpha = if (near) ENDING_ALPHA else 1f
+        val scale = if (near) 1f else SMALL
+        view.animate().alpha(1f).scaleX(scale).scaleY(scale).setDuration(120L).start()
+        if (near) GestureFeedback.tick(service)
+    }
+
+    private fun hideTarget(manager: WindowManager) {
+        overTarget = false
+        root?.alpha = 1f
+        target?.let { runCatching { manager.removeView(it) } }
+        target = null
+    }
+
+    private const val TARGET_DP = 76
+    private const val REACH_DP = 76
+    private const val SMALL = 0.84f
+    private val MIST = 0xE6E1E5EA.toInt()
+    private val MIST_INK = 0xFF1B1D21.toInt()
 
     private fun endCall(service: QuickCursorService, button: View) {
         GestureFeedback.tick(service)
@@ -204,9 +292,15 @@ object InCallBar {
         root = null
         params = null
         val service = QuickCursorService.current() ?: return
-        runCatching { service.getSystemService(WindowManager::class.java)?.removeView(view) }
+        val manager = service.getSystemService(WindowManager::class.java) ?: return
+        // Görüşme tam sürüklerken bittiyse × ekranda kalmasın.
+        hideTarget(manager)
+        runCatching { manager.removeView(view) }
     }
 }
 
 /** Kayıtlı yer ekranın içine alınır; ekran butondan darsa başta kalır. */
 internal fun keepInside(value: Int, min: Int, max: Int): Int = value.coerceIn(min, maxOf(min, max))
+
+/** Parmağın ×'in ortasına uzaklığı erişim alanında mı. */
+internal fun nearTarget(dx: Float, dy: Float, reach: Float): Boolean = dx * dx + dy * dy <= reach * reach

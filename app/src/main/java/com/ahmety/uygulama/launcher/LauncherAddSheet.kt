@@ -130,18 +130,24 @@ internal fun ShortcutPickerSheet(onDismiss: () -> Unit, onPicked: () -> Unit, pa
             runCatching { allShortcuts(context, LauncherPlatform.apps(context)) }.getOrDefault(emptyList())
         }
     }
+    val chats = rememberChatPicker { id, label ->
+        val added = LauncherStore.addShortcut(id, label, page)
+        Toast.makeText(context, if (added) "Ana ekrana eklendi" else "Zaten ana ekranda", Toast.LENGTH_SHORT).show()
+        onPicked()
+    }
     MerkezSheet(onDismiss = onDismiss, title = "Kısayol", edgeToEdge = true, scrollable = false) {
         val list = groups
         when {
             list == null -> Box(Modifier.fillMaxWidth().padding(32.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator()
             }
-            list.isEmpty() && !isHome -> MerkezButton(
+            list.isEmpty() && !isHome && chats.pickers.isEmpty() -> MerkezButton(
                 onClick = { openHomeSettings(context) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = MerkezSpacing.gutter, vertical = MerkezSpacing.sm),
             ) { Text("Varsayılan ana ekran yap") }
-            list.isEmpty() -> Text("Kısayol bulunamadı", modifier = Modifier.padding(24.dp))
+            list.isEmpty() && chats.pickers.isEmpty() -> Text("Kısayol bulunamadı", modifier = Modifier.padding(24.dp))
             else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
+                items(chats.pickers, key = { "sohbet/" + it.component.flattenToShortString() }) { ChatPickerRow(it) { chats.open(it) } }
                 list.forEach { (app, shortcuts) ->
                     item(key = "h" + app.pkg) {
                         Row(

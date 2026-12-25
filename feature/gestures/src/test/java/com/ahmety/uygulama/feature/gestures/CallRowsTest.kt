@@ -36,4 +36,18 @@ class CallRowsTest {
         assertEquals(ali, CallRows.clean("0090 500 111 22 33"))
         assertNull(CallRows.clean("4440555"))
     }
+
+    @Test
+    fun gorusmeSonuDugmeleriTekSatiraSigiyor() {
+        val texts = listOf(60f, 40f, 140f)
+        org.junit.Assert.assertEquals(CallRows.Look.FULL, CallRows.fit(texts, icon = 48, pad = 32, room = 600))
+        org.junit.Assert.assertEquals(CallRows.Look.TEXT, CallRows.fit(texts, icon = 48, pad = 32, room = 400))
+        org.junit.Assert.assertEquals(CallRows.Look.ICON, CallRows.fit(texts, icon = 48, pad = 32, room = 300))
+    }
+
+    @Test
+    fun birakmaHedefi() {
+        org.junit.Assert.assertTrue(nearTarget(30f, 40f, 50f))
+        org.junit.Assert.assertFalse(nearTarget(40f, 40f, 50f))
+    }
 }

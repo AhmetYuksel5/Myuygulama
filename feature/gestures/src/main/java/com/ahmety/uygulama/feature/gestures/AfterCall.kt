@@ -267,14 +267,18 @@ object AfterCall {
         card.addView(top)
 
         val actions = LinearLayout(service).apply { orientation = LinearLayout.HORIZONTAL }
-        // Üçü tek satırda. WhatsApp'ın yazısı uzun, payı da büyük. Yazı boyu büyütülmüşse
-        // simgeler kalkıyor: yazı kırılmasın, yarım da kalmasın.
+        // Hep tek satır (kullanıcı 2026-12-25: "bazı kısa telefonlarda alt satıra geçiyor"): her düğme
+        // yazısı kadar pay alıyor; sığmazsa önce simgeler, o da olmazsa yazılar kalkıyor.
         val gap = OverlayStyle.dp(service, OverlayStyle.Space.XS)
         val iconSize = OverlayStyle.dp(service, OverlayStyle.Size.ICON)
         val inner = OverlayStyle.cardWidth(service) - 2 * OverlayStyle.dp(service, OverlayStyle.Space.MD)
-        val widest = OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL).paint.measureText("WhatsApp")
-        val withIcons = widest + iconSize + 3 * gap <= (inner - 2 * gap) * WHATSAPP_SHARE / (WHATSAPP_SHARE + 2f)
-        fun action(label: String, fill: Int, line: Int?, color: Int, icon: Int, share: Float, onClick: () -> Unit) {
+        val ruler = OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL).paint
+        val labels = if (full != null) listOf("SMS", "Ara", "WhatsApp") else listOf("SMS", "Ara")
+        val look = CallRows.fit(labels.map { ruler.measureText(it) }, iconSize + gap, 2 * gap, inner - (labels.size - 1) * gap)
+        val withIcons = look != CallRows.Look.TEXT
+        val withText = look != CallRows.Look.ICON
+        fun action(label: String, fill: Int, line: Int?, color: Int, icon: Int, onClick: () -> Unit) {
+            val share = if (withText) ruler.measureText(label) + (if (withIcons) iconSize + gap else 0) + 2 * gap else 1f
             val button = object : LinearLayout(service) {
                 override fun getAccessibilityClassName(): CharSequence = "android.widget.Button"
             }.apply {
@@ -296,14 +300,17 @@ object AfterCall {
                             setImageResource(icon)
                             imageTintList = ColorStateList.valueOf(color)
                         },
-                        LinearLayout.LayoutParams(iconSize, iconSize).apply { marginEnd = gap },
+                        LinearLayout.LayoutParams(iconSize, iconSize).apply { if (withText) marginEnd = gap },
                     )
                 }
-                addView(
-                    OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, label, color = color, maxLines = 1).apply {
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                    },
-                )
+                if (withText) {
+                    addView(
+                        OverlayStyle.text(service, p, OverlayStyle.TextRole.LABEL, label, color = color, maxLines = 1).apply {
+                            isSingleLine = true
+                            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        },
+                    )
+                }
             }
             actions.addView(
                 button,
@@ -319,11 +326,19 @@ object AfterCall {
         val wa = "https://wa.me/${ScreenNumbers.forWhatsApp(number)}"
         // Tam üç düğme (kullanıcı 2026-12-11): WhatsApp, SMS, Ara. Business
         // ayrı düğme değil; yalnız o kuruluysa WhatsApp düğmesi onu açıyor.
-        // 444'lü gibi kısa numarada WhatsApp yok: yanlış bir adres açılıyordu.
+        action("SMS", p.field, p.stroke, p.onSurface, R.drawable.mz_ic_sms) {
+            open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
+        }
+        // Doğrudan arıyor (kullanıcı 2026-12-11); arama izni yoksa numara
+        // yazılı arama ekranı açılıyor.
+        action("Ara", p.field, p.stroke, p.onSurface, R.drawable.mz_ic_phone) {
+            open(service, ScreenNumbers.callIntent(service, number))
+        }
+        // WhatsApp en sağda, başparmağın altında (kullanıcı 2026-12-25). 444'lü gibi kısa numarada WhatsApp yok: yanlış bir adres açılıyordu.
         if (full != null) {
             action(
                 "WhatsApp", OverlayStyle.Fixed.WHATSAPP, null, OverlayStyle.Fixed.ON_FILL,
-                R.drawable.mz_ic_chat, WHATSAPP_SHARE,
+                R.drawable.mz_ic_chat,
             ) {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(wa))
                 when {
@@ -332,14 +347,6 @@ object AfterCall {
                 }
                 open(service, intent)
             }
-        }
-        action("SMS", p.field, p.stroke, p.onSurface, R.drawable.mz_ic_sms, 1f) {
-            open(service, Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")))
-        }
-        // Doğrudan arıyor (kullanıcı 2026-12-11); arama izni yoksa numara
-        // yazılı arama ekranı açılıyor.
-        action("Ara", p.field, p.stroke, p.onSurface, R.drawable.mz_ic_phone, 1f) {
-            open(service, ScreenNumbers.callIntent(service, number))
         }
         card.addView(
             actions,
@@ -394,8 +401,6 @@ object AfterCall {
         if (card == null) remove() else OverlayStyle.animateOut(card, shownAt, remove)
     }
 
-    /** WhatsApp düğmesinin satırdaki payı; SMS ve Ara birer pay. */
-    private const val WHATSAPP_SHARE = 1.5f
     private const val WHATSAPP = "com.whatsapp"
     private const val BUSINESS = "com.whatsapp.w4b"
 }
@@ -405,6 +410,18 @@ internal class CallRow(val number: String, val name: String, val date: Long, val
 
 /** Biten aramanın kaydını seçen saf hesap; Android'siz sınanabilsin diye ayrı. */
 internal object CallRows {
+    enum class Look { FULL, TEXT, ICON }
+
+    /** Düğmelerin tek satıra sığan en dolu hâli; [icon] simge ve boşluğu, [pad] iki yan payı, [room] satırın eni. */
+    fun fit(texts: List<Float>, icon: Int, pad: Int, room: Int): Look {
+        val text = texts.sum() + texts.size * pad
+        return when {
+            text + texts.size * icon <= room -> Look.FULL
+            text <= room -> Look.TEXT
+            else -> Look.ICON
+        }
+    }
+
     /** Konuşulmamış aramalar: görüşme sürerken arayan ikinci kişinin satırı da böyle düşüyor. */
     val NOT_TALKED = setOf(
         CallLog.Calls.MISSED_TYPE,

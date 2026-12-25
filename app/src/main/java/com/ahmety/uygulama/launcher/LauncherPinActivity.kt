@@ -1,6 +1,7 @@
 package com.ahmety.uygulama.launcher
 
 import android.content.Context
+import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Bitmap
 import android.os.Build
@@ -28,22 +29,10 @@ class LauncherPinActivity : ComponentActivity() {
     private fun accept() {
         val la = getSystemService(LauncherApps::class.java) ?: return
         val request = runCatching { la.getPinItemRequest(intent) }.getOrNull() ?: return
-        if (request.requestType != LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT) return
-        val info = request.shortcutInfo ?: return
-        if (!request.isValid) return
         LauncherStore.load(this)
-        val id = PinnedShortcuts.itemId(info.`package`, info.id)
-        val label = (info.shortLabel ?: info.longLabel ?: "").toString()
-        // Simge şimdi kaydediliyor: kısayolun simgesi sonradan okunamayabiliyor (uygulama
-        // güncellenince, kısayol devre dışı kalınca); ana sayfa özel simge yolundan çiziyor.
-        val bitmap = runCatching {
-            la.getShortcutIconDrawable(info, resources.displayMetrics.densityDpi)?.toBitmap(192, 192, Bitmap.Config.ARGB_8888)
-        }.getOrNull()
-        bitmap?.let { LauncherIconFiles.saveBitmap(this, id, it) }?.let { LauncherStore.setCustomIcon(id, it) }
-        if (runCatching { request.accept() }.getOrDefault(false)) {
-            val added = LauncherStore.addShortcut(id, label)
-            Toast.makeText(this, if (added) "Ana ekrana eklendi" else "Zaten ana ekranda", Toast.LENGTH_SHORT).show()
-        }
+        val (id, label) = PinnedShortcuts.accept(this, request) ?: return
+        val added = LauncherStore.addShortcut(id, label)
+        Toast.makeText(this, if (added) "Ana ekrana eklendi" else "Zaten ana ekranda", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -74,9 +63,58 @@ object PinnedShortcuts {
     fun label(context: Context, itemId: String): String? =
         context.getSharedPreferences(NAMES, Context.MODE_PRIVATE).getString(itemId, null)
 
+    /** Uygulamanın gönderdiği kısayolu kabul edip simgesini saklar; kimliği ve adını döndürür. */
+    fun accept(context: Context, request: LauncherApps.PinItemRequest): Pair<String, String>? {
+        if (request.requestType != LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT || !request.isValid) return null
+        val info = request.shortcutInfo ?: return null
+        val la = context.getSystemService(LauncherApps::class.java) ?: return null
+        val id = itemId(info.`package`, info.id)
+        val label = (info.shortLabel ?: info.longLabel ?: "").toString()
+        // Simge şimdi kaydediliyor: kısayolun simgesi sonradan okunamayabiliyor (uygulama
+        // güncellenince, kısayol devre dışı kalınca); ana sayfa özel simge yolundan çiziyor.
+        val bitmap = runCatching {
+            la.getShortcutIconDrawable(info, context.resources.displayMetrics.densityDpi)?.toBitmap(192, 192, Bitmap.Config.ARGB_8888)
+        }.getOrNull()
+        if (!runCatching { request.accept() }.getOrDefault(false)) return null
+        saveIcon(context, id, bitmap)
+        saveLabel(context, id, label)
+        return id to label
+    }
+
+    private fun saveIcon(context: Context, id: String, bitmap: Bitmap?) {
+        bitmap?.let { LauncherIconFiles.saveBitmap(context, id, it) }?.let { LauncherStore.setCustomIcon(id, it) }
+    }
+
+    private const val INTENT = "niyet:"
+
+    /**
+     * Eski usul kısayol: uygulama sisteme kayıt açmak yerine açılacak niyeti veriyor. Niyet
+     * saklanıyor; yalnız o uygulamanın kendi ekranına gidebilir, başka yere yönlendiremez.
+     */
+    fun acceptLegacy(context: Context, pkg: String, target: Intent, label: String, icon: Bitmap?): Pair<String, String>? {
+        if (!ownedBy(context, target, pkg)) return null
+        val uri = target.toUri(Intent.URI_INTENT_SCHEME)
+        val id = itemId(pkg, "eski-" + Integer.toHexString(uri.hashCode()))
+        context.getSharedPreferences(NAMES, Context.MODE_PRIVATE).edit().putString(INTENT + id, uri).apply()
+        saveIcon(context, id, icon)
+        saveLabel(context, id, label)
+        return id to label
+    }
+
+    private fun ownedBy(context: Context, intent: Intent, pkg: String): Boolean =
+        (intent.component?.packageName ?: intent.`package` ?: runCatching {
+            intent.resolveActivity(context.packageManager)?.packageName
+        }.getOrNull()) == pkg
+
     /** Kısayolu başlatır; açılamazsa false (kısayol silinmiş ya da devre dışı). */
     fun start(context: Context, itemId: String): Boolean {
         val (pkg, sid) = parse(itemId) ?: return false
+        context.getSharedPreferences(NAMES, Context.MODE_PRIVATE).getString(INTENT + itemId, null)?.let { uri ->
+            val intent = runCatching { Intent.parseUri(uri, Intent.URI_INTENT_SCHEME) }.getOrNull()
+            if (intent == null || !ownedBy(context, intent, pkg)) return false
+            intent.selector = null
+            return runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+        }
         val la = context.getSystemService(LauncherApps::class.java) ?: return false
         return runCatching { la.startShortcut(pkg, sid, null, null, Process.myUserHandle()) }.isSuccess
     }

@@ -417,7 +417,7 @@ internal fun AppDrawerCards(
                     },
             )
         }
-        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(fixedInsets())) {
         // Simgeler alttan diziliyor, en çok ekranın ortasının biraz üstüne kadar çıkıyor; üst
         // çubuk simgelerin hemen üstünde, fazlası bu alanın içinde kayıyor (kullanıcı 2026-12-19).
         val gridMax = maxHeight * 0.5f
@@ -638,7 +638,7 @@ internal fun AppDrawerCards(
             visible = railShown && !lettersOpen && sections.size > 1,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .windowInsetsPadding(fixedInsets())
                 // Boy harf sayısına göre: harf başına 18 dp, ekranın %80'ini geçmiyor; az harfte
                 // boşluk kalmasın (kullanıcı 2026-12-14: "durduk yere fazla boşluk var").
                 .fillMaxHeight(0.5f)

@@ -407,9 +407,43 @@ object CallButtons {
             round("Aramayı sessize al", SILENCE_GRAY, R.drawable.mz_ic_bell_off) { silence(service) },
             LinearLayout.LayoutParams(size, size).apply { marginEnd = gap },
         )
+        // Hoparlör ayrı bir büyük düğme değil, cevaplanın köşesinde küçük rozet (kullanıcı 2026-12-25:
+        // "hoparlörlü açma da olsun ama her taraf dolu olmasın"). Dokunma alanı görünenden büyük.
+        val green = com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.CALL
+        val badge = round("Hoparlörle cevapla", 0xFFFFFFFF.toInt(), R.drawable.mz_ic_speaker) {
+            answer(service)
+            speakerOn(service)
+        }.apply {
+            imageTintList = android.content.res.ColorStateList.valueOf(green)
+            val out = dp(7f)
+            background = android.graphics.drawable.InsetDrawable(background, out)
+            val pad = out + dp(6f)
+            setPadding(pad, pad, pad, pad)
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) =
+                    outline.setOval(out, out, view.width - out, view.height - out)
+            }
+        }
+        val badgeSize = dp(44f)
+        val over = dp(14f)
+        val corner = android.widget.FrameLayout(service).apply {
+            clipToPadding = false
+            clipChildren = false
+            addView(
+                round("Aramayı cevapla", green, R.drawable.mz_ic_phone) { answer(service) },
+                android.widget.FrameLayout.LayoutParams(size, size, Gravity.BOTTOM or Gravity.START),
+            )
+            addView(badge, android.widget.FrameLayout.LayoutParams(badgeSize, badgeSize, Gravity.TOP or Gravity.END))
+        }
+        // Kutu rozet kadar taşıyor, eksi pay onu satırın ölçüsünden düşüyor: öbür düğmeler kaymıyor
+        // ve rozetin taşan kısmı da dokunuluyor.
         row.addView(
-            round("Aramayı cevapla", com.ahmety.uygulama.core.designsystem.MerkezTokens.Fixed.CALL, R.drawable.mz_ic_phone) { answer(service) },
-            LinearLayout.LayoutParams(size, size),
+            corner,
+            LinearLayout.LayoutParams(size + over, size + over).apply {
+                gravity = Gravity.BOTTOM
+                topMargin = -over
+                marginEnd = -over
+            },
         )
         panel.addView(row, LinearLayout.LayoutParams(wrap, wrap))
         column.addView(panel, LinearLayout.LayoutParams(wrap, wrap))
@@ -536,6 +570,77 @@ object CallButtons {
             }
         }, 1000L)
     }
+
+    /**
+     * Cevaplanınca hoparlörü açar. Yeni Android'de sesin yolunu yalnız telefon uygulaması
+     * değiştirebiliyor; önce sistem komutu deneniyor, ses hoparlöre geçmediyse arama ekranı
+     * açılıp oradaki "Hoparlör"e basılıyor.
+     */
+    private fun speakerOn(service: AccessibilityService) {
+        val internet = isInternetCall(service)
+        val pkg = callPackage
+        val inCall: (String) -> Boolean = { if (internet) it == pkg else isPhoneApp(it) }
+        var asked = false
+        fun attempt(left: Int) {
+            if (left <= 0) {
+                OverlayStyle.toast(service, "Hoparlör açılamadı")
+                return
+            }
+            val mode = audioMode(service)
+            val talking = mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+            if (!talking) {
+                // Daha bağlanmadı ya da arama hiç açılmadı.
+                if (left > 1) handler.postDelayed({ attempt(left - 1) }, SPEAKER_STEP_MS)
+                return
+            }
+            if (speakerActive(service)) {
+                if (asked) releaseSpeakerAfterCall(service)
+                return
+            }
+            if (!asked) {
+                asked = true
+                setSpeaker(service, true)
+                handler.postDelayed({ attempt(left - 1) }, SPEAKER_STEP_MS)
+                return
+            }
+            // İşe yaramayan istek geri alınıyor: ortada kalırsa sonraki görüşme de hoparlörle açılabilir.
+            setSpeaker(service, false)
+            if (clickCallButton(service, SPEAKER_WORDS, inCall)) return
+            if (!internet) {
+                @Suppress("MissingPermission")
+                runCatching { service.getSystemService(TelecomManager::class.java)?.showInCallScreen(false) }
+            }
+            handler.postDelayed({ attempt(left - 1) }, SPEAKER_STEP_MS)
+        }
+        handler.postDelayed({ attempt(16) }, SPEAKER_STEP_MS)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun setSpeaker(context: Context, on: Boolean) {
+        runCatching { context.getSystemService(android.media.AudioManager::class.java)?.isSpeakerphoneOn = on }
+    }
+
+    /** Hoparlör isteği yalnız bu görüşme için; görüşme bitince geri alınıyor. */
+    private fun releaseSpeakerAfterCall(context: Context) {
+        handler.postDelayed({
+            val mode = audioMode(context)
+            if (mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_IN_COMMUNICATION) {
+                releaseSpeakerAfterCall(context)
+            } else {
+                setSpeaker(context, false)
+            }
+        }, 3_000L)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun speakerActive(context: Context): Boolean = runCatching {
+        val audio = context.getSystemService(android.media.AudioManager::class.java) ?: return false
+        if (Build.VERSION.SDK_INT >= 31) {
+            audio.communicationDevice?.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+        } else {
+            audio.isSpeakerphoneOn
+        }
+    }.getOrDefault(false)
 
     private fun decline(service: AccessibilityService) {
         val intent = declineIntent
@@ -878,6 +983,8 @@ object CallButtons {
     private val DECLINE_WORDS = listOf("reddet", "decline", "reject")
     // "Kapat" ya da yalnız "bitir" yok: arama ekranında "Mikrofonu kapat" gibi düğmeler de var.
     private val END_WORDS = listOf("sonlandır", "aramayı bitir", "görüşmeyi bitir", "end call", "hang up")
+    private val SPEAKER_WORDS = listOf("hoparlör", "hoparlor", "speaker")
+    private const val SPEAKER_STEP_MS = 500L
     // Telefon uygulamaları: Honor'un kişiler/telefon uygulaması ve Android'in arama ekranı.
     private val CALL_PACKAGES = listOf("incallui", "dialer", "contacts", "telecom", "phone")
     // Bunların penceresi hep arama ekranı; ötekilerin rehberi, sohbeti de var.
