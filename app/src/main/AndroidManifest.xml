@@ -9,6 +9,8 @@
          isteğini sessizce yok sayıyor (kullanıcı 2026-12-14: "kaldır diyorum kaldırmıyor"). -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Doğa sayfası: çekilen bitkinin ya da taşın ilçesi. Yaklaşık konum yetiyor. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!--
         Aynı ağdaki ikinci telefonu bulmak için: cihazlar birbirine yayın
         paketiyle duyuruluyor ve bazı telefonlar bu paketleri ancak

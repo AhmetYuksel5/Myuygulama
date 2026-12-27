@@ -191,6 +191,17 @@ class AiSettings @Inject constructor(
         prefs.edit().remove(KEY_CLAUDE_API).apply()
     }
 
+    /** Doğa sayfasının bitki tanıma servisi (my.plantnet.org); boşsa tanımayı yapay zeka yapıyor. */
+    var plantNetKey: String
+        get() = prefs.getString(KEY_PLANTNET, null).orEmpty()
+        set(value) = prefs.edit().putString(KEY_PLANTNET, value.trim()).apply()
+
+    fun maskedPlantNetKey(): String = mask(plantNetKey)
+
+    fun clearPlantNet() {
+        prefs.edit().remove(KEY_PLANTNET).apply()
+    }
+
     /** Ekran ajanında turun başında Opus adım planı yazsın mı; uygulayan seçili model. */
     var claudePlanner: Boolean
         get() = prefs.getBoolean(KEY_CLAUDE_PLANNER, true)
@@ -320,6 +331,7 @@ class AiSettings @Inject constructor(
         private const val KEY_MODEL = "model"
         const val KEY_GEMINI_API = "gemini_key"
         const val KEY_GEMINI_MODEL = "gemini_model"
+        private const val KEY_PLANTNET = "plantnet_key"
         const val KEY_CLAUDE_API = "claude_key"
         const val KEY_CLAUDE_MODEL = "claude_model"
         const val KEY_ASK_MODEL = "ask_model"

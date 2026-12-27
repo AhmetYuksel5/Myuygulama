@@ -187,6 +187,7 @@ Rota sabitleri `MerkezDeepLink.Route` içindedir. NavHost ve overlay'ler aynı d
 | `sesli_yazma` | `VoiceTypingScreen(onBack: () -> Unit, onOpenAiKeys: () -> Unit, modifier: Modifier = Modifier)` | araclar-imlec |
 | `aramalar` | `CallsScreen(onBack: (() -> Unit)? = null)` (değişmez) | araclar-imlec |
 | `bildirim_suzgeci` | `NotificationFilterScreen(onBack: (() -> Unit)? = null)` (değişmez) | araclar-imlec |
+| `doga` | `NatureScreen(onBack: () -> Unit, onOpenKeys: () -> Unit)`, `app/ui/nature/NatureScreen.kt` | deneme |
 | `sorun_giderme` | `DiagnosticsScreen(onBack: () -> Unit)`, `app/ui/diagnostics/DiagnosticsScreen.kt` | nav |
 
 Yeni ekranların yer tutucularını ve yeni parametreleri (varsayılan değerleriyle) **kit paketi** kurar. Böylece paketler paralel çalışırken her an derlenir.

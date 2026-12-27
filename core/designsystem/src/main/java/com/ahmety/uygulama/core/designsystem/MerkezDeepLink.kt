@@ -46,6 +46,7 @@ object MerkezDeepLink {
         const val UPDATE = "guncelleme"
         const val LAUNCHER = "baslatici"
         const val ADBLOCK = "reklam_engelleyici"
+        const val NATURE = "doga"
     }
 
     /**

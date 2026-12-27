@@ -256,6 +256,12 @@ fun MoreScreen(
                 onClick = { onNavigate(Route.SCREEN_ASK) },
             )
             SettingsNavRow(
+                title = "Doğa",
+                icon = MerkezIcons.Leaf,
+                iconTone = IconTone.Primary,
+                onClick = { onNavigate(Route.NATURE) },
+            )
+            SettingsNavRow(
                 title = "Sesli yazma",
                 icon = MerkezIcons.Mic,
                 iconTone = IconTone.Primary,

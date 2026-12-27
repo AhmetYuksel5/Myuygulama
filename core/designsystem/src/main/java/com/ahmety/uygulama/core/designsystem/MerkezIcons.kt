@@ -577,6 +577,8 @@ object MerkezIcons {
     val Bank: ImageVector by lazy { outlinedPath("MerkezBank", "M3.5 9L12 4L20.5 9ZM5.5 9V17M9.8 9V17M14.2 9V17M18.5 9V17M3.5 20H20.5") }
 
     /** Saat. */
+    val Leaf: ImageVector by lazy { outlinedPath("MerkezLeaf", "M6.5 17.5C3.5 11 9 4.5 19.5 4.5C20 14.5 13.5 20.5 6.5 17.5ZM4 20.5C6.5 15.5 10 12 14.5 9.5") }
+
     val Clock: ImageVector by lazy { outlinedPath("MerkezClock", "M3 12a9 9 0 1 1 18 0a9 9 0 1 1 -18 0ZM12 7.5V12L15 14") }
 
     /** Dolu bir daire. Yay komutlarıyla; `addOval` vektör yolunda yok. */

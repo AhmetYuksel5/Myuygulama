@@ -67,6 +67,7 @@ data class AiKeysUiState(
     val openAi: ProviderKeyState = ProviderKeyState(),
     val gemini: ProviderKeyState = ProviderKeyState(),
     val claude: ProviderKeyState = ProviderKeyState(),
+    val plantNet: ProviderKeyState = ProviderKeyState(),
     val work: BridgeState = BridgeState(),
     val personal: BridgeState = BridgeState(),
     val askModel: String = AiSettings.DEFAULT_ASK_MODEL,
@@ -96,6 +97,7 @@ class AiSettingsViewModel @Inject constructor(
         openAi = ProviderKeyState(settings.configured, settings.maskedKey(), settings.model),
         gemini = ProviderKeyState(settings.geminiConfigured, settings.maskedGeminiKey(), settings.geminiModel),
         claude = ProviderKeyState(settings.claudeConfigured, settings.maskedClaudeKey(), settings.claudeModel),
+        plantNet = ProviderKeyState(settings.plantNetKey.isNotBlank(), settings.maskedPlantNetKey()),
         askModel = settings.askModel,
         wordProvider = settings.wordProvider,
         wordClaudeModel = settings.wordClaudeModel,
@@ -134,6 +136,9 @@ class AiSettingsViewModel @Inject constructor(
         settings.claudeModel = value.ifBlank { AiSettings.DEFAULT_CLAUDE_MODEL }
         refresh()
     }
+
+    fun savePlantNet(key: String) { settings.plantNetKey = key; refresh() }
+    fun clearPlantNet() { settings.clearPlantNet(); refresh() }
 
     fun saveAskModel(value: String) { settings.askModel = value; refresh() }
     fun saveWordProvider(value: WordProvider) { settings.wordProvider = value; refresh() }
@@ -257,6 +262,19 @@ fun AiSettingsScreen(
                 onSaveKey = viewModel::saveClaude,
                 onClearKey = viewModel::clearClaude,
                 onSaveModel = viewModel::saveClaudeModel,
+            )
+        }
+
+        item(key = "plantnet") {
+            Spacer(Modifier.height(MerkezSpacing.sm))
+            CredentialCard(
+                title = "Pl@ntNet",
+                purpose = "Doğa sayfasında bitkiyi fotoğraftan tanır. Anahtar yoksa tanımayı yapay zeka yapar.",
+                savedHint = if (state.plantNet.configured) shortMask(state.plantNet.masked) else null,
+                fields = remember { listOf(CredentialField(key = "key", label = "Pl@ntNet anahtarı")) },
+                onSave = { values -> values["key"]?.let(viewModel::savePlantNet) },
+                onRemove = viewModel::clearPlantNet,
+                removeConfirmText = "Anahtar bu telefondan silinir.",
             )
         }
 
