@@ -68,6 +68,7 @@ data class AiKeysUiState(
     val gemini: ProviderKeyState = ProviderKeyState(),
     val claude: ProviderKeyState = ProviderKeyState(),
     val plantNet: ProviderKeyState = ProviderKeyState(),
+    val eleven: ProviderKeyState = ProviderKeyState(),
     val work: BridgeState = BridgeState(),
     val personal: BridgeState = BridgeState(),
     val askModel: String = AiSettings.DEFAULT_ASK_MODEL,
@@ -98,6 +99,7 @@ class AiSettingsViewModel @Inject constructor(
         gemini = ProviderKeyState(settings.geminiConfigured, settings.maskedGeminiKey(), settings.geminiModel),
         claude = ProviderKeyState(settings.claudeConfigured, settings.maskedClaudeKey(), settings.claudeModel),
         plantNet = ProviderKeyState(settings.plantNetKey.isNotBlank(), settings.maskedPlantNetKey()),
+        eleven = ProviderKeyState(settings.elevenKey.isNotBlank(), settings.maskedElevenKey()),
         askModel = settings.askModel,
         wordProvider = settings.wordProvider,
         wordClaudeModel = settings.wordClaudeModel,
@@ -139,6 +141,9 @@ class AiSettingsViewModel @Inject constructor(
 
     fun savePlantNet(key: String) { settings.plantNetKey = key; refresh() }
     fun clearPlantNet() { settings.clearPlantNet(); refresh() }
+
+    fun saveEleven(key: String) { settings.elevenKey = key; refresh() }
+    fun clearEleven() { settings.clearEleven(); refresh() }
 
     fun saveAskModel(value: String) { settings.askModel = value; refresh() }
     fun saveWordProvider(value: WordProvider) { settings.wordProvider = value; refresh() }
@@ -226,7 +231,7 @@ fun AiSettingsScreen(
         item(key = "openai") {
             ProviderCard(
                 title = "OpenAI",
-                purpose = "Sesli yazma ve kelime görselleri kullanır; Claude anahtarı yoksa Ekrana sor da. Kelime kartları ve WhatsApp çevirisi için de seçilebilir.",
+                purpose = "Kelime görselleri, konuşurken görünen yazı ve ElevenLabs anahtarı yoksa sesli yazma kullanır; Claude anahtarı yoksa Ekrana sor da. Kelime kartları ve WhatsApp çevirisi için de seçilebilir.",
                 fieldLabel = "OpenAI anahtarı",
                 placeholder = "sk-…",
                 key = state.openAi,
@@ -262,6 +267,19 @@ fun AiSettingsScreen(
                 onSaveKey = viewModel::saveClaude,
                 onClearKey = viewModel::clearClaude,
                 onSaveModel = viewModel::saveClaudeModel,
+            )
+        }
+
+        item(key = "elevenlabs") {
+            Spacer(Modifier.height(MerkezSpacing.sm))
+            CredentialCard(
+                title = "ElevenLabs",
+                purpose = "Sesli yazmada konuşmayı yazıya çevirir.",
+                savedHint = if (state.eleven.configured) shortMask(state.eleven.masked) else null,
+                fields = remember { listOf(CredentialField(key = "key", label = "ElevenLabs anahtarı", placeholder = "sk_…")) },
+                onSave = { values -> values["key"]?.let(viewModel::saveEleven) },
+                onRemove = viewModel::clearEleven,
+                removeConfirmText = "Anahtar bu telefondan silinir.",
             )
         }
 

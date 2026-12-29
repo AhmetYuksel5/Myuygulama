@@ -581,8 +581,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
             OverlayStyle.openApp(service, MerkezDeepLink.Route.PERMISSIONS)
             return
         }
-        if (apiKey().isBlank()) {
-            toast("OpenAI anahtarı yok.")
+        if (apiKey().isBlank() && elevenKey().isBlank()) {
+            toast("Sesli yazma anahtarı yok.")
             OverlayStyle.openApp(service, MerkezDeepLink.Route.AI_KEYS)
             return
         }
@@ -595,7 +595,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         val rec = LiveRecorder(
             http = http,
             key = apiKey(),
-            preview = prefs.getBoolean(KEY_PREVIEW, true),
+            // Canlı önizleme OpenAI'den; o anahtar yoksa yalnız sonuç yazılıyor.
+            preview = prefs.getBoolean(KEY_PREVIEW, true) && apiKey().isNotBlank(),
             onLevel = { level -> handler.post { button?.level = level } },
             onText = { text ->
                 handler.post {
@@ -616,7 +617,7 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         active = java.lang.ref.WeakReference(this)
         startedAt = SystemClock.uptimeMillis()
         button?.state = MicButton.RECORDING
-        if (prefs.getBoolean(KEY_PREVIEW, true)) bubble.show("", anchor())
+        if (prefs.getBoolean(KEY_PREVIEW, true) && apiKey().isNotBlank()) bubble.show("", anchor())
         handler.postDelayed(timeUp, MAX_RECORD_MS)
         GestureFeedback.vibrateOnce(service, 15L)
     }
@@ -668,10 +669,11 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         button?.state = MicButton.BUSY
         bubble.busy()
         val key = apiKey()
+        val eleven = elevenKey()
         val preview = heard.trim()
         val hint = hint(preview)
         Thread {
-            val result = runCatching { transcribe(file, key, hint) }
+            val result = runCatching { speechToText(file, eleven, key, hint) }
             file.delete()
             handler.post {
                 button?.state = MicButton.IDLE
@@ -691,6 +693,22 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
                 handler.post(refresh)
             }
         }.start()
+    }
+
+    /**
+     * Önce ElevenLabs, olmazsa OpenAI. Yedeğe düşmenin nedeni saklanıyor: ayar sayfasında
+     * görünmezse sonuç kötüleşiyor ama sebebi anlaşılmıyor.
+     */
+    private fun speechToText(file: File, eleven: String, openAi: String, hint: String): String {
+        if (eleven.isBlank()) return transcribe(file, openAi, hint)
+        return runCatching { ElevenSpeech.transcribe(http, file, eleven) }
+            .onSuccess { prefs.edit().remove(KEY_ENGINE_ERROR).apply() }
+            .getOrElse { error ->
+                val reason = (error as? ElevenSpeech.Failed)?.reason ?: "ElevenLabs'e ulaşılamadı"
+                prefs.edit().putString(KEY_ENGINE_ERROR, reason).apply()
+                if (openAi.isBlank()) throw error
+                transcribe(file, openAi, hint)
+            }
     }
 
     /**
@@ -723,7 +741,8 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         append("Türkçe konuşma; arada İngilizce ve Arapça kelimeler olabilir. ")
         append("Kısaltmalar ve dosya biçimleri harfleriyle büyük yazılır: ")
         append("PNG, JPG, PDF, SVG, GIF, MP3, MP4, ZIP, APK, USB, API, URL, SMS, PIN, IBAN, KDV, SGK. ")
-        append("Uygulama ve marka adları özgün yazımıyla yazılır.")
+        append("Uygulama ve marka adları özgün yazımıyla yazılır. ")
+        append("Saatler, tutarlar ve öbür sayılar rakamla yazılır: 14.30, 15.00, 2.500 lira.")
         if (preview.isNotBlank()) {
             append(" Aynı kaydın hızlı bir dökümü (yazımı yol gösterebilir, yanlış da olabilir): ")
             append(preview.take(HINT_CHARS))
@@ -879,6 +898,10 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         service.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE)
             .getString(AI_KEY, null).orEmpty().trim()
 
+    private fun elevenKey(): String =
+        service.getSharedPreferences(AI_PREFS, Context.MODE_PRIVATE)
+            .getString(ELEVEN_KEY, null).orEmpty().trim()
+
     private fun toast(text: String) {
         OverlayStyle.toast(service, text)
     }
@@ -943,6 +966,10 @@ class VoiceTyping internal constructor(private val service: AccessibilityService
         // modül o modüle bağlı değil, anahtarı ikinci bir yere yazmamak için.
         private const val AI_PREFS = "merkez_yapay_zeka"
         private const val AI_KEY = "openai_key"
+        private const val ELEVEN_KEY = "elevenlabs_key"
+
+        /** ElevenLabs'in son denemede neden çalışmadığı; çalışınca siliniyor. */
+        const val KEY_ENGINE_ERROR = "engine_error"
 
         // Whisper'dan iyi: Türkçe noktalamayı ve karışık dilleri daha doğru
         // yazıyor. Önceki `gpt-4o-transcribe` 26 Şubat 2027'de kapanıyor;

@@ -34,6 +34,7 @@ import com.ahmety.uygulama.core.designsystem.InfoSpec
 import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
+import com.ahmety.uygulama.core.designsystem.SettingsNavRow
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusLine
@@ -82,7 +83,11 @@ fun VoiceTypingScreen(
         PackageManager.PERMISSION_GRANTED
     val edge by rememberEdgeServiceState()
     var hasMic by remember { mutableStateOf(micGranted()) }
-    var hasKey by remember { mutableStateOf(aiSettings.configured) }
+    fun keyed() = aiSettings.configured || aiSettings.elevenKey.isNotBlank()
+    var hasKey by remember { mutableStateOf(keyed()) }
+    var eleven by remember { mutableStateOf(aiSettings.elevenKey.isNotBlank()) }
+    fun lastError() = voicePrefs.getString(VoiceTyping.KEY_ENGINE_ERROR, null)
+    var engineError by remember { mutableStateOf(lastError()) }
 
     // Bir kez reddedildikten sonra sistem izin penceresini artık göstermeyebiliyor
     // (kalıcı ret); o zaman düğme ölü kalmasın diye uygulama bilgisi sayfası açılır.
@@ -99,7 +104,9 @@ fun VoiceTypingScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasMic = micGranted()
-                hasKey = aiSettings.configured
+                hasKey = keyed()
+                eleven = aiSettings.elevenKey.isNotBlank()
+                engineError = lastError()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -107,7 +114,8 @@ fun VoiceTypingScreen(
     }
 
     MerkezScreen(title = "Sesli yazma", onBack = onBack, modifier = modifier) {
-        if (!hasMic || !hasKey || edge != EdgeServiceState.WORKING) {
+        val broken = engineError.takeIf { eleven }
+        if (!hasMic || !hasKey || broken != null || edge != EdgeServiceState.WORKING) {
             settingsGroup(key = "missing") {
                 EdgeServiceLine(edge)
                 if (!hasMic) {
@@ -133,11 +141,14 @@ fun VoiceTypingScreen(
                 }
                 if (!hasKey) {
                     StatusLine(
-                        text = "OpenAI anahtarı yok",
+                        text = "Sesli yazma anahtarı yok",
                         tone = StatusTone.Warning,
                         actionLabel = "Anahtar ekle",
                         onAction = onOpenAiKeys,
                     )
+                }
+                if (broken != null) {
+                    StatusLine(text = broken, tone = StatusTone.Warning, actionLabel = "Anahtarlar", onAction = onOpenAiKeys)
                 }
             }
         }
@@ -153,7 +164,7 @@ fun VoiceTypingScreen(
                 info = InfoSpec(
                     title = "Sesli yazma",
                     text = "Klavye açılınca köşede bir mikrofon çıkar. Dokun, konuş, yeniden dokun: " +
-                        "söylediğin OpenAI ile yazıya çevrilip kutuya yazılır. Sürükleyerek " +
+                        "söylediğin ElevenLabs ile (anahtarı yoksa OpenAI ile) yazıya çevrilip kutuya yazılır. Sürükleyerek " +
                         "taşıyabilir, kayıt sırasında uzun basarak iptal edebilirsin.",
                 ),
             )
@@ -164,6 +175,15 @@ fun VoiceTypingScreen(
                     voicePreview = it
                     voicePrefs.edit().putBoolean(VoiceTyping.KEY_PREVIEW, it).apply()
                 },
+            )
+            SettingsNavRow(
+                title = "Yazıya çeviren",
+                value = when {
+                    eleven -> "ElevenLabs"
+                    hasKey -> "OpenAI"
+                    else -> "Yok"
+                },
+                onClick = onOpenAiKeys,
             )
             SettingsSliderRow(
                 title = "Düğme boyutu",

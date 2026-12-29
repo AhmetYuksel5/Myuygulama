@@ -166,6 +166,17 @@ class AiSettings @Inject constructor(
         prefs.edit().remove(KEY_GEMINI_API).apply()
     }
 
+    /** ElevenLabs: sesli yazma. Aynı dosyada, çünkü mikrofon düğmesi anahtarı doğrudan buradan okuyor. */
+    var elevenKey: String
+        get() = prefs.getString(KEY_ELEVEN, null).orEmpty()
+        set(value) = prefs.edit().putString(KEY_ELEVEN, value.trim()).apply()
+
+    fun maskedElevenKey(): String = mask(elevenKey)
+
+    fun clearEleven() {
+        prefs.edit().remove(KEY_ELEVEN).apply()
+    }
+
     var claudeApiKey: String
         get() = prefs.getString(KEY_CLAUDE_API, null).orEmpty()
         set(value) = prefs.edit().putString(KEY_CLAUDE_API, value.trim()).apply()
@@ -332,6 +343,7 @@ class AiSettings @Inject constructor(
         const val KEY_GEMINI_API = "gemini_key"
         const val KEY_GEMINI_MODEL = "gemini_model"
         private const val KEY_PLANTNET = "plantnet_key"
+        private const val KEY_ELEVEN = "elevenlabs_key"
         const val KEY_CLAUDE_API = "claude_key"
         const val KEY_CLAUDE_MODEL = "claude_model"
         const val KEY_ASK_MODEL = "ask_model"
