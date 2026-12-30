@@ -260,6 +260,10 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
  * görevi öne getiriyor, kaldığın yerden devam ediyorsun.
  */
 internal fun switchToLastApp(service: AccessibilityService): Boolean {
+    if (!FeatureSwitch.LAST_APP.isOn(service)) {
+        OverlayStyle.toast(service, "Önceki uygulama kapalı")
+        return false
+    }
     val target = AppCarousel.nextTarget(service)
     if (target == null) {
         // Sessizce hiçbir şey olmaması, bozuk sanılıyordu. Liste ancak

@@ -80,6 +80,9 @@ class QuickCursorService : EdgeGestureService() {
     // İmlecin o an hangi üst köşe bölgesinde olduğu; 0 = hiçbiri.
     private var zone = CursorView.ZONE_NONE
     private var longPressFired = false
+
+    /** Bu dokunuşta imleç çıkacak mı; kapalıyken yüzen buton yalnız taşıma ve çift dokunuşa bakıyor. */
+    private var cursorOn = true
     // Perde bölgeye girer girmez açıldıysa bu dokunuşun geri kalanı yutulur;
     // yoksa bırakınca imlecin altına bir de dokunma giderdi.
     private var consumed = false
@@ -303,6 +306,7 @@ class QuickCursorService : EdgeGestureService() {
                 draggingHandle = false
                 longPressFired = false
                 consumed = false
+                cursorOn = FeatureSwitch.CURSOR.isOn(this)
                 handler.postDelayed(longPress, LONG_PRESS_MS)
                 // Başlangıç yeri ayardan (kullanıcı 2026-12-09): seçilen yükseklik
                 // ve yataydaki yer (sağ elle kullanan sağdan başlatabiliyor) ya da
@@ -342,7 +346,7 @@ class QuickCursorService : EdgeGestureService() {
                     handler.removeCallbacks(longPress) // artık taşıma değil, imleç sürüşü
                     showCursor()
                 }
-                if (moving) {
+                if (moving && cursorOn) {
                     val s = settings.sensitivity
                     cursorX = (cursorX + dx * s).coerceIn(0f, screenW.toFloat())
                     // Tepede ekranın biraz dışına taşabiliyor: perde ancak
@@ -380,7 +384,7 @@ class QuickCursorService : EdgeGestureService() {
                 when {
                     leaving == CursorView.ZONE_LEFT -> shade(GLOBAL_ACTION_NOTIFICATIONS)
                     leaving == CursorView.ZONE_RIGHT -> shade(GLOBAL_ACTION_QUICK_SETTINGS)
-                    moving -> tapAt(cursorX, cursorY)
+                    moving -> if (cursorOn) tapAt(cursorX, cursorY)
                     else -> countTap(event.eventTime)
                 }
                 moving = false
@@ -472,6 +476,7 @@ class QuickCursorService : EdgeGestureService() {
     }
 
     private fun showCursor() {
+        if (!cursorOn) return
         cursor?.let { view ->
             view.reset(cursorX, cursorY)
             view.visibility = View.VISIBLE

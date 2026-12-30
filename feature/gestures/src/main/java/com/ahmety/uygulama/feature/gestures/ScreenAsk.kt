@@ -216,6 +216,10 @@ internal object ScreenAsk {
             if (bubble != null) restore(service) else applyVisibility()
             return true
         }
+        if (!FeatureSwitch.ASK_SCREEN.isOn(service)) {
+            OverlayStyle.toast(service, "Ekrana sor kapalı")
+            return false
+        }
         val now = android.os.SystemClock.uptimeMillis()
         if (openingAt != 0L && now - openingAt < OPENING_MS) return true
         if (apiKey(service).isBlank() && claudeKey(service).isBlank()) {

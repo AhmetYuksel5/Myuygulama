@@ -87,6 +87,9 @@ fun ScreenAskSettingsScreen(
     }
 
     MerkezScreen(title = "Ekrana sor", onBack = onBack, modifier = modifier) {
+        settingsGroup(key = "main") {
+            com.ahmety.uygulama.ui.gestures.FeatureSwitchRow("Ekrana sor", com.ahmety.uygulama.feature.gestures.FeatureSwitch.ASK_SCREEN)
+        }
         settingsGroup(key = "buttons", title = "Butonlar") {
             ScreenAskSettings.Action.entries.forEach { action ->
                 SettingsSwitchRow(

@@ -26,6 +26,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezListRow
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTextButton
@@ -51,32 +52,16 @@ fun CallFilterScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val snackbar = rememberMerkezSnackbar()
     val store = remember { CallFilterStore(context) }
-    var on by remember { mutableStateOf(store.blocking) }
+    val (on, toggle) = rememberCallFilterToggle(snackbar)
     var prefixes by remember { mutableStateOf(store.prefixes()) }
     var recent by remember { mutableStateOf(store.recent()) }
     var count by remember { mutableIntStateOf(store.blockedCount) }
     var adding by remember { mutableStateOf(false) }
 
     LifecycleResumeEffect(Unit) {
-        on = store.blocking
         recent = store.recent()
         count = store.blockedCount
         onPauseOrDispose { }
-    }
-
-    val askRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        on = store.blocking
-    }
-
-    fun toggle(next: Boolean) {
-        store.isOn = next
-        if (next && !CallFilterStore.isEnabled(context)) {
-            val roles = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
-            val asked = roles?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true &&
-                runCatching { askRole.launch(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) }.isSuccess
-            if (!asked) snackbar.show("Bu telefon arama engellemeye izin vermiyor")
-        }
-        on = store.blocking
     }
 
     fun save(next: List<String>) {
@@ -103,7 +88,7 @@ fun CallFilterScreen(onBack: () -> Unit) {
                 title = "Arama engelleyici",
                 icon = MerkezIcons.PhoneOff,
                 checked = on,
-                onCheckedChange = ::toggle,
+                onCheckedChange = toggle,
                 info = InfoSpec(
                     title = "Arama engelleyici",
                     text = "Listedeki başlangıçlarla gelen aramalar telefon çalmadan reddedilir. Rehberinde kayıtlı " +
@@ -176,6 +161,31 @@ fun CallFilterScreen(onBack: () -> Unit) {
             },
             dismissButton = { MerkezTextButton(onClick = { adding = false }) { Text("Vazgeç") } },
         )
+    }
+}
+
+/** Arama engelleyicinin anahtarı; açılırken Android'in onayı isteniyor. Araçlar da bunu kullanıyor. */
+@Composable
+internal fun rememberCallFilterToggle(snackbar: MerkezSnackbar): Pair<Boolean, (Boolean) -> Unit> {
+    val context = LocalContext.current
+    val store = remember { CallFilterStore(context) }
+    var on by remember { mutableStateOf(store.blocking) }
+    LifecycleResumeEffect(Unit) {
+        on = store.blocking
+        onPauseOrDispose { }
+    }
+    val askRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        on = store.blocking
+    }
+    return on to { next ->
+        store.isOn = next
+        if (next && !CallFilterStore.isEnabled(context)) {
+            val roles = context.getSystemService(Context.ROLE_SERVICE) as? RoleManager
+            val asked = roles?.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) == true &&
+                runCatching { askRole.launch(roles.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING)) }.isSuccess
+            if (!asked) snackbar.show("Bu telefon arama engellemeye izin vermiyor")
+        }
+        on = store.blocking
     }
 }
 

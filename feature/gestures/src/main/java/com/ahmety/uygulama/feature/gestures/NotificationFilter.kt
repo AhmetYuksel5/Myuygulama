@@ -132,6 +132,10 @@ class NotificationFilterService : NotificationListenerService() {
             extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT)
             )?.toString().orEmpty()
+        if (!FeatureSwitch.NOTIFICATIONS.isOn(this)) {
+            remember(sbn.packageName, title, text)
+            return
+        }
         val content = everything(sbn.notification, title, text)
         // SMS ile doğrulama kodu geldiyse üstteki bildirimi kaldırıp yerine büyük kod kartı göster.
         if (fresh && OtpOverlay.isEnabled(this) && OtpOverlay.isSmsPackage(sbn.packageName) && cardVisible()) {

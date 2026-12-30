@@ -30,6 +30,7 @@ import com.ahmety.uygulama.core.designsystem.MerkezIconButton
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezListRow
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
+import com.ahmety.uygulama.core.designsystem.MerkezSnackbar
 import com.ahmety.uygulama.core.designsystem.MerkezSizes
 import com.ahmety.uygulama.core.designsystem.MerkezSpacing
 import com.ahmety.uygulama.core.designsystem.MerkezTextButton
@@ -56,83 +57,19 @@ private enum class AdList { ALLOW, BLOCK }
 fun AdBlockScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val snackbar = rememberMerkezSnackbar()
-    var on by remember { mutableStateOf(AdBlockDns.isOn(context)) }
-    var viaPrivateDns by remember { mutableStateOf(AdBlockDns.privateDnsIsAdGuard(context)) }
+    val main = rememberAdBlockToggle(snackbar)
     var config by remember { mutableStateOf(AdBlockDns.current(context)) }
     var count by remember { mutableIntStateOf(AdBlockDns.blockedToday(context)) }
     var recent by remember { mutableStateOf(AdBlockDns.recentBlocked()) }
     var adding by remember { mutableStateOf<AdList?>(null) }
     var allowing by remember { mutableStateOf<String?>(null) }
 
-    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == android.app.Activity.RESULT_OK) {
-            AdBlockDns.start(context)
-            on = true
-        }
-    }
-    val openNetwork = {
-        runCatching {
-            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-        Unit
-    }
-
-    // Sistemden kapatılan VPN ya da Özel DNS ayarı dönüşte doğru görünsün.
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    on = AdBlockDns.isOn(context)
-                    viaPrivateDns = AdBlockDns.privateDnsIsAdGuard(context)
-                }, 1_000L)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
     // Sayaç ve son engellenenler sayfa açıkken canlı.
     LaunchedEffect(Unit) {
         while (true) {
             count = AdBlockDns.blockedToday(context)
             recent = AdBlockDns.recentBlocked()
             delay(1_500L)
-        }
-    }
-
-    fun toggle(want: Boolean) {
-        val host = AdBlockDns.privateDnsHost(context)
-        when {
-            // Kendi engelleyicimiz çalışıyorsa önce o kapanır; Özel DNS de
-            // açıksa eskiden yalnız uyarı çıkıyor, engelleyici kapanmıyordu.
-            !want && on -> {
-                AdBlockDns.stop(context)
-                on = false
-                if (host != null && AdBlockDns.privateDnsIsAdGuard(context)) {
-                    snackbar.show("Kapatmak için Özel DNS'i Otomatik yap", actionLabel = "Ayarlar", onAction = openNetwork)
-                }
-            }
-            host != null && AdBlockDns.privateDnsIsAdGuard(context) ->
-                snackbar.show(
-                    if (want) "Özel DNS'te AdGuard zaten açık" else "Kapatmak için Özel DNS'i Otomatik yap",
-                    actionLabel = "Ayarlar",
-                    onAction = openNetwork,
-                )
-            host != null && want ->
-                snackbar.show("Önce telefonun Özel DNS'ini Otomatik yap", actionLabel = "Ayarlar", onAction = openNetwork)
-            !want -> {
-                AdBlockDns.stop(context)
-                on = false
-            }
-            else -> {
-                val intent = AdBlockDns.consentIntent(context)
-                if (intent == null) {
-                    AdBlockDns.start(context)
-                    on = true
-                } else {
-                    runCatching { consent.launch(intent) }
-                }
-            }
         }
     }
 
@@ -163,12 +100,12 @@ fun AdBlockScreen(onBack: () -> Unit) {
             SettingsSwitchRow(
                 title = "Reklam engelleyici",
                 icon = MerkezIcons.Shield,
-                checked = on || viaPrivateDns,
-                onCheckedChange = ::toggle,
+                checked = main.checked,
+                onCheckedChange = main.toggle,
             )
-            if (on) {
+            if (main.on) {
                 StatusLine(text = "Bugün ${count} engellendi", tone = StatusTone.Ok)
-            } else if (viaPrivateDns) {
+            } else if (main.checked) {
                 StatusLine(text = "Özel DNS'te AdGuard açık", tone = StatusTone.Ok)
             }
         }
@@ -301,4 +238,77 @@ private fun DomainRow(domain: String, onRemove: () -> Unit) {
             }
         },
     )
+}
+
+/** Reklam engelleyicinin ana anahtarı; kendi sayfası ve Araçlar aynısını kullanıyor. */
+internal class AdBlockToggle(val on: Boolean, val checked: Boolean, val toggle: (Boolean) -> Unit)
+
+@Composable
+internal fun rememberAdBlockToggle(snackbar: MerkezSnackbar): AdBlockToggle {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(AdBlockDns.isOn(context)) }
+    var viaPrivateDns by remember { mutableStateOf(AdBlockDns.privateDnsIsAdGuard(context)) }
+    val consent = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == android.app.Activity.RESULT_OK) {
+            AdBlockDns.start(context)
+            on = true
+        }
+    }
+    val openNetwork = {
+        runCatching {
+            context.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        Unit
+    }
+
+    // Sistemden kapatılan VPN ya da Özel DNS ayarı dönüşte doğru görünsün.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                    on = AdBlockDns.isOn(context)
+                    viaPrivateDns = AdBlockDns.privateDnsIsAdGuard(context)
+                }, 1_000L)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    fun toggle(want: Boolean) {
+        val host = AdBlockDns.privateDnsHost(context)
+        when {
+            // Kendi engelleyicimiz çalışıyorsa önce o kapanır; Özel DNS de
+            // açıksa eskiden yalnız uyarı çıkıyor, engelleyici kapanmıyordu.
+            !want && on -> {
+                AdBlockDns.stop(context)
+                on = false
+                if (host != null && AdBlockDns.privateDnsIsAdGuard(context)) {
+                    snackbar.show("Kapatmak için Özel DNS'i Otomatik yap", actionLabel = "Ayarlar", onAction = openNetwork)
+                }
+            }
+            host != null && AdBlockDns.privateDnsIsAdGuard(context) ->
+                snackbar.show(
+                    if (want) "Özel DNS'te AdGuard zaten açık" else "Kapatmak için Özel DNS'i Otomatik yap",
+                    actionLabel = "Ayarlar",
+                    onAction = openNetwork,
+                )
+            host != null && want ->
+                snackbar.show("Önce telefonun Özel DNS'ini Otomatik yap", actionLabel = "Ayarlar", onAction = openNetwork)
+            !want -> {
+                AdBlockDns.stop(context)
+                on = false
+            }
+            else -> {
+                val intent = AdBlockDns.consentIntent(context)
+                if (intent == null) {
+                    AdBlockDns.start(context)
+                    on = true
+                } else {
+                    runCatching { consent.launch(intent) }
+                }
+            }
+        }
+    }
+    return AdBlockToggle(on = on, checked = on || viaPrivateDns, toggle = ::toggle)
 }

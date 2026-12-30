@@ -45,6 +45,8 @@ class CallFilterTest {
         fun engel(n: String) = CallFilterStore.DEFAULT_PREFIXES.any { CallFilterStore.pattern(it).matches(CallFilterStore.national(n)) }
         assertEquals(true, engel("+90 212 900 00 00"))
         assertEquals(true, engel("0216 911 00 00"))
+        assertEquals(true, engel("0312 900 00 00"))
+        assertEquals(false, engel("0312 400 00 00"))
         assertEquals(true, engel("08500000000"))
         assertEquals(false, engel("0212 555 00 00"))
         assertEquals(false, engel("0500 111 22 33"))

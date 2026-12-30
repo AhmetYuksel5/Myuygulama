@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -23,6 +24,8 @@ import com.ahmety.uygulama.core.designsystem.MerkezDeepLink.Route
 import com.ahmety.uygulama.core.designsystem.MerkezIcons
 import com.ahmety.uygulama.core.designsystem.MerkezScreen
 import com.ahmety.uygulama.core.designsystem.SettingsNavRow
+import com.ahmety.uygulama.core.designsystem.SettingsNavSwitchRow
+import com.ahmety.uygulama.ui.gestures.rememberCallFilterToggle
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.StatusCard
 import com.ahmety.uygulama.core.designsystem.StatusLineSpec
@@ -87,9 +90,12 @@ fun MoreScreen(
 ) {
     val context = LocalContext.current
     val snackbar = rememberMerkezSnackbar()
-    // Reklam engelleyici: VPN çalışıyor mu; sistemden kapatılırsa dönüşte tazeleniyor.
-    var reklamAcik by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AdBlockDns.isOn(context)) }
-    var reklamOzelDns by remember { mutableStateOf(com.ahmety.uygulama.feature.gestures.AdBlockDns.privateDnsIsAdGuard(context)) }
+    val reklam = rememberAdBlockToggle(snackbar)
+    val (aramaEngel, setAramaEngel) = rememberCallFilterToggle(snackbar)
+
+    // Anahtarlar özelliklerin kendi ayarından okunuyor: sayfasında değiştirilip dönülünce tazelenir.
+    var tick by remember { mutableIntStateOf(0) }
+    val states = remember(tick) { Features.entries.associateWith { it.isOn(context) } }
 
     var attention by remember { mutableStateOf(readMoreAttention(context)) }
     var takvimAcik by remember { mutableStateOf(TakvimBildirimi.acikMi(context)) }
@@ -102,15 +108,21 @@ fun MoreScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 attention = readMoreAttention(context)
                 takvimAcik = TakvimBildirimi.acikMi(context)
-                // VPN az önce başlatıldıysa hizmetin ayağa kalkması bir an sürüyor; anahtar boşuna kapanmasın.
-                android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                    reklamAcik = com.ahmety.uygulama.feature.gestures.AdBlockDns.isOn(context)
-                    reklamOzelDns = com.ahmety.uygulama.feature.gestures.AdBlockDns.privateDnsIsAdGuard(context)
-                }, 1_000L)
+                tick++
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    fun isOn(feature: Features): Boolean = states.getValue(feature)
+
+    fun set(feature: Features, on: Boolean) {
+        feature.set(context, on)
+        tick++
+        attention = readMoreAttention(context)
+        // Bildirim erişimi verilmeden engelleyici çalışmıyor; anahtar boşuna geri dönmesin, sayfası açılsın.
+        if (on && !feature.isOn(context)) onNavigate(Route.FILTER)
     }
 
     fun openAppNotificationSettings() {
@@ -210,32 +222,42 @@ fun MoreScreen(
         }
 
         settingsGroup(key = "hareketler", title = "Hareketler") {
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Kenar hareketleri",
+                checked = isOn(Features.EDGES),
+                onCheckedChange = { set(Features.EDGES, it) },
                 icon = MerkezIcons.EdgeSwipe,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.GESTURES) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Fare imleci",
+                checked = isOn(Features.CURSOR),
+                onCheckedChange = { set(Features.CURSOR, it) },
                 icon = MerkezIcons.Cursor,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CURSOR) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Yüzen buton",
+                checked = isOn(Features.BUTTON),
+                onCheckedChange = { set(Features.BUTTON, it) },
                 icon = MerkezIcons.FloatingButton,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.SHORTCUTS) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Önceki uygulama",
+                checked = isOn(Features.LAST_APP),
+                onCheckedChange = { set(Features.LAST_APP, it) },
                 icon = MerkezIcons.Swap,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.APP_SWITCH) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Son uygulamalar",
+                checked = isOn(Features.RECENTS),
+                onCheckedChange = { set(Features.RECENTS, it) },
                 icon = MerkezIcons.Cards,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.RECENTS) },
@@ -243,14 +265,18 @@ fun MoreScreen(
         }
 
         settingsGroup(key = "yapay_zeka", title = "Yapay zekâ") {
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Ekran ajanı",
+                checked = isOn(Features.AGENT),
+                onCheckedChange = { set(Features.AGENT, it) },
                 icon = MerkezIcons.Agent,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.AGENT) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Ekrana sor",
+                checked = isOn(Features.ASK),
+                onCheckedChange = { set(Features.ASK, it) },
                 icon = MerkezIcons.Question,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.SCREEN_ASK) },
@@ -261,14 +287,18 @@ fun MoreScreen(
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.NATURE) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Sesli yazma",
+                checked = isOn(Features.VOICE),
+                onCheckedChange = { set(Features.VOICE, it) },
                 icon = MerkezIcons.Mic,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.VOICE) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "WhatsApp özellikleri",
+                checked = isOn(Features.WHATSAPP),
+                onCheckedChange = { set(Features.WHATSAPP, it) },
                 icon = MerkezIcons.Translate,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.WA_CEVIRMEN) },
@@ -282,35 +312,43 @@ fun MoreScreen(
         }
 
         settingsGroup(key = "telefon", title = "Telefon") {
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Arama kartları",
+                checked = isOn(Features.CALLS),
+                onCheckedChange = { set(Features.CALLS, it) },
                 icon = MerkezIcons.CallCard,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CALLS) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Arama engelleyici",
                 icon = MerkezIcons.PhoneOff,
                 iconTone = IconTone.Primary,
-                value = if (com.ahmety.uygulama.feature.gestures.CallFilterStore(context).blocking) "Açık" else "Kapalı",
+                checked = aramaEngel,
+                onCheckedChange = setAramaEngel,
                 onClick = { onNavigate(Route.CALL_FILTER) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Bildirim engelleyici",
+                checked = isOn(Features.NOTIFICATIONS),
+                onCheckedChange = { set(Features.NOTIFICATIONS, it) },
                 icon = MerkezIcons.Bell,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.FILTER) },
             )
             // Aç/kapat ve ayrıntılar kendi sayfasında (kullanıcı 2026-12-18: "basınca içeri girsin").
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Reklam engelleyici",
                 icon = MerkezIcons.Shield,
                 iconTone = IconTone.Primary,
-                value = if (reklamAcik || reklamOzelDns) "Açık" else "Kapalı",
+                checked = reklam.checked,
+                onCheckedChange = reklam.toggle,
                 onClick = { onNavigate(Route.ADBLOCK) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Pano",
+                checked = isOn(Features.CLIPBOARD),
+                onCheckedChange = { set(Features.CLIPBOARD, it) },
                 icon = MerkezIcons.Clipboard,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CLIPBOARD) },
@@ -332,8 +370,10 @@ fun MoreScreen(
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.APPEARANCE) },
             )
-            SettingsNavRow(
+            SettingsNavSwitchRow(
                 title = "Başlatıcı",
+                checked = isOn(Features.LAUNCHER),
+                onCheckedChange = { set(Features.LAUNCHER, it) },
                 icon = MerkezIcons.Apps,
                 iconTone = IconTone.Neutral,
                 onClick = { onNavigate(Route.LAUNCHER) },

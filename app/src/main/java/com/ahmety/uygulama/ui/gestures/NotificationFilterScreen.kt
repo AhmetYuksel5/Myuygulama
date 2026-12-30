@@ -140,6 +140,7 @@ fun NotificationFilterScreen(onBack: (() -> Unit)? = null) {
         }
 
         settingsGroup(key = "otp") {
+            FeatureSwitchRow("Bildirim engelleyici", com.ahmety.uygulama.feature.gestures.FeatureSwitch.NOTIFICATIONS)
             SettingsSwitchRow(
                 title = "Doğrulama kodu penceresi",
                 checked = otpOverlay,

@@ -552,6 +552,56 @@ fun SettingsNavRow(
     )
 }
 
+/**
+ * Hem sayfası hem anahtarı olan satır: dokununca sayfa açılıyor, çizginin sağındaki anahtar
+ * özelliği yerinde açıp kapatıyor. İki dokunma alanı ince çizgiyle ayrılıyor.
+ */
+@Composable
+fun SettingsNavSwitchRow(
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    iconTone: IconTone? = null,
+) {
+    SettingsRowScaffold(
+        title = title,
+        modifier = modifier,
+        interaction = Modifier.clickable(role = Role.Button, onClick = onClick),
+        summary = null,
+        icon = icon,
+        iconTone = iconTone,
+        enabled = true,
+        dependent = false,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(1.dp).height(24.dp).background(MaterialTheme.colorScheme.outlineVariant))
+                Box(
+                    Modifier
+                        .rowHeightAs(32.dp)
+                        .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+                        .semantics { contentDescription = title }
+                        .padding(start = MerkezSpacing.md)
+                        .heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Switch(
+                        checked = checked,
+                        onCheckedChange = null,
+                        thumbContent = if (checked) {
+                            { Icon(MerkezIcons.Check, contentDescription = null, modifier = Modifier.size(SwitchDefaults.IconSize)) }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+        },
+    )
+}
+
 /** Tek seferlik bir iş başlatan satır ('Önbelleği temizle'). Sağ öğe yok. */
 @Composable
 fun SettingsActionRow(

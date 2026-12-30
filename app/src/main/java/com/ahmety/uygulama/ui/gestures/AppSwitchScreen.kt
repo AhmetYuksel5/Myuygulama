@@ -37,6 +37,7 @@ import com.ahmety.uygulama.core.designsystem.SettingsNavRow
 import com.ahmety.uygulama.core.designsystem.SettingsSegmentedRow
 import com.ahmety.uygulama.core.designsystem.SettingsSwitchRow
 import com.ahmety.uygulama.core.designsystem.settingsGroup
+import com.ahmety.uygulama.feature.gestures.FeatureSwitch
 import com.ahmety.uygulama.feature.gestures.GestureSettings
 import com.ahmety.uygulama.feature.gestures.HiddenApps
 import com.ahmety.uygulama.feature.gestures.QuickCursorSettings
@@ -185,6 +186,7 @@ fun AppSwitchScreen(
             }
         }
         if (!recentsOnly) settingsGroup(key = "previous") {
+            FeatureSwitchRow("Önceki uygulama", FeatureSwitch.LAST_APP)
             SettingsSegmentedRow(
                 title = "Kaç uygulama arasında geçilsin",
                 options = listOf(2, 3, 4),
@@ -275,3 +277,18 @@ private fun ReadyRow(value: String, enabled: Boolean, onClick: (() -> Unit)? = n
 
 /** Kitin kapalı satır soluğuyla aynı. */
 private const val DISABLED_ALPHA = 0.38f
+
+/** Özelliğin kendi sayfasındaki ana anahtarı; Araçlar'dakiyle aynı ayar. */
+@Composable
+internal fun FeatureSwitchRow(title: String, feature: FeatureSwitch) {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(feature.isOn(context)) }
+    SettingsSwitchRow(
+        title = title,
+        checked = on,
+        onCheckedChange = {
+            on = it
+            feature.set(context, it)
+        },
+    )
+}

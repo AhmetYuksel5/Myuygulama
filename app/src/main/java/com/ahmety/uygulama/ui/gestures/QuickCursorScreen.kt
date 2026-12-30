@@ -53,6 +53,7 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.CursorMarker
 import com.ahmety.uygulama.feature.gestures.CursorMarkerPreview
 import com.ahmety.uygulama.feature.gestures.QuickCursorSettings
+import com.ahmety.uygulama.ui.more.Features
 import kotlin.math.roundToInt
 
 /**
@@ -88,7 +89,7 @@ fun QuickCursorScreen(
     val settings = remember { QuickCursorSettings(context) }
 
     val edge by rememberEdgeServiceState()
-    var enabled by remember { mutableStateOf(settings.enabled) }
+    var enabled by remember { mutableStateOf(Features.CURSOR.isOn(context)) }
     var sensitivityTimes10 by remember { mutableIntStateOf((settings.sensitivity * 10).roundToInt()) }
     var izRengi by remember { mutableIntStateOf(settings.izRengi) }
     var marker by remember { mutableIntStateOf(settings.marker) }
@@ -105,11 +106,11 @@ fun QuickCursorScreen(
 
         settingsGroup(key = "cursor", title = "İmleç") {
             SettingsSwitchRow(
-                title = "Yüzen butonu göster",
+                title = "Fare imleci",
                 checked = enabled,
                 onCheckedChange = {
                     enabled = it
-                    settings.enabled = it
+                    Features.CURSOR.set(context, it)
                 },
                 info = InfoSpec(
                     title = "Fare imleci",

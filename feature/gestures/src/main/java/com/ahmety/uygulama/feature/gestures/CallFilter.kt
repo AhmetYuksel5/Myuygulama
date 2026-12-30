@@ -36,11 +36,18 @@ class CallFilterStore(context: Context) {
         prefs.getString(KEY_PREFIXES, null)
             ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
             // Kasım'daki listesi duranda yeni hazır başlangıçlar bir kez ekleniyor; sonra silinen geri gelmiyor.
-            ?.let { saved -> if (prefs.getBoolean(KEY_SEEDED, false)) saved else (saved + DEFAULT_PREFIXES).distinct() }
+            ?.let { saved ->
+                val added = when {
+                    !prefs.getBoolean(KEY_SEEDED, false) -> DEFAULT_PREFIXES
+                    !prefs.getBoolean(KEY_SEEDED_ANKARA, false) -> listOf(ANKARA)
+                    else -> emptyList()
+                }
+                (saved + added).distinct()
+            }
             ?: DEFAULT_PREFIXES
 
     fun savePrefixes(list: List<String>) {
-        prefs.edit().putString(KEY_PREFIXES, list.distinct().joinToString(",")).putBoolean(KEY_SEEDED, true).apply()
+        prefs.edit().putString(KEY_PREFIXES, list.distinct().joinToString(",")).putBoolean(KEY_SEEDED, true).putBoolean(KEY_SEEDED_ANKARA, true).apply()
     }
 
     fun matches(number: String): Boolean {
@@ -76,8 +83,11 @@ class CallFilterStore(context: Context) {
         private const val KEY_RECENT = "recent"
         private const val KEY_SEEDED = "hazirlar_eklendi"
 
-        /** Çağrı merkezlerinin başlangıçları (0212 9 ve 0216 9: kullanıcı 2026-12-30). */
-        val DEFAULT_PREFIXES = listOf("0850", "02129", "02169")
+        private const val KEY_SEEDED_ANKARA = "hazirlar_ankara"
+        private const val ANKARA = "03129"
+
+        /** Çağrı merkezlerinin başlangıçları (0212 9, 0216 9, 0312 9: kullanıcı 2026-12-30). */
+        val DEFAULT_PREFIXES = listOf("0850", "02129", "02169", ANKARA)
         private const val RECENT_LIMIT = 20
 
         /**
