@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -52,6 +51,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import com.ahmety.uygulama.core.ai.OpenAiClient
@@ -516,8 +516,8 @@ fun ArticleRoute(
     }
     // Bekleme yüzünden son kaydırma kaybolmasın: geri basınca hemen çıkılıyor
     // ve son yer henüz yazılmamış olabiliyor; ekrandan çıkarken bir kez daha.
-    DisposableEffect(entryId) {
-        onDispose {
+    LifecycleStartEffect(entryId) {
+        onStopOrDispose {
             if (restored && !deleted) {
                 memory.savePosition(entryId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
             }

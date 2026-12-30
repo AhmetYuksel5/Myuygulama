@@ -90,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ahmety.uygulama.core.designsystem.ErrorState
 import com.ahmety.uygulama.core.designsystem.HighlightableParagraph
@@ -934,11 +935,24 @@ fun BookReaderRoute(
                 // düşüyor ve okunan yer aranıyordu. Paragrafın ne kadarının
                 // yukarıda kaldığı da saklanıyor, ikisi birlikte ekranın
                 // tepesindeki satırı geri getiriyor.
+                // Yere dönülmeden saklanmıyor, yoksa bölümün başı asıl yeri eziyordu.
+                var placed by remember(state.chapterIndex, book) { mutableStateOf(false) }
                 LaunchedEffect(state.chapterIndex, book) {
                     val last = (chapter?.paragraphs?.lastIndex ?: 0).coerceAtLeast(0)
                     val (target, offset) = viewModel.lastSpot()
                     runCatching {
                         listState.scrollToItem(target.coerceIn(0, last), offset.coerceAtLeast(0))
+                    }
+                    placed = true
+                }
+                // Çıkarken beklemeden: kaydırıp hemen geri basınca ya da ana ekrana dönünce son
+                // yer yazılmadan kalıyor, kitap eski yerinden açılıyordu (kullanıcı 2026-12-30).
+                LifecycleStartEffect(state.chapterIndex, book) {
+                    val chapterIndex = state.chapterIndex
+                    onStopOrDispose {
+                        if (placed) {
+                            viewModel.savePosition(chapterIndex, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+                        }
                     }
                 }
 
@@ -952,7 +966,7 @@ fun BookReaderRoute(
                     }
                         .collectLatest { (index, offset) ->
                             delay(400)
-                            viewModel.savePosition(chapterIndex, index, offset)
+                            if (placed) viewModel.savePosition(chapterIndex, index, offset)
                         }
                 }
 

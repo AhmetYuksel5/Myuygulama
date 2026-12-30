@@ -1,5 +1,10 @@
 package com.ahmety.uygulama.feature.ebook
 
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.Mutex
+import androidx.lifecycle.compose.LifecycleStartEffect
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
@@ -154,6 +159,8 @@ data class PdfUiState(
     val textMarks: List<PdfTextMark> = emptyList(),
     /** Açılışta gidilecek sayfa; kaldığın yer. */
     val startPage: Int = 0,
+    /** Açılıştaki sayfanın ne kadarı yukarıda (0..1). */
+    val startFraction: Float = 0f,
     val loading: Boolean = true,
     val error: String? = null,
 )
@@ -317,18 +324,32 @@ class PdfReaderViewModel @Inject constructor(
     private var cropWanted = true
     private var cropJob: Job? = null
 
-    /** Okunan yer: saklanacak sayfa ve yüzde. */
-    private val place = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** Okunan yer: saklanacak sayfa, sayfanın içindeki yer ve yüzde. */
+    private val place = MutableStateFlow<Triple<Int, Float, Int>?>(null)
 
     init {
         // Tek sıradan yazılıyor: her sayfa için ayrı iş açılınca hızlı
         // kaydırmada eski sayfa yenisinin üstüne yazılabiliyordu.
         viewModelScope.launch {
-            place.filterNotNull().collect { (page, percent) ->
-                repository.saveLastPage(bookId, page)
-                repository.saveReadingPercent(bookId, percent)
-            }
+            place.filterNotNull().collect { writePlace() }
         }
+    }
+
+    private val placeLock = Mutex()
+    private var written: Triple<Int, Float, Int>? = null
+
+    /** Hep en son yeri yazıyor: sırada bekleyen kayıt eskisini üstüne yazmasın, yarıda da kesilmesin. */
+    private suspend fun writePlace() = withContext(NonCancellable) {
+        placeLock.withLock {
+            val now = place.value?.takeIf { it != written } ?: return@withLock
+            repository.saveLastPage(bookId, now.first, now.second, now.third)
+            written = now
+        }
+    }
+
+    /** Okuyucudan çıkarken: önceki kayıt sürüyorsa sıradaki, sayfa kapandı diye iptal olmuyor. */
+    fun flushPlace() {
+        viewModelScope.launch { writePlace() }
     }
 
     fun load(id: Long, crop: Boolean) {
@@ -349,6 +370,7 @@ class PdfReaderViewModel @Inject constructor(
             pages = opened
             val sizes = opened.sizes()
             val startPage = repository.lastPage(id)
+            val startFraction = repository.lastPageFraction(id)
             _state.value = PdfUiState(
                 title = title,
                 sizes = sizes,
@@ -356,6 +378,7 @@ class PdfReaderViewModel @Inject constructor(
                 // kırpılmış geliyor, sonradan yer değiştirmiyor.
                 crop = savedCrop(opened).takeIf { cropWanted } ?: PdfCrop.FULL,
                 startPage = startPage,
+                startFraction = startFraction,
                 loading = false,
             )
             // Dil PDF başına bir kez belirleniyor. Sayfalar göründükten
@@ -523,13 +546,13 @@ class PdfReaderViewModel @Inject constructor(
 
     /**
      * Kaldığın yer. [index] en üstteki sayfa, yeniden açınca oraya
-     * dönülüyor; [reached] okunan sayfa ([reachedPage]), kitaplık
+     * dönülüyor, [fraction] onun ne kadarının yukarıda kaldığı; [reached] okunan sayfa ([reachedPage]), kitaplık
      * satırındaki çizgi için yüzdeye çevriliyor.
      */
-    fun rememberPage(index: Int, reached: Int) {
+    fun rememberPage(index: Int, fraction: Float, reached: Int) {
         val total = _state.value.sizes.size
         if (bookId == 0L || total == 0) return
-        place.value = index to (reached + 1) * 100 / total
+        place.value = Triple(index, fraction, (reached + 1) * 100 / total)
     }
 
     override fun onCleared() {
@@ -712,13 +735,6 @@ fun PdfReaderRoute(
     // görünümünde açılan PDF ise hiç atlamayıp kaldığın yeri ilk sayfayla
     // eziyordu. Süreç yeniden kurulunca liste kendi yerini hatırlıyor.
     var restored by rememberSaveable(bookId) { mutableStateOf(false) }
-    LaunchedEffect(ready, state.sizes.size) {
-        if (!ready || restored || state.sizes.isEmpty()) return@LaunchedEffect
-        if (state.startPage > 0) {
-            listState.scrollToItem(state.startPage.coerceAtMost(state.sizes.lastIndex))
-        }
-        restored = true
-    }
     // Okunan sayfa: çubuktaki sayı, hap ve yüzde hep buna bakıyor. Metin
     // görünümünde son sayfanın yazısı gelmeden kısa yer tutucusuna bakıp
     // "bitti" denmiyor.
@@ -727,15 +743,6 @@ fun PdfReaderRoute(
         derivedStateOf {
             listState.reachedPage(total, lastReady = !textMode || viewModel.cachedText(total - 1) != null)
         }
-    }
-    // Görünen sayfa değiştikçe saklanıyor. Uygulamayı kapatınca değil
-    // anında: telefon uygulamayı arka planda öldürürse kaldığın yer
-    // kaybolmasın. Kaldığın yere dönülmeden saklanmıyor.
-    LaunchedEffect(listState, restored, total) {
-        if (!restored) return@LaunchedEffect
-        snapshotFlow { listState.firstVisibleItemIndex to reached }
-            .distinctUntilChanged()
-            .collect { (page, end) -> viewModel.rememberPage(page, end) }
     }
     // Görünüm (Metin/sayfa) ya da yazı boyu değişince dönülecek yer. Ekran
     // yeniden kurulunca (döndürme, koyu tema) da o anki yer alınıyor: listenin
@@ -753,6 +760,47 @@ fun PdfReaderRoute(
     var placeSerial by remember { mutableLongStateOf(0L) }
     val keepPlace = {
         readingPlace = listState.anchor(++placeSerial)
+    }
+    // Açılışta sayfanın içindeki yere dönülene kadar o yer: metin görünümünde sayfanın yazısı
+    // geç gelebiliyor, o arada sayfanın başı asıl yeri ezmesin.
+    var returning by remember { mutableStateOf<PageAnchor?>(null) }
+    LaunchedEffect(ready, state.sizes.size) {
+        if (!ready || restored || state.sizes.isEmpty()) return@LaunchedEffect
+        val page = state.startPage.coerceAtMost(state.sizes.lastIndex)
+        if (page > 0) listState.scrollToItem(page)
+        if (state.startFraction > 0f) {
+            val target = PageAnchor(page, state.startFraction, ++placeSerial)
+            returning = target
+            readingPlace = target
+        }
+        restored = true
+    }
+    val savePlace = {
+        if (restored) {
+            val here = listState.anchor(0L)
+            val target = returning
+            val waiting = target != null && here.page == target.page && listState.firstVisibleItemScrollOffset == 0
+            if (!waiting) returning = null
+            viewModel.rememberPage(here.page, if (waiting) target!!.fraction else here.fraction, reached)
+        }
+    }
+    // Görünen yer değiştikçe saklanıyor: sayfa değişince hemen, sayfanın içinde kaydırma durunca.
+    // Telefon uygulamayı arka planda öldürürse kaldığın yer kaybolmasın.
+    LaunchedEffect(listState, restored, total) {
+        if (!restored) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemIndex to reached }.distinctUntilChanged().collect { savePlace() }
+    }
+    LaunchedEffect(listState, restored, total) {
+        if (!restored) return@LaunchedEffect
+        snapshotFlow { listState.firstVisibleItemScrollOffset }.distinctUntilChanged().debounce(400).collect { savePlace() }
+    }
+    // Kaydırıp hemen çıkınca son yer yazılmadan kalmasın (kullanıcı 2026-12-30).
+    val saveNow by rememberUpdatedState(savePlace)
+    LifecycleStartEffect(listState) {
+        onStopOrDispose {
+            saveNow()
+            viewModel.flushPlace()
+        }
     }
     // Ekrandaki çerçeve. Yeni çerçeve gelince (Kenar düğmesi, ilk açılıştaki
     // hesap) sayfaların boyu değişiyor; aynı karede liste de okunan satıra

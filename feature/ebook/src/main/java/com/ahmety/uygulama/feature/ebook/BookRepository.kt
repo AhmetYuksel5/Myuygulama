@@ -224,8 +224,12 @@ class BookRepository @Inject constructor(
     /** PDF'te kaldığın sayfa. */
     suspend fun lastPage(bookId: Long): Int = current(bookId)?.page ?: 0
 
-    suspend fun saveLastPage(bookId: Long, page: Int) {
-        progress.save(uuidOf(bookId), page = page.coerceAtLeast(0))
+    /** O sayfanın ne kadarının yukarıda kaldığı (0..1); yalnız sayfaya dönmek okunan satırı aratıyordu. */
+    suspend fun lastPageFraction(bookId: Long): Float = ((current(bookId)?.scrollOffset ?: 0) / PAGE_PARTS).coerceIn(0f, 0.999f)
+
+    /** PDF'te [fraction] binde olarak yazılıyor: yakınlaştırma ve ekran değişince piksel tutmuyor. */
+    suspend fun saveLastPage(bookId: Long, page: Int, fraction: Float, percent: Int) {
+        progress.save(uuidOf(bookId), percent = percent, page = page.coerceAtLeast(0), scrollOffset = kotlin.math.round(fraction * PAGE_PARTS).toInt())
     }
 
     /**
@@ -676,8 +680,8 @@ class BookRepository @Inject constructor(
      * Okunan yer tek kayıtta. Bölüm ile paragraf ayrı yazılınca ikisinin
      * arasında okuyan, yeni bölümü eski bölümün paragrafında açıyordu.
      */
-    suspend fun saveSpot(bookId: Long, chapter: Int, paragraph: Int, offset: Int) {
-        progress.save(uuidOf(bookId), chapter = chapter, paragraph = paragraph, scrollOffset = offset)
+    suspend fun saveSpot(bookId: Long, chapter: Int, paragraph: Int, offset: Int, percent: Int?) {
+        progress.save(uuidOf(bookId), chapter = chapter, paragraph = paragraph, scrollOffset = offset, percent = percent)
     }
 
     /**
@@ -688,10 +692,6 @@ class BookRepository @Inject constructor(
      * hesaplanan sayı buraya yazılıyor.
      */
     suspend fun readingPercent(bookId: Long): Int = current(bookId)?.percent ?: 0
-
-    suspend fun saveReadingPercent(bookId: Long, percent: Int) {
-        progress.save(uuidOf(bookId), percent = percent.coerceIn(0, 100))
-    }
 
     /** Bölüm içinde kaldığın paragraf — bölüm başına atmamak için. */
     /**
@@ -810,6 +810,8 @@ class BookRepository @Inject constructor(
     }
 
     private companion object {
+        private const val PAGE_PARTS = 1000f
+
         /** Bölüm resimlerinin bellekte tuttuğu en fazla yer. */
         const val IMAGE_CACHE_BYTES = 24 * 1024 * 1024
 

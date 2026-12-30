@@ -481,13 +481,27 @@ class BookReaderViewModel @Inject constructor(
 
     private val saveLock = Mutex()
 
+    /** Kaydırırken hesaplanan yüzde; konumla birlikte yazılıyor. */
+    private var percent: Int? = null
+    private var unsaved = false
+
     /**
-     * Kayıtlar sırayla: yüzde ve konum ayrı ayrı yazılıyor, geç biten eski
-     * yazma yenisini ezmesin. Okuyucudan çıkarken bekleyen kayıt da yazılsın.
+     * Tek kayıt, hep en son yer. Yüzdenin her değişimi ayrı yazılınca hızlı kaydırmada kayıtlar
+     * birikiyor, asıl yer en sona kalıyordu: hemen çıkıp dönünce kitap eski yerinden açılıyordu.
+     * Okuyucudan çıkarken bekleyen kayıt da yazılsın diye iptal edilemiyor.
      */
-    private fun save(write: suspend () -> Unit) {
+    private fun save() {
+        val id = bookId
+        if (id == 0L || _state.value.book == null) return
+        unsaved = true
         viewModelScope.launch {
-            withContext(NonCancellable) { saveLock.withLock { write() } }
+            withContext(NonCancellable) {
+                saveLock.withLock {
+                    if (!unsaved) return@withLock
+                    unsaved = false
+                    repository.saveSpot(id, _state.value.chapterIndex, spot.first, spot.second, percent)
+                }
+            }
         }
     }
 
@@ -501,8 +515,7 @@ class BookReaderViewModel @Inject constructor(
                 chapterOffsets.getOrElse(safe) { 0 }).coerceAtLeast(1),
         )
         spot = 0 to 0
-        val id = bookId
-        save { repository.saveSpot(id, safe, 0, 0) }
+        save()
     }
 
     /**
@@ -512,8 +525,7 @@ class BookReaderViewModel @Inject constructor(
     fun savePosition(chapterIndex: Int, paragraphIndex: Int, offset: Int) {
         if (chapterIndex != _state.value.chapterIndex) return
         spot = paragraphIndex to offset
-        val id = bookId
-        save { repository.saveSpot(id, chapterIndex, paragraphIndex, offset) }
+        save()
     }
 
     /** Bölüm içindeki bir resim; okuyucu çizerken istiyor. */
@@ -530,9 +542,8 @@ class BookReaderViewModel @Inject constructor(
 
     /** Okurken hesaplanan yüzdeyi kitaplığın kullanması için saklar. */
     fun saveProgress(percent: Int) {
-        if (bookId == 0L) return
-        val id = bookId
-        save { repository.saveReadingPercent(id, percent) }
+        this.percent = percent
+        save()
     }
 
     /** [place]: seçimin bölümdeki yeri ([encodePlace]); işaret yalnız orada boyanıyor. */
