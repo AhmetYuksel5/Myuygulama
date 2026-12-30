@@ -826,6 +826,7 @@ private fun ExampleSentence(text: String, helpers: ExampleHelpers) {
                         val offset = layout?.getOffsetForPosition(position) ?: return@detectTapGestures
                         // Okuyucudaki seçimle aynı kelime sınırı.
                         val picked = wordRangeAt(text, offset)
+                            ?.let { phrasalRangeAt(text, it) ?: it }
                             ?.let { text.substring(it.first, it.last + 1) }
                             .orEmpty()
                         if (picked.isNotEmpty()) latest.value.onWordLongPress(text, picked)

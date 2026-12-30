@@ -294,7 +294,9 @@ fun HighlightableParagraph(
                                 previewNow(null)
                             }
                             val offset = offsetAt(position) ?: return@detectTapGestures
-                            val word = wordRangeAt(paragraph, offset) ?: return@detectTapGestures
+                            val tapped = wordRangeAt(paragraph, offset) ?: return@detectTapGestures
+                            // "gave up" tek parça seçiliyor. Yalnız kelimeyi isteyen uzun basıyor.
+                            val word = phrasalRangeAt(paragraph, tapped) ?: tapped
                             // Bekleme süresince kelime boyalı: dokunuşun
                             // yakalandığı görünsün.
                             selection.select(DocPos(index, word.first), DocPos(index, word.last + 1))

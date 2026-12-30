@@ -1,5 +1,6 @@
 package com.ahmety.uygulama.feature.ebook
 
+import com.ahmety.uygulama.core.designsystem.phrasalWordsAt
 import android.graphics.Bitmap
 import androidx.annotation.RequiresApi
 import com.ahmety.uygulama.core.designsystem.readingContext
@@ -460,6 +461,46 @@ class PdfPages private constructor(
         val word = ordered.getOrNull(ocrIndexNear(ordered, x, y) ?: return null) ?: return null
         if (held && ocrGap(word, x, y) > OCR_NEAR) return null
         return PdfBand(word.left, word.top, word.right, word.bottom)
+    }
+
+    /**
+     * [held] bir öbek fiilin parçasıysa öbeğin ilk ve son kelimesi ("give" → "give … up"), değilse
+     * null. Metni olan sayfada komşu kelimeler aynı satırda aranıyor, taranmışta sıradaki kelimeler.
+     */
+    suspend fun phrasalSpan(index: Int, held: PdfBand): Pair<PdfBand, PdfBand>? {
+        val x = (held.left + held.right) / 2f
+        val y = (held.top + held.bottom) / 2f
+        if (textSupported && pageBands(index).fromText) return textPhrasalSpan(index, held)
+        val ordered = readingRows(ocrWords(index).getOrDefault(emptyList())).flatten()
+        val span = phrasalWordsAt(ordered.map { it.text }, ocrIndexNear(ordered, x, y) ?: return null) ?: return null
+        fun band(w: OcrWord) = PdfBand(w.left, w.top, w.right, w.bottom)
+        return band(ordered[span.first]) to band(ordered[span.last])
+    }
+
+    @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
+    private suspend fun textPhrasalSpan(index: Int, held: PdfBand): Pair<PdfBand, PdfBand>? {
+        val y = (held.top + held.bottom) / 2f
+        val step = (held.bottom - held.top) * 0.3f
+        /** Yandaki kelime: satır boyu kadar uzağa kadar bakılıyor, ötesi başka sütun. */
+        suspend fun beside(from: PdfBand, right: Boolean): PdfBand? {
+            for (n in 1..5) {
+                val x = if (right) from.right + step * n else from.left - step * n
+                if (x !in 0f..1f) return null
+                val box = textWordBox(index, x, y) ?: continue
+                if (if (right) box.left >= from.right - step else box.right <= from.left + step) return box
+            }
+            return null
+        }
+        val boxes = ArrayDeque<PdfBand>().apply { add(held) }
+        var at = 0
+        while (at < PHRASAL_REACH) {
+            boxes.addFirst(beside(boxes.first(), right = false) ?: break)
+            at++
+        }
+        while (boxes.size < at + 1 + PHRASAL_REACH) boxes.addLast(beside(boxes.last(), right = true) ?: break)
+        val texts = boxes.map { b -> selection(index, (b.left + b.right) / 2f, y, (b.left + b.right) / 2f, y)?.text.orEmpty() }
+        val span = phrasalWordsAt(texts, at) ?: return null
+        return boxes[span.first] to boxes[span.last]
     }
 
     @RequiresApi(Build.VERSION_CODES.VANILLA_ICE_CREAM)
@@ -1223,3 +1264,6 @@ internal fun cropFromStored(stored: String?, fingerprint: String): PdfCrop? {
     val valid = left in 0f..1f && top in 0f..1f && right in 0f..1f && bottom in 0f..1f && right > left && bottom > top
     return if (valid) PdfCrop(left, top, right, bottom) else null
 }
+
+/** Öbek fiilde kelimenin iki yanında bakılan kelime sayısı ("look forward to", "give it up"). */
+private const val PHRASAL_REACH = 3

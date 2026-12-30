@@ -410,6 +410,10 @@ class PdfReaderViewModel @Inject constructor(
     suspend fun wordBoxAt(index: Int, x: Float, y: Float, held: Boolean = false): PdfBand? =
         pages?.wordBoxAt(index, x, y, held)
 
+    /** Tutulan kelime bir öbek fiilin parçasıysa öbeğin iki ucu. */
+    suspend fun phrasalSpan(index: Int, held: PdfBand): Pair<PdfBand, PdfBand>? =
+        runCatching { pages?.phrasalSpan(index, held) }.getOrNull()
+
     /** İki nokta arasındaki metin; noktalar sayfanın oranı olarak. */
     suspend fun selection(
         index: Int,
@@ -619,7 +623,13 @@ fun PdfReaderRoute(
             viewModel.wordBoxAt(spot.page, spot.end.x, spot.end.y) ?: spot.under
         }
         val lines = if (bandPage == spot.page) bands else emptyList()
-        val (from, to) = selectionSpan(spot.held, under, spot.start, spot.end, lines)
+        // Tek kelimede kalındıysa ve o kelime bir öbek fiilin parçasıysa ("gave up") öbek seçiliyor.
+        val phrase = spot.held?.takeIf { under == null || under == it }?.let { viewModel.phrasalSpan(spot.page, it) }
+        val (from, to) = if (phrase != null) {
+            wordStart(phrase.first) to wordEnd(phrase.second)
+        } else {
+            selectionSpan(spot.held, under, spot.start, spot.end, lines)
+        }
         val word = viewModel.selection(spot.page, from.x, from.y, to.x, to.y)
         if (word != null) {
             picking = Pick(spot.page, word)
