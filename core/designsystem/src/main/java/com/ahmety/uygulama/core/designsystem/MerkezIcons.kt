@@ -484,6 +484,9 @@ object MerkezIcons {
     /** Telefon ahizesi. */
     val Phone: ImageVector by lazy { outlinedPath("MerkezPhone", "M5 4.5H8.5L10 8.5L8 10C9 12.2 11.8 15 14 16L15.5 14L19.5 15.5V19C19.5 19.6 19 20 18.5 20C10.5 19.5 4.5 13.5 4 5.5C4 5 4.4 4.5 5 4.5Z") }
 
+    /** Ahize ve çapraz çizgi: arama engelleyici. */
+    val PhoneOff: ImageVector by lazy { outlinedPath("MerkezPhoneOff", "M5 4.5H8.5L10 8.5L8 10C9 12.2 11.8 15 14 16L15.5 14L19.5 15.5V19C19.5 19.6 19 20 18.5 20C10.5 19.5 4.5 13.5 4 5.5C4 5 4.4 4.5 5 4.5ZM13.5 4.5L19.5 10.5M19.5 4.5L13.5 10.5") }
+
     /** Aramayı bitir: yatık ahize. */
     val CallEnd: ImageVector by lazy { outlinedPath("MerkezCallEnd", "M3 14.5C3 12 7 9.5 12 9.5C17 9.5 21 12 21 14.5V16.5L17 15.5V13.2C15.8 12.7 14 12.4 12 12.4C10 12.4 8.2 12.7 7 13.2V15.5L3 16.5Z") }
 

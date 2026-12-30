@@ -283,10 +283,17 @@ fun MoreScreen(
 
         settingsGroup(key = "telefon", title = "Telefon") {
             SettingsNavRow(
-                title = "Arama kartı",
+                title = "Arama kartları",
                 icon = MerkezIcons.CallCard,
                 iconTone = IconTone.Primary,
                 onClick = { onNavigate(Route.CALLS) },
+            )
+            SettingsNavRow(
+                title = "Arama engelleyici",
+                icon = MerkezIcons.PhoneOff,
+                iconTone = IconTone.Primary,
+                value = if (com.ahmety.uygulama.feature.gestures.CallFilterStore(context).blocking) "Açık" else "Kapalı",
+                onClick = { onNavigate(Route.CALL_FILTER) },
             )
             SettingsNavRow(
                 title = "Bildirim engelleyici",

@@ -120,7 +120,7 @@ private val MORE_ROUTES = setOf(
     Route.PERMISSIONS, Route.SYNC, Route.AI_KEYS, Route.AGENT, Route.AGENT_NOTES,
     Route.SCREEN_ASK, Route.APPEARANCE,
     Route.GESTURES, Route.CURSOR, Route.SHORTCUTS, Route.SHORTCUTS_ADD, Route.APP_SWITCH, Route.RECENTS, Route.VOICE, Route.CLIPBOARD, Route.WA_CEVIRMEN,
-    Route.CALLS, Route.FILTER, Route.TROUBLESHOOT, Route.LAUNCHER, Route.ADBLOCK, Route.NATURE,
+    Route.CALLS, Route.FILTER, Route.TROUBLESHOOT, Route.LAUNCHER, Route.ADBLOCK, Route.CALL_FILTER, Route.NATURE,
 )
 
 /**
@@ -423,6 +423,7 @@ fun MerkezApp(
                     }
                     composable(Route.CLIPBOARD) { entry -> ClipboardScreen(onBack = backFrom(entry)) }
                     composable(Route.CALLS) { entry -> CallsScreen(onBack = backFrom(entry)) }
+                    composable(Route.CALL_FILTER) { entry -> com.ahmety.uygulama.ui.gestures.CallFilterScreen(onBack = backFrom(entry)) }
                     composable(Route.ADBLOCK) { entry -> com.ahmety.uygulama.ui.more.AdBlockScreen(onBack = backFrom(entry)) }
                     composable(Route.NATURE) { entry -> com.ahmety.uygulama.ui.nature.NatureScreen(onBack = backFrom(entry), onOpenKeys = { openPage(Route.AI_KEYS) }) }
                     composable(Route.FILTER) { entry -> NotificationFilterScreen(onBack = backFrom(entry)) }

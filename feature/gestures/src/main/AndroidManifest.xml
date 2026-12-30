@@ -93,6 +93,16 @@
                 <action android:name="android.intent.action.PHONE_STATE" />
             </intent-filter>
         </receiver>
+        <!-- Seçilen başlangıçlı numaralardan gelen aramaları çalmadan reddeden engelleyici. -->
+        <service
+            android:name=".CallFilterService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <!-- Reklam engelleyici: yalnız DNS'i taşıyan yerel VPN (AdBlockDns). -->
         <service
             android:name=".AdBlockDns"

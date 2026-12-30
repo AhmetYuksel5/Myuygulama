@@ -142,94 +142,12 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
 
     val edge by rememberEdgeServiceState()
 
-    MerkezScreen(title = "Arama kartı", onBack = onBack) {
+    MerkezScreen(title = "Arama kartları", onBack = onBack) {
         if (edge != EdgeServiceState.WORKING) {
             settingsGroup(key = "hizmet") { EdgeServiceLine(edge) }
         }
-        settingsGroup(key = "after", title = "Görüşme sonu") {
-            SettingsSwitchRow(
-                title = "Görüşme sonu mesaj kartı",
-                checked = afterCall,
-                onCheckedChange = {
-                    afterCall = it
-                    AfterCall.setEnabled(context, it)
-                    if (it && !hasPerms) requestAfterCallPerms()
-                },
-                info = InfoSpec(
-                    title = "Görüşme sonu mesaj kartı",
-                    text = "Görüşme kapanınca küçük bir kart çıkar: WhatsApp'tan yaz, " +
-                        "SMS gönder, geri ara. Numarayı kaydetmen gerekmez. Karta dokununca süre durur.",
-                ),
-            )
-            AfterCallPreview(enabled = afterCall)
-            // Süre ve yer tek satırda küçük seçicilerle (kullanıcı 2026-12-19: "kartın yeri
-            // çok yer kaplıyor"); geniş segment düğmeleri sayfanın yarısını tutuyordu.
-            SettingsSegmentedRow(
-                title = "Süre",
-                options = AfterCall.DURATIONS,
-                selected = afterSeconds,
-                onSelect = {
-                    afterSeconds = it
-                    AfterCall.setSeconds(context, it)
-                },
-                label = { if (it == 0) "Kapatma" else "$it sn" },
-                enabled = afterCall,
-                dependent = true,
-            )
-            SettingsSegmentedRow(
-                title = "Kartın yeri",
-                options = listOf(false, true),
-                selected = afterBottom,
-                onSelect = {
-                    afterBottom = it
-                    AfterCall.setAtBottom(context, it)
-                },
-                label = { if (it) "Altta" else "Üstte" },
-                enabled = afterCall,
-                dependent = true,
-            )
-            if (afterCall && !hasPerms) {
-                StatusLine(
-                    text = "Telefon ve arama kaydı izni yok",
-                    tone = StatusTone.Warning,
-                    actionLabel = fixLabel(AFTER_CALL_PERMS),
-                    onAction = { fix(AFTER_CALL_PERMS) },
-                )
-            }
-        }
-
-        settingsGroup(key = "gorusme", title = "Görüşme sırasında") {
-            SettingsSwitchRow(
-                title = "Sonlandır ve WhatsApp butonu",
-                checked = inCallBar,
-                onCheckedChange = {
-                    inCallBar = it
-                    InCallBar.setEnabled(context, it)
-                    if (it && !(phoneState && answerCalls)) requestRingPerms()
-                },
-            )
-            InCallBarPreview(enabled = inCallBar)
-            // Kapatma izinsiz de çalışıyor (arama ekranındaki düğmeye basılıyor) ama
-            // izinle başka uygulamadayken de anında kapanıyor.
-            // Görüşmenin başladığı telefon izniyle öğreniliyor; o yokken buton hiç çıkmıyor.
-            if (inCallBar && !phoneState) {
-                StatusLine(
-                    text = "Telefon izni yok",
-                    tone = StatusTone.Warning,
-                    actionLabel = fixLabel(RING_PERMS),
-                    onAction = { fix(RING_PERMS) },
-                )
-            } else if (inCallBar && !answerCalls) {
-                StatusLine(
-                    text = "Aramaları yanıtlama izni yok",
-                    tone = StatusTone.Warning,
-                    actionLabel = fixLabel(ANSWER_PERM),
-                    onAction = { fix(ANSWER_PERM) },
-                )
-            }
-        }
-
-        settingsGroup(key = "incoming", title = "Gelen arama") {
+        // Üç kart aramanın akış sırasıyla (kullanıcı 2026-12-30).
+        settingsGroup(key = "incoming", title = "Gelen arama kartı") {
             SettingsSwitchRow(
                 title = "Cevapla ve reddet butonu",
                 checked = callButtons,
@@ -307,6 +225,88 @@ fun CallsScreen(onBack: (() -> Unit)? = null) {
             }
         }
 
+        settingsGroup(key = "gorusme", title = "Devam eden çağrı kartı") {
+            SettingsSwitchRow(
+                title = "Sonlandır ve WhatsApp butonu",
+                checked = inCallBar,
+                onCheckedChange = {
+                    inCallBar = it
+                    InCallBar.setEnabled(context, it)
+                    if (it && !(phoneState && answerCalls)) requestRingPerms()
+                },
+            )
+            InCallBarPreview(enabled = inCallBar)
+            // Kapatma izinsiz de çalışıyor (arama ekranındaki düğmeye basılıyor) ama
+            // izinle başka uygulamadayken de anında kapanıyor.
+            // Görüşmenin başladığı telefon izniyle öğreniliyor; o yokken buton hiç çıkmıyor.
+            if (inCallBar && !phoneState) {
+                StatusLine(
+                    text = "Telefon izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = fixLabel(RING_PERMS),
+                    onAction = { fix(RING_PERMS) },
+                )
+            } else if (inCallBar && !answerCalls) {
+                StatusLine(
+                    text = "Aramaları yanıtlama izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = fixLabel(ANSWER_PERM),
+                    onAction = { fix(ANSWER_PERM) },
+                )
+            }
+        }
+
+        settingsGroup(key = "after", title = "Görüşme sonu kartı") {
+            SettingsSwitchRow(
+                title = "WhatsApp, SMS ve Ara butonu",
+                checked = afterCall,
+                onCheckedChange = {
+                    afterCall = it
+                    AfterCall.setEnabled(context, it)
+                    if (it && !hasPerms) requestAfterCallPerms()
+                },
+                info = InfoSpec(
+                    title = "WhatsApp, SMS ve Ara butonu",
+                    text = "Görüşme kapanınca küçük bir kart çıkar: WhatsApp'tan yaz, " +
+                        "SMS gönder, geri ara. Numarayı kaydetmen gerekmez. Karta dokununca süre durur.",
+                ),
+            )
+            AfterCallPreview(enabled = afterCall)
+            // Süre ve yer tek satırda küçük seçicilerle (kullanıcı 2026-12-19: "kartın yeri
+            // çok yer kaplıyor"); geniş segment düğmeleri sayfanın yarısını tutuyordu.
+            SettingsSegmentedRow(
+                title = "Süre",
+                options = AfterCall.DURATIONS,
+                selected = afterSeconds,
+                onSelect = {
+                    afterSeconds = it
+                    AfterCall.setSeconds(context, it)
+                },
+                label = { if (it == 0) "Kapatma" else "$it sn" },
+                enabled = afterCall,
+                dependent = true,
+            )
+            SettingsSegmentedRow(
+                title = "Kartın yeri",
+                options = listOf(false, true),
+                selected = afterBottom,
+                onSelect = {
+                    afterBottom = it
+                    AfterCall.setAtBottom(context, it)
+                },
+                label = { if (it) "Altta" else "Üstte" },
+                enabled = afterCall,
+                dependent = true,
+            )
+            if (afterCall && !hasPerms) {
+                StatusLine(
+                    text = "Telefon ve arama kaydı izni yok",
+                    tone = StatusTone.Warning,
+                    actionLabel = fixLabel(AFTER_CALL_PERMS),
+                    onAction = { fix(AFTER_CALL_PERMS) },
+                )
+            }
+        }
     }
 }
 
