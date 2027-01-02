@@ -211,10 +211,16 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
                 val spot = saved[item.id]?.let {
                     FreePlacement.Spot((it.right * density).roundToInt(), (it.bottom * density).roundToInt())
                 }
+                val feature = if (item.kind == ShortcutKind.TOGGLE) Features.of(item.value) else null
+                val cell = itemView(item, p, icon)
                 free.addCell(
-                    view = itemView(item, p, icon),
+                    view = cell,
                     spot = spot,
-                    onTap = {
+                    onTap = tap@{
+                        if (feature != null) {
+                            flip(feature, cell, p)
+                            return@tap
+                        }
                         // Önce kapanıyor: açılan uygulama panelin altında kalmasın.
                         hide()
                         val ok = runShortcut(service, item)
@@ -531,6 +537,39 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         }
     }
 
+    /**
+     * Özelliği yerinde açıp kapatır; panel açık kalıyor ki sonuç görünsün ve art arda birkaçı
+     * değiştirilebilsin. Telefonun onayı gerekiyorsa o özelliğin sayfası açılıyor.
+     */
+    private fun flip(feature: Features, cell: View, p: OverlayStyle.Palette) {
+        val on = !feature.isOn(service)
+        val page = feature.pageFor(service, on)
+        if (page != null) {
+            hide()
+            OverlayStyle.openApp(service, page)
+            return
+        }
+        feature.set(service, on)
+        GestureFeedback.vibrateOnce(service, 15L)
+        paintToggle(feature, cell, p, on)
+        // Reklam engelleyicinin hizmeti bir an sonra kalkıyor ya da duruyor; gerçek hâli gösterilsin.
+        cell.postDelayed({ if (cell.isAttachedToWindow) paintToggle(feature, cell, p, feature.isOn(service)) }, SETTLE_MS)
+    }
+
+    /** Açık: vurgu renginde dolu. Kapalı: içi boş, soluk. */
+    private fun paintToggle(feature: Features, cell: View, p: OverlayStyle.Palette, on: Boolean) {
+        val group = cell as? ViewGroup ?: return
+        val icon = group.getChildAt(0) as? ImageView ?: return
+        icon.imageTintList = ColorStateList.valueOf(if (on) p.onAccent else p.muted)
+        icon.background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(if (on) p.accent else p.surfaceInner)
+            if (!on) setStroke(maxOf(1, OverlayStyle.dp(service, 1)), p.stroke)
+        }
+        (group.getChildAt(1) as? android.widget.TextView)?.setTextColor(if (on) p.onSurface else p.muted)
+        cell.contentDescription = "${feature.label}, ${if (on) "açık" else "kapalı"}"
+    }
+
     /** Tek kısayol: yuvarlak bir simge ve altında adı. */
     private fun itemView(item: Shortcut, p: OverlayStyle.Palette, iconDp: Int): View {
         fun dp(v: Number) = OverlayStyle.dp(service, v)
@@ -591,6 +630,9 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
+        if (item.kind == ShortcutKind.TOGGLE) {
+            Features.of(item.value)?.let { paintToggle(it, cell, p, it.isOn(service)) }
+        }
         return cell
     }
 
@@ -600,6 +642,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         ShortcutKind.CALL -> R.drawable.mz_ic_phone
         ShortcutKind.WHATSAPP -> R.drawable.mz_ic_chat
         ShortcutKind.APP -> R.drawable.mz_ic_apps
+        ShortcutKind.TOGGLE -> Features.of(item.value)?.icon ?: R.drawable.mz_ic_apps
         ShortcutKind.SYSTEM -> when (item.value) {
             "back" -> R.drawable.mz_ic_back
             "home" -> R.drawable.mz_ic_home
@@ -624,6 +667,7 @@ internal class ShortcutPanel(private val service: AccessibilityService) {
         const val CELL_EXTRA_H = 34
         const val NUMBERS_IN_PANEL = 3
         const val READ_WAIT_MS = 400L
+        const val SETTLE_MS = 900L
 
         /** Tek iş parçacığı: donmuş uygulama her açılışta yeni bir bekleyen üretmesin. */
         val READER: ExecutorService by lazy { Executors.newSingleThreadExecutor() }

@@ -11,13 +11,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Kısayolun ne yaptığı. */
-enum class ShortcutKind { APP, CALL, WHATSAPP, SYSTEM }
+enum class ShortcutKind { APP, CALL, WHATSAPP, SYSTEM, TOGGLE }
 
 /**
  * Çubuktaki tek bir kısayol.
  *
  * [value] türüne göre değişiyor: uygulamada paket adı, aramada ve
- * WhatsApp'ta telefon numarası, sistemde eylemin adı. Tek alanda
+ * WhatsApp'ta telefon numarası, sistemde eylemin, aç/kapa düğmesinde [Features]'ın adı. Tek alanda
  * tutuluyor çünkü üçü de bir metin ve ayrı alanlar boş kalırdı.
  */
 data class Shortcut(val kind: ShortcutKind, val value: String, val label: String) {
@@ -131,6 +131,7 @@ class ShortcutStore(context: Context) {
                     ?: return@mapNotNull null
                 // Kaldırılmış sistem kısayolu (ör. Yazı görüntüsü) çubukta ölü düğme olarak kalmasın.
                 if (kind == ShortcutKind.SYSTEM && row.optString("v") !in SYSTEM) return@mapNotNull null
+                if (kind == ShortcutKind.TOGGLE && Features.of(row.optString("v")) == null) return@mapNotNull null
                 Shortcut(kind, row.optString("v"), row.optString("l"))
             }
         }.getOrDefault(emptyList())
@@ -210,6 +211,9 @@ private fun runShortcutItem(service: AccessibilityService, item: Shortcut): Bool
         service,
         Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/${whatsAppDigits(item.value)}")),
     )
+
+    // Aç/kapa panelin içinde yapılıyor ([ShortcutPanel]); panel kapanmadan değişsin.
+    ShortcutKind.TOGGLE -> false
 
     // Önceki uygulama bir sistem eylemi değil, bizim tuttuğumuz sıradan
     // geliyor; o yüzden ötekilerden ayrı duruyor.

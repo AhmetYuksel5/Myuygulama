@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.ahmety.uygulama.feature.gestures.Features
 import com.ahmety.uygulama.core.designsystem.IconTone
 import com.ahmety.uygulama.core.designsystem.MerkezDeepLink.Route
 import com.ahmety.uygulama.core.designsystem.MerkezIcons

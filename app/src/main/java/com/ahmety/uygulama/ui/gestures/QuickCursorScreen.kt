@@ -53,7 +53,7 @@ import com.ahmety.uygulama.core.designsystem.settingsRow
 import com.ahmety.uygulama.feature.gestures.CursorMarker
 import com.ahmety.uygulama.feature.gestures.CursorMarkerPreview
 import com.ahmety.uygulama.feature.gestures.QuickCursorSettings
-import com.ahmety.uygulama.ui.more.Features
+import com.ahmety.uygulama.feature.gestures.Features
 import kotlin.math.roundToInt
 
 /**

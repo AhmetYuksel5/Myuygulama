@@ -53,6 +53,8 @@ import com.ahmety.uygulama.core.designsystem.MerkezFormat
 import com.ahmety.uygulama.core.designsystem.SettingsActionRow
 import com.ahmety.uygulama.core.designsystem.SettingsSliderRow
 import com.ahmety.uygulama.core.designsystem.settingsRow
+import androidx.compose.ui.res.vectorResource
+import com.ahmety.uygulama.feature.gestures.Features
 import com.ahmety.uygulama.feature.gestures.Shortcut
 import com.ahmety.uygulama.feature.gestures.ShortcutKind
 import com.ahmety.uygulama.feature.gestures.ShortcutStore
@@ -83,6 +85,7 @@ fun ShortcutsScreen(
     var adding by remember { mutableStateOf(startAdding) }
     var pickingApp by remember { mutableStateOf(false) }
     var pickingSystem by remember { mutableStateOf(false) }
+    var pickingToggle by remember { mutableStateOf(false) }
     // Rehberden gelen kişi; aramak mı WhatsApp mı diye sorulacak.
     var contact by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -232,6 +235,11 @@ fun ShortcutsScreen(
                             MerkezIcons.Settings,
                             onClick = { pickingSystem = true },
                         ),
+                        SheetAction(
+                            "Aç/kapa düğmesi",
+                            MerkezIcons.Shield,
+                            onClick = { pickingToggle = true },
+                        ),
                     ),
                 ),
             ),
@@ -259,6 +267,20 @@ fun ShortcutsScreen(
                 add(Shortcut(ShortcutKind.SYSTEM, key, ShortcutStore.SYSTEM[key] ?: key))
             },
             onDismiss = { pickingSystem = false },
+        )
+    }
+
+    if (pickingToggle) {
+        // Panelde zaten duran ikinci kez eklenmesin.
+        val there = list.filter { it.kind == ShortcutKind.TOGGLE }.map { it.value }.toSet()
+        MerkezChoiceSheet(
+            title = "Aç/kapa düğmesi",
+            choices = Features.forPanel.filter { it.name !in there }.map { f ->
+                Choice(value = f, label = f.label, icon = ImageVector.vectorResource(f.icon))
+            },
+            selected = null,
+            onSelect = { f -> add(Shortcut(ShortcutKind.TOGGLE, f.name, f.short)) },
+            onDismiss = { pickingToggle = false },
         )
     }
 
@@ -301,7 +323,7 @@ private fun ShortcutRow(
     MerkezListRow(
         // Tek satır, alt yazısız ve sık (kullanıcı 2026-12-19: "çok yer kaplıyor, altında
         // 'Uygulama' yazmasına gerek yok"); türü zaten simgeden belli.
-        headline = item.label,
+        headline = if (item.kind == ShortcutKind.TOGGLE) Features.of(item.value)?.label ?: item.label else item.label,
         headlineMaxLines = 1,
         modifier = Modifier.settingsRow(hasIcon = true),
         contentPadding = PaddingValues(start = MerkezSpacing.md, end = MerkezSpacing.xxs, top = 0.dp, bottom = 0.dp),
@@ -367,6 +389,7 @@ private fun ShortcutIcon(item: Shortcut) {
         ShortcutKind.CALL -> IconCircle(MerkezIcons.Phone, tone = IconTone.Phone)
         ShortcutKind.WHATSAPP -> IconCircle(MerkezIcons.Chat, tone = IconTone.Success)
         ShortcutKind.SYSTEM -> IconCircle(systemIcon(item.value))
+        ShortcutKind.TOGGLE -> IconCircle(Features.of(item.value)?.let { ImageVector.vectorResource(it.icon) } ?: MerkezIcons.Apps)
     }
 }
 

@@ -1,6 +1,5 @@
-package com.ahmety.uygulama
+package com.ahmety.uygulama.feature.gestures
 
-import com.ahmety.uygulama.ui.more.partsToRestore
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
